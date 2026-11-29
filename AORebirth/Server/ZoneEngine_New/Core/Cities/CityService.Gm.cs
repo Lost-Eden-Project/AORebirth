@@ -117,6 +117,7 @@ namespace ZoneEngine_New.Core.Cities
         {
             _raids.TryRemove(new KeyValuePair<(int, int), NpcCharacter>(key, director));
             _raidInitiators.TryRemove(director.Identity.Instance, out _);
+            _raidDistricts.TryRemove(director.Identity.Instance, out _);
         }
 
         /// <summary>

@@ -1,0 +1,1 @@
+- Fixed: during a city raid, the aliens now march on the city whose cloak was lowered. Before, they could head for a neighbouring city's controller instead, and the hacker could drain that city's charge.

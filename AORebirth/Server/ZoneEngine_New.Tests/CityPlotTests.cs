@@ -966,7 +966,7 @@ public sealed class CityPlotTests
 
     // ------------------------------------------------------------------------------------------------ helpers
 
-    static CityControllerDefinition Controller(out CityPlayfieldDefinition playfield)
+    static CityControllerDefinition Controller(out CityPlayfieldDefinition playfield, bool secondDistrict = false)
     {
         var open = new byte[13];
         Array.Fill(open, (byte)0xFF);
@@ -976,9 +976,16 @@ public sealed class CityPlotTests
         var controller = new CityControllerDefinition(Playfield, 0, unchecked((int)(0xC0000000u | Playfield)), 1, 1, Price, 1_000_000,
             100, 100, Enumerable.Range(0, 4).SelectMany(row => Enumerable.Range(0, 4).Select(col =>
                 new CityZone(row * 10 + col, col * 10, row * 10, row == 0 && col == 0 ? withHole : open))).ToList());
-        playfield = new CityPlayfieldDefinition(Playfield, "Aegean", 100, 100, [controller]);
+        List<CityControllerDefinition> controllers = [controller];
+        if (secondDistrict)
+            controllers.Add(new CityControllerDefinition(Playfield, 1, SecondControllerInstance, 1, 1, Price, 1_000_000,
+                100, 100, Enumerable.Range(0, 4).SelectMany(row => Enumerable.Range(0, 4).Select(col =>
+                    new CityZone(100 + row * 10 + col, 50 + col * 10, row * 10, open))).ToList()));
+        playfield = new CityPlayfieldDefinition(Playfield, "Aegean", 100, 100, controllers);
         return controller;
     }
+
+    const int SecondControllerInstance = unchecked((int)(0xC0000000u | (1u << 16) | Playfield));
 
     static HouseTemplateDefinition Template(int id, HouseType type, int x, int z)
         => new(id, type, 1_000_000, HouseFootprint.Solid(x, z));
@@ -1066,6 +1073,67 @@ public sealed class CityPlotTests
         Assert.IsFalse(rig.Cities.RaidRunning(Playfield, 0));
     }
 
+    /// <summary>
+    /// Lost Eden, Athen Shire: the wave landed 73 m from the raided district's controller and 68 m from the neighbouring
+    /// district's, and every alien walked to the neighbour's, the hacker draining it. A raid's aliens go to and drain
+    /// their raid's district's controller; a hacker by the neighbour's drains nothing; an NPC of no raid keeps the nearest.
+    /// </summary>
+    [TestMethod]
+    public void RaidAliensGoToAndDrainTheRaidedDistrictsControllerNotTheNearestOne()
+    {
+        using var rig = new Rig(secondDistrict: true);
+        rig.GiveDistrict();
+        rig.Store.Give(Playfield, 1, OrganizationId + 1, BuyerId, rig.Cities);
+        var items = new Items();
+
+        // The director at district 0's controller, as StartRaid puts it (the rig's SpawnService is a blank shell).
+        var director = new NpcCharacter(new Identity(IdentityType.SimpleChar, 1_031_442), items)
+        {
+            Playfield = rig.Field, Position = new Vector3(100, 10, 100)
+        };
+        ((ConcurrentDictionary<(int, int), NpcCharacter>)Get(rig.Cities, "_raids"))[(Playfield, 0)] = director;
+        ((ConcurrentDictionary<int, CityControllerDefinition>)Get(rig.Cities, "_raidDistricts"))[director.Identity.Instance] = Controller(out _);
+        Assert.IsTrue(rig.Cities.RaidRunning(Playfield, 0));
+
+        // Its wave lands 70 m from the raided controller and 30 m from the neighbour's (100, 10, 200).
+        var hacker = new NpcCharacter(new Identity(IdentityType.SimpleChar, 1_032_186), items)
+        {
+            Playfield = rig.Field, Position = new Vector3(100, 10, 170), ScriptOwner = director, ScriptSpawnDepth = 1
+        };
+        var stranger = new NpcCharacter(new Identity(IdentityType.SimpleChar, 1_032_999), items)
+        {
+            Playfield = rig.Field, Position = new Vector3(100, 10, 170)
+        };
+
+        Vector3? target = null, strangerTarget = null;
+        float? charge = null;
+        rig.OnTick(() =>
+        {
+            target = rig.Cities.ControllerNear(rig.Field, hacker);
+            strangerTarget = rig.Cities.ControllerNear(rig.Field, stranger);
+            charge = rig.Cities.ChargeNear(rig.Field, hacker);
+        });
+        Assert.IsNotNull(target);
+        Assert.AreEqual(100f, target.zf, 0.01f, "the alien runs to the raided district's controller");
+        Assert.IsNotNull(strangerTarget);
+        Assert.AreEqual(200f, strangerTarget.zf, 0.01f, "an NPC of no raid keeps the nearest controller");
+        Assert.IsNotNull(charge, "the director's charge check reads the raided controller");
+
+        // A hacker standing by the neighbour's controller drains nothing there.
+        hacker.Position = new Vector3(100, 10, 195);
+        rig.OnTick(() => rig.Cities.DrainNear(rig.Field, hacker, 12, 0.002f));
+        rig.Settle();
+        Assert.AreEqual(0, rig.Store.ChargedPlots.Count, "the neighbouring district's charge is untouched");
+
+        // By the raided controller it drains that one.
+        hacker.Position = new Vector3(100, 10, 105);
+        rig.OnTick(() => rig.Cities.DrainNear(rig.Field, hacker, 12, 0.002f));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Store.ChargedPlots.Count);
+        Assert.AreEqual((Playfield, 0), (rig.Store.ChargedPlots[0].PlayfieldId, rig.Store.ChargedPlots[0].Index));
+        Assert.AreEqual(-0.002f, rig.Store.ChargedPlots[0].Delta, 0.0001f);
+    }
+
     sealed class Rig : IDisposable
     {
         internal readonly Player Buyer;
@@ -1096,7 +1164,8 @@ public sealed class CityPlotTests
 
         /// <param name="headquarters">The headquarters template to use instead of a bare 20x20 one.</param>
         /// <param name="geometry">The city playfield's geometry; with it the playfield gets a world simulation.</param>
-        internal Rig(HouseTemplateDefinition? headquarters = null, PlayfieldGeometryData? geometry = null)
+        /// <param name="secondDistrict">A second district on the playfield, its controller at (100, 10, 200).</param>
+        internal Rig(HouseTemplateDefinition? headquarters = null, PlayfieldGeometryData? geometry = null, bool secondDistrict = false)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             OrganizationRules rules = OrganizationRules.Load(root, Log);
@@ -1106,7 +1175,7 @@ public sealed class CityPlotTests
             Log.Reset();
 
             var items = new Items();
-            Controller(out CityPlayfieldDefinition playfieldDefinition);
+            Controller(out CityPlayfieldDefinition playfieldDefinition, secondDistrict);
             var catalog = new CityCatalog(new CityRules(), [playfieldDefinition],
                 [headquarters ?? Template(HeadquartersTemplate, HouseType.Headquarters, 20, 20), Template(GridTemplate, HouseType.Grid, 5, 5),
                     Template(CafeTemplate, HouseType.Normal, 5, 5)]);
@@ -1183,6 +1252,9 @@ public sealed class CityPlotTests
             _controller = new CityController(new Identity(IdentityType.CityController, unchecked((int)(0xC0000000u | Playfield))),
                 new ItemTemplate { Id = 249767, Quality = 1 }) { Playfield = _world, Position = new Vector3(100, 10, 100) };
             registry.Register(_controller);
+            if (secondDistrict)
+                registry.Register(new CityController(new Identity(IdentityType.CityController, SecondControllerInstance),
+                    new ItemTemplate { Id = 249767, Quality = 1 }) { Playfield = _world, Position = new Vector3(100, 10, 200) });
             foreach (Player player in new[] { Buyer, Member })
             {
                 player.Playfield = _world;
@@ -1578,10 +1650,15 @@ public sealed class CityPlotTests
 
         /// <summary>Every charge adjustment asked of the store, in order.</summary>
         internal readonly List<float> Charges = new();
+        internal readonly List<(int PlayfieldId, int Index, float Delta)> ChargedPlots = new();
 
         public CityPlotState? AdjustCharge(int playfieldId, int controllerIndex, float delta)
         {
-            lock (_sync) Charges.Add(delta);
+            lock (_sync)
+            {
+                Charges.Add(delta);
+                ChargedPlots.Add((playfieldId, controllerIndex, delta));
+            }
             return null;
         }
 

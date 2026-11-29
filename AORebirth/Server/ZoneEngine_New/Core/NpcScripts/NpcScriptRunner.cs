@@ -655,7 +655,7 @@ public sealed class NpcScriptRunner
                     break;
 
                 case ScriptOpCode.DrainController:
-                    _npc.Playfield?.GetService<Cities.CityService>()?.DrainNear(_npc.Playfield, _npc.Position, op.A, op.B / 1000f);
+                    _npc.Playfield?.GetService<Cities.CityService>()?.DrainNear(_npc.Playfield, _npc, op.A, op.B / 1000f);
                     break;
 
                 case ScriptOpCode.SummonPet:
@@ -768,7 +768,7 @@ public sealed class NpcScriptRunner
             case ScriptPredicate.GroupSizeAtLeast:
                 return RaidGroup(op.C).Members >= op.B;
             case ScriptPredicate.ControllerChargeBelow:
-                return _npc.Playfield?.GetService<Cities.CityService>()?.ChargeNear(_npc.Playfield, _npc.Position) is float charge
+                return _npc.Playfield?.GetService<Cities.CityService>()?.ChargeNear(_npc.Playfield, _npc) is float charge
                     && charge * 100f < op.B;
             default: return false;
         }
@@ -818,7 +818,7 @@ public sealed class NpcScriptRunner
         switch (op.D)
         {
             case 5:
-                destination = _npc.Playfield?.GetService<Cities.CityService>()?.ControllerNear(_npc.Playfield, _npc.Position);
+                destination = _npc.Playfield?.GetService<Cities.CityService>()?.ControllerNear(_npc.Playfield, _npc);
                 break;
             case 4:
                 destination = _npc.Position;

@@ -35,6 +35,43 @@ namespace ZoneEngine_New.Core.Cities
         readonly ConcurrentDictionary<(int, int), NpcCharacter> _raids = new();
         readonly ConcurrentDictionary<int, int> _raidInitiators = new();
 
+        // The district each director raids, by director instance: its waves go to that district's controller, not the
+        // one nearest them (a city's districts stand close, and the landing point can be nearer another district's).
+        readonly ConcurrentDictionary<int, CityControllerDefinition> _raidDistricts = new();
+
+        /// <summary>
+        /// The district of the raid <paramref name="npc"/> belongs to: it is that raid's director, or an NPC the director's
+        /// SpawnNpc made (at any depth). Null for any other NPC, or once that raid's director is no longer the running one.
+        /// </summary>
+        CityControllerDefinition? RaidDistrictOf(NpcCharacter npc)
+        {
+            NpcCharacter? at = npc;
+            for (int depth = 0; at != null && depth < 16; depth++, at = at.ScriptOwner)
+            {
+                if (_raidDistricts.TryGetValue(at.Identity.Instance, out CityControllerDefinition? controller)
+                    && _raids.TryGetValue((controller.PlayfieldId, controller.Index), out NpcCharacter? director)
+                    && ReferenceEquals(director, at))
+                    return controller;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The controller a raid script NPC acts on: its raid's district when it belongs to one and that controller stands
+        /// on its playfield, within <paramref name="range"/> metres; otherwise the controller nearest it within range.
+        /// </summary>
+        (CityControllerDefinition Controller, Dynel Dynel)? ControllerFor(PlayfieldInstance playfield, NpcCharacter npc, float range = float.MaxValue)
+        {
+            if (RaidDistrictOf(npc) is { } raided)
+            {
+                if (!Enabled || ControllerDynel(playfield, raided) is not { } dynel)
+                    return null;
+                double dx = dynel.Position.xf - npc.Position.xf, dz = dynel.Position.zf - npc.Position.zf;
+                return dx * dx + dz * dz <= range * (double)range ? (raided, dynel) : null;
+            }
+            return NearestController(playfield, npc.Position, range);
+        }
+
         /// <summary>
         /// The raid group of the raid <paramref name="director"/> runs: the team or raid the character who lowered the
         /// cloak is in now (or that character alone), counting those alive, on the director's playfield and within
@@ -114,6 +151,7 @@ namespace ZoneEngine_New.Core.Cities
                 spawnHash: hash, configure: npc => npc.ServerOnly = true, attachDefaultBrain: false);
             _raids[(controller.PlayfieldId, controller.Index)] = director;
             _raidInitiators[director.Identity.Instance] = initiatorId;
+            _raidDistricts[director.Identity.Instance] = controller;
             _logger.Info("City raid started playfield=" + controller.PlayfieldId + " controller=" + controller.Index
                 + " director=" + director.Identity.Instance);
             return null;
@@ -146,17 +184,18 @@ namespace ZoneEngine_New.Core.Cities
             return best;
         }
 
-        /// <summary>The position of the city controller nearest <paramref name="at"/> (NPC script move target "Controller").</summary>
-        public Vector3? ControllerNear(PlayfieldInstance playfield, Vector3 at)
-            => NearestController(playfield, at) is { } found
+        /// <summary>The position of the city controller <paramref name="npc"/> acts on (NPC script move target
+        /// "Controller"): its raid's district's, else the nearest.</summary>
+        public Vector3? ControllerNear(PlayfieldInstance playfield, NpcCharacter npc)
+            => ControllerFor(playfield, npc) is { } found
                 ? new Vector3(found.Dynel.Position.xf, found.Dynel.Position.yf, found.Dynel.Position.zf)
                 : null;
 
-        /// <summary>The charge (0..1) of the city controller nearest <paramref name="at"/>, less what is drained and not
+        /// <summary>The charge (0..1) of the city controller <paramref name="npc"/> acts on, less what is drained and not
         /// written yet; null with none (NPC script condition ControllerChargeBelow).</summary>
-        public float? ChargeNear(PlayfieldInstance playfield, Vector3 at)
+        public float? ChargeNear(PlayfieldInstance playfield, NpcCharacter npc)
         {
-            if (NearestController(playfield, at) is not { } found)
+            if (ControllerFor(playfield, npc) is not { } found)
                 return null;
             var key = (found.Controller.PlayfieldId, found.Controller.Index);
             float pending = _drains.TryGetValue(key, out Drain? drain) ? drain.Pending : 0f;
@@ -172,13 +211,13 @@ namespace ZoneEngine_New.Core.Cities
         readonly ConcurrentDictionary<(int, int), Drain> _drains = new();
 
         /// <summary>
-        /// Takes <paramref name="amount"/> (0..1) off the charge of the city controller within <paramref name="range"/>
-        /// metres of <paramref name="at"/> (NPC script DrainController, an alien hacker's). Written at most every few
-        /// seconds; on the playfield's tick.
+        /// Takes <paramref name="amount"/> (0..1) off the charge of the city controller <paramref name="npc"/> acts on (its
+        /// raid's district's, else the nearest) when within <paramref name="range"/> metres of it (NPC script
+        /// DrainController, an alien hacker's). Written at most every few seconds; on the playfield's tick.
         /// </summary>
-        public void DrainNear(PlayfieldInstance playfield, Vector3 at, float range, float amount)
+        public void DrainNear(PlayfieldInstance playfield, NpcCharacter npc, float range, float amount)
         {
-            if (amount <= 0 || NearestController(playfield, at, range) is not { } found
+            if (amount <= 0 || ControllerFor(playfield, npc, range) is not { } found
                 || !Plot(found.Controller.PlayfieldId, found.Controller.Index).IsOwned)
                 return;
             var key = (found.Controller.PlayfieldId, found.Controller.Index);
