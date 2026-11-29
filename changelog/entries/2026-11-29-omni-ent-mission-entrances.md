@@ -1,0 +1,1 @@
+- Fixed: Missions in Omni-1 Entertainment no longer send you to the four western building entrances that couldn't be entered.

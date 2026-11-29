@@ -8146,24 +8146,6 @@
       }
     },
     {
-      "DisplayName": "House in Omni-1 Entertainment",
-      "IdentityInstance": 3221553868,
-      "IdentityType": 56006,
-      "LocalX": 40.61144256591797,
-      "LocalXBits": 1109553694,
-      "LocalY": 12.135580062866211,
-      "LocalYBits": 1094855510,
-      "LocalZ": 2495.809326171875,
-      "LocalZBits": 1159462131,
-      "PlayfieldId": 716,
-      "RawNameHex": "486f75736520696e204f6d6e692d3120456e7465727461696e6d656e74",
-      "RotationComponent0": 1.0,
-      "RotationComponent1": 0.0,
-      "RotationComponent2": 0.0,
-      "RotationComponent3": 0.0,
-      "WorldPos": null
-    },
-    {
       "DisplayName": "Mutant Swamp Village Caves",
       "IdentityInstance": 3221553869,
       "IdentityType": 56006,
@@ -15252,24 +15234,6 @@
       }
     },
     {
-      "DisplayName": "Recyclebuilding in Omni-1 Entertainment",
-      "IdentityInstance": 3222209228,
-      "IdentityType": 56006,
-      "LocalX": 99.96479797363281,
-      "LocalXBits": 1120398842,
-      "LocalY": 12.900785446166992,
-      "LocalYBits": 1095657886,
-      "LocalZ": 2731.1015625,
-      "LocalZBits": 1160425888,
-      "PlayfieldId": 716,
-      "RawNameHex": "52656379636c656275696c64696e6720696e204f6d6e692d3120456e7465727461696e6d656e74",
-      "RotationComponent0": 0.6494467258453369,
-      "RotationComponent1": 0.0,
-      "RotationComponent2": 0.760407030582428,
-      "RotationComponent3": 0.0,
-      "WorldPos": null
-    },
-    {
       "DisplayName": "Mutant Village Building",
       "IdentityInstance": 3222209229,
       "IdentityType": 56006,
@@ -15848,24 +15812,6 @@
         "WorldOffsetX": 43308,
         "WorldOffsetZ": 27595
       }
-    },
-    {
-      "DisplayName": "Recyclebuilding in Omni-1 Entertainment",
-      "IdentityInstance": 3222274764,
-      "IdentityType": 56006,
-      "LocalX": 60.83589172363281,
-      "LocalXBits": 1114855412,
-      "LocalY": 12.901044845581055,
-      "LocalYBits": 1095658158,
-      "LocalZ": 2734.8984375,
-      "LocalZBits": 1160441440,
-      "PlayfieldId": 716,
-      "RawNameHex": "52656379636c656275696c64696e6720696e204f6d6e692d3120456e7465727461696e6d656e74",
-      "RotationComponent0": 0.7604094743728638,
-      "RotationComponent1": 0.0,
-      "RotationComponent2": -0.6494439244270325,
-      "RotationComponent3": 0.0,
-      "WorldPos": null
     },
     {
       "DisplayName": "Mutant Village Building",
@@ -26274,24 +26220,6 @@
         "WorldOffsetX": 43308,
         "WorldOffsetZ": 27595
       }
-    },
-    {
-      "DisplayName": "Slumhouse in Omni-1 Entertainment",
-      "IdentityInstance": 3223847628,
-      "IdentityType": 56006,
-      "LocalX": 72.56344604492188,
-      "LocalXBits": 1116807292,
-      "LocalY": 10.742043495178223,
-      "LocalYBits": 1093394281,
-      "LocalZ": 2003.4346923828125,
-      "LocalZBits": 1157262825,
-      "PlayfieldId": 716,
-      "RawNameHex": "536c756d686f75736520696e204f6d6e692d3120456e7465727461696e6d656e74",
-      "RotationComponent0": 0.8703587055206299,
-      "RotationComponent1": 0.0,
-      "RotationComponent2": -0.4924182593822479,
-      "RotationComponent3": 0.0,
-      "WorldPos": null
     },
     {
       "DisplayName": "small house",
