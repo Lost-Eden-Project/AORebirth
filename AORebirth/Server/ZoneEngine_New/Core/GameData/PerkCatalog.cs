@@ -27,8 +27,17 @@ namespace ZoneEngine_New.Core.GameData
 
         static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-        static readonly Lazy<PerkCatalog> DefaultCatalog = new(() =>
-            LoadOrEmpty(GameDataPaths.ResolveRuntimeRoot()));
+        /// <summary>The name the catalog reloads under.</summary>
+        public const string ReloadName = "Perks";
+
+        static readonly ReloadableRuntimeCatalog<PerkCatalog> DefaultCatalog = new(LoadOrEmpty, Load, catalog => catalog.Count);
+
+        /// <summary>
+        /// Reads Perks.json again. A player takes the catalog at login (their perk templates and the perks granted to
+        /// everyone), so online players keep theirs until they next log in. A broken file keeps the current catalog.
+        /// </summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => DefaultCatalog.Reload(gameDataRoot, ReloadName, GameDataPaths.PerksFileName);
 
         readonly Dictionary<int, PerkEntry> _perks;
         readonly Dictionary<int, int> _perkIdsByItemId = new();
@@ -54,7 +63,7 @@ namespace ZoneEngine_New.Core.GameData
         public IReadOnlyList<int> GrantedToAll { get; }
 
         /// <summary>Catalog from the runtime GameData folder. Empty, with an error logged, when it cannot be loaded.</summary>
-        public static PerkCatalog Default => DefaultCatalog.Value;
+        public static PerkCatalog Default => DefaultCatalog.Current;
 
         public int Count => _perks.Count;
 
@@ -107,7 +116,7 @@ namespace ZoneEngine_New.Core.GameData
 
         public static PerkCatalog Load(string root)
         {
-            string path = Path.Combine(root, GameDataPaths.PerksFileName);
+            string path = GameDataPaths.ResolveFile(root, GameDataPaths.PerksFileName);
             PerksFile file = JsonSerializer.Deserialize<PerksFile>(File.ReadAllText(path), JsonOptions)
                 ?? throw Invalid("empty file");
 

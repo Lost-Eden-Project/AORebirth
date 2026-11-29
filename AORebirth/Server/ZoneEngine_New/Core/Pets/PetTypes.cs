@@ -130,7 +130,10 @@ namespace ZoneEngine_New.Core.Pets
     {
         public const string FileName = "PetTypes.json";
 
-        static readonly ConcurrentDictionary<string, PetTypeCatalog> ByRoot = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The name the catalog reloads under.</summary>
+        public const string ReloadName = "PetTypes";
+
+        static readonly ZoneEngine_New.Core.GameData.ReloadableRootCache<PetTypeCatalog> ByRoot = new(Load, catalog => catalog.Count);
 
         readonly Dictionary<string, int> _types;
 
@@ -147,11 +150,11 @@ namespace ZoneEngine_New.Core.Pets
 
         public int Count => _types.Count;
 
-        public static PetTypeCatalog For(string gameDataRoot)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
-            return ByRoot.GetOrAdd(gameDataRoot, Load);
-        }
+        public static PetTypeCatalog For(string gameDataRoot) => ByRoot.For(gameDataRoot);
+
+        /// <summary>Reads the file again; pets already summoned keep their type. A broken file keeps the current catalog.</summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => ByRoot.Reload(gameDataRoot, ReloadName, FileName);
 
         /// <summary>The pet type of <paramref name="hash"/>, or <see cref="DefaultType"/> when it is not listed.</summary>
         public int TypeOf(string hash)
@@ -178,7 +181,7 @@ namespace ZoneEngine_New.Core.Pets
         {
             var types = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var mezzPets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string path = Path.Combine(root, FileName);
+            string path = AORebirth.Core.GameData.GameDataPaths.ResolveFile(root, FileName);
             if (!File.Exists(path))
                 return new PetTypeCatalog(PetTypes.Attack, types, mezzPets);
 

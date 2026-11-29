@@ -321,6 +321,10 @@ namespace ZoneEngine_New.Core.DebugMcp
                 {
                     serverGc = GCSettings.IsServerGC,
                     latencyMode = GCSettings.LatencyMode.ToString(),
+                    // Runtime GC configuration as the process started: heap count 0 means one per core, and dynamic
+                    // adaptation (DATAS) 1 means the live heap count floats with load and is not reported here.
+                    configuredHeapCount = GcConfiguration("GCHeapCount"),
+                    dynamicAdaptation = GcConfiguration("GCDynamicAdaptationMode"),
                     heapMb = R(gc.HeapSizeBytes / 1048576.0),
                     committedMb = R(gc.TotalCommittedBytes / 1048576.0),
                     pauseTimePercent = R(gc.PauseTimePercentage),
@@ -385,6 +389,10 @@ namespace ZoneEngine_New.Core.DebugMcp
         static int? Scope(int playfieldId) => playfieldId > 0 ? playfieldId : null;
 
         static double Seconds() => Math.Max(TickProfiler.RecordedSeconds, 0.001);
+
+        /// <summary>One value from <see cref="GC.GetConfigurationVariables"/>, as the runtime reports it; null when the key is absent.</summary>
+        static object? GcConfiguration(string key)
+            => GC.GetConfigurationVariables().TryGetValue(key, out object? value) ? value : null;
 
         static double R(double value) => Math.Round(value, 3);
 

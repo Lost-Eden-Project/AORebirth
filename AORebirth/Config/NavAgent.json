@@ -14,5 +14,12 @@
   "vertsPerPoly": 6,
   "detailSampleDist": 6,
   "detailSampleMaxError": 1,
-  "waterAreaCost": 3
+  "waterAreaCost": 3,
+  "dropLinks": {
+    "enabled": true,
+    "maxDropMeters": 20,
+    "maxHorizontalMeters": 5,
+    "sampleStepMeters": 1,
+    "linkSpacingMeters": 1
+  }
 }

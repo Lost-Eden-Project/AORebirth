@@ -30,9 +30,9 @@ public sealed class RespawnContentCatalog
         if (string.IsNullOrWhiteSpace(root))
             return Empty;
 
-        string path = Path.Combine(root, GameDataPaths.RespawnFileName);
+        string path = GameDataPaths.ResolveFile(root, GameDataPaths.RespawnFileName);
         RespawnContentCatalog content = File.Exists(path) ? Parse(File.ReadAllText(path)) : new RespawnContentCatalog();
-        content.ReadStartLocation(Path.Combine(root, GameDataPaths.NewCharacterFileName));
+        content.ReadStartLocation(GameDataPaths.ResolveFile(root, GameDataPaths.NewCharacterFileName));
         return content;
     }
 

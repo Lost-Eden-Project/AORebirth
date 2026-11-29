@@ -65,8 +65,15 @@ namespace AORebirth.World.Pathfinding
         /// <summary>Path searches: water costs <see cref="NavMeshBuildSettings.WaterAreaCost"/> per metre.</summary>
         readonly DtQueryDefaultFilter _filter;
 
-        /// <summary>Reach floods: every area at 1, so a reach map's costs stay walk distance in metres.</summary>
-        readonly DtQueryDefaultFilter _distanceFilter = new();
+        /// <summary>
+        /// Reach floods: every area at 1, so a reach map's costs stay walk distance in metres. Drop-link polygons are
+        /// excluded: a flood runs along links regardless of their direction, so from a ledge target it would run down
+        /// the link and declare the ground able to reach the ledge. Drops are answered from the island graph instead.
+        /// </summary>
+        readonly DtQueryDefaultFilter _distanceFilter = new(0xFFFF, NavMeshDropLinks.PolyFlag, NavMeshAreas.Costs(1f));
+
+        /// <summary>Wander point picks: never across a drop link, so a ledge NPC strolls on its ledge.</summary>
+        readonly DtQueryDefaultFilter _wanderFilter;
         readonly RcVec3f _extents;
         readonly NavMeshIslands? _islands;
         readonly long[] _columnPolys = new long[MaxColumnPolys];
@@ -83,6 +90,7 @@ namespace AORebirth.World.Pathfinding
             _streamer = streamer;
             _query = new DtNavMeshQuery(streamer.Mesh);
             _filter = new DtQueryDefaultFilter(0xFFFF, 0, NavMeshAreas.Costs(settings.WaterAreaCost));
+            _wanderFilter = new DtQueryDefaultFilter(0xFFFF, NavMeshDropLinks.PolyFlag, NavMeshAreas.Costs(settings.WaterAreaCost));
             float pathHoriz = MathF.Max(settings.AgentRadius, PathQueryHorizontal);
             float pathVert = settings.AgentHeight + settings.AgentMaxClimb + PathQueryHorizontal;
             _extents = new RcVec3f(pathHoriz, pathVert, pathHoriz);
@@ -92,8 +100,17 @@ namespace AORebirth.World.Pathfinding
         /// <summary>Separate connected regions of this navmesh; 0 when the pre-check is off (<see cref="IslandCheckEnabled"/>).</summary>
         public int IslandCount => _islands?.Count ?? 0;
 
-        /// <summary>False for a mesh with off-mesh connections: every search then runs rather than being pre-answered.</summary>
+        /// <summary>Whether disconnected searches are pre-answered from the island table.</summary>
         public bool IslandCheckEnabled => _islands != null;
+
+        /// <summary>Baked drop links resolved into the island graph (<see cref="NavMeshDropLinks"/>).</summary>
+        public int DropLinkCount => _islands?.DropLinkCount ?? 0;
+
+        /// <summary>Drop links whose endpoint rested on no polygon at load, so they were ignored.</summary>
+        public int UnresolvedDropLinks => _islands?.UnresolvedDropLinks ?? 0;
+
+        /// <summary>Drop links the most recent <see cref="TryFindPath"/> route crosses. Diagnostics only.</summary>
+        public int LastDropHops { get; private set; }
 
         public int PlayfieldId { get; }
 
@@ -332,11 +349,11 @@ namespace AORebirth.World.Pathfinding
 
             EnsureAround(centre, radius + _extents.X);
             var at = new RcVec3f(centre.X, centre.Y, centre.Z);
-            if (_query.FindNearestPoly(at, _extents, _filter, out long startRef, out RcVec3f nearest, out _).Failed()
+            if (_query.FindNearestPoly(at, _extents, _wanderFilter, out long startRef, out RcVec3f nearest, out _).Failed()
                 || startRef == 0)
                 return false;
 
-            if (_query.FindRandomPointWithinCircle(startRef, nearest, radius, _filter, new DotRecast.Core.RcRand(random),
+            if (_query.FindRandomPointWithinCircle(startRef, nearest, radius, _wanderFilter, new DotRecast.Core.RcRand(random),
                     out long randomRef, out RcVec3f randomPt).Failed()
                 || randomRef == 0)
                 return false;
@@ -381,6 +398,7 @@ namespace AORebirth.World.Pathfinding
             ArgumentNullException.ThrowIfNull(waypoints);
             waypoints.Clear();
             LastIterations = 0;
+            LastDropHops = 0;
 
             EnsurePathRegion(start, end, widest: false);
             if (!TryResolveEnds(start, end, out PolyEnds ends))
@@ -425,8 +443,15 @@ namespace AORebirth.World.Pathfinding
             if (straightCount > 1 && IsNear(straight[0].pos, start))
                 first = 1;
 
+            int hops = 0;
             for (int i = first; i < straightCount; i++)
+            {
                 waypoints.Add(straight[i].pos);
+                if ((straight[i].flags & DtStraightPathFlags.DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0)
+                    hops++;
+            }
+
+            LastDropHops = hops;
 
             // The mesh runs through every doorway; a locked door's is no way through.
             if (waypoints.Count > 0 && PassageGate is { AnyShut: true } gate && gate.BlocksRoute(start, waypoints))
@@ -516,7 +541,8 @@ namespace AORebirth.World.Pathfinding
             if (status.Failed() || startRef == 0)
                 return ReachAnswer.Reachable;
 
-            if (!map.TryGetCost(startRef, out float walk))
+            // Not in the flood: the walker may still stand on a ledge whose drop links (or a chain of them) land in it.
+            if (!map.TryGetCost(startRef, out float walk) && !TryReachByDrop(map, startRef, out walk))
                 return ReachAnswer.Unreachable;
 
             // The flood crossed every doorway on the mesh. With a locked door within the walk, only a route that keeps
@@ -542,7 +568,35 @@ namespace AORebirth.World.Pathfinding
                 return false;
 
             DtStatus status = _query.FindNearestPoly(start, _extents, _filter, out long startRef, out _, out _);
-            return !status.Failed() && startRef != 0 && map.TryGetCost(startRef, out meters);
+            return !status.Failed() && startRef != 0 && (map.TryGetCost(startRef, out meters) || TryReachByDrop(map, startRef, out meters));
+        }
+
+        /// <summary>
+        /// Whether a walker on <paramref name="startRef"/>'s island can drop, directly or down a chain of ledges, onto a
+        /// polygon the flood reached. <paramref name="walk"/> is the shortest flood cost at a landing plus the drops.
+        /// A landing whose tile is not resident cannot be in the flood (the flood only crosses resident tiles).
+        /// </summary>
+        bool TryReachByDrop(ReachMap map, long startRef, out float walk)
+        {
+            walk = 0f;
+            if (_islands == null || _islands.DropLinkCount == 0)
+                return false;
+            int island = _islands.IslandOf(_streamer.GlobalPolyId(startRef));
+            ReadOnlySpan<NavMeshIslands.Landing> landings = _islands.ReachableLandings(island);
+            bool found = false;
+            for (int i = 0; i < landings.Length; i++)
+            {
+                if (!_streamer.TryPolyRef(landings[i].GlobalPoly, out long landingRef) || !map.TryGetCost(landingRef, out float cost))
+                    continue;
+                float total = cost + landings[i].Length;
+                if (!found || total < walk)
+                {
+                    walk = total;
+                    found = true;
+                }
+            }
+
+            return found;
         }
 
         public void Dispose()

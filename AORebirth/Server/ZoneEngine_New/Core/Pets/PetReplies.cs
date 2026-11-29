@@ -25,7 +25,11 @@ namespace ZoneEngine_New.Core.Pets
 
         public const string HealRefused = "HealRefused";
 
-        static readonly ConcurrentDictionary<string, PetReplyCatalog> ByRoot = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The name the catalog reloads under.</summary>
+        public const string ReloadName = "PetReplies";
+
+        static readonly ZoneEngine_New.Core.GameData.ReloadableRootCache<PetReplyCatalog> ByRoot =
+            new(Load, catalog => catalog._lines.Count);
 
         readonly Dictionary<string, string[]> _lines;
 
@@ -34,11 +38,11 @@ namespace ZoneEngine_New.Core.Pets
             _lines = lines;
         }
 
-        public static PetReplyCatalog For(string gameDataRoot)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
-            return ByRoot.GetOrAdd(gameDataRoot, Load);
-        }
+        public static PetReplyCatalog For(string gameDataRoot) => ByRoot.For(gameDataRoot);
+
+        /// <summary>Reads the file again; the next reply picks from it. A broken file keeps the current lines.</summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => ByRoot.Reload(gameDataRoot, ReloadName, FileName);
 
         /// <summary>A random line for a command carried out, or null when it has none.</summary>
         public string? Pick(PetCommandCode command) => Pick(command.ToString());
@@ -52,7 +56,7 @@ namespace ZoneEngine_New.Core.Pets
         static PetReplyCatalog Load(string root)
         {
             var lines = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
-            string path = Path.Combine(root, FileName);
+            string path = AORebirth.Core.GameData.GameDataPaths.ResolveFile(root, FileName);
             if (!File.Exists(path))
                 return new PetReplyCatalog(lines);
 

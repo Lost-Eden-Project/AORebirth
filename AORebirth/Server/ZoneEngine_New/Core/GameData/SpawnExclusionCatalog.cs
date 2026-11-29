@@ -43,13 +43,13 @@ public sealed class SpawnExclusionCatalog
     public static SpawnExclusionCatalog Load(string root, IZoneLogger logger)
     {
         ArgumentNullException.ThrowIfNull(logger);
-        string path = Path.Combine(root, GameDataPaths.SpawnExclusionsFileName);
+        string path = GameDataPaths.ResolveFile(root, GameDataPaths.SpawnExclusionsFileName);
         if (!File.Exists(path))
             return Empty;
 
         try
         {
-            SpawnExclusionCatalog catalog = Parse(File.ReadAllText(path));
+            SpawnExclusionCatalog catalog = Read(root);
             logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData spawn exclusions={0} from {1}", catalog.Count, path));
             return catalog;
         }
@@ -59,6 +59,16 @@ public sealed class SpawnExclusionCatalog
                 "Failed to load SpawnExclusions.json from {0}; no spawn points are excluded", path));
             return Empty;
         }
+    }
+
+    /// <summary>
+    /// SpawnExclusions.json through the GameData override folder; <see cref="Empty"/> when there is no file. Throws when
+    /// it does not parse (the reload keeps the current list).
+    /// </summary>
+    public static SpawnExclusionCatalog Read(string root)
+    {
+        string path = GameDataPaths.ResolveFile(root, GameDataPaths.SpawnExclusionsFileName);
+        return File.Exists(path) ? Parse(File.ReadAllText(path)) : Empty;
     }
 
     public static SpawnExclusionCatalog Parse(string json)

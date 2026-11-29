@@ -279,6 +279,21 @@ namespace AORebirth.World.Pathfinding
             return poly < _index.PolyCount(entry) ? _index.PolyBase(entry) + poly : -1;
         }
 
+        /// <summary>The live reference of a mesh-wide polygon number; false when its tile is not resident.</summary>
+        public bool TryPolyRef(int globalPolyId, out long polyRef)
+        {
+            polyRef = 0;
+            int entry = _index.EntryOfPoly(globalPolyId);
+            if (entry < 0)
+                return false;
+            int slot = _entrySlot[entry];
+            if (slot < 0)
+                return false;
+            // A tile reference is (salt, tile, 0); the polygon index fills the low bits.
+            polyRef = _slotRef[slot] | (long)(globalPolyId - _index.PolyBase(entry));
+            return true;
+        }
+
         public void Dispose()
         {
             if (_disposed)

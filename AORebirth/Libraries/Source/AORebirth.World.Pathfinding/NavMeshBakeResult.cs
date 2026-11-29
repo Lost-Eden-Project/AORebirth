@@ -31,5 +31,8 @@ namespace AORebirth.World.Pathfinding
         public DtNavMesh Mesh { get; }
 
         public NavMeshBuildSettings Settings { get; }
+
+        /// <summary>The drop-link pass's findings; null when the pass was disabled.</summary>
+        public NavMeshDropLinkReport? DropLinks { get; init; }
     }
 }

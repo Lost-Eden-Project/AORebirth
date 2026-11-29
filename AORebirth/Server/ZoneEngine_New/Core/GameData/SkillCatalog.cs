@@ -25,8 +25,20 @@ namespace ZoneEngine_New.Core.GameData
 
         static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-        static readonly Lazy<SkillCatalog> DefaultCatalog = new(() =>
-            LoadOrEmpty(GameDataPaths.ResolveRuntimeRoot()));
+        /// <summary>The name the catalog reloads under (SkillTrickle, SkillCosts and AbilityCosts together).</summary>
+        public const string ReloadName = "Skills";
+
+        static readonly ReloadableRuntimeCatalog<SkillCatalog> DefaultCatalog =
+            new(LoadOrEmpty, Load, catalog => catalog._skillCostTenths.Count + catalog._abilityRows.Count);
+
+        /// <summary>
+        /// Reads SkillTrickle.json, SkillCosts.json and AbilityCosts.json again. A player takes the catalog at login, so
+        /// online players keep theirs (and the IP costs they trained under) until they next log in. A file that fails to
+        /// read or validate keeps the current catalog.
+        /// </summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => DefaultCatalog.Reload(gameDataRoot, ReloadName,
+                GameDataPaths.SkillTrickleFileName + ", " + GameDataPaths.SkillCostsFileName + ", " + GameDataPaths.AbilityCostsFileName);
 
         readonly CharacterStat[] _trickleAbilities;
         readonly Dictionary<CharacterStat, int[]> _tricklePercents;
@@ -60,7 +72,7 @@ namespace ZoneEngine_New.Core.GameData
         public static SkillCatalog Empty { get; } = new([], new(), new(), new(), new([], 0, []), new(0, 0));
 
         /// <summary>Catalog from the runtime GameData folder. Empty, with an error logged, when it cannot be loaded.</summary>
-        public static SkillCatalog Default => DefaultCatalog.Value;
+        public static SkillCatalog Default => DefaultCatalog.Current;
 
         public static bool IsAbility(CharacterStat stat) => stat is >= CharacterStat.Strength and <= CharacterStat.Psychic;
 
@@ -302,7 +314,7 @@ namespace ZoneEngine_New.Core.GameData
 
         static T Read<T>(string root, string fileName)
             where T : class
-            => JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(root, fileName)), JsonOptions)
+            => JsonSerializer.Deserialize<T>(File.ReadAllText(GameDataPaths.ResolveFile(root, fileName)), JsonOptions)
                ?? throw Invalid(fileName, "empty file");
 
         static CharacterStat[] Abilities(string[] names, string fileName)

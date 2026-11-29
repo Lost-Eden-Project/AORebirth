@@ -12,7 +12,51 @@ using LostEden.Protocol.GameData;
 /// inventory ownership, transactions and packet semantics remain runtime services.</summary>
 public sealed class ItemBehaviorContent
 {
-    public static ItemBehaviorContent Current { get; } = Load();
+    /// <summary>The name the content reloads under.</summary>
+    public const string ReloadName = "ItemBehavior";
+
+    public const string FileName = "ItemBehavior.json";
+
+    static volatile ItemBehaviorContent? _current;
+    static readonly object LoadSync = new();
+
+    /// <summary>The runtime GameData's content, read on first use and swapped whole by <see cref="Reload"/>.</summary>
+    public static ItemBehaviorContent Current
+    {
+        get
+        {
+            ItemBehaviorContent? current = _current;
+            if (current != null)
+                return current;
+            lock (LoadSync)
+                return _current ??= Load();
+        }
+    }
+
+    /// <summary>
+    /// Reads the runtime GameData's ItemBehavior.json again and swaps it in; the next lookup uses it. A file that is
+    /// missing or fails to parse or validate keeps the current content. Never on a playfield tick.
+    /// </summary>
+    public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+    {
+        ItemBehaviorContent loaded;
+        try
+        {
+            loaded = Load(gameDataRoot);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException
+            or InvalidDataException or NotSupportedException)
+        {
+            return new AORebirth.Modules.Content.GameDataReloadResult(ReloadName, false,
+                _current?.FistWeapons.Length ?? 0, [FileName + ": " + exception.Message]);
+        }
+
+        lock (LoadSync)
+            _current = loaded;
+        return new AORebirth.Modules.Content.GameDataReloadResult(ReloadName, true,
+            loaded.ProtectedItems.Length + loaded.FistWeapons.Length + loaded.BrawlWeapons.Length + loaded.DimachWeapons.Length, []);
+    }
+
     public int[] ProtectedItems { get; set; } = [];
     public FistWeaponContent[] FistWeapons { get; set; } = [];
 
@@ -24,7 +68,7 @@ public sealed class ItemBehaviorContent
     public string[] Provenance { get; set; } = [];
 
     public static ItemBehaviorContent Load(string? gameDataRoot = null)
-        => Parse(File.ReadAllText(Path.Combine(gameDataRoot ?? GameDataPaths.ResolveRuntimeRoot(), "ItemBehavior.json")));
+        => Parse(File.ReadAllText(GameDataPaths.ResolveFile(gameDataRoot ?? GameDataPaths.ResolveRuntimeRoot(), FileName)));
 
     public static ItemBehaviorContent Parse(string json)
     {

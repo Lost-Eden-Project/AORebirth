@@ -155,11 +155,25 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         /// <summary>Building identity type of a quest dungeon (ACG building, as in the captured PlayfieldAnarchyF).</summary>
         public const int BuildingIdentityType = 0xC7A1;
 
-        readonly Dictionary<int, DungeonDoorStyle> _doorStyles = new();
+        /// <summary>The names DungeonDoorStyles.json and DungeonGeneration.json reload under.</summary>
+        public const string DoorStylesReloadName = "DungeonDoorStyles";
+
+        public const string GenerationReloadName = "DungeonGeneration";
+
+        // DungeonDoorStyles.json and DungeonGeneration.json, each swapped whole by its reload. A dungeon reads the door
+        // styles when it builds, so an accepted dungeon gets the new doors when it next builds; a mission freezes its
+        // lifetime and token reward at acceptance, so only missions accepted after a policy reload see the new ones.
+        volatile Dictionary<int, DungeonDoorStyle> _doorStyles = new();
+        volatile PolicySnapshot? _policySnapshot;
         readonly AORebirth.DungeonGenerator.DungeonGenerator? _generator;
+        readonly DungeonLayoutPlanPool _plans;
         readonly IZoneLogger _logger;
         readonly IGameData _gameData;
-        GenerationPolicy? _policy;
+
+        /// <summary>The policy with its token reward resolved against ItemTemplates; swapped together.</summary>
+        sealed record PolicySnapshot(GenerationPolicy Policy, MissionTokenRewardPolicy? TokenReward);
+
+        GenerationPolicy? CurrentPolicy => _policySnapshot?.Policy;
 
         /// <summary>
         /// Missions/Missions.json and Dungeons/*.json as one immutable snapshot: the missions are validated against the
@@ -184,10 +198,10 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             public MissionTokenRewardSetting? TokenReward { get; set; }
         }
 
-        internal DungeonFindItemPolicy? FindItemPolicy => _policy?.FindItem;
-        internal DungeonFindItemPolicy? ReturnItemPolicy => _policy?.ReturnItem;
-        internal DungeonRepairMachinePolicy? RepairMachinePolicy => _policy?.RepairMachine;
-        internal DungeonNpcObjectivePolicy? NpcObjectivePolicy => _policy?.NpcObjectives;
+        internal DungeonFindItemPolicy? FindItemPolicy => CurrentPolicy?.FindItem;
+        internal DungeonFindItemPolicy? ReturnItemPolicy => CurrentPolicy?.ReturnItem;
+        internal DungeonRepairMachinePolicy? RepairMachinePolicy => CurrentPolicy?.RepairMachine;
+        internal DungeonNpcObjectivePolicy? NpcObjectivePolicy => CurrentPolicy?.NpcObjectives;
 
         sealed class DoorStylesFile
         {
@@ -207,8 +221,6 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             public int ExitTemplate { get; set; }
         }
 
-        /// <summary>The policy's token reward with its item hashes resolved; null when the policy pays none.</summary>
-        MissionTokenRewardPolicy? _tokenReward;
 
         public DungeonLayoutGenerator(IGameData gameData, IZoneLogger logger)
         {
@@ -227,7 +239,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 logger.Error(exception, "Procedural dungeon resources failed to initialize");
             }
 
-            LoadDoorStyles(Path.Combine(gameData.RootPath, DoorStylesFileName), logger);
+            _plans = new DungeonLayoutPlanPool(SearchForPool, logger);
+
+            ReloadDoorStyles();
             try
             {
                 _definitions = LoadDefinitions();
@@ -239,35 +253,63 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                     + "; new mission acceptance is unavailable");
             }
 
+            GameDataReloadResult policy = ReloadGeneration();
+            if (!policy.Ok)
+                logger.Error("Failed to load " + GenerationFileName + "; new mission acceptance is unavailable: "
+                    + string.Join("; ", policy.Problems));
+        }
+
+        /// <summary>
+        /// Reads DungeonGeneration.json (the override folder's copy first) and swaps the policy, its resolved token reward
+        /// and the journal mission types in together. A file that is missing, fails to parse or fails validation keeps the
+        /// current policy. Missions already accepted keep the lifetime and token reward they froze. Never on a tick.
+        /// </summary>
+        public GameDataReloadResult ReloadGeneration()
+        {
+            const string name = GenerationReloadName;
+            int kept = _policySnapshot == null ? 0 : 1;
             try
             {
-                _policy = JsonSerializer.Deserialize<GenerationPolicy>(File.ReadAllText(Path.Combine(gameData.RootPath, GenerationFileName)),
+                string path = AORebirth.Core.GameData.GameDataPaths.ResolveFile(_gameData.RootPath, GenerationFileName);
+                GenerationPolicy? policy = JsonSerializer.Deserialize<GenerationPolicy>(File.ReadAllText(path),
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (_policy == null || _policy.AcceptedLifetimeSeconds <= 0 || _policy.MissionTypes == null)
+                if (policy == null || policy.AcceptedLifetimeSeconds <= 0 || policy.MissionTypes == null)
                     throw new InvalidDataException("Invalid mission policy.");
-                if (_policy.TokenReward != null)
+                MissionTokenRewardPolicy? tokenReward = null;
+                if (policy.TokenReward != null)
                 {
-                    _tokenReward = _policy.TokenReward.Resolve(gameData, out string? tokenProblem);
-                    if (_tokenReward == null)
+                    tokenReward = policy.TokenReward.Resolve(_gameData, out string? tokenProblem);
+                    if (tokenReward == null)
                         throw new InvalidDataException("Invalid mission policy: " + tokenProblem);
                 }
-                DungeonMissionTypes.Configure(_policy.MissionTypes);
-                if (!DungeonMissionTypes.IsComplete)
+
+                Dictionary<MissionRollType, DungeonMissionTypeRow> missionTypes = DungeonMissionTypes.Parse(policy.MissionTypes);
+                if (!DungeonMissionTypes.IsComplete(missionTypes))
                     throw new InvalidDataException(GenerationFileName + " MissionTypes must name all five objective kinds.");
+
+                DungeonMissionTypes.Configure(missionTypes);
+                _policySnapshot = new PolicySnapshot(policy, tokenReward);
+                return new GameDataReloadResult(name, true, missionTypes.Count, []);
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException
+                or InvalidDataException or NotSupportedException)
             {
-                _policy = null;
-                logger.Error(exception, "Failed to load " + GenerationFileName + "; new mission acceptance is unavailable");
+                return new GameDataReloadResult(name, false, kept, [GenerationFileName + ": " + exception.Message]);
             }
         }
 
-        void LoadDoorStyles(string path, IZoneLogger logger)
+        /// <summary>
+        /// Reads DungeonDoorStyles.json (the override folder's copy first) and swaps it in; a missing or broken file keeps
+        /// the current styles. A dungeon picks its doors when it builds. Never on a tick.
+        /// </summary>
+        public GameDataReloadResult ReloadDoorStyles()
         {
+            const string name = DoorStylesReloadName;
+            string path = AORebirth.Core.GameData.GameDataPaths.ResolveFile(_gameData.RootPath, DoorStylesFileName);
             if (!File.Exists(path))
             {
-                logger.Warn(DoorStylesFileName + " not found at " + path + "; quest dungeons will have no doors");
-                return;
+                _logger.Warn(DoorStylesFileName + " not found at " + path + "; quest dungeon doors unchanged");
+                return new GameDataReloadResult(name, false, _doorStyles.Count, [DoorStylesFileName + " not found at " + path]);
             }
 
             try
@@ -276,17 +318,22 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 int open = Math.Clamp(file?.OpenChancePercent ?? 0, 0, 100);
                 int locked = Math.Clamp(file?.LockedChancePercent ?? 0, 0, 100);
+                var styles = new Dictionary<int, DungeonDoorStyle>();
                 foreach (DoorStyleRow row in file?.Styles ?? [])
                 {
-                    if (row.Style > 0 && row.DoorTemplate > 0 && row.ExitTemplate > 0)
-                        _doorStyles[row.Style] = new DungeonDoorStyle(row.DoorTemplate, row.ExitTemplate, open, locked);
+                    if (row != null && row.Style > 0 && row.DoorTemplate > 0 && row.ExitTemplate > 0)
+                        styles[row.Style] = new DungeonDoorStyle(row.DoorTemplate, row.ExitTemplate, open, locked);
                 }
 
-                logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData dungeon door styles={0} from {1}", _doorStyles.Count, path));
+                _doorStyles = styles;
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData dungeon door styles={0} from {1}", styles.Count, path));
+                return new GameDataReloadResult(name, true, styles.Count, []);
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException
+                or NotSupportedException)
             {
-                logger.Error(exception, "Failed to load " + path);
+                _logger.Error(exception, "Failed to load " + path + "; quest dungeon doors unchanged");
+                return new GameDataReloadResult(name, false, _doorStyles.Count, [DoorStylesFileName + ": " + exception.Message]);
             }
         }
 
@@ -316,6 +363,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             {
                 Definitions loaded = LoadDefinitions();
                 _definitions = loaded;
+                _plans.Clear();
                 return new GameDataReloadResult(name, true, entries(loaded), []);
             }
             catch (Exception exception)
@@ -341,6 +389,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             {
                 int styles = AORebirth.DungeonGenerator.DungeonEntranceMap.ListStyles(_gameData.RootPath).Count;
                 _generator.ForgetStyles();
+                _plans.Clear();
                 return new GameDataReloadResult(name, true, styles, []);
             }
             catch (Exception exception)
@@ -351,7 +400,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         }
 
         /// <summary>True when new dungeons can be generated.</summary>
-        public bool IsAvailable => _generator != null && _policy != null && _definitions != null;
+        public bool IsAvailable => _generator != null && CurrentPolicy != null && _definitions != null;
 
         /// <summary>The DungeonDoorStyles.json row for an ACG <paramref name="style"/>; false when the style has no doors configured.</summary>
         public bool TryGetDoorStyle(int style, out DungeonDoorStyle doors)
@@ -361,7 +410,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         public MissionDefinition? Mission(string? name) => _definitions?.Missions.Get(name);
 
         /// <summary>The policy's accepted-quest lifetime; 0 when no policy loaded.</summary>
-        public int AcceptedLifetimeSeconds => _policy?.AcceptedLifetimeSeconds ?? 0;
+        public int AcceptedLifetimeSeconds => CurrentPolicy?.AcceptedLifetimeSeconds ?? 0;
 
         /// <summary>The journal icon for an objective kind, from the policy's MissionTypes.</summary>
         internal int Icon(MissionRollType type) => DungeonMissionTypes.Icon(type);
@@ -389,7 +438,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             ArgumentNullException.ThrowIfNull(parameters);
             ArgumentNullException.ThrowIfNull(dungeon);
             problem = null;
-            if (_generator == null || _policy == null || _definitions is not { Presets: DungeonPresets presets })
+            // One policy snapshot for the whole acceptance, so a reload in between cannot mix two policies.
+            if (_generator == null || _policySnapshot is not PolicySnapshot policy
+                || _definitions is not { Presets: DungeonPresets presets })
             {
                 problem = "the generator is unavailable";
                 return false;
@@ -397,6 +448,17 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
 
             try
             {
+                DungeonLayoutBlock layout = dungeon.Layout;
+                // A plan prepared off the tick (the same search, from a seed drawn the same way) spares this tick the
+                // layouts the search generates. The seed it froze becomes the mission's seed before anything draws from it.
+                LayoutPlanSearch? ready = null;
+                if (layout.Rooms is [int poolLowest, int poolHighest]
+                    && _plans.TryTake(PlanKey(layout, poolLowest, poolHighest), out LayoutPlanSearch pooled))
+                {
+                    ready = pooled;
+                    parameters.Seed = pooled.Seed;
+                }
+
                 // A population that picks its NPCs from the family buckets is frozen to the families it drew.
                 if (dungeon.Population.Mix != null)
                 {
@@ -410,64 +472,20 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                     dungeon.Population = picked;
                 }
 
-                DungeonLayoutBlock layout = dungeon.Layout;
-                var random = new Random(parameters.Seed);
-                int style = layout.Styles![random.Next(layout.Styles.Length)];
-                int floors = layout.Floors!.Value;
-                bool team = floors > 1;
-                var styleRooms = _generator.LoadStyle(style);
-                var plan = new DungeonLayoutPlan
-                {
-                    StyleId = style, FloorCount = floors, FloorSize = layout.Size ?? 12,
-                    FloorHeight = layout.FloorHeight!.Value, BossFloor = team,
-                    DescendingFloors = styleRooms.Transitions?.DescendingFloors ?? false,
-                    LockedDoorChancePercent = layout.LockedDoorChancePercent!.Value
-                };
+                int style = ready?.StyleId ?? layout.Styles![new Random(parameters.Seed).Next(layout.Styles.Length)];
+                DungeonLayoutPlan plan = NewPlan(style, layout.Floors!.Value, layout.FloorHeight!.Value, layout.LockedDoorChancePercent!.Value);
+                plan.FloorSize = ready?.FloorSize ?? layout.Size ?? 12;
+                bool team = plan.BossFloor;
 
                 if (layout.Rooms is [int lowest, int highest])
                 {
-                    // Planned floors run about two rooms per size step; start there and walk toward the range. Rooms are
-                    // counted over the floors that get rooms: a team dungeon's last floor is the boss room alone, and
-                    // averaged in it would hold the count under the range however big the other floors were.
-                    int size = Math.Clamp((lowest + highest) / 4, AORebirth.DungeonGenerator.DungeonGenerator.MinFloorSize,
-                        AORebirth.DungeonGenerator.DungeonGenerator.MaxFloorSize);
-                    int seed = parameters.Seed;
-                    (int Seed, int Size, int Miss)? best = null;
-                    for (int attempt = 0; attempt < RoomSearchAttempts; attempt++)
-                    {
-                        plan.FloorSize = size;
-                        AORebirth.DungeonGenerator.DungeonGenerationResult generated = Generate(plan, seed, parameters.EntranceInstance);
-                        int roomFloors = generated.BossRoomIndex == null ? floors : Math.Max(1, floors - 1);
-                        int perFloor = generated.Rooms.Count / roomFloors;
-                        int miss = perFloor < lowest ? lowest - perFloor : perFloor > highest ? perFloor - highest : 0;
-                        if (best == null || miss < best.Value.Miss)
-                            best = (seed, size, miss);
-                        if (miss == 0)
-                            break;
-                        // Jump by the ratio of rooms wanted to rooms got, at least one size and at most eight (so an odd
-                        // layout cannot fling the size). One size at a time is not enough: a style with big rooms keeps
-                        // the same room count across many sizes (386 gives 6-8 a floor from size 5 to 12) and would spend
-                        // every attempt on that plateau. At the smallest or largest size with the count still outside the
-                        // range on that side, no further size can help.
-                        int direction = perFloor < lowest ? 1 : -1;
-                        if (size == (direction > 0 ? AORebirth.DungeonGenerator.DungeonGenerator.MaxFloorSize
-                                : AORebirth.DungeonGenerator.DungeonGenerator.MinFloorSize))
-                            break;
-                        int next = perFloor > 0
-                            ? (int)Math.Round(size * ((lowest + highest) / 2.0) / perFloor, MidpointRounding.AwayFromZero)
-                            : size + direction;
-                        next = direction > 0 ? Math.Clamp(next, size + 1, size + 8) : Math.Clamp(next, size - 8, size - 1);
-                        size = Math.Clamp(next, AORebirth.DungeonGenerator.DungeonGenerator.MinFloorSize,
-                            AORebirth.DungeonGenerator.DungeonGenerator.MaxFloorSize);
-                        seed = unchecked(seed * 31 + 0x2545F491) & int.MaxValue;
-                    }
-
-                    parameters.Seed = best!.Value.Seed;
-                    plan.FloorSize = best.Value.Size;
-                    if (best.Value.Miss > 0)
+                    LayoutPlanSearch found = ready ?? SearchFloorSize(plan, lowest, highest, parameters.Seed, parameters.EntranceInstance);
+                    parameters.Seed = found.Seed;
+                    plan.FloorSize = found.FloorSize;
+                    if (found.Miss > 0)
                         _logger.Warn(string.Format(CultureInfo.InvariantCulture,
                             "Dungeon rooms {0}-{1} not reached for style {2} in {3} layouts; closest is {4} off at size {5}",
-                            lowest, highest, style, RoomSearchAttempts, best.Value.Miss, best.Value.Size));
+                            lowest, highest, style, RoomSearchAttempts, found.Miss, found.FloorSize));
                 }
 
                 parameters.GeneratorVersion = CurrentVersion;
@@ -475,7 +493,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 parameters.LayoutPlan = plan;
                 parameters.Dungeon = dungeon;
                 // Every dungeon carries the reward roll; a mission that declines tokens only adds none to a won roll.
-                parameters.TokenReward = _tokenReward?.Clone();
+                parameters.TokenReward = policy.TokenReward?.Clone();
                 if (parameters.TokenReward != null)
                     parameters.TokenReward.AwardsTokens = tokenReward;
                 if (!plan.IsValid)
@@ -489,6 +507,89 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 return false;
             }
         }
+
+        /// <summary>A plan for <paramref name="style"/> with the layout block's fixed fields; more than one floor ends in a boss floor.</summary>
+        DungeonLayoutPlan NewPlan(int style, int floors, int floorHeight, int lockedDoorChancePercent)
+        {
+            var styleRooms = _generator!.LoadStyle(style);
+            return new DungeonLayoutPlan
+            {
+                StyleId = style, FloorCount = floors, FloorSize = 12,
+                FloorHeight = floorHeight, BossFloor = floors > 1,
+                DescendingFloors = styleRooms.Transitions?.DescendingFloors ?? false,
+                LockedDoorChancePercent = lockedDoorChancePercent
+            };
+        }
+
+        /// <summary>The pool request for a layout block with a room range: every field a planned layout's room count depends on.</summary>
+        static DungeonLayoutPlanPool.Key PlanKey(DungeonLayoutBlock layout, int lowest, int highest)
+            => new(DungeonLayoutPlanPool.Key.StylesText(layout.Styles!), layout.Floors!.Value, lowest, highest,
+                layout.FloorHeight!.Value, layout.LockedDoorChancePercent!.Value);
+
+        /// <summary>
+        /// The pool's search, off the tick: the style <paramref name="seed"/> picks and the floor-size search from it, as
+        /// <see cref="ConfigureNewDungeon"/> runs it. Null when the generator is unavailable. The entrance is not part of a
+        /// plan: it only numbers the built dungeon's identities.
+        /// </summary>
+        LayoutPlanSearch? SearchForPool(DungeonLayoutPlanPool.Key key, int seed)
+        {
+            if (_generator == null)
+                return null;
+            int[] styles = key.StyleIds();
+            int style = styles[new Random(seed).Next(styles.Length)];
+            DungeonLayoutPlan plan = NewPlan(style, key.Floors, key.FloorHeight, key.LockedDoorChancePercent);
+            return SearchFloorSize(plan, key.Lowest, key.Highest, seed, 0);
+        }
+
+        /// <summary>
+        /// Asks the generator for sizes, moving the seed on, until a layout's rooms per floor land in
+        /// <paramref name="lowest"/>-<paramref name="highest"/>; the seed and size that did (or came closest in
+        /// <see cref="RoomSearchAttempts"/> layouts) are the result. <paramref name="plan"/>'s FloorSize is scratch space.
+        /// </summary>
+        LayoutPlanSearch SearchFloorSize(DungeonLayoutPlan plan, int lowest, int highest, int seed, int building)
+        {
+            int floors = plan.FloorCount;
+            // Planned floors run about two rooms per size step; start there and walk toward the range. Rooms are
+            // counted over the floors that get rooms: a team dungeon's last floor is the boss room alone, and
+            // averaged in it would hold the count under the range however big the other floors were.
+            int size = Math.Clamp((lowest + highest) / 4, AORebirth.DungeonGenerator.DungeonGenerator.MinFloorSize,
+                AORebirth.DungeonGenerator.DungeonGenerator.MaxFloorSize);
+            (int Seed, int Size, int Miss)? best = null;
+            for (int attempt = 0; attempt < RoomSearchAttempts; attempt++)
+            {
+                plan.FloorSize = size;
+                AORebirth.DungeonGenerator.DungeonGenerationResult generated = Generate(plan, seed, building);
+                int roomFloors = generated.BossRoomIndex == null ? floors : Math.Max(1, floors - 1);
+                int perFloor = generated.Rooms.Count / roomFloors;
+                int miss = perFloor < lowest ? lowest - perFloor : perFloor > highest ? perFloor - highest : 0;
+                if (best == null || miss < best.Value.Miss)
+                    best = (seed, size, miss);
+                if (miss == 0)
+                    break;
+                // Jump by the ratio of rooms wanted to rooms got, at least one size and at most eight (so an odd
+                // layout cannot fling the size). One size at a time is not enough: a style with big rooms keeps
+                // the same room count across many sizes (386 gives 6-8 a floor from size 5 to 12) and would spend
+                // every attempt on that plateau. At the smallest or largest size with the count still outside the
+                // range on that side, no further size can help.
+                int direction = perFloor < lowest ? 1 : -1;
+                if (size == (direction > 0 ? AORebirth.DungeonGenerator.DungeonGenerator.MaxFloorSize
+                        : AORebirth.DungeonGenerator.DungeonGenerator.MinFloorSize))
+                    break;
+                int next = perFloor > 0
+                    ? (int)Math.Round(size * ((lowest + highest) / 2.0) / perFloor, MidpointRounding.AwayFromZero)
+                    : size + direction;
+                next = direction > 0 ? Math.Clamp(next, size + 1, size + 8) : Math.Clamp(next, size - 8, size - 1);
+                size = Math.Clamp(next, AORebirth.DungeonGenerator.DungeonGenerator.MinFloorSize,
+                    AORebirth.DungeonGenerator.DungeonGenerator.MaxFloorSize);
+                seed = unchecked(seed * 31 + 0x2545F491) & int.MaxValue;
+            }
+
+            return new LayoutPlanSearch(best!.Value.Seed, plan.StyleId, best.Value.Size, best.Value.Miss);
+        }
+
+        /// <summary>Ready off-tick plans for the layout block's room range (tests).</summary>
+        internal int ReadyPlans(DungeonLayoutBlock layout)
+            => layout.Rooms is [int lowest, int highest] ? _plans.ReadyCount(PlanKey(layout, lowest, highest)) : 0;
 
         AORebirth.DungeonGenerator.DungeonGenerationResult Generate(DungeonLayoutPlan plan, int seed, int building)
             => _generator!.Generate(new AORebirth.DungeonGenerator.DungeonGenerationRequest

@@ -712,7 +712,10 @@ namespace ZoneEngine_New.Core.Configuration
         /// </summary>
         public float DefaultRadius { get; init; }
 
-        /// <summary>Cap on a spawn point's AssistanceRadius, in meters edge to edge (the data reaches 200).</summary>
+        /// <summary>
+        /// Cap on a spawn point's AssistanceRadius (the data reaches 200). Every call radius is meters from the caller's
+        /// centre to the helper's: a big body does not carry a call further than a small one.
+        /// </summary>
         public float MaxRadius { get; init; } = 30f;
 
         /// <summary>
@@ -744,7 +747,10 @@ namespace ZoneEngine_New.Core.Configuration
             return guards ? radius : radius * CallPercent(call) / 100f;
         }
 
-        /// <summary>Percent of the call radius that <paramref name="call"/> carries.</summary>
+        /// <summary>
+        /// Percent of the call radius that <paramref name="call"/> carries. Damage, the loudest act, calls the whole
+        /// radius; every other act a share of it.
+        /// </summary>
         public float CallPercent(SocialCall call) => call switch
         {
             SocialCall.Proximity => ProximityRadiusPercent,
@@ -762,15 +768,15 @@ namespace ZoneEngine_New.Core.Configuration
 
         /// <summary>
         /// Percent of the call radius when the NPC noticed the player on its own (proximity aggro, a face pull). Below
-        /// threatOnlyRadiusPercent and tauntRadiusPercent makes walking up to a mob and backing off the quiet pull: the
-        /// player's first damage calls at the full radius from wherever the mob then stands. 100 leaves it as it is.
+        /// tauntRadiusPercent makes walking up to a mob and backing off the quiet pull: the player's first damage calls
+        /// the whole radius from wherever the mob then stands. 100 leaves it as it is.
         /// </summary>
         public float ProximityRadiusPercent { get; init; } = 100f;
 
         /// <summary>
         /// Percent of the call radius for a taunt (TauntNpc: an Aggression Enhancer, a taunt nano), called at once from
         /// where the taunted mob stands, before it runs to the taunter: a taunt from range does not leave the pack
-        /// behind. 100 leaves it as it is.
+        /// behind. 100 leaves it as loud as a hit.
         /// </summary>
         public float TauntRadiusPercent { get; init; } = 100f;
 
@@ -801,8 +807,9 @@ namespace ZoneEngine_New.Core.Configuration
     }
 
     /// <summary>
-    /// The loudest act an attacker has done to an NPC so far, quietest first: how far that NPC's call for help carries
-    /// (Gameplay.json socialAggro). A louder act calls again at its own radius; a quieter one never calls again.
+    /// The kind of act an attacker did to an NPC: how far that NPC's call for help carries (Gameplay.json socialAggro,
+    /// <see cref="GameplaySocialAggro.CallPercent"/>). An act with a wider share than any before it calls again at its
+    /// own radius; a narrower one never calls again.
     /// </summary>
     public enum SocialCall
     {

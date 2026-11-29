@@ -22,8 +22,18 @@ namespace ZoneEngine_New.Core.GameData
 
         static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-        static readonly Lazy<PerkActionCatalog> DefaultCatalog = new(() =>
-            LoadOrEmpty(GameDataPaths.ResolveRuntimeRoot()));
+        /// <summary>The name the catalog reloads under.</summary>
+        public const string ReloadName = "PerkActions";
+
+        static readonly ReloadableRuntimeCatalog<PerkActionCatalog> DefaultCatalog =
+            new(LoadOrEmpty, Load, catalog => catalog._actions.Count);
+
+        /// <summary>
+        /// Reads PerkActions.json again. A player takes the catalog at login, so online players keep theirs until they
+        /// next log in. A broken file keeps the current catalog.
+        /// </summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => DefaultCatalog.Reload(gameDataRoot, ReloadName, GameDataPaths.PerkActionsFileName);
 
         readonly Dictionary<int, PerkActionDefinition> _actions;
 
@@ -32,7 +42,7 @@ namespace ZoneEngine_New.Core.GameData
         public static PerkActionCatalog Empty { get; } = new(new Dictionary<int, PerkActionDefinition>());
 
         /// <summary>Catalog from the runtime GameData folder. Empty, with an error logged, when it cannot be loaded.</summary>
-        public static PerkActionCatalog Default => DefaultCatalog.Value;
+        public static PerkActionCatalog Default => DefaultCatalog.Current;
 
         public bool TryGet(int hash, out PerkActionDefinition definition)
             => _actions.TryGetValue(hash, out definition!);
@@ -47,7 +57,7 @@ namespace ZoneEngine_New.Core.GameData
 
         public static PerkActionCatalog Load(string root)
         {
-            string path = Path.Combine(root, GameDataPaths.PerkActionsFileName);
+            string path = GameDataPaths.ResolveFile(root, GameDataPaths.PerkActionsFileName);
             ActionsFile file = JsonSerializer.Deserialize<ActionsFile>(File.ReadAllText(path), JsonOptions)
                 ?? throw Invalid("empty file");
 

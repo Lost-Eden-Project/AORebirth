@@ -128,14 +128,14 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             IReadOnlyDictionary<int, StaticDungeonSitePool> Sites, IReadOnlyList<string> Problems);
 
         readonly IGameData _gameData;
-        readonly MissionDestinationCatalog _entrances;
+        readonly MissionDestinationSource _entrances;
         readonly DungeonLayoutGenerator _layouts;
         readonly IItemTemplateCatalog _items;
         readonly IZoneLogger _logger;
         volatile Snapshot _snapshot = new(new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>(),
             new Dictionary<int, StaticDungeonSitePool>(), []);
 
-        public StaticDungeonCatalog(IGameData gameData, MissionDestinationCatalog entrances, DungeonLayoutGenerator layouts,
+        public StaticDungeonCatalog(IGameData gameData, MissionDestinationSource entrances, DungeonLayoutGenerator layouts,
             IItemTemplateCatalog items, IZoneLogger logger)
         {
             _gameData = gameData ?? throw new ArgumentNullException(nameof(gameData));
@@ -294,7 +294,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             MissionEntrancePlacement entrance;
             if (entranceRef.IdentityType == (uint)IdentityType.ACGEntrance)
             {
-                if (!_entrances.TryGetByIdentity(entranceRef.IdentityType, entranceRef.IdentityInstance, out entrance))
+                if (!_entrances.Current.TryGetByIdentity(entranceRef.IdentityType, entranceRef.IdentityInstance, out entrance))
                     return "entrance " + entranceRef.IdentityInstance.ToString(CultureInfo.InvariantCulture) + " is not in MissionEntrancePlacements.json";
             }
             else if (entranceRef.IdentityType == (uint)IdentityType.Door)

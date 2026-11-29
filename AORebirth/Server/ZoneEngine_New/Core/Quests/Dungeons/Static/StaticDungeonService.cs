@@ -65,7 +65,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         readonly Timer _purge;
         int _purging;
 
-        public StaticDungeonService(StaticDungeonCatalog catalog, MissionDestinationCatalog entrances, IStaticDungeonInstanceStore store,
+        public StaticDungeonService(StaticDungeonCatalog catalog, MissionDestinationSource entrances, IStaticDungeonInstanceStore store,
             IItemInstanceIdAllocator ids, Lazy<PlayfieldManager> playfields, IGameData gameData, IZoneLogger logger,
             ZoneEngine_New.Core.World.WorldLink? world = null)
         {

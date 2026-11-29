@@ -85,7 +85,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
 
         readonly ICharacterQuestStore _store;
         readonly QuestService _quests;
-        readonly MissionDestinationCatalog _entrances;
+        readonly MissionDestinationSource _entrances;
         readonly DungeonLayoutGenerator _layouts;
         readonly IItemBuilder _items;
         readonly IItemInstanceIdAllocator _ids;
@@ -111,7 +111,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         readonly Timer _sweep;
         int _sweeping;
 
-        public QuestDungeonService(ICharacterQuestStore store, QuestService quests, MissionDestinationCatalog entrances,
+        public QuestDungeonService(ICharacterQuestStore store, QuestService quests, MissionDestinationSource entrances,
             DungeonLayoutGenerator layouts, IItemBuilder items, IItemInstanceIdAllocator ids,
             InventoryFlushService flush, InventoryActionService inventoryActions, Lazy<PlayfieldManager> playfields,
             IGameData gameData, IZoneLogger logger, HashItemMinter? hashItems = null,
@@ -513,7 +513,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             entrance = null!;
             worldPosition = null;
             var candidates = new List<MissionEntrancePlacement>();
-            foreach (MissionEntrancePlacement placement in _entrances.GetPlacementsForPlayfield(playfield))
+            foreach (MissionEntrancePlacement placement in _entrances.Current.GetPlacementsForPlayfield(playfield))
             {
                 if (placement.IdentityType == (uint)IdentityType.ACGEntrance
                     && (entranceInstance == null || placement.IdentityInstance == entranceInstance))
@@ -523,7 +523,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             if (candidates.Count == 0)
                 return false;
             entrance = candidates[RandomNumberGenerator.GetInt32(candidates.Count)];
-            if (_entrances.TryGetWorldPosition(entrance.Identity, out MissionDestinationWorldPosition position))
+            if (_entrances.Current.TryGetWorldPosition(entrance.Identity, out MissionDestinationWorldPosition position))
                 worldPosition = position;
             return true;
         }
@@ -692,7 +692,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         {
             ArgumentNullException.ThrowIfNull(player);
             if (target.Type != IdentityType.ACGEntrance
-                || !_entrances.TryGetByIdentity(unchecked((uint)target.Type), unchecked((uint)target.Instance), out MissionEntrancePlacement entrance))
+                || !_entrances.Current.TryGetByIdentity(unchecked((uint)target.Type), unchecked((uint)target.Instance), out MissionEntrancePlacement entrance))
                 return false;
 
             lock (player.PersistenceGate)
@@ -912,7 +912,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             }
 
             if (questId.Length > 0 && TryGetDungeon(questId, out CachedDungeon dungeon)
-                && _entrances.TryGetByIdentity(unchecked((uint)dungeon.Parameters.EntranceType), unchecked((uint)dungeon.Parameters.EntranceInstance), out MissionEntrancePlacement entrance))
+                && _entrances.Current.TryGetByIdentity(unchecked((uint)dungeon.Parameters.EntranceType), unchecked((uint)dungeon.Parameters.EntranceInstance), out MissionEntrancePlacement entrance))
             {
                 if (!dungeon.Ended && dungeon.ExpiresAtUtcTicks > DateTime.UtcNow.Ticks && dungeon.Parameters.DungeonPlayfield == storedPlayfield
                     && _layouts.TryGenerate(dungeon.Parameters, out DungeonLayout layout))
@@ -1074,7 +1074,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         {
             entrance = null!;
             return !string.IsNullOrEmpty(questId) && TryGetDungeon(questId, out CachedDungeon dungeon)
-                && _entrances.TryGetByIdentity(unchecked((uint)dungeon.Parameters.EntranceType), unchecked((uint)dungeon.Parameters.EntranceInstance), out entrance);
+                && _entrances.Current.TryGetByIdentity(unchecked((uint)dungeon.Parameters.EntranceType), unchecked((uint)dungeon.Parameters.EntranceInstance), out entrance);
         }
 
         /// <summary>

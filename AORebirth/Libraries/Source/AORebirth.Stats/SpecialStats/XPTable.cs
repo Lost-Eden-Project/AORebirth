@@ -45,8 +45,20 @@ namespace AORebirth.Stats.SpecialStats
         static readonly Regex AlienXpRow = new Regex(
             @"""(\d+)""\s*:\s*\{[^}]*""NextLevelXp""\s*:\s*(-?\d+)",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
-        static Dictionary<int, int> _alienNextXp = new Dictionary<int, int>();
-        static bool _alienNextLoaded;
+        static volatile Dictionary<int, int> _alienNextXp = new Dictionary<int, int>();
+        static volatile bool _alienNextLoaded;
+
+        /// <summary>
+        /// Reads AlienXp.json again for AlienNextXP (the zone's AlienXp reload). Readers keep the table they already took.
+        /// </summary>
+        public static void ReloadAlienXp()
+        {
+            lock (AlienSync)
+            {
+                _alienNextXp = LoadAlienNextXp();
+                _alienNextLoaded = true;
+            }
+        }
 
         /// <summary>
         /// XP still required to leave <paramref name="currentAlienLevel"/>.
@@ -117,6 +129,15 @@ namespace AORebirth.Stats.SpecialStats
 
         static string AlienXpPath()
         {
+            // The GameData override folder's copy first, as the zone's own AlienXp table reads it.
+            string overrideRoot = (Environment.GetEnvironmentVariable("AO_REBIRTH_GAMEDATA_OVERRIDE_PATH") ?? string.Empty).Trim();
+            if (overrideRoot.Length > 0)
+            {
+                string candidate = Path.Combine(overrideRoot, "AlienXp.json");
+                if (File.Exists(candidate))
+                    return candidate;
+            }
+
             string configured = Environment.GetEnvironmentVariable("AO_REBIRTH_GAMEDATA_PATH") ?? string.Empty;
             if (configured.Trim().Length == 0)
                 return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "GameData", "AlienXp.json");

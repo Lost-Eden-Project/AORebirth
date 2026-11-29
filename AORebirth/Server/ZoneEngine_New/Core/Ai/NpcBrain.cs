@@ -65,6 +65,13 @@ namespace ZoneEngine_New.Core.Ai
 
         /// <summary>Set when a hate target's reach map was too large; the next leash check resets the NPC.</summary>
         bool _resetForUnreachable;
+
+        // A direct drop attempt at a lower target the navmesh cannot reach (NpcAiRules.DropAttempt*): who it is for,
+        // when it began, the lowest height reached and when, and targets a failed attempt has put on cooldown.
+        Identity _dropTarget = Identity.None;
+        DateTime _dropStartedUtc;
+        Vector3 _dropProgressPos = new(0, 0, 0);
+        readonly Dictionary<Identity, DateTime> _dropDeniedUntilUtc = new();
         bool _returningHome;
         bool _returnFailed;
 
@@ -293,6 +300,15 @@ namespace ZoneEngine_New.Core.Ai
 
         /// <summary>The held scripted walk goes straight to its point instead of along the navmesh.</summary>
         public bool ScriptMovesDirect => _scriptedDirect && _scriptedDestination is not null;
+
+        /// <summary>
+        /// Running straight at a lower, otherwise unreachable target to drop off this ledge
+        /// (<see cref="NpcAiRules.DropAttemptMinDescentMeters"/>). Routes are the straight line while it lasts.
+        /// </summary>
+        public bool DropAttemptActive => _dropTarget.Instance != 0;
+
+        /// <summary>Diagnostics and tests: when the current drop attempt last lost height.</summary>
+        internal DateTime DropProgressUtc { get; set; }
 
         /// <summary>
         /// The held leg is on its last segment, inside the distance where a following segment is planned (before the
@@ -673,31 +689,43 @@ namespace ZoneEngine_New.Core.Ai
                 return;
             bool newAttacker = !Hate.Contains(identity);
             AddHate(identity, amount);
+            // A taunt is "come and fight me": the taunter becomes the target when there is none, so it is judged at the
+            // current target's engage range (the leash range) rather than the 30 m a quietly noticed enemy gets. A taunt
+            // from 38 m used to be put on the list and dropped again in the same think as nobody engageable.
+            if (call == ZoneEngine_New.Core.Configuration.SocialCall.Taunt && _currentTarget.Instance == 0)
+                _currentTarget = identity;
             if (newAttacker)
             {
                 RecordCall(identity, call);
                 CallForHelp(identity, call);
             }
-            else if (_quietCalls.TryGetValue(identity, out ZoneEngine_New.Core.Configuration.SocialCall loudest) && call > loudest)
+            else if (_quietCalls.TryGetValue(identity, out ZoneEngine_New.Core.Configuration.SocialCall loudest)
+                     && SocialRules() is { } rules && rules.CallPercent(call) > rules.CallPercent(loudest))
             {
                 RecordCall(identity, call);
                 CallForHelp(identity, call);
             }
         }
 
-        /// <summary>The attacker's loudest act so far; damage, the loudest there is, keeps no entry.</summary>
+        ZoneEngine_New.Core.Configuration.GameplaySocialAggro? SocialRules()
+            => Npc.Playfield?.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.SocialAggro;
+
+        /// <summary>
+        /// The attacker's loudest act so far, by the share of the radius it calls with (socialAggro: a face pull may call
+        /// further than a debuff). An act that calls the whole radius, as damage does, keeps no entry.
+        /// </summary>
         void RecordCall(Identity identity, ZoneEngine_New.Core.Configuration.SocialCall call)
         {
-            if (call == ZoneEngine_New.Core.Configuration.SocialCall.Damage)
+            if (SocialRules() is not { } rules || rules.CallPercent(call) >= 100f)
                 _quietCalls.Remove(identity);
             else
                 _quietCalls[identity] = call;
         }
 
         /// <summary>
-        /// Attackers whose call for help so far was quieter than damage (a reduced radius), by their loudest act; a
-        /// louder act calls again. One on the hate list without an entry has already called at the full radius, or
-        /// joined through another NPC's call.
+        /// Attackers whose call for help so far carried less than the whole radius, by their loudest act; a louder act
+        /// calls again. One on the hate list without an entry has already called the whole radius, or joined through
+        /// another NPC's call.
         /// </summary>
         readonly Dictionary<Identity, ZoneEngine_New.Core.Configuration.SocialCall> _quietCalls = new();
 
@@ -784,7 +812,9 @@ namespace ZoneEngine_New.Core.Ai
                     || (rules.SameClanOnly && !guards && other.Stats.GetOrZero(CharacterStat.Clan) != clan))
                     continue;
 
-                double distance = Npc.GetEdgeDistanceTo(other);
+                // Centre to centre: two big bodies standing apart are not "close" because their edges nearly touch, so
+                // a call carries the same metres whatever the size of the mobs in the camp.
+                double distance = Npc.Distance3D(other);
                 if (distance > rules.RadiusFor(callRadius, npcAttacker, guards, call) * helpScale || !ZoneEngine_New.Core.Helpers.CombatRules.CanAttack(other, enemy))
                     continue;
                 if (rules.RequireLineOfSight && !other.HasLineOfSightTo(Npc))
@@ -1482,7 +1512,9 @@ namespace ZoneEngine_New.Core.Ai
 
             DateTime now = DateTime.UtcNow;
             Vector3 cachedEnd = HeightfieldOrSelf(target.Position);
-            if (_reachCacheId == target.Identity
+            bool attempting = _dropTarget == target.Identity;
+            if (!attempting
+                && _reachCacheId == target.Identity
                 && (now - _reachCacheUtc).TotalSeconds < _reachCacheSeconds
                 && Vector3.Abs(cachedEnd - _reachCachePos) < _reachCacheMeters)
             {
@@ -1511,6 +1543,25 @@ namespace ZoneEngine_New.Core.Ai
             if (answer == ReachAnswer.TooLarge && (Hate.Contains(target.Identity) || Npc.FightingTarget == target.Identity))
                 _resetForUnreachable = true;
             bool reachable = answer == ReachAnswer.Reachable;
+
+            // No route, but the target is below: an island the bake could not link. Run straight at it off the edge once,
+            // and judge by what the body does: it lands somewhere that reaches (chase on from there), keeps sliding
+            // (carry on), or stalls (give up, and do not try this target again for a while).
+            if (attempting)
+            {
+                if (reachable)
+                    EndDropAttempt();
+                else if (DropAttemptProgresses(now))
+                    reachable = true;
+                else
+                    FailDropAttempt(now);
+            }
+            else if (!reachable && CanStartDropAttempt(target, start, end, answer, finder, now))
+            {
+                BeginDropAttempt(target, now);
+                reachable = true;
+            }
+
             _reachCacheId = target.Identity;
             _reachCacheStart = new Vector3(startPos.x, startPos.y, startPos.z);
             _reachCachePos = new Vector3(endPos.x, endPos.y, endPos.z);
@@ -1522,6 +1573,74 @@ namespace ZoneEngine_New.Core.Ai
         }
 
         /// <summary>Standing at <paramref name="at"/>, some weapon of this NPC would reach <paramref name="target"/> (edge to edge, 3D).</summary>
+        /// <summary>
+        /// Whether an unreachable <paramref name="target"/> is worth one direct drop: the NPC stands on the mesh, the
+        /// target is engaged, at least <see cref="NpcAiRules.DropAttemptMinDescentMeters"/> lower, in the NPC's line of
+        /// sight and within its leash range, and no attempt at it failed lately. A target the flood could not judge at
+        /// all, or whose map was too large, is not a drop case.
+        /// </summary>
+        bool CanStartDropAttempt(Character target, System.Numerics.Vector3 start, System.Numerics.Vector3 end, ReachAnswer answer, NavMeshPathfinder finder, DateTime now)
+        {
+            if (answer != ReachAnswer.Unreachable || Npc.IsRooted)
+                return false;
+            if (!Hate.Contains(target.Identity) && Npc.FightingTarget != target.Identity)
+                return false;
+            if (_dropDeniedUntilUtc.TryGetValue(target.Identity, out DateTime until) && now < until)
+                return false;
+            if (start.Y - end.Y < NpcAiRules.DropAttemptMinDescentMeters)
+                return false;
+            if (Npc.GetEdgeDistanceTo(target) > LeashRange() || !Npc.HasLineOfSightTo(target))
+                return false;
+            return finder.TrySnap(start, out _);
+        }
+
+        void BeginDropAttempt(Character target, DateTime now)
+        {
+            _dropTarget = target.Identity;
+            _dropStartedUtc = now;
+            DropProgressUtc = now;
+            _dropProgressPos = new Vector3(Npc.Position.x, Npc.Position.y, Npc.Position.z);
+            // Whatever the body was walking is replaced by the straight line on the next PathTo.
+            StopPathing();
+        }
+
+        /// <summary>
+        /// True while the attempt is still worth continuing: the body keeps moving (across the ledge to its edge, then
+        /// down) and it has not run too long.
+        /// </summary>
+        bool DropAttemptProgresses(DateTime now)
+        {
+            if ((now - _dropStartedUtc).TotalSeconds > NpcAiRules.DropAttemptMaxSeconds)
+                return false;
+            if (Vector3.Abs(Npc.Position - _dropProgressPos) >= NpcAiRules.DropAttemptProgressMeters)
+            {
+                _dropProgressPos = new Vector3(Npc.Position.x, Npc.Position.y, Npc.Position.z);
+                DropProgressUtc = now;
+            }
+
+            return (now - DropProgressUtc).TotalSeconds < NpcAiRules.DropAttemptStallSeconds;
+        }
+
+        /// <summary>The body landed somewhere the target is reachable from: back to navmesh routes from the next PathTo.</summary>
+        void EndDropAttempt()
+        {
+            ClearDropAttempt();
+            StopPathing();
+        }
+
+        void FailDropAttempt(DateTime now)
+        {
+            if (_dropDeniedUntilUtc.Count >= 16)
+                _dropDeniedUntilUtc.Clear();
+            _dropDeniedUntilUtc[_dropTarget] = now.AddSeconds(NpcAiRules.DropAttemptCooldownSeconds);
+            ClearDropAttempt();
+        }
+
+        void ClearDropAttempt()
+        {
+            _dropTarget = Identity.None;
+        }
+
         bool CanHitFrom(System.Numerics.Vector3 at, Character target)
         {
             double longest = 0;
@@ -1682,6 +1801,15 @@ namespace ZoneEngine_New.Core.Ai
             {
                 if (IsStuck(now))
                 {
+                    // A drop attempt that stopped moving is over; it is never warped along its line, which would
+                    // teleport the NPC down to the target.
+                    if (DropAttemptActive)
+                    {
+                        FailDropAttempt(now);
+                        StopPathing();
+                        return;
+                    }
+
                     // Warping ahead did not help: the body cannot follow this route (e.g. navmesh over
                     // collision it cannot climb). Evade rather than stand there taking hits; if it is
                     // the walk home that is stuck, give up on walking and let the caller snap home.
@@ -1749,7 +1877,7 @@ namespace ZoneEngine_New.Core.Ai
             // A direct scripted leg is one straight line with nothing to re-plan around: the whole leg goes out as one
             // segment (observers get the destination itself), not a lookahead's worth re-sent as the NPC walks.
             bool truncated;
-            if (ScriptMovesDirect)
+            if (ScriptMovesDirect || DropAttemptActive)
             {
                 _pathScratch.Clear();
                 _pathScratch.AddRange(_routeScratch);
@@ -2050,7 +2178,8 @@ namespace ZoneEngine_New.Core.Ai
             if (via is Vector3 through)
                 _routeScratch.Add(new Vector3(through.x, through.y, through.z));
 
-            if (ScriptMovesDirect)
+            // A direct scripted leg, or a drop attempt (straight at the target, off the ledge), is one straight line.
+            if (ScriptMovesDirect || DropAttemptActive)
             {
                 _routeScratch.Add(new Vector3(destination.x, destination.y, destination.z));
                 return;
@@ -2213,6 +2342,7 @@ namespace ZoneEngine_New.Core.Ai
             _returnFailed = false;
             _reachCacheId = Identity.None;
             _reachCacheResult = false;
+            ClearDropAttempt();
             ClearHate();
             StopPathing();
             Npc.OnReset();
@@ -2242,6 +2372,7 @@ namespace ZoneEngine_New.Core.Ai
             _returnFailed = false;
             _reachCacheId = Identity.None;
             _reachCacheResult = false;
+            ClearDropAttempt();
             _engageByTarget.Clear();
             _nearbyPlayers.Clear();
             _nearbyNpcs.Clear();

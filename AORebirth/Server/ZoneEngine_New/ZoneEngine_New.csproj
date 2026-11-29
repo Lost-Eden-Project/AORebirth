@@ -16,12 +16,16 @@
     <!--
       Server GC: the engine runs one tick thread per playfield over a multi-GB heap, and workstation GC marked that
       heap single-threaded while every tick thread waited (50-90 ms gen1 pauses whenever a playfield was built).
-      Dynamic adaptation (DATAS) keeps the server-GC heap count and size proportional to load, for the memory-tight
-      production host. The other Linux engine projects already use server GC.
+      Dynamic adaptation (DATAS) is off: it sized the heap count down to a few heaps at the live allocation rate
+      (about 11 MB/s), so every gen0/gen1 collection marked a 5 GB heap on one or two threads and paused every tick
+      thread for 35-55 ms (measured on the production host 2026-11-29, 40 players, 39 playfields: all slow ticks in
+      a five-minute window were these pauses). One heap per core marks in parallel and gives each heap the full
+      server-GC gen0 budget, so collections are both shorter and rarer. The cost is more committed memory, which the
+      current host has. The other Linux engine projects already use server GC.
     -->
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
-    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">

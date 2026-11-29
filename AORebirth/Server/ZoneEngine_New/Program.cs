@@ -415,7 +415,7 @@ namespace ZoneEngine_New
             services.AddSingleton<ZoneEngine_New.Core.Quests.QuestRewardTable>();
             services.AddSingleton<ICharacterQuestStore, MySqlCharacterQuestStore>();
             services.AddSingleton<ZoneEngine_New.Core.Quests.QuestService>();
-            services.AddSingleton(_ => Utility.GameData.Missions.MissionDestinationCatalog.Load(
+            services.AddSingleton(_ => new ZoneEngine_New.Core.Quests.Dungeons.MissionDestinationSource(
                 AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot()));
             services.AddSingleton<ZoneEngine_New.Core.Quests.Dungeons.DungeonLayoutGenerator>();
             services.AddSingleton<ZoneEngine_New.Core.Quests.Dungeons.QuestDungeonService>();
@@ -452,6 +452,20 @@ namespace ZoneEngine_New
             services.AddSingleton<ZoneEngine_New.Core.GameData.NoKillXpFamilyCatalog>();
             services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData, ZoneEngine_New.Core.GameData.NoKillXpFamiliesReload>();
             services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData, ZoneEngine_New.Core.Cities.CitiesReload>();
+            services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData, ZoneEngine_New.Core.Quests.Dungeons.MissionDestinationsReload>();
+            services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData>(provider =>
+            {
+                var routes = provider.GetRequiredService<ZoneEngine_New.Core.WorldSimulation.TeleportDestinationCatalog>();
+                string root = provider.GetRequiredService<ZoneEngine_New.Core.GameData.IGameData>().RootPath;
+                return new ZoneEngine_New.Core.GameData.GameDataFileReload(
+                    ZoneEngine_New.Core.WorldSimulation.TeleportDestinationCatalog.ReloadName,
+                    [AORebirth.Core.GameData.GameDataPaths.TeleportRoutesFileName], () => routes.Reload(root));
+            });
+            services.AddSingleton<System.Collections.Generic.IReadOnlyList<ZoneEngine_New.Core.GameData.GameDataFileReload>>(provider =>
+                ZoneEngine_New.Core.GameData.GameDataFileReload.All(
+                    provider.GetRequiredService<ZoneEngine_New.Core.GameData.IGameData>(),
+                    provider.GetRequiredService<ZoneEngine_New.Core.GameData.NoKillXpFamilyCatalog>(),
+                    provider.GetRequiredService<ZoneEngine_New.Core.Quests.Dungeons.DungeonLayoutGenerator>()));
             // Modules' own reloadables (module API 1.13), listed after the catalogs as <module id>/<name>.
             services.AddSingleton<ZoneEngine_New.Core.Modules.ModuleReloadables>();
             services.AddSingleton<ZoneEngine_New.Core.GameData.GameDataReloadRegistry>();

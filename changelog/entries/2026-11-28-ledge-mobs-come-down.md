@@ -1,0 +1,1 @@
+- Fixed: monsters spawned on ledges, rock tops and other high ground now come down to fight a player below instead of standing up there out of reach. They still cannot climb back up, so they return to their spot the way a reset monster does.

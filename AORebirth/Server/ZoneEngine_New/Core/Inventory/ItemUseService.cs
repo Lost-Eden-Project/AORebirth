@@ -202,6 +202,15 @@ namespace ZoneEngine_New.Core.Inventory
                 return Refused(player, kind, item.LowId, item, TargetRefusal(reachFailure), "friendly reach", useTarget.Identity);
             }
 
+            // A hostile use must reach its target: the template's AttackRange when it names one, and line of sight
+            // always. An aggro tool used to pull a mob through a cliff from 38 m with neither checked.
+            if (UseTargetRules.IsHostileTargeted(can) && !ReferenceEquals(useTarget, player)
+                && UseTargetRules.CheckHostileReach(player, item.Definition, useTarget) is { } hostileFailure)
+            {
+                UseTargetRules.SendFailure(player, hostileFailure, useTarget);
+                return Refused(player, kind, item.LowId, item, TargetRefusal(hostileFailure), "hostile reach", useTarget.Identity);
+            }
+
             // A hostile use aimed at a player, or a friendly one on a PvP-enabled player, flags the user for PvP.
             if (UseTargetRules.IsHostileTargeted(can) && !ReferenceEquals(useTarget, player))
                 Helpers.PvpAttackerFlag.OnHostileAction(player, useTarget);

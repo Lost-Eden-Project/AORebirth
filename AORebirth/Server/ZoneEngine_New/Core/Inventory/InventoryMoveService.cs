@@ -1430,7 +1430,43 @@ namespace ZoneEngine_New.Core.Inventory
                 destSlot,
                 sourcePage,
                 sourceSlot);
-            return AreHandsCompatible(right, left);
+            if (!AreHandsCompatible(right, left))
+                return false;
+
+            // The hand whose weapon changes is the one being wielded; the other hand's weapon picks the skill.
+            Item? currentRight = player.Inventory.Equipment.Content.GetValueOrDefault((int)WeaponSlots.Righthand);
+            Item? arriving = ReferenceEquals(right, currentRight) ? left : right;
+            return MeetsDualWieldSkill(player, right, left, arriving);
+        }
+
+        /// <summary>Items.dat's "not set" value; the client's dual-wield check refuses a weapon that carries it.</summary>
+        const int UnsetItemStat = 1234567890;
+
+        /// <summary>
+        /// The client's dual-wield check (Gamecode.dll 0x1006914e). The weapon already in the other hand picks the skill:
+        /// Multi Melee (101) when its AmmoType is below 1 (0x1008088f), otherwise Multi Ranged (134). Both weapons must
+        /// carry that stat, and the character's skill must reach the lower of the two values. A 400 Multi Ranged pistol
+        /// paired with a 250 one needs 250; two 400 pistols need 400.
+        /// </summary>
+        static bool MeetsDualWieldSkill(Player player, Item? right, Item? left, Item? arriving)
+        {
+            if (right == null || left == null || ReferenceEquals(right, left))
+                return true;
+            if (!right.IsWieldableCombatWeapon() || !left.IsWieldableCombatWeapon())
+                return true;
+
+            Item other = ReferenceEquals(arriving, right) ? left : right;
+            Item wielded = ReferenceEquals(other, right) ? left : right;
+            CharacterStat multi = other.GetStat(CharacterStat.AmmoType) < 1
+                ? CharacterStat.MultiMelee
+                : CharacterStat.MultiRanged;
+
+            int otherValue = other.GetStat(multi);
+            int wieldedValue = wielded.GetStat(multi);
+            if (otherValue == 0 || wieldedValue == 0 || otherValue == UnsetItemStat || wieldedValue == UnsetItemStat)
+                return false;
+
+            return player.Stats.Get(multi) >= Math.Min(otherValue, wieldedValue);
         }
 
         static bool IsWeaponHand(Container page, int slot)

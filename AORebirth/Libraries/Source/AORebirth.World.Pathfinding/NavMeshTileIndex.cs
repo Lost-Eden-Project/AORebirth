@@ -27,6 +27,7 @@ namespace AORebirth.World.Pathfinding
         readonly int[] _offset;
         readonly int[] _size;
         readonly int[] _polyBase;
+        readonly int[] _offMeshCons;
 
         NavMeshTileIndex(
             in DtNavMeshParams meshParams,
@@ -39,6 +40,7 @@ namespace AORebirth.World.Pathfinding
             int[] offset,
             int[] size,
             int[] polyBase,
+            int[] offMeshCons,
             int totalPolys,
             int largestTileBytes,
             bool hasOffMeshConnections)
@@ -53,6 +55,7 @@ namespace AORebirth.World.Pathfinding
             _offset = offset;
             _size = size;
             _polyBase = polyBase;
+            _offMeshCons = offMeshCons;
             TotalPolys = totalPolys;
             LargestTileBytes = largestTileBytes;
             HasOffMeshConnections = hasOffMeshConnections;
@@ -79,10 +82,31 @@ namespace AORebirth.World.Pathfinding
 
         public int LargestTileBytes { get; }
 
-        /// <summary>Any tile carries off-mesh connections (our baker emits none).</summary>
+        /// <summary>Any tile carries off-mesh connections: the baked drop links (<see cref="NavMeshDropLinks"/>).</summary>
         public bool HasOffMeshConnections { get; }
 
         public int PolyBase(int entry) => _polyBase[entry];
+
+        /// <summary>Off-mesh connections stored in a tile; each is also one of its polygons.</summary>
+        public int OffMeshConCount(int entry) => _offMeshCons[entry];
+
+        /// <summary>The tile holding a mesh-wide polygon number, or -1 when out of range.</summary>
+        public int EntryOfPoly(int globalPolyId)
+        {
+            if (globalPolyId < 0 || globalPolyId >= TotalPolys)
+                return -1;
+            int lo = 0, hi = _polyBase.Length - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) >> 1;
+                if (_polyBase[mid] <= globalPolyId)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+
+            return lo;
+        }
 
         /// <summary>Raw record size of one tile in the mesh file.</summary>
         public int TileBytes(int entry) => _size[entry];
@@ -156,6 +180,7 @@ namespace AORebirth.World.Pathfinding
             var offset = new int[numTiles];
             var size = new int[numTiles];
             var polyCount = new int[numTiles];
+            var conCount = new int[numTiles];
             var xs = new int[numTiles];
             var ys = new int[numTiles];
             int count = 0;
@@ -200,6 +225,7 @@ namespace AORebirth.World.Pathfinding
                 offset[count] = (int)dataStart;
                 size[count] = dataSize;
                 polyCount[count] = polys;
+                conCount[count] = offMeshConCount;
                 xs[count] = x;
                 ys[count] = y;
                 count++;
@@ -236,9 +262,10 @@ namespace AORebirth.World.Pathfinding
             {
                 Array.Resize(ref offset, count);
                 Array.Resize(ref size, count);
+                Array.Resize(ref conCount, count);
             }
 
-            return new NavMeshTileIndex(meshParams, maxVertsPerPoly, minX, minY, width, height, entryByCell, offset, size, polyBase, total, largest, offMesh);
+            return new NavMeshTileIndex(meshParams, maxVertsPerPoly, minX, minY, width, height, entryByCell, offset, size, polyBase, conCount, total, largest, offMesh);
         }
     }
 }

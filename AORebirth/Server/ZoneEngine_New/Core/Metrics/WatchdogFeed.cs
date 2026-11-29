@@ -135,20 +135,45 @@ namespace ZoneEngine_New.Core.Metrics
             if (!AnySubscribed(PlayerDebugFlags.Watchdog) || !TryPass(SlowThrottleByPlayfield, slow.PlayfieldId, out int suppressed))
                 return;
 
+            Publish(SlowTickText(slow, suppressed));
+        }
+
+        /// <summary>A slow tick whose GC pause covers at least this share of it was the pause, not the stage it landed on.</summary>
+        internal const double GcPauseShare = 0.7;
+
+        /// <summary>True when the tick was slow because the garbage collector paused every thread, whatever stage was running.</summary>
+        internal static bool IsGcPause(SlowTick slow) => slow.GcPauseMs > 0 && slow.GcPauseMs >= slow.TickMs * GcPauseShare;
+
+        /// <summary>
+        /// The notice for one slow tick. A GC pause that covers the tick is named as the cause, with the stage it
+        /// interrupted in passing: blaming the stage sent readers after NPC brains and spawns that cost under a
+        /// millisecond (every slow tick in a five-minute live window on 2026-11-29 was such a pause).
+        /// </summary>
+        internal static string SlowTickText(SlowTick slow, int suppressed)
+        {
+            ArgumentNullException.ThrowIfNull(slow);
             string where = slow.WorstDynel != null
                 ? " " + DiagAoml.Name(DiagAoml.Safe(slow.WorstDynel))
                 : slow.WorstDetail != 0 ? DiagAoml.Muted(" #" + slow.WorstDetail.ToString(CultureInfo.InvariantCulture)) : string.Empty;
-            Publish(
-                DiagAoml.Name("pf " + slow.PlayfieldId.ToString(CultureInfo.InvariantCulture)) + " slow tick "
+            string head = DiagAoml.Name("pf " + slow.PlayfieldId.ToString(CultureInfo.InvariantCulture)) + " slow tick "
                 + DiagAoml.Severity(slow.TickMs, slow.LimitMs * 2, slow.LimitMs * 4, DiagAoml.Ms(slow.TickMs) + "ms")
-                + DiagAoml.Muted(" / " + DiagAoml.Ms(slow.LimitMs) + "ms")
+                + DiagAoml.Muted(" / " + DiagAoml.Ms(slow.LimitMs) + "ms");
+            string generation = DiagAoml.Muted(" gen" + Math.Max(0, slow.GcDeepestGeneration).ToString(CultureInfo.InvariantCulture));
+            if (IsGcPause(slow))
+            {
+                return head
+                    + DiagAoml.Label("  gc pause ") + DiagAoml.Color(DiagAoml.Red, DiagAoml.Ms(slow.GcPauseMs) + "ms") + generation
+                    + DiagAoml.Muted("  during " + slow.WorstStage) + where
+                    + MoreText(suppressed);
+            }
+
+            return head
                 + DiagAoml.Label("  worst ") + slow.WorstStage + where + " "
                 + DiagAoml.Severity(slow.WorstStageMs, slow.LimitMs * 0.5, slow.LimitMs, DiagAoml.Ms(slow.WorstStageMs) + "ms")
                 + (slow.GcPauseMs > 0
-                    ? DiagAoml.Label("  gc ") + DiagAoml.Color(DiagAoml.Red, DiagAoml.Ms(slow.GcPauseMs) + "ms")
-                        + DiagAoml.Muted(" gen" + Math.Max(0, slow.GcDeepestGeneration).ToString(CultureInfo.InvariantCulture))
+                    ? DiagAoml.Label("  gc ") + DiagAoml.Color(DiagAoml.Red, DiagAoml.Ms(slow.GcPauseMs) + "ms") + generation
                     : string.Empty)
-                + MoreText(suppressed));
+                + MoreText(suppressed);
         }
 
         /// <summary>A tick stuck past the stall limit; always red.</summary>

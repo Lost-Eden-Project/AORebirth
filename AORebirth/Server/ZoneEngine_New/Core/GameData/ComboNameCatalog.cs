@@ -31,17 +31,16 @@ public sealed class ComboNameCatalog
     public static ComboNameCatalog Load(string root, IZoneLogger logger)
     {
         ArgumentNullException.ThrowIfNull(logger);
-        string path = Path.Combine(root, GameDataPaths.ComboNamesFileName);
-        if (!File.Exists(path))
-        {
-            logger.Warn(string.Format(CultureInfo.InvariantCulture, "ComboNames.json not found at {0}; NPCs keep their template names", path));
-            return Empty;
-        }
-
+        string path = GameDataPaths.ResolveFile(root, GameDataPaths.ComboNamesFileName);
         try
         {
-            ComboNameCatalog catalog = JsonSerializer.Deserialize<ComboNameCatalog>(File.ReadAllText(path), JsonOptions) ?? Empty;
-            catalog.StandaloneEndChancePercent = Math.Clamp(catalog.StandaloneEndChancePercent, 0, 100);
+            ComboNameCatalog? catalog = Read(root);
+            if (catalog == null)
+            {
+                logger.Warn(string.Format(CultureInfo.InvariantCulture, "ComboNames.json not found at {0}; NPCs keep their template names", path));
+                return Empty;
+            }
+
             logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData combo name clans={0} from {1}", catalog.Clans.Count, path));
             return catalog;
         }
@@ -50,6 +49,22 @@ public sealed class ComboNameCatalog
             logger.Error(exception, string.Format(CultureInfo.InvariantCulture, "Failed to load ComboNames.json from {0}; NPCs keep their template names", path));
             return Empty;
         }
+    }
+
+    /// <summary>
+    /// ComboNames.json through the GameData override folder; null when there is no file. Throws when it does not parse
+    /// (the reload keeps the current names).
+    /// </summary>
+    public static ComboNameCatalog? Read(string root)
+    {
+        string path = GameDataPaths.ResolveFile(root, GameDataPaths.ComboNamesFileName);
+        if (!File.Exists(path))
+            return null;
+
+        ComboNameCatalog catalog = JsonSerializer.Deserialize<ComboNameCatalog>(File.ReadAllText(path), JsonOptions) ?? new();
+        catalog.Clans ??= new();
+        catalog.StandaloneEndChancePercent = Math.Clamp(catalog.StandaloneEndChancePercent, 0, 100);
+        return catalog;
     }
 
     /// <summary>A generated name for this clan, or false when the clan has no Name and Title parts.</summary>

@@ -1,0 +1,1 @@
+- Changed: dual wielding now needs Multi Ranged (ranged weapons) or Multi Melee (melee weapons) at least equal to the lower requirement of your two weapons.

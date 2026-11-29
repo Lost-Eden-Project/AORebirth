@@ -43,12 +43,16 @@ namespace ZoneEngine_New.Core.GameData
         readonly ZoneEngine_New.Core.Modules.ModuleReloadables? _modules;
         readonly Lock _reloadLock = new();
 
+        /// <param name="catalogs">The registered reloadable catalogs.</param>
+        /// <param name="modules">The modules' reloadables.</param>
+        /// <param name="fileReloads">The one-call file reloads (<see cref="GameDataFileReload.All"/>), after the catalogs.</param>
         public GameDataReloadRegistry(IEnumerable<IReloadableGameData> catalogs,
-            ZoneEngine_New.Core.Modules.ModuleReloadables? modules = null)
+            ZoneEngine_New.Core.Modules.ModuleReloadables? modules = null,
+            IReadOnlyList<GameDataFileReload>? fileReloads = null)
         {
             ArgumentNullException.ThrowIfNull(catalogs);
             var names = new List<string>();
-            foreach (IReloadableGameData catalog in catalogs)
+            foreach (IReloadableGameData catalog in fileReloads == null ? catalogs : [.. catalogs, .. fileReloads])
             {
                 if (catalog.Name.Contains(ZoneEngine_New.Core.Modules.ModuleReloadables.Separator))
                     throw new InvalidOperationException("A GameData catalog name cannot hold '"
@@ -353,6 +357,117 @@ namespace ZoneEngine_New.Core.GameData
         {
             KnubotLoadResult result = knubot.Reload();
             return new GameDataReloadResult(Name, true, result.Loaded, result.Problems);
+        }
+    }
+
+    /// <summary>The names the GameDataStore-held files reload under.</summary>
+    public static class GameDataStoreReloadNames
+    {
+        public const string MonsterWeapons = "MonsterWeapons";
+        public const string VendingMachines = "VendingMachines";
+        public const string MonsterData = "MonsterData";
+        public const string Xp = "Xp";
+        public const string AlienXp = "AlienXp";
+        public const string Respawn = "Respawn";
+        public const string ComboNames = "ComboNames";
+        public const string Organizations = "Organizations";
+        public const string SpawnExclusions = "SpawnExclusions";
+    }
+
+    /// <summary>
+    /// A reloadable catalog whose reload is one call: the GameDataStore tables, the per-root caches
+    /// (<see cref="ReloadableRootCache{T}"/>) and the per-login catalogs (<see cref="ReloadableRuntimeCatalog{T}"/>).
+    /// </summary>
+    public sealed class GameDataFileReload(string name, IReadOnlyList<string> files, Func<GameDataReloadResult> reload)
+        : IReloadableGameData
+    {
+        public string Name { get; } = name;
+
+        public IReadOnlyList<string> Files { get; } = files;
+
+        public GameDataReloadResult Reload() => reload();
+
+        /// <summary>
+        /// Every file-backed catalog that reloads with one call, for <paramref name="gameData"/>. A GameData that is not
+        /// a <see cref="GameDataStore"/> (tests) gets only the catalogs that do not live in the store.
+        /// </summary>
+        public static IReadOnlyList<GameDataFileReload> All(IGameData gameData, NoKillXpFamilyCatalog noKillXp,
+            ZoneEngine_New.Core.Quests.Dungeons.DungeonLayoutGenerator dungeons)
+        {
+            ArgumentNullException.ThrowIfNull(gameData);
+            ArgumentNullException.ThrowIfNull(noKillXp);
+            ArgumentNullException.ThrowIfNull(dungeons);
+            string root = gameData.RootPath;
+            var reloads = new List<GameDataFileReload>
+            {
+                new(ZoneEngine_New.Core.Pets.PetTypeCatalog.ReloadName, [ZoneEngine_New.Core.Pets.PetTypeCatalog.FileName],
+                    () => ZoneEngine_New.Core.Pets.PetTypeCatalog.Reload(root)),
+                new(ZoneEngine_New.Core.Pets.PetReplyCatalog.ReloadName, [ZoneEngine_New.Core.Pets.PetReplyCatalog.FileName],
+                    () => ZoneEngine_New.Core.Pets.PetReplyCatalog.Reload(root)),
+                new(ZoneEngine_New.Core.WorldSimulation.WaterExitCatalog.ReloadName,
+                    [ZoneEngine_New.Core.WorldSimulation.WaterExitCatalog.FileName],
+                    () => ZoneEngine_New.Core.WorldSimulation.WaterExitCatalog.Reload(root)),
+                new(ZoneEngine_New.Core.Helpers.ArMultiplierTable.ReloadName, [ZoneEngine_New.Core.Helpers.ArMultiplierTable.FileName],
+                    () => ZoneEngine_New.Core.Helpers.ArMultiplierTable.Reload(root)),
+                new(ZoneEngine_New.Core.Helpers.StealthMultiplierTable.ReloadName,
+                    [ZoneEngine_New.Core.Helpers.StealthMultiplierTable.FileName],
+                    () => ZoneEngine_New.Core.Helpers.StealthMultiplierTable.Reload(root)),
+                new(ZoneEngine_New.Core.Inventory.ItemBehaviorContent.ReloadName,
+                    [ZoneEngine_New.Core.Inventory.ItemBehaviorContent.FileName],
+                    () => ZoneEngine_New.Core.Inventory.ItemBehaviorContent.Reload(root)),
+                new(SkillCatalog.ReloadName,
+                    [GameDataPaths.SkillTrickleFileName, GameDataPaths.SkillCostsFileName, GameDataPaths.AbilityCostsFileName],
+                    () => SkillCatalog.Reload(root)),
+                new(PerkCatalog.ReloadName, [GameDataPaths.PerksFileName], () => PerkCatalog.Reload(root)),
+                new(PerkActionCatalog.ReloadName, [GameDataPaths.PerkActionsFileName], () => PerkActionCatalog.Reload(root)),
+                new(ResearchCatalog.ReloadName, [GameDataPaths.ResearchFileName], () => ResearchCatalog.Reload(root)),
+                new(ZoneEngine_New.Core.Quests.Dungeons.DungeonLayoutGenerator.DoorStylesReloadName,
+                    [ZoneEngine_New.Core.Quests.Dungeons.DungeonLayoutGenerator.DoorStylesFileName], dungeons.ReloadDoorStyles),
+                new(ZoneEngine_New.Core.Quests.Dungeons.DungeonLayoutGenerator.GenerationReloadName,
+                    [ZoneEngine_New.Core.Quests.Dungeons.DungeonLayoutGenerator.GenerationFileName], dungeons.ReloadGeneration),
+                new(ZoneEngine_New.Core.Teams.TeamLevelEligibility.ReloadName,
+                    [ZoneEngine_New.Core.Teams.TeamLevelEligibility.RelativePath],
+                    () => ZoneEngine_New.Core.Teams.TeamLevelEligibility.Current.Reload(root)),
+            };
+
+            if (gameData is not GameDataStore store)
+                return reloads;
+
+            reloads.Add(new(GameDataStoreReloadNames.MonsterWeapons, [GameDataPaths.MonsterWeaponsFileName], store.ReloadMonsterWeapons));
+            reloads.Add(new(GameDataStoreReloadNames.VendingMachines, [GameDataPaths.VendingMachinesFileName], store.ReloadVendingMachines));
+            reloads.Add(new(GameDataStoreReloadNames.MonsterData, [GameDataPaths.MonsterDataFileName], store.ReloadMonsterData));
+            // Xp.json's level rows and its NoKillXpFamilies list are one file: reloading it reloads both.
+            reloads.Add(new(GameDataStoreReloadNames.Xp, [GameDataPaths.XpFileName], () => Combine(
+                GameDataStoreReloadNames.Xp, store.ReloadXpLevels(), noKillXp.Reload())));
+            reloads.Add(new(GameDataStoreReloadNames.AlienXp, [GameDataPaths.AlienXpFileName], () =>
+            {
+                GameDataReloadResult loaded = store.ReloadAlienXpLevels();
+                if (loaded.Ok)
+                    AORebirth.Stats.SpecialStats.XPTable.ReloadAlienXp();
+                return loaded;
+            }));
+            reloads.Add(new(GameDataStoreReloadNames.Respawn, [GameDataPaths.RespawnFileName, GameDataPaths.NewCharacterFileName],
+                store.ReloadRespawnContent));
+            reloads.Add(new(GameDataStoreReloadNames.ComboNames, [GameDataPaths.ComboNamesFileName], store.ReloadComboNames));
+            reloads.Add(new(GameDataStoreReloadNames.Organizations,
+                [GameDataPaths.OrganizationsFileName, GameDataPaths.GoverningFormsFileName], store.ReloadOrganizations));
+            reloads.Add(new(GameDataStoreReloadNames.SpawnExclusions, [GameDataPaths.SpawnExclusionsFileName],
+                store.ReloadSpawnExclusions));
+            return reloads;
+        }
+
+        /// <summary>Two reloads of one file reported as one: ok only when both are; their problems, prefixed.</summary>
+        static GameDataReloadResult Combine(string name, GameDataReloadResult first, GameDataReloadResult second)
+        {
+            if (first.Problems.Count == 0 && second.Problems.Count == 0)
+                return new GameDataReloadResult(name, first.Ok && second.Ok, first.Entries, []);
+
+            var problems = new List<string>(first.Problems.Count + second.Problems.Count);
+            foreach (string problem in first.Problems)
+                problems.Add(first.Name + ": " + problem);
+            foreach (string problem in second.Problems)
+                problems.Add(second.Name + ": " + problem);
+            return new GameDataReloadResult(name, first.Ok && second.Ok, first.Entries, problems);
         }
     }
 }

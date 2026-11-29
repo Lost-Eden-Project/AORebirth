@@ -174,6 +174,27 @@ namespace ZoneEngine_New.Core.Inventory
             return null;
         }
 
+        /// <summary>
+        /// A hostile use aimed at another character (a taunt tool, a debuff tool): within the template's AttackRange
+        /// when it names one, and in the user's line of sight always, as perk actions and nanos are. Range is only
+        /// enforced when the template states it, so a hostile tool without one keeps working at any distance it has
+        /// line of sight over.
+        /// </summary>
+        public static Failure? CheckHostileReach(Player user, ItemTemplate template, Character target)
+        {
+            ArgumentNullException.ThrowIfNull(user);
+            ArgumentNullException.ThrowIfNull(template);
+            ArgumentNullException.ThrowIfNull(target);
+            if (ReferenceEquals(target, user))
+                return null;
+            int range = template.Stats.TryGetValue(CharacterStat.AttackRange, out int value) ? StatCollection.Normalize(value) : 0;
+            if (range > 0 && user.GetEdgeDistanceTo(target) > range)
+                return Failure.OutOfRange;
+            if (!user.HasLineOfSightTo(target))
+                return Failure.NoLineOfSight;
+            return null;
+        }
+
         public static void SendFailure(Player user, Failure failure, Character? target)
         {
             switch (failure)

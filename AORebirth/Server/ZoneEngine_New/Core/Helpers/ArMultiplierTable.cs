@@ -48,11 +48,17 @@ namespace ZoneEngine_New.Core.Helpers
             public double[][] Points { get; set; } = [];
         }
 
+        /// <summary>The name the table reloads under.</summary>
+        public const string ReloadName = "ArMultipliers";
+
         static readonly Table Default = new(1000, 3.5, 400, 1.0, []);
 
-        static readonly object Gate = new();
-        static string? _loadedFrom;
-        static Table _table = Default;
+        // Read once per GameData root and swapped whole by a reload: a damage roll takes the table without a lock.
+        static readonly ZoneEngine_New.Core.GameData.ReloadableRootCache<Table> ByRoot = new(Load, table => table.Curves.Count);
+
+        /// <summary>Reads the file again; the next damage roll uses it. A broken file keeps the current table.</summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => ByRoot.Reload(gameDataRoot, ReloadName, FileName);
 
         /// <summary>
         /// The damage multiplier at <paramref name="attackRating"/> for a player of <paramref name="profession"/> (the
@@ -60,7 +66,7 @@ namespace ZoneEngine_New.Core.Helpers
         /// </summary>
         public static double For(string? gameDataRoot, int? profession, int attackRating)
         {
-            Table table = gameDataRoot != null ? Load(gameDataRoot) : Default;
+            Table table = gameDataRoot != null ? ByRoot.For(gameDataRoot) : Default;
             double ar = Math.Max(0, attackRating);
             if (ar <= table.SoftCapAr)
                 return 1 + (ar / table.ArPerPoint);
@@ -84,16 +90,8 @@ namespace ZoneEngine_New.Core.Helpers
 
         static Table Load(string gameDataRoot)
         {
-            string path = Path.Combine(gameDataRoot, FileName);
-            lock (Gate)
-            {
-                if (string.Equals(_loadedFrom, path, StringComparison.OrdinalIgnoreCase))
-                    return _table;
-
-                _table = File.Exists(path) ? Parse(path) : Default;
-                _loadedFrom = path;
-                return _table;
-            }
+            string path = AORebirth.Core.GameData.GameDataPaths.ResolveFile(gameDataRoot, FileName);
+            return File.Exists(path) ? Parse(path) : Default;
         }
 
         static Table Parse(string path)

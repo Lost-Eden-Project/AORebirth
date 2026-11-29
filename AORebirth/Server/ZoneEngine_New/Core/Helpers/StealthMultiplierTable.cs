@@ -28,14 +28,22 @@ namespace ZoneEngine_New.Core.Helpers
             public double[] Weights { get; set; } = [];
         }
 
-        static readonly object Gate = new();
-        static string? _loadedFrom;
-        static Row[] _rows = [];
+        /// <summary>The name the table reloads under.</summary>
+        public const string ReloadName = "SpecialAttackMultipliers";
+
+        // Read once per GameData root and swapped whole by a reload: a roll takes the rows without a lock. A file that
+        // does not parse at first use leaves no rows (every special attack 1x), as before reloads existed.
+        static readonly ZoneEngine_New.Core.GameData.ReloadableRootCache<Row[]> ByRoot =
+            new(Load, rows => rows.Length, firstLoadFallback: []);
+
+        /// <summary>Reads the file again; the next roll uses it. A broken file keeps the current rows.</summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => ByRoot.Reload(gameDataRoot, ReloadName, FileName);
 
         /// <summary>Rolls a whole multiplier of at least 1 for <paramref name="skill"/>.</summary>
         public static int Roll(string gameDataRoot, int skill)
         {
-            double[] weights = WeightsFor(Load(gameDataRoot), skill);
+            double[] weights = WeightsFor(ByRoot.For(gameDataRoot), skill);
             double total = 0;
             foreach (double weight in weights)
                 total += weight;
@@ -81,30 +89,21 @@ namespace ZoneEngine_New.Core.Helpers
 
         static Row[] Load(string gameDataRoot)
         {
-            string path = Path.Combine(gameDataRoot, FileName);
-            lock (Gate)
+            string path = AORebirth.Core.GameData.GameDataPaths.ResolveFile(gameDataRoot, FileName);
+            if (!File.Exists(path))
+                return [];
+
+            Document? document = JsonSerializer.Deserialize<Document>(
+                File.ReadAllText(path), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            var rows = new List<Row>();
+            foreach (RowData row in document?.Rows ?? [])
             {
-                if (string.Equals(_loadedFrom, path, StringComparison.OrdinalIgnoreCase))
-                    return _rows;
-
-                _loadedFrom = path;
-                _rows = [];
-                if (!File.Exists(path))
-                    return _rows;
-
-                Document? document = JsonSerializer.Deserialize<Document>(
-                    File.ReadAllText(path), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                var rows = new List<Row>();
-                foreach (RowData row in document?.Rows ?? [])
-                {
-                    if (row.Weights.Length > 0)
-                        rows.Add(new Row(row.Skill, row.Weights));
-                }
-
-                rows.Sort((a, b) => a.Skill.CompareTo(b.Skill));
-                _rows = rows.ToArray();
-                return _rows;
+                if (row?.Weights is { Length: > 0 } weights)
+                    rows.Add(new Row(row.Skill, weights));
             }
+
+            rows.Sort((a, b) => a.Skill.CompareTo(b.Skill));
+            return rows.ToArray();
         }
     }
 }

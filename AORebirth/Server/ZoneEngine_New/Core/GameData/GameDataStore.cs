@@ -49,19 +49,22 @@ namespace ZoneEngine_New.Core.GameData
         private volatile NpcTemplateCatalog _npcTemplates = new(
             new Dictionary<string, string[]>(StringComparer.Ordinal),
             new Dictionary<string, NpcLeaf>(StringComparer.Ordinal));
-        private readonly Dictionary<string, int[]> _monsterWeapons =
+        // MonsterWeapons, VendingMachines, MonsterData, Xp and AlienXp are swapped whole as well: a reload builds new
+        // tables and assigns the field, so a reader on a tick sees the old tables or the new, never a half-filled one.
+        private volatile Dictionary<string, int[]> _monsterWeapons =
             new(StringComparer.Ordinal);
         private volatile HashItemCatalog _hashItems = new(
             new Dictionary<string, string[]>(StringComparer.Ordinal),
             new Dictionary<string, HashInstance>(StringComparer.Ordinal));
-        private readonly Dictionary<int, VendingMachineDefinition> _vendingMachines = new();
-        private readonly Dictionary<int, int> _catMeshByMonsterData = new();
-        private readonly Dictionary<int, (int? Mass, int? CharRadius)> _bodyStatsByMonsterData = new();
-        private readonly Dictionary<int, int> _featuresByMonsterData = new();
-        // CATMesh -> the CharRadius every MonsterData record with that mesh gives it; 0 when the records disagree.
-        private readonly Dictionary<int, int> _charRadiusByCatMesh = new();
-        private readonly Dictionary<int, XpLevelEntry> _xpLevels = new();
-        private readonly Dictionary<int, AlienXpLevelEntry> _alienXpLevels = new();
+        private volatile Dictionary<int, VendingMachineDefinition> _vendingMachines = new();
+        private volatile MonsterDataTables _monsterData = MonsterDataTables.Empty;
+        private volatile Dictionary<int, XpLevelEntry> _xpLevels = new();
+        private volatile Dictionary<int, AlienXpLevelEntry> _alienXpLevels = new();
+        private volatile RespawnContentCatalog _respawnContent = RespawnContentCatalog.Empty;
+        private volatile ComboNameCatalog _comboNames = ComboNameCatalog.Empty;
+        private volatile ZoneEngine_New.Core.Organizations.OrganizationRules _organizations =
+            ZoneEngine_New.Core.Organizations.OrganizationRules.Disabled("Not loaded yet.");
+        private volatile SpawnExclusionCatalog _spawnExclusions = SpawnExclusionCatalog.Empty;
         private readonly Dictionary<int, PlayfieldMetaData?> _playfieldMetaData = new();
         private readonly Dictionary<int, PlayfieldSpawnsData> _playfieldSpawns = new();
         private readonly Dictionary<int, PlayfieldNpcContentCatalog> _playfieldNpcs = new();
@@ -88,31 +91,32 @@ namespace ZoneEngine_New.Core.GameData
             PlayfieldsPath = Path.Combine(RootPath, GameDataPaths.PlayfieldsFolderName);
 
             EnsureRootExists();
-            RespawnContent = RespawnContentCatalog.Load(RootPath);
-            // Startup is the one place a broken start location may stop the engine: never on a tick.
-            if (RespawnContent.StartLocationError is string startLocationError)
+            _respawnContent = RespawnContentCatalog.Load(RootPath);
+            // Startup is the one place a broken start location may stop the engine: never on a tick. A reload with one
+            // keeps the old catalog (ReloadRespawnContent).
+            if (_respawnContent.StartLocationError is string startLocationError)
                 throw new InvalidDataException("Invalid NewCharacter.json: " + startLocationError);
             ReloadNpcTemplates();
-            LoadMonsterWeapons();
-            ComboNames = ComboNameCatalog.Load(RootPath, _logger);
-            Organizations = ZoneEngine_New.Core.Organizations.OrganizationRules.Load(RootPath, _logger);
-            SpawnExclusions = SpawnExclusionCatalog.Load(RootPath, _logger);
+            ReloadMonsterWeapons();
+            _comboNames = ComboNameCatalog.Load(RootPath, _logger);
+            _organizations = ZoneEngine_New.Core.Organizations.OrganizationRules.Load(RootPath, _logger);
+            _spawnExclusions = SpawnExclusionCatalog.Load(RootPath, _logger);
             ReloadHashItems();
-            LoadVendingMachines();
-            LoadMonsterData();
-            LoadXpLevels();
-            LoadAlienXpLevels();
+            ReloadVendingMachines();
+            ReloadMonsterData();
+            ReloadXpLevels();
+            ReloadAlienXpLevels();
         }
 
         public string RootPath { get; }
 
-        public RespawnContentCatalog RespawnContent { get; }
+        public RespawnContentCatalog RespawnContent => _respawnContent;
 
-        public ComboNameCatalog ComboNames { get; }
+        public ComboNameCatalog ComboNames => _comboNames;
 
-        public ZoneEngine_New.Core.Organizations.OrganizationRules Organizations { get; }
+        public ZoneEngine_New.Core.Organizations.OrganizationRules Organizations => _organizations;
 
-        public SpawnExclusionCatalog SpawnExclusions { get; }
+        public SpawnExclusionCatalog SpawnExclusions => _spawnExclusions;
 
         public string PlayfieldsPath { get; }
 
@@ -124,7 +128,7 @@ namespace ZoneEngine_New.Core.GameData
 
         public int VendingMachineCount => _vendingMachines.Count;
 
-        public int MonsterDataCount => _catMeshByMonsterData.Count;
+        public int MonsterDataCount => _monsterData.CatMeshByMonsterData.Count;
 
         public int XpLevelCount => _xpLevels.Count;
 
@@ -263,20 +267,21 @@ namespace ZoneEngine_New.Core.GameData
                 return false;
             }
 
-            return _catMeshByMonsterData.TryGetValue(monsterData, out catMesh);
+            return _monsterData.CatMeshByMonsterData.TryGetValue(monsterData, out catMesh);
         }
 
         public bool TryGetCatMeshCharRadius(int catMesh, out int charRadius)
         {
             charRadius = 0;
-            return catMesh > 0 && _charRadiusByCatMesh.TryGetValue(catMesh, out charRadius) && charRadius > 0;
+            return catMesh > 0 && _monsterData.CharRadiusByCatMesh.TryGetValue(catMesh, out charRadius) && charRadius > 0;
         }
 
         public bool TryGetMonsterBodyStats(int monsterData, out int? mass, out int? charRadius)
         {
             mass = null;
             charRadius = null;
-            if (monsterData <= 0 || !_bodyStatsByMonsterData.TryGetValue(monsterData, out (int? Mass, int? CharRadius) body))
+            if (monsterData <= 0
+                || !_monsterData.BodyStatsByMonsterData.TryGetValue(monsterData, out (int? Mass, int? CharRadius) body))
                 return false;
 
             mass = body.Mass;
@@ -287,7 +292,7 @@ namespace ZoneEngine_New.Core.GameData
         public bool TryGetMonsterFeatures(int monsterData, out int features)
         {
             features = 0;
-            return monsterData > 0 && _featuresByMonsterData.TryGetValue(monsterData, out features);
+            return monsterData > 0 && _monsterData.FeaturesByMonsterData.TryGetValue(monsterData, out features);
         }
 
         public bool TryGetPlayfieldCharacterAppearanceOverride(int playfieldId, out uint monsterData)
@@ -624,56 +629,68 @@ namespace ZoneEngine_New.Core.GameData
             }
         }
 
-        private void LoadMonsterWeapons()
+        /// <summary>
+        /// Reads MonsterWeapons.json (through the override folder) and swaps it in. A missing, empty or broken file keeps
+        /// the current table. NPCs already built keep their weapons. Never on a playfield tick.
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadMonsterWeapons()
         {
-            string path = Path.Combine(RootPath, GameDataPaths.MonsterWeaponsFileName);
+            const string name = GameDataStoreReloadNames.MonsterWeapons;
+            string path = GameDataPaths.ResolveFile(RootPath, GameDataPaths.MonsterWeaponsFileName);
             if (!File.Exists(path))
-            {
-                _logger.Warn(
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "MonsterWeapons.json not found at {0}; catalog empty",
-                        path));
-                return;
-            }
+                return KeepOnMissing(name, path, _monsterWeapons.Count);
 
             try
             {
-                Dictionary<string, int[]>? loaded =
-                    JsonSerializer.Deserialize<Dictionary<string, int[]>>(File.ReadAllText(path), CatalogJsonOptions);
-                if (loaded == null)
-                {
-                    _logger.Warn(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "MonsterWeapons.json was empty: {0}",
-                            path));
-                    return;
-                }
+                Dictionary<string, int[]> loaded =
+                    JsonSerializer.Deserialize<Dictionary<string, int[]>>(File.ReadAllText(path), CatalogJsonOptions)
+                    ?? throw new InvalidDataException("the file is empty.");
 
+                var weapons = new Dictionary<string, int[]>(loaded.Count, StringComparer.Ordinal);
                 foreach (KeyValuePair<string, int[]> pair in loaded)
                 {
                     if (string.IsNullOrEmpty(pair.Key) || pair.Value == null || pair.Value.Length == 0)
                         continue;
-                    _monsterWeapons[pair.Key] = pair.Value;
+                    weapons[pair.Key] = pair.Value;
                 }
 
+                _monsterWeapons = weapons;
                 _logger.Info(
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "GameData monster weapons={0} from {1}",
-                        _monsterWeapons.Count,
+                        weapons.Count,
                         path));
+                return new(name, true, weapons.Count, []);
             }
             catch (Exception exception)
             {
-                _logger.Error(
-                    exception,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Failed to load MonsterWeapons.json from {0}; catalog empty",
-                        path));
+                return KeepOnFailure(name, GameDataPaths.MonsterWeaponsFileName, path, exception, _monsterWeapons.Count);
             }
+        }
+
+        private AORebirth.Modules.Content.GameDataReloadResult KeepOnMissing(string name, string path, int kept)
+        {
+            _logger.Warn(
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} file not found at {1}; catalog unchanged",
+                    name,
+                    path));
+            return new(name, false, kept, [Path.GetFileName(path) + " not found at " + path]);
+        }
+
+        private AORebirth.Modules.Content.GameDataReloadResult KeepOnFailure(
+            string name, string fileName, string path, Exception exception, int kept)
+        {
+            _logger.Error(
+                exception,
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Failed to load {0} from {1}; catalog unchanged",
+                    fileName,
+                    path));
+            return new(name, false, kept, [fileName + ": " + exception.Message]);
         }
 
         /// <summary>
@@ -720,35 +737,27 @@ namespace ZoneEngine_New.Core.GameData
             }
         }
 
-        private void LoadVendingMachines()
+        /// <summary>
+        /// Reads VendingMachines.json (through the override folder) and swaps it in. A missing, empty or broken file keeps
+        /// the current machines. A machine's stock already on the shelf turns over when it next regenerates. Never on a
+        /// playfield tick.
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadVendingMachines()
         {
-            string path = Path.Combine(RootPath, GameDataPaths.VendingMachinesFileName);
+            const string name = GameDataStoreReloadNames.VendingMachines;
+            string path = GameDataPaths.ResolveFile(RootPath, GameDataPaths.VendingMachinesFileName);
             if (!File.Exists(path))
-            {
-                _logger.Warn(
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "VendingMachines.json not found at {0}; shops will stock nothing",
-                        path));
-                return;
-            }
+                return KeepOnMissing(name, path, _vendingMachines.Count);
 
             try
             {
-                Dictionary<string, VendingMachineDefinition>? loaded =
+                Dictionary<string, VendingMachineDefinition> loaded =
                     JsonSerializer.Deserialize<Dictionary<string, VendingMachineDefinition>>(
                         File.ReadAllText(path),
-                        CatalogJsonOptions);
-                if (loaded == null)
-                {
-                    _logger.Warn(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "VendingMachines.json was empty: {0}",
-                            path));
-                    return;
-                }
+                        CatalogJsonOptions)
+                    ?? throw new InvalidDataException("the file is empty.");
 
+                var machines = new Dictionary<int, VendingMachineDefinition>(loaded.Count);
                 int skipped = 0;
                 foreach (KeyValuePair<string, VendingMachineDefinition> pair in loaded)
                 {
@@ -764,67 +773,65 @@ namespace ZoneEngine_New.Core.GameData
                         continue;
                     }
 
-                    if (!_vendingMachines.TryAdd(templateId, pair.Value))
+                    if (!machines.TryAdd(templateId, pair.Value))
                         skipped++;
                 }
 
+                _vendingMachines = machines;
                 _logger.Info(
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "GameData vending machines={0} skipped={1}",
-                        _vendingMachines.Count,
+                        machines.Count,
                         skipped));
+                return new(name, true, machines.Count, []);
             }
             catch (Exception exception)
             {
-                _logger.Error(
-                    exception,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Failed to load VendingMachines.json from {0}; shops will stock nothing",
-                        path));
+                return KeepOnFailure(name, GameDataPaths.VendingMachinesFileName, path, exception, _vendingMachines.Count);
             }
         }
 
-        private void LoadMonsterData()
+        /// <summary>
+        /// Reads MonsterData.json (through the override folder) and swaps its four tables in together. A missing, empty or
+        /// broken file keeps the current tables. NPCs already spawned keep the body stats they were given. Never on a
+        /// playfield tick.
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadMonsterData()
         {
-            string path = Path.Combine(RootPath, GameDataPaths.MonsterDataFileName);
+            const string name = GameDataStoreReloadNames.MonsterData;
+            string path = GameDataPaths.ResolveFile(RootPath, GameDataPaths.MonsterDataFileName);
             if (!File.Exists(path))
-            {
-                _logger.Warn(
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "MonsterData.json not found at {0}; catalog empty",
-                        path));
-                return;
-            }
+                return KeepOnMissing(name, path, _monsterData.CatMeshByMonsterData.Count);
 
             try
             {
-                List<MonsterDataCatMeshPairing>? loaded =
+                List<MonsterDataCatMeshPairing> loaded =
                     JsonSerializer.Deserialize<List<MonsterDataCatMeshPairing>>(
                         File.ReadAllText(path),
-                        CatalogJsonOptions);
-                if (loaded == null)
-                {
-                    _logger.Warn(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "MonsterData.json was empty: {0}",
-                            path));
-                    return;
-                }
+                        CatalogJsonOptions)
+                    ?? throw new InvalidDataException("the file is empty.");
 
+                var catMeshByMonsterData = new Dictionary<int, int>();
+                var bodyStatsByMonsterData = new Dictionary<int, (int? Mass, int? CharRadius)>();
+                var featuresByMonsterData = new Dictionary<int, int>();
+                var charRadiusByCatMesh = new Dictionary<int, int>();
                 int skipped = 0;
                 foreach (MonsterDataCatMeshPairing pairing in loaded)
                 {
+                    if (pairing == null)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
                     if (pairing.MonsterData > 0 && (pairing.Mass != null || pairing.CharRadius != null))
-                        _bodyStatsByMonsterData.TryAdd(pairing.MonsterData, (pairing.Mass, pairing.CharRadius));
+                        bodyStatsByMonsterData.TryAdd(pairing.MonsterData, (pairing.Mass, pairing.CharRadius));
                     if (pairing.MonsterData > 0 && pairing.Features is int features)
-                        _featuresByMonsterData.TryAdd(pairing.MonsterData, features);
+                        featuresByMonsterData.TryAdd(pairing.MonsterData, features);
                     if (pairing.MonsterData > 0 && pairing.CatMesh > 0 && pairing.CharRadius is int radius && radius > 0
-                        && !_charRadiusByCatMesh.TryAdd(pairing.CatMesh, radius) && _charRadiusByCatMesh[pairing.CatMesh] != radius)
-                        _charRadiusByCatMesh[pairing.CatMesh] = 0;
+                        && !charRadiusByCatMesh.TryAdd(pairing.CatMesh, radius) && charRadiusByCatMesh[pairing.CatMesh] != radius)
+                        charRadiusByCatMesh[pairing.CatMesh] = 0;
 
                     // A record without a mesh has body stats only.
                     if (pairing.MonsterData > 0 && pairing.CatMesh <= 0)
@@ -836,7 +843,7 @@ namespace ZoneEngine_New.Core.GameData
                         continue;
                     }
 
-                    if (!_catMeshByMonsterData.TryAdd(pairing.MonsterData, pairing.CatMesh))
+                    if (!catMeshByMonsterData.TryAdd(pairing.MonsterData, pairing.CatMesh))
                     {
                         _logger.Warn(
                             string.Format(
@@ -847,11 +854,13 @@ namespace ZoneEngine_New.Core.GameData
                     }
                 }
 
+                _monsterData = new MonsterDataTables(
+                    catMeshByMonsterData, bodyStatsByMonsterData, featuresByMonsterData, charRadiusByCatMesh);
                 _logger.Info(
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "GameData MonsterData pairings={0} from {1}",
-                        _catMeshByMonsterData.Count,
+                        catMeshByMonsterData.Count,
                         path));
 
                 if (skipped > 0)
@@ -862,30 +871,27 @@ namespace ZoneEngine_New.Core.GameData
                             "GameData skipped {0} MonsterData entries (invalid or duplicate)",
                             skipped));
                 }
+
+                return new(name, true, catMeshByMonsterData.Count, []);
             }
             catch (Exception exception)
             {
-                _logger.Error(
-                    exception,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Failed to load MonsterData.json from {0}; catalog empty",
-                        path));
+                return KeepOnFailure(name, GameDataPaths.MonsterDataFileName, path, exception,
+                    _monsterData.CatMeshByMonsterData.Count);
             }
         }
 
-        private void LoadXpLevels()
+        /// <summary>
+        /// Reads Xp.json's level rows (through the override folder) and swaps them in. A missing, empty or broken file
+        /// keeps the current rows. The NoKillXpFamilies key is <see cref="NoKillXpFamilyCatalog"/>'s. Never on a
+        /// playfield tick.
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadXpLevels()
         {
-            string path = Path.Combine(RootPath, GameDataPaths.XpFileName);
+            const string name = GameDataStoreReloadNames.Xp;
+            string path = GameDataPaths.ResolveFile(RootPath, GameDataPaths.XpFileName);
             if (!File.Exists(path))
-            {
-                _logger.Warn(
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Xp.json not found at {0}; catalog empty",
-                        path));
-                return;
-            }
+                return KeepOnMissing(name, path, _xpLevels.Count);
 
             try
             {
@@ -908,14 +914,7 @@ namespace ZoneEngine_New.Core.GameData
                     }
                 }
                 if (loaded == null)
-                {
-                    _logger.Warn(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "Xp.json was empty: {0}",
-                            path));
-                    return;
-                }
+                    throw new InvalidDataException("the file is empty.");
 
                 var parsed = new List<(int Level, XpLevelRow Row)>();
                 int skipped = 0;
@@ -933,10 +932,11 @@ namespace ZoneEngine_New.Core.GameData
                 }
 
                 parsed.Sort((left, right) => left.Level.CompareTo(right.Level));
+                var levels = new Dictionary<int, XpLevelEntry>(parsed.Count);
                 int floorXp = 0;
                 foreach ((int level, XpLevelRow row) in parsed)
                 {
-                    if (!_xpLevels.TryAdd(
+                    if (!levels.TryAdd(
                             level,
                             new XpLevelEntry
                             {
@@ -955,11 +955,12 @@ namespace ZoneEngine_New.Core.GameData
                         floorXp += row.NextLevelXp;
                 }
 
+                _xpLevels = levels;
                 _logger.Info(
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "GameData xp levels={0} from {1}",
-                        _xpLevels.Count,
+                        levels.Count,
                         path));
 
                 if (skipped > 0)
@@ -970,46 +971,33 @@ namespace ZoneEngine_New.Core.GameData
                             "GameData skipped {0} xp level rows (invalid or duplicate)",
                             skipped));
                 }
+
+                return new(name, true, levels.Count, []);
             }
             catch (Exception exception)
             {
-                _logger.Error(
-                    exception,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Failed to load Xp.json from {0}; catalog empty",
-                        path));
+                return KeepOnFailure(name, GameDataPaths.XpFileName, path, exception, _xpLevels.Count);
             }
         }
 
-        private void LoadAlienXpLevels()
+        /// <summary>
+        /// Reads AlienXp.json (through the override folder) and swaps it in. A missing, empty or broken file keeps the
+        /// current rows. Never on a playfield tick.
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadAlienXpLevels()
         {
-            string path = Path.Combine(RootPath, GameDataPaths.AlienXpFileName);
+            const string name = GameDataStoreReloadNames.AlienXp;
+            string path = GameDataPaths.ResolveFile(RootPath, GameDataPaths.AlienXpFileName);
             if (!File.Exists(path))
-            {
-                _logger.Warn(
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "AlienXp.json not found at {0}; catalog empty",
-                        path));
-                return;
-            }
+                return KeepOnMissing(name, path, _alienXpLevels.Count);
 
             try
             {
-                Dictionary<string, AlienXpLevelRow>? loaded =
+                Dictionary<string, AlienXpLevelRow> loaded =
                     JsonSerializer.Deserialize<Dictionary<string, AlienXpLevelRow>>(
                         File.ReadAllText(path),
-                        CatalogJsonOptions);
-                if (loaded == null)
-                {
-                    _logger.Warn(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "AlienXp.json was empty: {0}",
-                            path));
-                    return;
-                }
+                        CatalogJsonOptions)
+                    ?? throw new InvalidDataException("the file is empty.");
 
                 var parsed = new List<(int Level, AlienXpLevelRow Row)>();
                 int skipped = 0;
@@ -1027,10 +1015,11 @@ namespace ZoneEngine_New.Core.GameData
                 }
 
                 parsed.Sort((left, right) => left.Level.CompareTo(right.Level));
+                var levels = new Dictionary<int, AlienXpLevelEntry>(parsed.Count);
                 int floorXp = 0;
                 foreach ((int level, AlienXpLevelRow row) in parsed)
                 {
-                    if (!_alienXpLevels.TryAdd(
+                    if (!levels.TryAdd(
                             level,
                             new AlienXpLevelEntry
                             {
@@ -1048,11 +1037,12 @@ namespace ZoneEngine_New.Core.GameData
                         floorXp += row.NextLevelXp;
                 }
 
+                _alienXpLevels = levels;
                 _logger.Info(
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "GameData alien xp levels={0} from {1}",
-                        _alienXpLevels.Count,
+                        levels.Count,
                         path));
 
                 if (skipped > 0)
@@ -1063,16 +1053,111 @@ namespace ZoneEngine_New.Core.GameData
                             "GameData skipped {0} alien xp level rows (invalid or duplicate)",
                             skipped));
                 }
+
+                return new(name, true, levels.Count, []);
             }
             catch (Exception exception)
             {
-                _logger.Error(
-                    exception,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Failed to load AlienXp.json from {0}; catalog empty",
-                        path));
+                return KeepOnFailure(name, GameDataPaths.AlienXpFileName, path, exception, _alienXpLevels.Count);
             }
+        }
+
+        /// <summary>
+        /// Reads Respawn.json and NewCharacter.json's StartLocation again and swaps them in. A file that fails to parse,
+        /// or a StartLocation that is not usable, keeps the current catalog. Never on a playfield tick.
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadRespawnContent()
+        {
+            const string name = GameDataStoreReloadNames.Respawn;
+            RespawnContentCatalog loaded;
+            try
+            {
+                loaded = RespawnContentCatalog.Load(RootPath);
+            }
+            catch (Exception exception)
+            {
+                return KeepOnFailure(name, GameDataPaths.RespawnFileName, RootPath, exception, 1);
+            }
+
+            if (loaded.StartLocationError is string startLocationError)
+                return new(name, false, 1, ["NewCharacter.json: " + startLocationError]);
+
+            _respawnContent = loaded;
+            return new(name, true, 1, []);
+        }
+
+        /// <summary>Reads ComboNames.json again and swaps it in; a missing or broken file keeps the current names.</summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadComboNames()
+        {
+            const string name = GameDataStoreReloadNames.ComboNames;
+            try
+            {
+                ComboNameCatalog? loaded = ComboNameCatalog.Read(RootPath);
+                if (loaded == null)
+                    return KeepOnMissing(name, GameDataPaths.ResolveFile(RootPath, GameDataPaths.ComboNamesFileName),
+                        _comboNames.Clans.Count);
+                _comboNames = loaded;
+                return new(name, true, loaded.Clans.Count, []);
+            }
+            catch (Exception exception)
+            {
+                return KeepOnFailure(name, GameDataPaths.ComboNamesFileName, RootPath, exception, _comboNames.Clans.Count);
+            }
+        }
+
+        /// <summary>
+        /// Reads Organizations.json and GoverningForms.json again and swaps them in. Files that are missing, fail to parse
+        /// or fail validation keep the current rules: a reload never turns organizations off. Ranks and forms a player
+        /// was shown keep their names until the organization next changes or the player logs in again.
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadOrganizations()
+        {
+            const string name = GameDataStoreReloadNames.Organizations;
+            ZoneEngine_New.Core.Organizations.OrganizationRules loaded;
+            try
+            {
+                loaded = ZoneEngine_New.Core.Organizations.OrganizationRules.Read(RootPath);
+            }
+            catch (Exception exception)
+            {
+                return KeepOnFailure(name, GameDataPaths.OrganizationsFileName, RootPath, exception, _organizations.Forms.Count);
+            }
+
+            if (!loaded.Enabled)
+                return new(name, false, _organizations.Forms.Count, [loaded.DisabledReason ?? "the rules did not load."]);
+
+            _organizations = loaded;
+            return new(name, true, loaded.Forms.Count, []);
+        }
+
+        /// <summary>
+        /// Reads SpawnExclusions.json again and swaps it in; a broken file keeps the current list, a missing one clears
+        /// it. Running playfields apply it when their spawn points are rebuilt (the Playfields reload).
+        /// </summary>
+        internal AORebirth.Modules.Content.GameDataReloadResult ReloadSpawnExclusions()
+        {
+            const string name = GameDataStoreReloadNames.SpawnExclusions;
+            try
+            {
+                SpawnExclusionCatalog loaded = SpawnExclusionCatalog.Read(RootPath);
+                _spawnExclusions = loaded;
+                return new(name, true, loaded.Count, []);
+            }
+            catch (Exception exception)
+            {
+                return KeepOnFailure(name, GameDataPaths.SpawnExclusionsFileName, RootPath, exception, _spawnExclusions.Count);
+            }
+        }
+
+        /// <summary>MonsterData.json's tables, swapped together.</summary>
+        private sealed record MonsterDataTables(
+            Dictionary<int, int> CatMeshByMonsterData,
+            Dictionary<int, (int? Mass, int? CharRadius)> BodyStatsByMonsterData,
+            Dictionary<int, int> FeaturesByMonsterData,
+            // CATMesh -> the CharRadius every MonsterData record with that mesh gives it; 0 when the records disagree.
+            Dictionary<int, int> CharRadiusByCatMesh)
+        {
+            public static MonsterDataTables Empty { get; } = new(new(), new(), new(), new());
         }
 
         #endregion

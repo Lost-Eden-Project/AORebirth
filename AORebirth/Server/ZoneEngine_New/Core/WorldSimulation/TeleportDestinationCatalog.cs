@@ -55,34 +55,89 @@ namespace ZoneEngine_New.Core.WorldSimulation
             AllowTrailingCommas = true
         };
 
-        readonly Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, int Type, uint Instance)> _routes = new();
-        readonly Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)> _landings = new();
+        /// <summary>The name the routes reload under.</summary>
+        public const string ReloadName = "TeleportRoutes";
+
+        /// <summary>The routes and landings, swapped together by <see cref="Reload"/>; every lookup reads them once.</summary>
+        sealed record Tables(
+            Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, int Type, uint Instance)> Routes,
+            Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)> Landings);
+
+        volatile Tables _tables;
         readonly Action<string>? _warn;
 
         public TeleportDestinationCatalog(IEnumerable<TeleportRoute> rows, Action<string>? warn = null)
         {
             ArgumentNullException.ThrowIfNull(rows);
             _warn = warn;
+            _tables = Build(rows);
+        }
+
+        static Tables Build(IEnumerable<TeleportRoute> rows)
+        {
+            var routes = new Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, int Type, uint Instance)>();
+            var landings = new Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)>();
             foreach (TeleportRoute row in rows)
             {
                 var key = (row.Playfield, row.StatelType, row.StatelInstance);
                 if (row.DestinationX is float x && row.DestinationY is float y && row.DestinationZ is float z)
                 {
                     var landing = (row.DestinationPlayfield, x, y, z, row.SetsSavePoint);
-                    if (_landings.TryGetValue(key, out var existingLanding) && existingLanding != landing)
+                    if (landings.TryGetValue(key, out var existingLanding) && existingLanding != landing)
                         throw new InvalidDataException($"Conflicting teleport landings for {key}.");
-                    _landings[key] = landing;
+                    landings[key] = landing;
                     continue;
                 }
 
                 var target = (row.DestinationPlayfield, row.DestinationType, row.DestinationInstance);
-                if (_routes.TryGetValue(key, out var existing) && existing != target)
+                if (routes.TryGetValue(key, out var existing) && existing != target)
                     throw new InvalidDataException($"Conflicting teleport routes for {key}.");
-                _routes[key] = target;
+                routes[key] = target;
+            }
+
+            return new Tables(routes, landings);
+        }
+
+        public int Count
+        {
+            get
+            {
+                Tables tables = _tables;
+                return tables.Routes.Count + tables.Landings.Count;
             }
         }
 
-        public int Count => _routes.Count + _landings.Count;
+        /// <summary>
+        /// Reads TeleportRoutes.json again (the override folder's copy first) and swaps the routes and landings in. Door
+        /// and landing lookups use them at once; a playfield's door dynels were rewritten from the routes when its
+        /// geometry was read, so a running playfield shows its old door targets until it is built again (the Playfields
+        /// reload drops the idle ones). A file that is missing, fails to parse or conflicts keeps the current routes.
+        /// Never on a playfield tick.
+        /// </summary>
+        public AORebirth.Modules.Content.GameDataReloadResult Reload(string root)
+        {
+            string path = GameDataPaths.ResolveFile(root, GameDataPaths.TeleportRoutesFileName);
+            if (!File.Exists(path))
+                return new AORebirth.Modules.Content.GameDataReloadResult(ReloadName, false, Count,
+                    [GameDataPaths.TeleportRoutesFileName + " not found at " + path]);
+
+            Tables loaded;
+            try
+            {
+                loaded = Build(Parse(File.ReadAllText(path)));
+            }
+            catch (Exception exception) when (exception is JsonException or FormatException or OverflowException
+                or ArgumentException or InvalidDataException or KeyNotFoundException or InvalidOperationException
+                or IOException or UnauthorizedAccessException)
+            {
+                return new AORebirth.Modules.Content.GameDataReloadResult(ReloadName, false, Count,
+                    [GameDataPaths.TeleportRoutesFileName + ": " + exception.Message]);
+            }
+
+            _tables = loaded;
+            return new AORebirth.Modules.Content.GameDataReloadResult(ReloadName, true,
+                loaded.Routes.Count + loaded.Landings.Count, []);
+        }
 
         /// <summary>
         /// Reads TeleportRoutes.json through the GameData override folder. A missing file routes nothing; a malformed
@@ -178,7 +233,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
             out Vector3 landing,
             out bool setsSavePoint)
         {
-            if (_landings.TryGetValue((playfield, statelType, statelInstance), out var target))
+            if (_tables.Landings.TryGetValue((playfield, statelType, statelInstance), out var target))
             {
                 destinationPlayfield = target.Playfield;
                 landing = new Vector3(target.X, target.Y, target.Z);
@@ -200,7 +255,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
             out int destinationType,
             out uint destinationInstance)
         {
-            if (_routes.TryGetValue((playfield, statelType, statelInstance), out var target))
+            if (_tables.Routes.TryGetValue((playfield, statelType, statelInstance), out var target))
             {
                 destinationPlayfield = target.Playfield;
                 destinationType = target.Type;
@@ -217,9 +272,10 @@ namespace ZoneEngine_New.Core.WorldSimulation
         public void Apply(int sourcePlayfieldId, PlayfieldDynels? dynels)
         {
             if (dynels?.Dynels == null) return;
+            var routes = _tables.Routes;
             foreach (PlayfieldDynel dynel in dynels.Dynels)
             {
-                if (!_routes.TryGetValue((sourcePlayfieldId, dynel.IdentityType, unchecked((uint)dynel.IdentityInstance)), out var target)
+                if (!routes.TryGetValue((sourcePlayfieldId, dynel.IdentityType, unchecked((uint)dynel.IdentityInstance)), out var target)
                     || dynel.Modifiers == null) continue;
                 foreach (Modifier modifier in dynel.Modifiers.Values)
                 {

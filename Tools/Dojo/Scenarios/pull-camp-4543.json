@@ -1,0 +1,7 @@
+{
+  // A tight Shadowlands camp: every way of pulling it, 20 times each.
+  "Playfield": 4543,
+  "At": [ 835.6, 1409.5 ],
+  "Pulls": [ "face", "face-camp", "debuff", "taunt", "hit" ],
+  "Trials": 20
+}

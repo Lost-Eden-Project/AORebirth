@@ -130,10 +130,16 @@ public sealed class OrganizationRules
         AllowTrailingCommas = true
     };
 
+    /// <summary>
+    /// Organizations.json and GoverningForms.json through the GameData override folder. Missing files give disabled
+    /// rules; a file that fails to parse or validate throws (the reload keeps the current rules).
+    /// </summary>
+    public static OrganizationRules Read(string root) => Parse(root);
+
     static OrganizationRules Parse(string root)
     {
-        string rulesPath = Path.Combine(root, GameDataPaths.OrganizationsFileName);
-        string formsPath = Path.Combine(root, GameDataPaths.GoverningFormsFileName);
+        string rulesPath = GameDataPaths.ResolveFile(root, GameDataPaths.OrganizationsFileName);
+        string formsPath = GameDataPaths.ResolveFile(root, GameDataPaths.GoverningFormsFileName);
         if (!File.Exists(rulesPath))
             return Disabled(GameDataPaths.OrganizationsFileName + " not found at " + rulesPath);
         if (!File.Exists(formsPath))

@@ -20,7 +20,11 @@ namespace ZoneEngine_New.Core.WorldSimulation
     {
         public const string FileName = "WaterExits.json";
 
-        static readonly ConcurrentDictionary<string, WaterExitCatalog> ByRoot = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The name the catalog reloads under.</summary>
+        public const string ReloadName = "WaterExits";
+
+        static readonly ZoneEngine_New.Core.GameData.ReloadableRootCache<WaterExitCatalog> ByRoot =
+            new(Load, catalog => catalog._exits.Count);
 
         static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -36,11 +40,14 @@ namespace ZoneEngine_New.Core.WorldSimulation
             _exits = exits;
         }
 
-        public static WaterExitCatalog For(string gameDataRoot)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
-            return ByRoot.GetOrAdd(gameDataRoot, Load);
-        }
+        public static WaterExitCatalog For(string gameDataRoot) => ByRoot.For(gameDataRoot);
+
+        /// <summary>
+        /// Reads the file again. A playfield's water triggers are built from it when the playfield builds, so a running
+        /// playfield keeps its exits until it is built again. A broken file keeps the current catalog.
+        /// </summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => ByRoot.Reload(gameDataRoot, ReloadName, FileName);
 
         public bool TryGet(int playfieldId, out WaterExit exit)
         {
@@ -57,7 +64,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
         static WaterExitCatalog Load(string root)
         {
             var exits = new Dictionary<int, WaterExit>();
-            string path = Path.Combine(root, FileName);
+            string path = AORebirth.Core.GameData.GameDataPaths.ResolveFile(root, FileName);
             if (!File.Exists(path))
                 return new WaterExitCatalog(exits);
 

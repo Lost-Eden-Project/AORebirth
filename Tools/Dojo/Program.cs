@@ -1,0 +1,184 @@
+namespace Dojo;
+
+using System.Globalization;
+using System.Text.Json;
+
+using AORebirth.Core.GameData;
+
+using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Mobs;
+
+static class Program
+{
+    const string Usage = """
+        The dojo: real playfields from the runtime GameData (AO_REBIRTH_GAMEDATA_PATH) on the real zone engine.
+
+          dojo camps <playfield> [--top 20]
+              Spawn points that call for help (AssistanceRadius > 0), most neighbours within their call first.
+
+          dojo pull <playfield> --at x,z [--from x,z] [--pulls face,face-camp,debuff,taunt,hit] [--trials 10]
+                    [--level N] [--side neutral|clan|omni] [--gameplay path] [--camp-radius 30] [--approach 40]
+                    [--pull-range 25] [--chase-seconds 20] [--verbose]
+              Pulls the camp at --at each way, --trials times (respawning the camp between trials), and reports who came.
+
+          dojo run <scenario.json>
+              A pull scenario saved as JSON: the pull options by name, e.g.
+              { "Playfield": 585, "At": [ 1234, 2345 ], "Pulls": [ "face", "taunt" ], "Trials": 20 }
+        """;
+
+    static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip };
+
+    static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+            {
+                Console.WriteLine(Usage);
+                return args.Length == 0 ? 2 : 0;
+            }
+
+            return args[0].ToLowerInvariant() switch
+            {
+                "camps" => Camps(args),
+                "pull" => Pull(ParsePull(args)),
+                "run" => Pull(LoadScenario(args)),
+                _ => throw new DojoException("Unknown command '" + args[0] + "'.\n" + Usage)
+            };
+        }
+        catch (DojoException error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 2;
+        }
+    }
+
+    static int Pull(PullOptions options)
+    {
+        using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
+        options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
+        if (options.From != null)
+            options.From = WithFloorHeight(world.Data, options.Playfield, options.From);
+        return new PullSim(world, options).Run();
+    }
+
+    /// <summary>An x,z point gets the height of the nearest spawn point, so it lands on the camp's floor.</summary>
+    static float[] WithFloorHeight(IGameData data, int playfield, float[] point)
+    {
+        if (point.Length != 2)
+            return point;
+
+        float y = 0;
+        double best = double.MaxValue;
+        foreach (PlayfieldSpawnEntry entry in data.GetPlayfieldSpawns(playfield).Spawns ?? [])
+        {
+            if (entry.Position is not { Length: >= 3 } position)
+                continue;
+            double dx = position[0] - point[0], dz = position[2] - point[1];
+            double distance = dx * dx + dz * dz;
+            if (distance < best)
+                (best, y) = (distance, position[1]);
+        }
+
+        return [point[0], y, point[1]];
+    }
+
+    static int Camps(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo camps <playfield> [--top 20]");
+        int top = int.Parse(Option(args, "--top") ?? "20", CultureInfo.InvariantCulture);
+
+        var logger = new DojoLogger(verbose: false);
+        var data = new GameDataStore(logger);
+        PlayfieldSpawnEntry[] spawns = (data.GetPlayfieldSpawns(playfield).Spawns ?? [])
+            .Where(entry => entry.Position is { Length: >= 3 } && !string.IsNullOrEmpty(entry.HashText)).ToArray();
+        if (spawns.Length == 0)
+            throw new DojoException("Playfield " + playfield + " has no spawn points in " + data.RootPath + ".");
+
+        var templates = new List<MobTemplate>();
+        var rows = new List<(PlayfieldSpawnEntry Entry, int Neighbours, string Name)>();
+        foreach (PlayfieldSpawnEntry entry in spawns.Where(entry => entry.AssistanceRadius > 0))
+        {
+            float reach = Math.Min(entry.AssistanceRadius, 30);
+            int neighbours = spawns.Count(other => !ReferenceEquals(other, entry) && Distance(entry, other) <= reach);
+            templates.Clear();
+            data.CollectMobSpawns(entry.HashText, entry.MinLevel, templates);
+            rows.Add((entry, neighbours, templates.Count > 0 ? templates[0].Name : "?"));
+        }
+
+        Console.WriteLine($"Playfield {playfield}: {spawns.Length} spawn points, {rows.Count} with AssistanceRadius > 0.");
+        Console.WriteLine("    x        z      AR  Levels   Points in reach  Mob");
+        foreach (var row in rows.OrderByDescending(row => row.Neighbours).ThenByDescending(row => row.Entry.AssistanceRadius).Take(top))
+        {
+            float[] p = row.Entry.Position;
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0,7:0.0}  {1,7:0.0}  {2,4}  {3,3}-{4,-3}  {5,15}  {6} ({7})",
+                p[0], p[2], row.Entry.AssistanceRadius, row.Entry.MinLevel, row.Entry.MaxLevel, row.Neighbours, row.Name, row.Entry.HashText));
+        }
+
+        return 0;
+    }
+
+    static double Distance(PlayfieldSpawnEntry a, PlayfieldSpawnEntry b)
+    {
+        double dx = a.Position[0] - b.Position[0], dz = a.Position[2] - b.Position[2];
+        return Math.Sqrt(dx * dx + dz * dz);
+    }
+
+    static PullOptions ParsePull(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo pull <playfield> --at x,z ...");
+
+        var options = new PullOptions
+        {
+            Playfield = playfield,
+            At = Floats(Option(args, "--at") ?? throw new DojoException("--at x,z is required")),
+            From = Option(args, "--from") is string from ? Floats(from) : null,
+            Level = Option(args, "--level") is string level ? int.Parse(level, CultureInfo.InvariantCulture) : null,
+            Side = Option(args, "--side") ?? "neutral",
+            Gameplay = Option(args, "--gameplay"),
+            Verbose = args.Contains("--verbose")
+        };
+        if (Option(args, "--pulls") is string pulls)
+            options.Pulls = pulls.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (Option(args, "--trials") is string trials)
+            options.Trials = int.Parse(trials, CultureInfo.InvariantCulture);
+        if (Option(args, "--camp-radius") is string camp)
+            options.CampRadius = float.Parse(camp, CultureInfo.InvariantCulture);
+        if (Option(args, "--approach") is string approach)
+            options.Approach = float.Parse(approach, CultureInfo.InvariantCulture);
+        if (Option(args, "--pull-range") is string range)
+            options.PullRange = float.Parse(range, CultureInfo.InvariantCulture);
+        if (Option(args, "--chase-seconds") is string chase)
+            options.ChaseSeconds = float.Parse(chase, CultureInfo.InvariantCulture);
+        return options;
+    }
+
+    static PullOptions LoadScenario(string[] args)
+    {
+        if (args.Length < 2)
+            throw new DojoException("dojo run <scenario.json>");
+        string path = Path.GetFullPath(args[1]);
+        if (!File.Exists(path))
+            throw new DojoException("No scenario at " + path + ".");
+        PullOptions options = JsonSerializer.Deserialize<PullOptions>(File.ReadAllText(path), Json)
+            ?? throw new DojoException("The scenario at " + path + " is empty.");
+        if (options.Playfield <= 0 || options.At.Length < 2)
+            throw new DojoException("A scenario needs Playfield and At.");
+        // A relative Gameplay path in a scenario is beside the scenario.
+        if (options.Gameplay != null && !Path.IsPathRooted(options.Gameplay))
+            options.Gameplay = Path.Combine(Path.GetDirectoryName(path)!, options.Gameplay);
+        options.Verbose |= args.Contains("--verbose");
+        return options;
+    }
+
+    static string? Option(string[] args, string name)
+    {
+        int index = Array.IndexOf(args, name);
+        return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+    }
+
+    static float[] Floats(string text)
+        => text.Split(',', StringSplitOptions.TrimEntries).Select(part => float.Parse(part, CultureInfo.InvariantCulture)).ToArray();
+}

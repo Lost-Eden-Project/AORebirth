@@ -1,0 +1,2 @@
+- Changed: tools and items used against a monster now need a clear line of sight to it, and stay within the item's range when it has one, the same as perks and nanos.
+- Changed: a taunted monster comes for you from as far as it can see you, instead of ignoring a taunt from outside its usual notice range.

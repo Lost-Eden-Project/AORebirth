@@ -1,0 +1,2 @@
+- Changed: How far a monster's call for help carries no longer depends on how big it is. Large monsters standing apart no longer all join a fight because their bodies overlap.
+- Changed: Running up and hitting a monster now alerts the most friends, its whole group in most camps. Taunting with an Aggression Enhancer alerts fewer, and walking up and getting noticed is still the quietest way to pull.

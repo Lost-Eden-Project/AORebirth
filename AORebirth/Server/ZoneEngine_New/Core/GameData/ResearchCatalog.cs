@@ -20,7 +20,17 @@ namespace ZoneEngine_New.Core.GameData
     {
         static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-        static readonly Lazy<ResearchCatalog> DefaultCatalog = new(() => LoadOrEmpty(GameDataPaths.ResolveRuntimeRoot()));
+        /// <summary>The name the catalog reloads under.</summary>
+        public const string ReloadName = "Research";
+
+        static readonly ReloadableRuntimeCatalog<ResearchCatalog> DefaultCatalog = new(LoadOrEmpty, Load, catalog => catalog.Count);
+
+        /// <summary>
+        /// Reads Research.json again. A player takes the catalog at login, so online players keep theirs until they next
+        /// log in. A broken file keeps the current catalog.
+        /// </summary>
+        public static AORebirth.Modules.Content.GameDataReloadResult Reload(string gameDataRoot)
+            => DefaultCatalog.Reload(gameDataRoot, ReloadName, GameDataPaths.ResearchFileName);
 
         readonly Dictionary<int, ResearchTier> _tiers;
 
@@ -29,7 +39,7 @@ namespace ZoneEngine_New.Core.GameData
         public static ResearchCatalog Empty { get; } = new(new Dictionary<int, ResearchTier>());
 
         /// <summary>Catalog from the runtime GameData folder. Empty, with an error logged, when it cannot be loaded.</summary>
-        public static ResearchCatalog Default => DefaultCatalog.Value;
+        public static ResearchCatalog Default => DefaultCatalog.Current;
 
         public int Count => _tiers.Count;
 
@@ -37,7 +47,7 @@ namespace ZoneEngine_New.Core.GameData
 
         public static ResearchCatalog Load(string root)
         {
-            string path = Path.Combine(root, GameDataPaths.ResearchFileName);
+            string path = GameDataPaths.ResolveFile(root, GameDataPaths.ResearchFileName);
             ResearchFile file = JsonSerializer.Deserialize<ResearchFile>(File.ReadAllText(path), JsonOptions)
                 ?? throw Invalid("empty file");
 

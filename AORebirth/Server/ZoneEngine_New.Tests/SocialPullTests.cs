@@ -36,7 +36,7 @@ namespace ZoneEngine_New.Tests
     /// threatOnlyRadiusPercent; damage calls at the full radius from wherever the mob is. Each louder act on the same
     /// mob calls again, so the call always reaches the loudest act so far, whatever order the acts came in.
     /// Here the call radius is 20 m: proximity 25% (5 m), threat 60% (12 m), taunt 100% (20 m). The pack stands west of
-    /// the puller's mob at about 2 m, 8 m and 15 m edge to edge.
+    /// the puller's mob with centres 3 m, 9 m and 16 m away; calls are measured centre to centre, whatever the bodies.
     /// </summary>
     [TestClass]
     public sealed class SocialPullTests
@@ -51,8 +51,8 @@ namespace ZoneEngine_New.Tests
 
             Assert.IsTrue(world.Caller.Brain.Hate.Contains(player.Identity), "the mob noticed the player");
             Assert.IsTrue(world.Hates(world.Near, player), "the mate right beside it comes");
-            Assert.IsFalse(world.Hates(world.Mid, player), "a face pull reached the mate 8 m off");
-            Assert.IsFalse(world.Hates(world.Far, player), "a face pull reached the mate 15 m off");
+            Assert.IsFalse(world.Hates(world.Mid, player), "a face pull reached the mate 9 m off");
+            Assert.IsFalse(world.Hates(world.Far, player), "a face pull reached the mate 16 m off");
         }
 
         [TestMethod]
@@ -169,15 +169,154 @@ namespace ZoneEngine_New.Tests
         }
 
         [TestMethod]
-        public void ShippedConfigMakesTheFacePullTheQuietestPull()
+        public void ShippedConfigKeepsTheFacePullQuieterThanATauntOrAHit()
         {
             GameplaySocialAggro shipped = GameplaySettings.Load(ShippedGameplayConfig()).SocialAggro;
 
-            Assert.IsTrue(shipped.ProximityRadiusPercent < shipped.ThreatOnlyRadiusPercent);
-            Assert.IsTrue(shipped.ThreatOnlyRadiusPercent <= shipped.TauntRadiusPercent);
+            Assert.IsTrue(shipped.ProximityRadiusPercent < shipped.TauntRadiusPercent, "a face pull is quieter than a taunt");
+            Assert.AreEqual(shipped.TauntRadiusPercent, shipped.ThreatOnlyRadiusPercent, "a debuff pull is as loud as a taunt");
+            Assert.IsTrue(shipped.TauntRadiusPercent < 100f, "a first hit calls the most");
+            // radiusPercent went from 50 to 100 with these halved: guards and NPC fights with no spawn radius still call 10 m.
+            Assert.AreEqual(10f, shipped.RadiusFor(0, guards: true));
+            Assert.AreEqual(10f, shipped.RadiusFor(0, npcAttacker: true));
             Assert.IsTrue(shipped.RadiusFor(20, call: SocialCall.Proximity) < shipped.RadiusFor(20, call: SocialCall.Taunt));
             Assert.AreEqual(shipped.RadiusFor(20, guards: true), shipped.RadiusFor(20, guards: true, call: SocialCall.Proximity),
                 "guards answering a guard keep the full radius");
+            Assert.IsTrue(shipped.SearchRadius >= shipped.RadiusFor((int)shipped.MaxRadius, call: SocialCall.Taunt),
+                "the search for helpers reaches as far as the widest call");
+        }
+
+        /// <summary>
+        /// The Callous Mortiig camp on 4540 (Lost Eden, 2026-11-28): the taunted mob, three more Mortiigs at 5.3, 6.1 and
+        /// 9.0 m and an Aniuchach of its clan at 13.4 m, centre to centre. Their 7 m bodies (9 m for the Aniuchach)
+        /// overlap, so measured edge to edge every one of them was inside any call: a face pull brought all five, like a
+        /// taunt. The spawn point's AssistanceRadius is 16; this rig has no spawn point, so it is the default radius.
+        /// </summary>
+        sealed class MortiigCamp : IDisposable
+        {
+            public MortiigCamp()
+            {
+                GameplaySocialAggro shipped = GameplaySettings.Load(ShippedGameplayConfig()).SocialAggro;
+                World = new PullWorld(new GameplaySocialAggro
+                {
+                    DefaultRadius = 16, MaxRadius = shipped.MaxRadius, RadiusPercent = shipped.RadiusPercent,
+                    ProximityRadiusPercent = shipped.ProximityRadiusPercent, ThreatOnlyRadiusPercent = shipped.ThreatOnlyRadiusPercent,
+                    TauntRadiusPercent = shipped.TauntRadiusPercent, SameClanOnly = shipped.SameClanOnly,
+                    RequireLineOfSight = shipped.RequireLineOfSight, MaxHelpers = shipped.MaxHelpers, Chain = shipped.Chain
+                }, pack: false);
+                World.Caller.Stats.Set(CharacterStat.CharRadius, 7);
+                World.Caller.Stats.Set(CharacterStat.Scale, 100);
+                Pack =
+                [
+                    World.Mob(1011, new Vector3(-5.3, 0, 0), body: 7),
+                    World.Mob(1012, new Vector3(0, 0, 6.1), body: 7),
+                    World.Mob(1013, new Vector3(0, 0, -9.0), body: 7),
+                    World.Mob(1014, new Vector3(-13.4, 0, 0), body: 9)
+                ];
+            }
+
+            public PullWorld World { get; }
+
+            public NpcCharacter[] Pack { get; }
+
+            /// <summary>Mobs fighting <paramref name="player"/>, the pulled one included.</summary>
+            public int Pulled(Player player) => 1 + Pack.Count(mob => World.Hates(mob, player));
+
+            public void Dispose() => World.Dispose();
+        }
+
+        [TestMethod]
+        public void AFacePullOnTheMortiigCampBringsTwo()
+        {
+            using var camp = new MortiigCamp();
+            Player player = camp.World.Player(10, new Vector3(10, 0, 0));
+
+            camp.World.FacePull(player);
+
+            Assert.AreEqual(2, camp.Pulled(player), "walking up to the Mortiig pulls it and the mate 5.3 m off");
+            Assert.IsTrue(camp.World.Hates(camp.Pack[0], player));
+        }
+
+        [TestMethod]
+        public void AnAggressionEnhancerOnTheMortiigCampBringsFour()
+        {
+            using var camp = new MortiigCamp();
+            Player player = camp.World.Player(10, new Vector3(30, 0, 0));
+
+            Assert.IsTrue(camp.World.Taunt(player, camp.World.Caller));
+
+            Assert.AreEqual(4, camp.Pulled(player), "the taunt brings the Mortiigs within 11.2 m and leaves the Aniuchach");
+            Assert.IsFalse(camp.World.Hates(camp.Pack[3], player));
+        }
+
+        [TestMethod]
+        public void ADebuffOnTheMortiigCampBringsAsManyAsAnAggressionEnhancer()
+        {
+            using var camp = new MortiigCamp();
+            Player player = camp.World.Player(10, new Vector3(30, 0, 0));
+
+            // A hostile nano that did no damage (NanoRuntime.AddHostileThreat).
+            camp.World.Caller.Brain!.AddThreatFrom(player, NpcAiRules.ProximityHate);
+
+            Assert.AreEqual(4, camp.Pulled(player), "a debuff pull is as loud as a taunt");
+        }
+
+        [TestMethod]
+        public void AFirstHitOnTheMortiigCampBringsTheWholePack()
+        {
+            using var camp = new MortiigCamp();
+            Player player = camp.World.Player(10, new Vector3(10, 0, 0));
+
+            camp.World.Caller.Brain!.AddThreatFrom(player, 50f, fromDamage: true);
+
+            Assert.AreEqual(5, camp.Pulled(player), "running up and swinging brings the whole camp, the Aniuchach included");
+        }
+
+        [TestMethod]
+        public void AFirstHitAfterAFacePullStillBringsTheWholePack()
+        {
+            using var camp = new MortiigCamp();
+            Player player = camp.World.Player(10, new Vector3(10, 0, 0));
+            camp.World.FacePull(player);
+            Assert.AreEqual(2, camp.Pulled(player));
+
+            camp.World.Caller.Brain!.AddThreatFrom(player, 50f, fromDamage: true);
+
+            Assert.AreEqual(5, camp.Pulled(player), "swinging at a face-pulled mob beside its pack kept the face pull's quiet call");
+        }
+
+        [TestMethod]
+        public void ABigBodyDoesNotCarryACallFurther()
+        {
+            // Two 7 m bodies with centres 9 m apart overlap; the 5 m face-pull call must still not reach the second.
+            using var world = new PullWorld(pack: false);
+            world.Caller.Stats.Set(CharacterStat.CharRadius, 7);
+            world.Caller.Stats.Set(CharacterStat.Scale, 100);
+            NpcCharacter mate = world.Mob(1021, new Vector3(-9, 0, 0), body: 7);
+            Assert.IsTrue(world.Caller.GetEdgeDistanceTo(mate) < 0, "the bodies overlap");
+            Player player = world.Player(10, new Vector3(10, 0, 0));
+
+            world.FacePull(player);
+
+            Assert.IsFalse(world.Hates(mate, player), "the bodies' size carried the call 9 m");
+        }
+
+        [TestMethod]
+        public void ADebuffAfterAFacePullDoesNotCallAgain()
+        {
+            // Face pull 35% (7 m), debuff 30% (6 m) of 20 m: the debuff is the quieter act and must not call a second time.
+            using var world = new PullWorld(new GameplaySocialAggro
+            {
+                DefaultRadius = 20, MaxRadius = 30, ProximityRadiusPercent = 35, ThreatOnlyRadiusPercent = 30, TauntRadiusPercent = 70
+            });
+            Player player = world.Player(10, new Vector3(4, 0, 0));
+            world.Caller.Brain!.TryProximityAggro(player);
+            Assert.IsTrue(world.Hates(world.Near, player) && !world.Hates(world.Mid, player), "the face pull called 7 m");
+            world.Near.Brain!.ClearHate();
+
+            world.Caller.Brain.AddThreatFrom(player, NpcAiRules.ProximityHate);
+
+            Assert.IsFalse(world.Hates(world.Near, player), "a debuff quieter than the face pull called again");
         }
 
         [TestMethod]
@@ -188,11 +327,11 @@ namespace ZoneEngine_New.Tests
             try
             {
                 string shipped = System.IO.File.ReadAllText(ShippedGameplayConfig());
-                Assert.IsTrue(shipped.Contains("\"proximityRadiusPercent\": 25,") && shipped.Contains("\"tauntRadiusPercent\": 100,"));
+                Assert.IsTrue(shipped.Contains("\"proximityRadiusPercent\": 35,") && shipped.Contains("\"tauntRadiusPercent\": 70,"));
                 foreach ((string good, string bad) in new[]
                 {
-                    ("\"proximityRadiusPercent\": 25,", "\"proximityRadiusPercent\": -1,"),
-                    ("\"tauntRadiusPercent\": 100,", "\"tauntRadiusPercent\": 101,")
+                    ("\"proximityRadiusPercent\": 35,", "\"proximityRadiusPercent\": -1,"),
+                    ("\"tauntRadiusPercent\": 70,", "\"tauntRadiusPercent\": 101,")
                 })
                 {
                     string path = System.IO.Path.Combine(dir, "Gameplay.json");
@@ -217,7 +356,7 @@ namespace ZoneEngine_New.Tests
             readonly DynelRegistry _registry = new();
             readonly PlayfieldLocality _locality = new(PlayfieldId, null);
 
-            public PullWorld(GameplaySocialAggro? social = null)
+            public PullWorld(GameplaySocialAggro? social = null, bool pack = true)
             {
                 Services = new ServiceCollection()
                     .AddSingleton(_registry)
@@ -240,6 +379,8 @@ namespace ZoneEngine_New.Tests
                 Set("<FightModes>k__BackingField", DistrictFightModes.None);
 
                 Caller = Mob(1001, new Vector3(0, 0, 0));
+                if (!pack)
+                    return;
                 Near = Mob(1002, new Vector3(-3, 0, 0));
                 Mid = Mob(1003, new Vector3(-9, 0, 0));
                 Far = Mob(1004, new Vector3(-16, 0, 0));
@@ -251,11 +392,12 @@ namespace ZoneEngine_New.Tests
 
             public NpcCharacter Caller { get; }
 
-            public NpcCharacter Near { get; }
+            /// <summary>The default pack, centres 3, 9 and 16 m west of the caller; unset when built without it.</summary>
+            public NpcCharacter Near { get; } = null!;
 
-            public NpcCharacter Mid { get; }
+            public NpcCharacter Mid { get; } = null!;
 
-            public NpcCharacter Far { get; }
+            public NpcCharacter Far { get; } = null!;
 
             void Set(string field, object value)
                 => typeof(Playfield).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Playfield, value);
@@ -267,7 +409,8 @@ namespace ZoneEngine_New.Tests
             {
                 Caller.Brain!.TryProximityAggro(player);
                 Assert.AreEqual(NpcAiRules.ProximityHate, Caller.Brain.Hate.ThreatOf(player.Identity), "the face pull did not happen");
-                Assert.IsFalse(Hates(Mid, player) || Hates(Far, player), "the face pull reached past the mate beside the mob");
+                if (Mid != null)
+                    Assert.IsFalse(Hates(Mid, player) || Hates(Far, player), "the face pull reached past the mate beside the mob");
             }
 
             public Player Player(int id, Vector3 at)
@@ -284,8 +427,8 @@ namespace ZoneEngine_New.Tests
                 return player;
             }
 
-            /// <summary>A hostile level 60 mob of the pack's kind, with its brain.</summary>
-            public NpcCharacter Mob(int id, Vector3 at)
+            /// <summary>A hostile level 60 mob of the pack's kind, with its brain; <paramref name="body"/> m collision radius.</summary>
+            public NpcCharacter Mob(int id, Vector3 at, int? body = null)
             {
                 var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = id }, new Items())
                 {
@@ -293,6 +436,11 @@ namespace ZoneEngine_New.Tests
                     Attackable = true,
                     Position = at
                 };
+                if (body is int radius)
+                {
+                    npc.Stats.Set(CharacterStat.CharRadius, radius);
+                    npc.Stats.Set(CharacterStat.Scale, 100);
+                }
                 npc.Stats.Set(CharacterStat.Level, 60);
                 npc.Stats.Set(CharacterStat.MaxHealth, 1000);
                 npc.Stats.Set(CharacterStat.Health, 1000);

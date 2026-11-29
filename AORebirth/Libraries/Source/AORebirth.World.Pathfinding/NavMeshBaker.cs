@@ -60,35 +60,24 @@ namespace AORebirth.World.Pathfinding
                 maxPolys = MaxPolysPerTile
             };
 
-            var mesh = new DtNavMesh();
-            mesh.Init(navParams, settings.VertsPerPoly);
-
-            int added = 0;
             int tilesWithPolys = 0;
             for (int i = 0; i < tiles.Count; i++)
             {
                 RcPolyMesh? polyMesh = tiles[i].Mesh;
                 if (polyMesh != null && polyMesh.npolys > 0)
                     tilesWithPolys++;
+            }
 
-                DtMeshData? data = CreateTile(tiles[i], config, settings);
-                if (data == null)
-                    continue;
+            DtNavMesh mesh = Assemble(tiles, config, settings, navParams, null, collision.PlayfieldId, out int added);
 
-                DtStatus status = mesh.AddTile(data, 0, 0, out _);
-                if (status.Failed())
-                {
-                    throw new InvalidDataException(
-                        "Detour rejected navmesh tile "
-                        + tiles[i].TileX
-                        + ","
-                        + tiles[i].TileZ
-                        + " for playfield "
-                        + collision.PlayfieldId
-                        + ".");
-                }
-
-                added++;
+            // Drop links need the whole mesh's connectivity, so they come from a first assembly and are baked into a
+            // second: only the Detour tile data is rebuilt, never the Recast voxelisation.
+            NavMeshDropLinkReport? drops = null;
+            if (added > 0 && settings.DropLinks.Enabled)
+            {
+                drops = NavMeshDropLinks.Generate(mesh, collision, settings);
+                if (drops.Links.Count > 0)
+                    mesh = Assemble(tiles, config, settings, navParams, drops, collision.PlayfieldId, out added);
             }
 
             if (added == 0)
@@ -105,7 +94,60 @@ namespace AORebirth.World.Pathfinding
                     + ").");
             }
 
-            return new NavMeshBakeResult(collision.PlayfieldId, triangleCount, added, mesh, settings);
+            return new NavMeshBakeResult(collision.PlayfieldId, triangleCount, added, mesh, settings) { DropLinks = drops };
+        }
+
+        /// <summary>Builds a Detour mesh from the Recast tiles, with <paramref name="drops"/>'s links when given.</summary>
+        static DtNavMesh Assemble(
+            List<RcBuilderResult> tiles,
+            RcConfig config,
+            NavMeshBuildSettings settings,
+            DtNavMeshParams navParams,
+            NavMeshDropLinkReport? drops,
+            int playfieldId,
+            out int added)
+        {
+            Dictionary<(int, int), List<NavMeshDropLink>>? byTile = null;
+            if (drops != null && drops.Links.Count > 0)
+            {
+                byTile = new Dictionary<(int, int), List<NavMeshDropLink>>();
+                for (int i = 0; i < drops.Links.Count; i++)
+                {
+                    NavMeshDropLink link = drops.Links[i];
+                    if (!byTile.TryGetValue((link.TileX, link.TileZ), out List<NavMeshDropLink>? list))
+                        byTile[(link.TileX, link.TileZ)] = list = new List<NavMeshDropLink>();
+                    list.Add(link);
+                }
+            }
+
+            var mesh = new DtNavMesh();
+            mesh.Init(navParams, settings.VertsPerPoly);
+            added = 0;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                List<NavMeshDropLink>? links = null;
+                byTile?.TryGetValue((tiles[i].TileX, tiles[i].TileZ), out links);
+                DtMeshData? data = CreateTile(tiles[i], config, settings, links, drops?.LinkRadius ?? 0f);
+                if (data == null)
+                    continue;
+
+                DtStatus status = mesh.AddTile(data, 0, 0, out _);
+                if (status.Failed())
+                {
+                    throw new InvalidDataException(
+                        "Detour rejected navmesh tile "
+                        + tiles[i].TileX
+                        + ","
+                        + tiles[i].TileZ
+                        + " for playfield "
+                        + playfieldId
+                        + ".");
+                }
+
+                added++;
+            }
+
+            return mesh;
         }
 
         public static NavMeshBakeResult Bake(string gameDataRoot, int playfieldId, NavMeshBuildSettings? settings = null)
@@ -212,11 +254,62 @@ namespace AORebirth.World.Pathfinding
                 buildMeshDetail: true);
         }
 
-        static DtMeshData? CreateTile(RcBuilderResult tile, RcConfig config, NavMeshBuildSettings settings)
+        static DtMeshData? CreateTile(
+            RcBuilderResult tile,
+            RcConfig config,
+            NavMeshBuildSettings settings,
+            List<NavMeshDropLink>? links,
+            float linkRadius)
         {
             RcPolyMesh? poly = tile.Mesh;
             if (poly == null || poly.nverts <= 0 || poly.npolys <= 0)
                 return null;
+
+            int linkCount = links?.Count ?? 0;
+            if (poly.npolys + linkCount > MaxPolysPerTile)
+            {
+                throw new InvalidDataException(
+                    "Navmesh tile "
+                    + tile.TileX
+                    + ","
+                    + tile.TileZ
+                    + " would hold "
+                    + (poly.npolys + linkCount)
+                    + " polygons with its drop links; the limit is "
+                    + MaxPolysPerTile
+                    + ".");
+            }
+
+            float[]? conVerts = null;
+            float[]? conRad = null;
+            int[]? conFlags = null;
+            int[]? conAreas = null;
+            int[]? conDir = null;
+            int[]? conUser = null;
+            if (linkCount > 0)
+            {
+                conVerts = new float[linkCount * 6];
+                conRad = new float[linkCount];
+                conFlags = new int[linkCount];
+                conAreas = new int[linkCount];
+                conDir = new int[linkCount];
+                conUser = new int[linkCount];
+                for (int i = 0; i < linkCount; i++)
+                {
+                    NavMeshDropLink link = links![i];
+                    conVerts[(i * 6) + 0] = link.Start.X;
+                    conVerts[(i * 6) + 1] = link.Start.Y;
+                    conVerts[(i * 6) + 2] = link.Start.Z;
+                    conVerts[(i * 6) + 3] = link.End.X;
+                    conVerts[(i * 6) + 4] = link.End.Y;
+                    conVerts[(i * 6) + 5] = link.End.Z;
+                    conRad[i] = linkRadius;
+                    conFlags[i] = WalkablePolyFlags | NavMeshDropLinks.PolyFlag;
+                    conAreas[i] = NavMeshAreas.Ground;
+                    conDir[i] = 0; // one way: down only
+                    conUser[i] = 0;
+                }
+            }
 
             if (poly.flags == null || poly.flags.Length < poly.npolys)
                 poly.flags = new int[poly.npolys];
@@ -247,10 +340,23 @@ namespace AORebirth.World.Pathfinding
                 ch = config.Ch,
                 buildBvTree = true,
                 tileX = tile.TileX,
-                tileZ = tile.TileZ
+                tileZ = tile.TileZ,
+                offMeshConVerts = conVerts,
+                offMeshConRad = conRad,
+                offMeshConFlags = conFlags,
+                offMeshConAreas = conAreas,
+                offMeshConDir = conDir,
+                offMeshConUserID = conUser,
+                offMeshConCount = linkCount
             };
 
-            return DtNavMeshBuilder.CreateNavMeshData(create);
+            DtMeshData? data = DtNavMeshBuilder.CreateNavMeshData(create);
+            // Detour budgets link slots for a connection end only when it lies inside this tile, yet the link from the
+            // connection to a landing in a neighbouring tile is allocated here too. Without the slack, Detour runs out
+            // of slots on a border tile and indexes past its link table. Two spare slots per link cover that.
+            if (data != null && linkCount > 0)
+                data.header.maxLinkCount += linkCount * 2;
+            return data;
         }
     }
 }

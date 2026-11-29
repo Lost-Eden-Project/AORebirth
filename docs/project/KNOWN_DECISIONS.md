@@ -405,3 +405,40 @@ block grid and floors stack as tile layers, so it fits. Prerequisites before swa
 divides 10 units, separate from the outdoor NavAgent.json; doorway floor stubs during each room bake so agent-radius
 erosion does not close doors, with neighbouring floor heights within the climb tolerance so tiles link; and a per-style
 room tile set admitted as generated runtime GameData through the manifest chain. It replaces only the cache's bake step.
+
+## Ledge Islands Get Baked One-Way Drop Links
+
+Decision (2026-11-28): `NavMeshBaker` runs a drop-link pass (`NavMeshDropLinks`) after the Recast bake: every navmesh
+island (a connected component other than the largest) has its border edges sampled every 1 m, probed outward and
+down for the highest surface on another component within 20 m of drop and 4 m of reach, checked against the
+collision geometry for a clear fall line, and linked with one Detour off-mesh connection per 1 m of edge, the lowest
+drop in each span, one way only. The links carry their own polygon flag (`NavMeshDropLinks.PolyFlag`): route
+searches include it, reach floods and wander point picks exclude it. `NavMeshIslands` resolves the links at load into
+a directed graph between islands, so `AreDisconnected` and `NavMeshPathfinder.Reaches` answer "a ledge reaches the
+ground below it, the ground never reaches the ledge", including chains of shelves down a cliff. The generator
+(`Tools\generate_navmeshes.cmd`) reports links per playfield and audits every spawn and district point; with
+`--require-spawn-coverage` a spawn-bearing island left without a link fails the run. Design and measurements:
+`docs/architecture/NPC_LEDGE_DROP_LINKS.md`.
+
+Reason: spawns authored on ledges, rock tops and tree bases (4311 CIOG/SNOW, 4310 ATHL, 4542 Shunpike Dryad, 64 of
+404 spawn points on 4311) stood on islands no route left, so the reach map denied every player below and the NPC
+stood there or leashed. The drops are 2.6-18 m over 1-5 m of gap; no climb or slope setting connects them without
+letting ground mobs climb cliffs.
+
+Alternatives rejected: bidirectional links (ground mobs would reach ledge campers); a runtime drop search per NPC
+(the bake pass's cost on the tick); moving the spawn points (deliberately placed, retail mobs come down).
+
+Islands the bake could not link get a runtime fallback, the direct drop attempt (`NpcBrain`, `NpcAiRules.DropAttempt*`):
+an unreachable hated target at least 1 m lower, in line of sight and within the leash range is run at in a straight
+line off the edge once; the attempt ends when the body stands where the target is reachable, continues while the body
+moves (10 s cap), and is given up after 3 s without movement or on the stuck detector, with a 30 s per-target cooldown
+and no warp along the line.
+
+Two engagement rules changed with it: a taunt makes the taunter the current target when the NPC has none, so it is
+judged at the leash range rather than the 30 m notice range (a 38 m taunt used to be dropped in the same think); and
+hostile item uses check the template's AttackRange when named and line of sight always
+(`UseTargetRules.CheckHostileReach`), as friendly uses, perk actions and nanos already did.
+
+Consequences: every outdoor `Navmesh.dat` must be rebaked for the links to exist (a GameData-only content change);
+a dropped NPC's walk home is `Disconnected` at plan time, so `ReturnHome` already snaps it home; a flood from a
+ledge target still denies ground walkers, so ledge camping is exactly as possible as before.

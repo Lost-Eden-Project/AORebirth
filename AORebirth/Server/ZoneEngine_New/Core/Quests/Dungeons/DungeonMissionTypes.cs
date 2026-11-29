@@ -15,24 +15,30 @@ public sealed class DungeonMissionTypeRow
 }
 
 /// <summary>
-/// The journal action and icon per dungeon objective kind, from DungeonGeneration.json MissionTypes. Set once by
-/// <see cref="DungeonLayoutGenerator"/> when the policy loads; the journal is static.
+/// The journal action and icon per dungeon objective kind, from DungeonGeneration.json MissionTypes. Set by
+/// <see cref="DungeonLayoutGenerator"/> when the policy loads or reloads; the journal is static, so the rows are swapped
+/// whole and a reader on a tick sees the old rows or the new ones.
 /// </summary>
 internal static class DungeonMissionTypes
 {
-    static readonly Dictionary<MissionRollType, DungeonMissionTypeRow> Rows = new();
+    static volatile Dictionary<MissionRollType, DungeonMissionTypeRow> _rows = new();
 
-    internal static void Configure(IEnumerable<DungeonMissionTypeRow> rows)
+    /// <summary>The rows <paramref name="rows"/> names, by objective kind; nothing is swapped in.</summary>
+    internal static Dictionary<MissionRollType, DungeonMissionTypeRow> Parse(IEnumerable<DungeonMissionTypeRow> rows)
     {
-        Rows.Clear();
+        var parsed = new Dictionary<MissionRollType, DungeonMissionTypeRow>();
         foreach (DungeonMissionTypeRow row in rows)
-            if (Enum.TryParse(row.Type, ignoreCase: true, out MissionRollType type) && type != MissionRollType.Unknown)
-                Rows[type] = row;
+            if (row != null && Enum.TryParse(row.Type, ignoreCase: true, out MissionRollType type) && type != MissionRollType.Unknown)
+                parsed[type] = row;
+        return parsed;
     }
 
-    internal static bool IsComplete => Rows.Count == 5;
+    /// <summary>True when <paramref name="rows"/> names all five objective kinds.</summary>
+    internal static bool IsComplete(IReadOnlyDictionary<MissionRollType, DungeonMissionTypeRow> rows) => rows.Count == 5;
 
-    internal static int Icon(MissionRollType type) => Rows.TryGetValue(type, out DungeonMissionTypeRow? row) ? row.Icon : 0;
+    internal static void Configure(Dictionary<MissionRollType, DungeonMissionTypeRow> rows) => _rows = rows;
 
-    internal static int Action(MissionRollType type) => Rows.TryGetValue(type, out DungeonMissionTypeRow? row) ? row.Action : 0;
+    internal static int Icon(MissionRollType type) => _rows.TryGetValue(type, out DungeonMissionTypeRow? row) ? row.Icon : 0;
+
+    internal static int Action(MissionRollType type) => _rows.TryGetValue(type, out DungeonMissionTypeRow? row) ? row.Action : 0;
 }
