@@ -32,6 +32,10 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
 
     public sealed record StaticTurretPlan(string Hash, int Level);
 
+    /// <summary>A fixed world item of a static dungeon, resolved: the hash at this QL, standing here, under this Terminal instance.</summary>
+    public sealed record StaticTerminalPlacement(string Hash, int Quality, int Room, Vector3 Position, AORebirth.Core.Vector.Quaternion Heading,
+        int Instance);
+
     /// <summary>A style's site pool, validated: chest, mine and turret spots per room template name.</summary>
     public sealed class StaticDungeonSitePool
     {
@@ -55,8 +59,12 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
     {
         internal StaticDungeonBlueprint(string fileName, string name, MissionEntrancePlacement entrance, DungeonLayout layout, int quality,
             int? respawnSeconds, IReadOnlyList<StaticNpcPlacement> npcs, int unresolvedNpcs, StaticChestPlan? chests, StaticTurretPlan? turrets,
-            StaticDungeonMines? mines, IReadOnlyList<StaticDungeonController> controllers, StaticDungeonSitePool? sites)
+            StaticDungeonMines? mines, IReadOnlyList<StaticDungeonController> controllers, StaticDungeonSitePool? sites,
+            MissionPlacementIdentity? key = null, IReadOnlyList<string>? quests = null, IReadOnlyList<StaticTerminalPlacement>? terminals = null)
         {
+            Key = key ?? entrance.Identity;
+            Quests = quests ?? [];
+            Terminals = terminals ?? [];
             FileName = fileName;
             Name = name;
             Entrance = entrance;
@@ -100,6 +108,19 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
 
         public StaticDungeonSitePool? Sites { get; }
 
+        /// <summary>
+        /// What the dungeon's one shared instance is recorded under: the entrance, or (for a file with a Generator) the
+        /// building, so two dungeons behind one entrance keep apart.
+        /// </summary>
+        public MissionPlacementIdentity Key { get; }
+
+        /// <summary>The Quests.json steps that send a holder here instead of the entrance's other dungeon; empty: anyone.</summary>
+        public IReadOnlyList<string> Quests { get; }
+
+        public bool IsQuestDungeon => Quests.Count > 0;
+
+        public IReadOnlyList<StaticTerminalPlacement> Terminals { get; }
+
         public int Style => Layout.Generator.TemplatePlayfield;
     }
 
@@ -124,7 +145,17 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         const int MaxFloor = 16;
         const int MaxGrid = 0x20;
 
-        sealed record Snapshot(IReadOnlyDictionary<MissionPlacementIdentity, StaticDungeonBlueprint> ByEntrance,
+        /// <summary>
+        /// The lowest Terminal instance a file may give a fixed world item: above every id an instance hands out itself
+        /// (hash statics from 5,000,000, doors from 0x10000001), so a captured live instance never meets one.
+        /// </summary>
+        internal const uint FirstFixedTerminalInstance = 0x20000000;
+
+        /// <summary>The dungeons behind one entrance: the one anyone enters, and those a held quest step sends its holder to.</summary>
+        sealed record EntranceDungeons(StaticDungeonBlueprint? Default, IReadOnlyList<StaticDungeonBlueprint> QuestDungeons);
+
+        sealed record Snapshot(IReadOnlyDictionary<MissionPlacementIdentity, EntranceDungeons> ByEntrance,
+            IReadOnlyDictionary<MissionPlacementIdentity, StaticDungeonBlueprint> ByKey,
             IReadOnlyDictionary<int, StaticDungeonSitePool> Sites, IReadOnlyList<string> Problems);
 
         readonly IGameData _gameData;
@@ -132,8 +163,8 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         readonly DungeonLayoutGenerator _layouts;
         readonly IItemTemplateCatalog _items;
         readonly IZoneLogger _logger;
-        volatile Snapshot _snapshot = new(new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>(),
-            new Dictionary<int, StaticDungeonSitePool>(), []);
+        volatile Snapshot _snapshot = new(new Dictionary<MissionPlacementIdentity, EntranceDungeons>(),
+            new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>(), new Dictionary<int, StaticDungeonSitePool>(), []);
 
         public StaticDungeonCatalog(IGameData gameData, MissionDestinationSource entrances, DungeonLayoutGenerator layouts,
             IItemTemplateCatalog items, IZoneLogger logger)
@@ -152,17 +183,62 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
 
         public IReadOnlyList<string> Files { get; } = [StaticFolder, SitesFolder];
 
-        /// <summary>The dungeons that loaded, by entrance.</summary>
-        public IReadOnlyCollection<StaticDungeonBlueprint> Dungeons => _snapshot.ByEntrance.Values.ToArray();
+        /// <summary>The dungeons that loaded, quest dungeons included.</summary>
+        public IReadOnlyCollection<StaticDungeonBlueprint> Dungeons => _snapshot.ByKey.Values.ToArray();
 
         /// <summary>What the last load left out and why.</summary>
         public IReadOnlyList<string> Problems => _snapshot.Problems;
 
+        /// <summary>The dungeon anyone entering through the entrance gets (not a quest dungeon behind it).</summary>
         public bool TryGet(uint entranceType, uint entranceInstance, out StaticDungeonBlueprint blueprint)
-            => _snapshot.ByEntrance.TryGetValue(new MissionPlacementIdentity(entranceType, entranceInstance), out blueprint!);
+        {
+            blueprint = null!;
+            if (!_snapshot.ByEntrance.TryGetValue(new MissionPlacementIdentity(entranceType, entranceInstance), out EntranceDungeons? dungeons)
+                || dungeons.Default == null)
+                return false;
+            blueprint = dungeons.Default;
+            return true;
+        }
 
         public bool TryGet(Identity entrance, out StaticDungeonBlueprint blueprint)
             => TryGet(unchecked((uint)entrance.Type), unchecked((uint)entrance.Instance), out blueprint);
+
+        /// <summary>The dungeon whose instances are recorded under <paramref name="key"/> (<see cref="StaticDungeonBlueprint.Key"/>).</summary>
+        public bool TryGetByKey(MissionPlacementIdentity key, out StaticDungeonBlueprint blueprint)
+            => _snapshot.ByKey.TryGetValue(key, out blueprint!);
+
+        /// <summary>True when any dungeon, quest dungeons included, is behind the entrance.</summary>
+        public bool HasEntrance(Identity entrance)
+            => _snapshot.ByEntrance.ContainsKey(new MissionPlacementIdentity(unchecked((uint)entrance.Type), unchecked((uint)entrance.Instance)));
+
+        /// <summary>
+        /// The dungeon a player entering through <paramref name="entrance"/> gets: the first quest dungeon (in file order)
+        /// one of whose steps <paramref name="holdsStep"/> says they hold, else the entrance's own dungeon. False when
+        /// neither applies.
+        /// </summary>
+        public bool TrySelect(Identity entrance, Func<string, bool> holdsStep, out StaticDungeonBlueprint blueprint)
+        {
+            ArgumentNullException.ThrowIfNull(holdsStep);
+            blueprint = null!;
+            if (!_snapshot.ByEntrance.TryGetValue(new MissionPlacementIdentity(unchecked((uint)entrance.Type), unchecked((uint)entrance.Instance)),
+                    out EntranceDungeons? dungeons))
+                return false;
+            foreach (StaticDungeonBlueprint quest in dungeons.QuestDungeons)
+            {
+                foreach (string step in quest.Quests)
+                {
+                    if (holdsStep(step))
+                    {
+                        blueprint = quest;
+                        return true;
+                    }
+                }
+            }
+            if (dungeons.Default == null)
+                return false;
+            blueprint = dungeons.Default;
+            return true;
+        }
 
         public GameDataReloadResult Reload()
         {
@@ -176,22 +252,68 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                     sites[pool.Style] = pool;
             }
 
-            var byEntrance = new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>();
+            var defaults = new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>();
+            var questDungeons = new Dictionary<MissionPlacementIdentity, List<StaticDungeonBlueprint>>();
+            var byKey = new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>();
+            // A quest step names one Terminal instance: two dungeons placing it would let either close the step.
+            var terminalOwners = new Dictionary<int, string>();
             var styles = new Dictionary<int, DungeonStyleCatalog?>();
             foreach (string file in ListFiles(root, StaticFolder))
             {
                 StaticDungeonBlueprint? blueprint = LoadDungeon(root, file, sites, styles, problems);
                 if (blueprint == null)
                     continue;
-                if (!byEntrance.TryAdd(blueprint.Entrance.Identity, blueprint))
-                    problems.Add(file + ": entrance " + blueprint.Entrance.IdentityInstance.ToString(CultureInfo.InvariantCulture)
-                        + " is already defined by " + byEntrance[blueprint.Entrance.Identity].FileName + "; this file is left out");
+                MissionPlacementIdentity entrance = blueprint.Entrance.Identity;
+                string entranceText = blueprint.Entrance.IdentityInstance.ToString(CultureInfo.InvariantCulture);
+                if (byKey.TryGetValue(blueprint.Key, out StaticDungeonBlueprint? sameKey))
+                {
+                    problems.Add(file + ": building " + blueprint.Key.IdentityInstance.ToString(CultureInfo.InvariantCulture)
+                        + " is already defined by " + sameKey.FileName + "; this file is left out");
+                    continue;
+                }
+                if (blueprint.Terminals.FirstOrDefault(terminal => terminalOwners.ContainsKey(terminal.Instance)) is { } shared)
+                {
+                    problems.Add(file + ": terminal instance " + shared.Instance.ToString(CultureInfo.InvariantCulture) + " is already placed by "
+                        + terminalOwners[shared.Instance] + "; this file is left out");
+                    continue;
+                }
+                if (!blueprint.IsQuestDungeon)
+                {
+                    if (!defaults.TryAdd(entrance, blueprint))
+                    {
+                        problems.Add(file + ": entrance " + entranceText + " is already defined by " + defaults[entrance].FileName
+                            + "; this file is left out");
+                        continue;
+                    }
+                }
+                else
+                {
+                    List<StaticDungeonBlueprint> behind = questDungeons.TryGetValue(entrance, out List<StaticDungeonBlueprint>? list)
+                        ? list : questDungeons[entrance] = [];
+                    // One step opens one dungeon at an entrance: a second claim would make which one depend on file order.
+                    StaticDungeonBlueprint? claimed = behind.FirstOrDefault(other => other.Quests.Intersect(blueprint.Quests, StringComparer.Ordinal).Any());
+                    if (claimed != null)
+                    {
+                        problems.Add(file + ": a step of " + string.Join(", ", blueprint.Quests) + " already opens " + claimed.FileName
+                            + " at entrance " + entranceText + "; this file is left out");
+                        continue;
+                    }
+                    behind.Add(blueprint);
+                }
+                byKey[blueprint.Key] = blueprint;
+                foreach (StaticTerminalPlacement terminal in blueprint.Terminals)
+                    terminalOwners[terminal.Instance] = file;
             }
 
-            _snapshot = new Snapshot(byEntrance, sites, problems.AsReadOnly());
-            _logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData static dungeons={0} sitePools={1} problems={2}",
-                byEntrance.Count, sites.Count, problems.Count));
-            return new GameDataReloadResult(Name, true, byEntrance.Count, problems);
+            var byEntrance = new Dictionary<MissionPlacementIdentity, EntranceDungeons>();
+            foreach (MissionPlacementIdentity entrance in defaults.Keys.Concat(questDungeons.Keys).Distinct())
+                byEntrance[entrance] = new EntranceDungeons(defaults.GetValueOrDefault(entrance),
+                    questDungeons.TryGetValue(entrance, out List<StaticDungeonBlueprint>? quests) ? quests.AsReadOnly() : []);
+
+            _snapshot = new Snapshot(byEntrance, byKey, sites, problems.AsReadOnly());
+            _logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData static dungeons={0} entrances={1} sitePools={2} problems={3}",
+                byKey.Count, byEntrance.Count, sites.Count, problems.Count));
+            return new GameDataReloadResult(Name, true, byKey.Count, problems);
         }
 
         /// <summary>The GameData-relative *.json files of <paramref name="folder"/>: the shipped ones and the override folder's, by name.</summary>
@@ -316,6 +438,27 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             if (data.RespawnSeconds is <= 0)
                 return "RespawnSeconds must be null or above 0";
 
+            // The building's own identity, and with it the key its instance is recorded under: live's generator when the
+            // file names one (a second dungeon behind the same entrance), else the entrance.
+            if (data.Generator is 0)
+                return "Generator must be null or above 0";
+            uint buildingInstance = data.Generator ?? entranceRef.IdentityInstance;
+            MissionPlacementIdentity key = data.Generator is uint generatorInstance
+                ? new MissionPlacementIdentity((uint)BuildingIdentityType, generatorInstance)
+                : entrance.Identity;
+            var quests = new List<string>();
+            foreach (string? step in data.Quests ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(step))
+                    return "Quests must name Quests.json step hashes";
+                if (!quests.Contains(step.Trim(), StringComparer.Ordinal))
+                    quests.Add(step.Trim());
+            }
+            if (data.Quests != null && quests.Count == 0)
+                return "Quests, when present, must name at least one step";
+            if (quests.Count > 0 && data.Generator == null)
+                return "a quest dungeon needs its Generator: it shares the entrance with another dungeon";
+
             // The building, row by row, as the client checks it.
             if (data.Building is not { Rooms: { Count: > 0 } rows } building)
                 return "Building needs Rooms";
@@ -361,7 +504,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 AmbientBlue = (byte)ambient[2],
                 Rooms = generatorRooms
             };
-            var identity = new Identity((IdentityType)BuildingIdentityType, unchecked((int)entranceRef.IdentityInstance));
+            var identity = new Identity((IdentityType)BuildingIdentityType, unchecked((int)buildingInstance));
             var writer = new PacketWriter(64 + generatorRooms.Count * 6);
             writer.WriteIdentity(identity);
             writer.WriteInt32(1);
@@ -469,8 +612,36 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                     problems.Add(file + ": the turret " + (turretData.Name ?? turretData.Hash ?? "?") + " has no NpcTemplates entry and does not spawn");
             }
 
+            // Fixed world items, under the instances live gave them: a quest step names one of them.
+            var terminals = new List<StaticTerminalPlacement>();
+            for (int i = 0; i < (data.Terminals?.Count ?? 0); i++)
+            {
+                StaticDungeonTerminal? terminal = data.Terminals![i];
+                string at = "Terminals[" + i.ToString(CultureInfo.InvariantCulture) + "]";
+                if (terminal == null || string.IsNullOrWhiteSpace(terminal.Hash) || !_gameData.TryResolveHashInstance(terminal.Hash, out _))
+                    return at + ".Hash must be an ItemTemplates.json hash";
+                if (terminal.Room < 0 || terminal.Room >= rows.Count)
+                    return at + ".Room is not a Building.Rooms index";
+                if (terminal.Position is not { Length: 3 } position || !position.All(float.IsFinite))
+                    return at + ".Position needs three coordinates";
+                if (terminal.Heading != null && (terminal.Heading.Length != 4 || !terminal.Heading.All(float.IsFinite)))
+                    return at + ".Heading must be XYZW";
+                if (terminal.Quality is <= 0)
+                    return at + ".Quality must be null or above 0";
+                if (terminal.Instance < FirstFixedTerminalInstance || terminal.Instance > int.MaxValue)
+                    return at + ".Instance must be " + FirstFixedTerminalInstance.ToString(CultureInfo.InvariantCulture) + "-"
+                        + int.MaxValue.ToString(CultureInfo.InvariantCulture) + " (the Terminal instance live gave it)";
+                int instance = (int)terminal.Instance;
+                if (terminals.Any(other => other.Instance == instance))
+                    return at + ".Instance " + instance.ToString(CultureInfo.InvariantCulture) + " is used twice";
+                float[] facing = terminal.Heading ?? [0f, 0f, 0f, 1f];
+                terminals.Add(new StaticTerminalPlacement(terminal.Hash.Trim(), terminal.Quality ?? 1, terminal.Room,
+                    new Vector3(position[0], position[1], position[2]),
+                    new AORebirth.Core.Vector.Quaternion(facing[0], facing[1], facing[2], facing[3]), instance));
+            }
+
             var layout = new DungeonLayout(generator, identity, payload, new Vector3(arrival[0], arrival[1], arrival[2]),
-                unchecked((int)entranceRef.IdentityInstance), doors)
+                unchecked((int)buildingInstance), doors)
             {
                 FloorTransitions = transitions.AsReadOnly(),
                 SpawnHeading = arrivalHeading,
@@ -482,7 +653,8 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 problems.Add(file + ": no Dungeons/Sites/" + building.TemplatePlayfield.ToString(CultureInfo.InvariantCulture)
                     + ".json site pool; its instances get no chests or turrets");
             blueprint = new StaticDungeonBlueprint(file, string.IsNullOrWhiteSpace(data.Name) ? entrance.DisplayName : data.Name, entrance, layout,
-                quality, data.RespawnSeconds, npcs.AsReadOnly(), unresolvedCount, chests, turrets, data.Mines, controllers.AsReadOnly(), pool);
+                quality, data.RespawnSeconds, npcs.AsReadOnly(), unresolvedCount, chests, turrets, data.Mines, controllers.AsReadOnly(), pool,
+                key, quests.AsReadOnly(), terminals.AsReadOnly());
             return null;
         }
 

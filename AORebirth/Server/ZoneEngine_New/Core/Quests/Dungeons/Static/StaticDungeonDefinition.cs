@@ -29,6 +29,20 @@ public sealed class StaticDungeonFile
 
     public StaticDungeonEntrance? Entrance { get; set; }
 
+    /// <summary>
+    /// Live's ACGBuildingGeneratorData instance for this building (the N3Teleport's playfield proxy). Needed when another
+    /// file has the same entrance: it is the building's identity and the key the dungeon's instance is recorded under.
+    /// Null: the entrance instance.
+    /// </summary>
+    public uint? Generator { get; set; }
+
+    /// <summary>
+    /// Quests.json step hashes. When set, the entrance sends a player here only while they hold one of these steps,
+    /// in place of the entrance's other dungeon (Penumbra's An Icy Door opens the Cama Phase 3 ruin of the step held).
+    /// Needs <see cref="Generator"/>.
+    /// </summary>
+    public List<string>? Quests { get; set; }
+
     public StaticDungeonBuilding? Building { get; set; }
 
     /// <summary>Where an entering character is put down, just inside the way-in door.</summary>
@@ -57,6 +71,34 @@ public sealed class StaticDungeonFile
     public StaticDungeonTurrets? Turrets { get; set; }
 
     public List<StaticDungeonController>? Controllers { get; set; }
+
+    public List<StaticDungeonTerminal>? Terminals { get; set; }
+}
+
+/// <summary>
+/// A fixed world item (a Terminal dynel) every instance places: the item hash at <see cref="Position"/> in room
+/// <see cref="Room"/>, under the captured <see cref="Instance"/> so a quest step can name this one item
+/// (Objective.WorldItemInstance). Nothing takes it away: it stands for every holder of the step.
+/// </summary>
+public sealed class StaticDungeonTerminal
+{
+    /// <summary>ItemTemplates.json hash.</summary>
+    public string? Hash { get; set; }
+
+    /// <summary>Null: QL 1.</summary>
+    public int? Quality { get; set; }
+
+    /// <summary>An index into Building.Rooms.</summary>
+    public int Room { get; set; }
+
+    /// <summary>Dungeon world coordinates.</summary>
+    public float[]? Position { get; set; }
+
+    /// <summary>XYZW; null: (0, 0, 0, 1).</summary>
+    public float[]? Heading { get; set; }
+
+    /// <summary>The Terminal instance live gave it.</summary>
+    public uint Instance { get; set; }
 }
 
 public sealed class StaticDungeonEntrance

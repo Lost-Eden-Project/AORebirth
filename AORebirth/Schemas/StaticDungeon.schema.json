@@ -35,6 +35,21 @@
       },
       "additionalProperties": false
     },
+    "Generator": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "Quests": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
     "Building": {
       "type": [
         "object",
@@ -383,6 +398,54 @@
             }
           },
           "Room": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Terminals": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "Hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "Quality": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "Room": {
+            "type": "integer"
+          },
+          "Position": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            }
+          },
+          "Heading": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            }
+          },
+          "Instance": {
             "type": "integer"
           }
         },

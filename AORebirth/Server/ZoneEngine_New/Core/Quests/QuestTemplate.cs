@@ -185,6 +185,13 @@ namespace ZoneEngine_New.Core.Quests
         public string? SpecItem { get; set; }
 
         public string? WorldItem { get; set; }
+
+        /// <summary>
+        /// Only EscortItem: the Terminal instance of the one world item that closes the step (a static dungeon's fixed
+        /// Terminals entry, as live bound each Cama Phase 3 step to its own ruin's device). Null: any world item
+        /// <see cref="WorldItem"/> covers.
+        /// </summary>
+        public uint? WorldItemInstance { get; set; }
     }
 
     /// <summary>

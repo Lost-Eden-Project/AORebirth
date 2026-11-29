@@ -1,0 +1,1 @@
+- Fixed: the Cama Sanctuary key's Phase 3 can be finished. The seven ruins in Penumbra can be entered, and each holds the Source Extraction Calibration Device that your Calibration Tuner is used on. Each step only counts on its own ruin's device.

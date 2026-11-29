@@ -656,7 +656,7 @@ namespace ZoneEngine_New.Core.Quests
         /// <paramref name="player"/> used <paramref name="item"/> (from the main inventory, in use range; the caller checks)
         /// on <paramref name="target"/>: active EscortItem steps whose <see cref="QuestObjective.SpecItem"/> hash covers the
         /// item and whose <see cref="QuestObjective.WorldItem"/> hash covers the target complete. Both items stay where they
-        /// are. True when one completed.
+        /// are. A step with <see cref="QuestObjective.WorldItemInstance"/> completes only on that Terminal. True when one completed.
         /// </summary>
         public bool OnItemUsedOnWorldItem(Player player, Item item, StaticDynel target)
         {
@@ -676,6 +676,8 @@ namespace ZoneEngine_New.Core.Quests
                     && !RequiresBoundObjective(quest)
                     && quest.Template.Objective.SpecItem is { Length: > 0 } specItem
                     && quest.Template.Objective.WorldItem is { Length: > 0 } worldItemHash
+                    && (quest.Template.Objective.WorldItemInstance is not uint bound
+                        || (target.Identity.Type == IdentityType.Terminal && unchecked((uint)target.Identity.Instance) == bound))
                     && HashHolds(gameData, specItem, item.LowId, item.HighId)
                     && HashHolds(gameData, worldItemHash, targetLowId, targetHighId))
                     (found ??= new List<PlayerQuest>()).Add(quest);

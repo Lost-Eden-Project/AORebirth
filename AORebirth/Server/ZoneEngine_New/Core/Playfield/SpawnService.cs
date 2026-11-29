@@ -375,12 +375,16 @@ namespace ZoneEngine_New.Core.Playfield
             int? level = null,
             SpawnSource spawnSource = SpawnSource.None,
             string? logHash = null,
-            TimeSpan? lifetime = null)
+            TimeSpan? lifetime = null,
+            Identity? fixedIdentity = null)
         {
             ArgumentNullException.ThrowIfNull(instance);
             ArgumentNullException.ThrowIfNull(position);
 
             if (!_hashItems.TryRollIdsFor(instance, level ?? 1, out int lowId, out int highId, out int quality))
+                return null;
+            // A fixed identity (a static dungeon's captured Terminal) that something already holds is not placed twice.
+            if (fixedIdentity is Identity taken && _registry.TryGet(taken, out _))
                 return null;
 
             ItemTemplate template = _items.CreateTemplate(lowId, highId, quality);
@@ -389,7 +393,7 @@ namespace ZoneEngine_New.Core.Playfield
             // A shop item spawned from a hash is a standing shop, as a Dynels.dat one is: a plain world item would let
             // the client open its pane with no stock behind it.
             StaticDynel dynel;
-            if (IsShopItem(template))
+            if (IsShopItem(template) && fixedIdentity == null)
             {
                 dynel = new VendingMachine(_registry.AllocateVendingMachineIdentity(), template)
                 {
@@ -401,7 +405,7 @@ namespace ZoneEngine_New.Core.Playfield
             }
             else
             {
-                dynel = new WorldItem(_registry.AllocateStaticDynelIdentity(), template, lowId, highId, quality)
+                dynel = new WorldItem(fixedIdentity ?? _registry.AllocateStaticDynelIdentity(), template, lowId, highId, quality)
                 {
                     Playfield = _playfield,
                     Position = position,

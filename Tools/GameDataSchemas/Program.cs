@@ -102,7 +102,9 @@ JsonSchemaExporterOptions Exporter()
                         new JsonObject { ["type"] = "integer", ["minimum"] = 1 },
                         new JsonObject { ["const"] = "level" }),
                 };
-            if (context.PropertyInfo is { } questProperty && questProperty.DeclaringType == typeof(QuestTemplate) && node is JsonObject questNode)
+            if (context.PropertyInfo is { } questProperty
+                && (questProperty.DeclaringType == typeof(QuestTemplate) || questProperty.DeclaringType == typeof(QuestObjective))
+                && node is JsonObject questNode)
                 RefineQuestProperty(questProperty.Name, questNode);
             if (context.PropertyInfo is { } cityProperty && cityProperty.DeclaringType.DeclaringType == typeof(ZoneEngine_New.Core.Cities.CityCatalog)
                 && node is JsonObject cityNode)
@@ -174,6 +176,9 @@ static void RefineQuestProperty(string name, JsonObject node)
         case nameof(QuestTemplate.IconId):
         case nameof(QuestTemplate.QasInstance):
             node["minimum"] = 0;
+            break;
+        case nameof(QuestObjective.WorldItemInstance):
+            node["minimum"] = 1;
             break;
     }
 }

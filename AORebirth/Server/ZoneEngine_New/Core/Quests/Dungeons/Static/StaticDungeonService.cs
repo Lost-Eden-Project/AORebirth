@@ -47,8 +47,8 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
 
         const int PurgeBatch = 50;
 
-        /// <summary>A live or building instance: the dungeon at an entrance.</summary>
-        sealed record Instance(int PlayfieldId, MissionPlacementIdentity Entrance);
+        /// <summary>A live or building instance: the dungeon recorded under <see cref="StaticDungeonBlueprint.Key"/>.</summary>
+        sealed record Instance(int PlayfieldId, MissionPlacementIdentity Key);
 
         readonly StaticDungeonCatalog _catalog;
         readonly IStaticDungeonInstanceStore _store;
@@ -57,7 +57,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         readonly IGameData _gameData;
         readonly IZoneLogger _logger;
         readonly ZoneEngine_New.Core.World.WorldLink? _world;
-        readonly ConcurrentDictionary<MissionPlacementIdentity, int> _byEntrance = new();
+        readonly ConcurrentDictionary<MissionPlacementIdentity, int> _byKey = new();
         readonly ConcurrentDictionary<int, Instance> _byPlayfield = new();
         readonly ConcurrentDictionary<int, long> _lastRequest = new();
         /// <summary>Instance builds in flight, by dungeon playfield: every entrant waits on the one build.</summary>
@@ -88,19 +88,20 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
 
         /// <summary>
         /// The player used or walked into a MissionEntrance that no carried mission key opened. When the catalog has a
-        /// dungeon behind it, they are sent into its shared instance (built if needed). False when the entrance is
-        /// not a static dungeon's, so other entrance handling can take the use.
+        /// dungeon behind it, they are sent into its shared instance (built if needed): the quest dungeon of a step they
+        /// hold, else the entrance's own. False when no dungeon there takes them, so other entrance handling can take the use.
         /// </summary>
         public bool TryEnter(Player player, Identity target)
         {
             ArgumentNullException.ThrowIfNull(player);
-            if (target.Type is not (IdentityType.ACGEntrance or IdentityType.Door) || !_catalog.TryGet(target, out StaticDungeonBlueprint blueprint))
+            if (target.Type is not (IdentityType.ACGEntrance or IdentityType.Door) || !_catalog.HasEntrance(target))
                 return false;
 
             lock (player.PersistenceGate)
             {
                 if (player.IsPersistenceQuarantined || player.IsDead || player.Session is not IZoneSession session
                     || player.Playfield is not Playfield playfield || playfield is AcgDungeonPlayfield
+                    || !_catalog.TrySelect(target, step => HoldsStep(player, playfield, step), out StaticDungeonBlueprint blueprint)
                     || playfield.Identity.Instance != blueprint.Entrance.PlayfieldId
                     || !QuestDungeonService.WithinEntrance(player, blueprint.Entrance) || !TryBeginRequest(player))
                     return false;
@@ -109,10 +110,21 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             }
         }
 
+        /// <summary>True when the player holds the Quests.json step <paramref name="step"/> active.</summary>
+        static bool HoldsStep(Player player, Playfield playfield, string step)
+        {
+            if (playfield.GetService<QuestService>() is not QuestService quests)
+                return false;
+            foreach (PlayerQuest quest in quests.GetLog(player).Quests.Values)
+                if (quest.IsActive && string.Equals(quest.Template.Hash, step, StringComparison.Ordinal))
+                    return true;
+            return false;
+        }
+
         /// <summary>
         /// A GM enters the dungeon behind <paramref name="entranceInstance"/> from anywhere, into its shared instance (no
-        /// range check; the use cooldown still applies): the ACG entrance with that instance, else the door. False when
-        /// the catalog has no such entrance or the GM cannot be moved now.
+        /// range check; the use cooldown still applies): the ACG entrance with that instance, else the door, else the quest
+        /// dungeon whose Generator it is. False when the catalog has no such dungeon or the GM cannot be moved now.
         /// </summary>
         public bool TryEnterAsGm(Player player, uint entranceInstance)
         {
@@ -121,13 +133,20 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             var target = new Identity { Type = IdentityType.ACGEntrance, Instance = instance };
             if (!_catalog.TryGet(target, out _))
                 target = new Identity { Type = IdentityType.Door, Instance = instance };
+            if (!_catalog.TryGet(target, out _))
+                target = new Identity { Type = (IdentityType)DungeonLayoutGenerator.BuildingIdentityType, Instance = instance };
             return TryEnterAsGm(player, target);
         }
+
+        /// <summary>An entrance's own dungeon, or (a building identity) the dungeon recorded under it.</summary>
+        bool TryResolveGm(Identity target, out StaticDungeonBlueprint blueprint)
+            => _catalog.TryGet(target, out blueprint)
+                || _catalog.TryGetByKey(new MissionPlacementIdentity(unchecked((uint)target.Type), unchecked((uint)target.Instance)), out blueprint);
 
         bool TryEnterAsGm(Player player, Identity target)
         {
             ArgumentNullException.ThrowIfNull(player);
-            if (!_catalog.TryGet(target, out StaticDungeonBlueprint blueprint))
+            if (!TryResolveGm(target, out StaticDungeonBlueprint blueprint))
                 return false;
             lock (player.PersistenceGate)
             {
@@ -205,11 +224,12 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
 
         bool TryGetOrCreateInstance(StaticDungeonBlueprint blueprint, out Instance instance)
         {
-            MissionPlacementIdentity key = blueprint.Entrance.Identity;
-            if (_byEntrance.TryGetValue(key, out int known) && _byPlayfield.TryGetValue(known, out instance!))
+            // The row's entrance columns hold the dungeon's key: the entrance itself, or a quest dungeon's building.
+            MissionPlacementIdentity key = blueprint.Key;
+            if (_byKey.TryGetValue(key, out int known) && _byPlayfield.TryGetValue(known, out instance!))
                 return true;
 
-            StaticDungeonInstanceRow? row = _store.Find(blueprint.Entrance.IdentityType, blueprint.Entrance.IdentityInstance, OwnerShared, SharedOwnerId);
+            StaticDungeonInstanceRow? row = _store.Find(key.IdentityType, key.IdentityInstance, OwnerShared, SharedOwnerId);
             if (row == null)
             {
                 if (!StaticDungeonIds.TryCreate(_ids.Allocate(), out int playfieldId))
@@ -219,16 +239,16 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 }
                 row = new StaticDungeonInstanceRow
                 {
-                    PlayfieldId = playfieldId, EntranceType = blueprint.Entrance.IdentityType, EntranceInstance = blueprint.Entrance.IdentityInstance,
+                    PlayfieldId = playfieldId, EntranceType = key.IdentityType, EntranceInstance = key.IdentityInstance,
                     OwnerKind = OwnerShared, OwnerId = SharedOwnerId, CreatedAtUtcTicks = DateTime.UtcNow.Ticks
                 };
                 if (!_store.TryInsert(row))
-                    row = _store.Find(blueprint.Entrance.IdentityType, blueprint.Entrance.IdentityInstance, OwnerShared, SharedOwnerId) ?? row;
+                    row = _store.Find(key.IdentityType, key.IdentityInstance, OwnerShared, SharedOwnerId) ?? row;
             }
 
-            instance = new Instance(row.PlayfieldId, blueprint.Entrance.Identity);
+            instance = new Instance(row.PlayfieldId, key);
             _byPlayfield[instance.PlayfieldId] = instance;
-            _byEntrance[key] = instance.PlayfieldId;
+            _byKey[key] = instance.PlayfieldId;
             return true;
         }
 
@@ -273,7 +293,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         {
             int playfieldId = dungeon.Identity.Instance;
             if (_byPlayfield.TryRemove(playfieldId, out Instance? instance))
-                _byEntrance.TryRemove(new KeyValuePair<MissionPlacementIdentity, int>(instance.Entrance, playfieldId));
+                _byKey.TryRemove(new KeyValuePair<MissionPlacementIdentity, int>(instance.Key, playfieldId));
             _store.Delete(playfieldId);
         }
 
@@ -294,9 +314,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             MissionEntrancePlacement? entrance = null;
             StaticDungeonBlueprint? behind = null;
             if (_byPlayfield.TryGetValue(storedPlayfield, out Instance? instance))
-                _catalog.TryGet(instance.Entrance.IdentityType, instance.Entrance.IdentityInstance, out behind!);
+                _catalog.TryGetByKey(instance.Key, out behind!);
             else if (_store.Load(storedPlayfield) is { } row)
-                _catalog.TryGet(row.EntranceType, row.EntranceInstance, out behind!);
+                _catalog.TryGetByKey(new MissionPlacementIdentity(row.EntranceType, row.EntranceInstance), out behind!);
             entrance = behind?.Entrance;
             if (entrance != null)
             {
@@ -350,9 +370,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         /// <summary>The owner every instance row is recorded under.</summary>
         internal static (int Kind, int Id) SharedOwner => (OwnerShared, SharedOwnerId);
 
-        /// <summary>Tests: the instance id recorded for an entrance, or 0.</summary>
-        internal int InstanceOf(MissionPlacementIdentity entrance)
-            => _byEntrance.TryGetValue(entrance, out int playfieldId) ? playfieldId : 0;
+        /// <summary>Tests: the instance id recorded for a dungeon key (an entrance's own dungeon: the entrance), or 0.</summary>
+        internal int InstanceOf(MissionPlacementIdentity key)
+            => _byKey.TryGetValue(key, out int playfieldId) ? playfieldId : 0;
 
         /// <summary>Tests: whether a build for <paramref name="playfieldId"/> is still running; waits for it when it is.</summary>
         internal bool WaitForBuild(int playfieldId, TimeSpan timeout)

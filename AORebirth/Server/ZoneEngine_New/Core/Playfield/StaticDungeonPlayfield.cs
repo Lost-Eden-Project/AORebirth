@@ -82,6 +82,7 @@ public sealed class StaticDungeonPlayfield : AcgDungeonPlayfield
             SpawnDoors(dungeon.Doors, locality);
             SpawnFloorTransitions(locality);
             var taken = new List<NVector3>();
+            PlaceTerminals(taken);
             PlaceNpcs(dungeon, taken);
             ReserveFixedSpots(taken);
             PlaceSites(dungeon, locality, taken);
@@ -136,6 +137,28 @@ public sealed class StaticDungeonPlayfield : AcgDungeonPlayfield
         }
         if (skipped > 0)
             Logger.Warn(Label + ": " + skipped.ToString(CultureInfo.InvariantCulture) + " NPCs could not be placed (unspawnable hash or point outside the grid)");
+    }
+
+    /// <summary>
+    /// The file's fixed world items, each under the Terminal instance live gave it, so a quest step that names that
+    /// instance (Objective.WorldItemInstance) closes on this one item. They are never used up.
+    /// </summary>
+    void PlaceTerminals(List<NVector3> taken)
+    {
+        if (Blueprint.Terminals.Count == 0)
+            return;
+        var spawns = GetRequiredService<SpawnService>();
+        foreach (StaticTerminalPlacement terminal in Blueprint.Terminals)
+        {
+            if (!GameData.TryResolveHashInstance(terminal.Hash, out HashInstance instance)
+                || spawns.SpawnStaticInstance(instance, terminal.Position, terminal.Heading, terminal.Quality, SpawnSource.ContentPlacement,
+                    terminal.Hash, fixedIdentity: new Identity { Type = IdentityType.Terminal, Instance = terminal.Instance }) == null)
+            {
+                Logger.Warn(Label + ": terminal " + terminal.Hash + " (" + terminal.Instance.ToString(CultureInfo.InvariantCulture) + ") could not be placed");
+                continue;
+            }
+            taken.Add(new NVector3(terminal.Position.xf, terminal.Position.yf, terminal.Position.zf));
+        }
     }
 
     /// <summary>Lift platforms and controller spots are taken too: nothing from the pool stands on them.</summary>
