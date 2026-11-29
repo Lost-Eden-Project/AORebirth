@@ -48,9 +48,12 @@ namespace ZoneEngine_New.Core.Nanos
             ExpiresAtUtc = expiresAtUtc;
         }
 
-        /// <summary>Hits and nano casts: the OnUse functions a buff can repeat or delay from its NCU entry.</summary>
+        /// <summary>
+        /// Hits, drains and nano casts: the OnUse functions a buff can repeat or delay from its NCU entry. A drain ticks
+        /// like a hit (Trader Extended Line of Credit drains its target's nano every tick, bug #522).
+        /// </summary>
         internal static bool IsTimedFunction(ItemSpell spell)
-            => (FunctionType)spell.FunctionType is FunctionType.Hit or FunctionType.CastNano
+            => (FunctionType)spell.FunctionType is FunctionType.Hit or FunctionType.DrainHit or FunctionType.CastNano
                 or FunctionType.TeamCastNano or FunctionType.AreaCastNano or FunctionType.PlayfieldNano
                 or FunctionType.CastNanoIfPossible or FunctionType.NpcCastNanoIfPossible
                 or FunctionType.CastNanoIfPossibleOnFightTarget or FunctionType.NpcCastNanoIfPossibleOnFightTarget;

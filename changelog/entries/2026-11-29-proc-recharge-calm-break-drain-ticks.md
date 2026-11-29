@@ -1,0 +1,3 @@
+- Fixed: Being hit by a weapon or nano proc no longer puts your own nano programs into recharge.
+- Fixed: Taunts such as Mongo can now break a calm on the monster they hit.
+- Fixed: Nano drains over time, such as Extended Line of Credit, now drain on every tick instead of only once.

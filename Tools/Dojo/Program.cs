@@ -21,6 +21,10 @@ static class Program
                     [--pull-range 25] [--chase-seconds 20] [--verbose]
               Pulls the camp at --at each way, --trials times (respawning the camp between trials), and reports who came.
 
+          dojo nano <playfield> --at x,z --nano id [--trials 100] [--skill 2000] [--level N] [--range 10] [--verbose]
+              Casts the nano at the camp's mob --trials times through the engine's cast completion (resists, then its
+              functions, CastChance included) and reports how often it landed and which nanos it left on the mob.
+
           dojo run <scenario.json>
               A pull scenario saved as JSON: the pull options by name, e.g.
               { "Playfield": 585, "At": [ 1234, 2345 ], "Pulls": [ "face", "taunt" ], "Trials": 20 }
@@ -43,6 +47,7 @@ static class Program
                 "camps" => Camps(args),
                 "pull" => Pull(ParsePull(args)),
                 "run" => Pull(LoadScenario(args)),
+                "nano" => Nano(args),
                 _ => throw new DojoException("Unknown command '" + args[0] + "'.\n" + Usage)
             };
         }
@@ -51,6 +56,31 @@ static class Program
             Console.Error.WriteLine(error.Message);
             return 2;
         }
+    }
+
+    static int Nano(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo nano <playfield> --at x,z --nano id ...");
+        var options = new NanoOptions
+        {
+            Playfield = playfield,
+            At = Floats(Option(args, "--at") ?? throw new DojoException("--at x,z is required")),
+            Nano = int.Parse(Option(args, "--nano") ?? throw new DojoException("--nano id is required"), CultureInfo.InvariantCulture),
+            Level = Option(args, "--level") is string level ? int.Parse(level, CultureInfo.InvariantCulture) : null,
+            Gameplay = Option(args, "--gameplay"),
+            Verbose = args.Contains("--verbose")
+        };
+        if (Option(args, "--trials") is string trials)
+            options.Trials = int.Parse(trials, CultureInfo.InvariantCulture);
+        if (Option(args, "--skill") is string skill)
+            options.Skill = int.Parse(skill, CultureInfo.InvariantCulture);
+        if (Option(args, "--range") is string range)
+            options.Range = float.Parse(range, CultureInfo.InvariantCulture);
+
+        using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
+        options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
+        return new NanoSim(world, options).Run();
     }
 
     static int Pull(PullOptions options)

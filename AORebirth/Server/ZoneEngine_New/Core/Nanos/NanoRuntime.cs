@@ -513,7 +513,7 @@ namespace ZoneEngine_New.Core.Nanos
                 return false;
 
             AnnounceImmediateLand(caster, recipient, spell.Id);
-            AnnounceCastFinished(recipient, spell.Id, landed: true);
+            AnnounceImmediateLandFinished(caster, recipient, spell.Id);
 
             if (!spell.IsBuff)
             {
@@ -864,8 +864,7 @@ namespace ZoneEngine_New.Core.Nanos
             }
 
             AnnounceImmediateLand(source, target, spell.Id);
-            // The finish closes the cast record CastNanoSpell opened on the recipient, so it names the recipient too.
-            AnnounceCastFinished(target, spell.Id, landed: true);
+            AnnounceImmediateLandFinished(source, target, spell.Id);
 
             if (!spell.IsBuff)
             {
@@ -1635,6 +1634,21 @@ namespace ZoneEngine_New.Core.Nanos
                     Unknown1 = 1,
                     Caster = source.Identity
                 });
+
+        /// <summary>
+        /// The FinishNanoCasting that follows <see cref="AnnounceImmediateLand"/>, addressed to the same recipient as on
+        /// live (mob and self recipients). A player another character's nano lands on (a weapon or nano proc, a team
+        /// buff) gets none: the client turns a finished cast record on its own character into a nano recharge
+        /// (Gamecode 0x100503ee), so a proc landing on a player started that player's recharge bar (bug #655). Without
+        /// the finish its record stays open and unseen, as every such landing was before 2026-11-07.
+        /// </summary>
+        static void AnnounceImmediateLandFinished(Character source, Character target, int nanoId)
+        {
+            if (target is Player && !ReferenceEquals(source, target))
+                return;
+
+            AnnounceCastFinished(target, nanoId, landed: true);
+        }
 
         /// <summary>
         /// FinishNanoCasting(landed, nano). Parameter1 is the client's "landed" flag (cast record +0x20, stored by

@@ -910,6 +910,8 @@ namespace ZoneEngine_New.Core.Inventory
         /// (Mongo Slam! 100194: 2000 to 4000 by the caster's skill). Threat comes from the same sources as damage
         /// threat (NpcCharacter.OnDamaged): a player or a player's pet. True means the taunt was
         /// delivered; a pacified or evading NPC still keeps no hate. Negative amounts (detaunts) are not implemented.
+        /// The taunt is a hostile nano landing, so it first rolls the NPC's calm and other crowd control for a break as
+        /// a debuff landing does (bug #776: Mongo never broke a calm, because a taunt does no damage and is no buff).
         /// </summary>
         static bool TauntNpc(Character target, Character? source, ItemSpell spell)
         {
@@ -919,6 +921,8 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
             if (!spell.TryReadInt(0, out int amount) || amount <= 0)
                 return false;
+
+            npc.RollBuffBreaks(BuffBreakCause.Debuff, source);
 
             // A taunt is a loud pull (Gameplay.json socialAggro.tauntRadiusPercent), called from where the NPC stands now.
             npc.Brain.AddThreatFrom(source, amount, ZoneEngine_New.Core.Configuration.SocialCall.Taunt);
