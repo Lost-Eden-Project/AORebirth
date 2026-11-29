@@ -112,6 +112,43 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0f, YawOf(mob), 1e-4f);
         }
 
+        /// <summary>
+        /// A NoRotate NPC (the Defense Drone Tower, whose DDT Mine Leet takes the tower's heading and lays its mines at
+        /// offsets in that frame) holds its spawn heading while the player it fights circles it, so the mines land in the
+        /// same spots every time; a Backstab from its back stays a Backstab.
+        /// </summary>
+        [TestMethod]
+        public void NoRotateNpcKeepsItsSpawnHeadingWhileItsTargetCirclesIt()
+        {
+            using ServiceProvider services = new ServiceCollection().AddSingleton(new DynelRegistry()).BuildServiceProvider();
+            Playfield playfield = Playfield(services);
+            Player tank = PlayerAt(18);
+            Player rogue = PlayerAt(19);
+            NpcCharacter tower = Npc(1);
+            tower.MobTemplate = new ZoneEngine_New.Core.Mobs.MobTemplate { Features = { ZoneEngine_New.Core.Mobs.NpcFeature.NoRotate } };
+            NpcCharacter turning = Npc(2);
+            Place(playfield, services, tank, rogue, tower, turning);
+
+            tower.Position = new Vector3(0, 0, 0);
+            tower.Rotation = Yaw(0f);
+            turning.Position = new Vector3(0, 0, 0);
+            turning.Rotation = Yaw(0f);
+            rogue.Position = new Vector3(0, 0, -2);
+            tower.SetFightingTarget(tank.Identity);
+            turning.SetFightingTarget(tank.Identity);
+
+            foreach (Vector3 at in new[] { new Vector3(-2, 0, 0), new Vector3(0, 0, -2), new Vector3(2, 0, 0) })
+            {
+                tank.Position = at;
+                TickFacing(tower, seconds: 2.0);
+                TickFacing(turning, seconds: 2.0);
+                Assert.AreEqual(0f, YawOf(tower), 1e-4f, "the tower never turns");
+            }
+
+            Assert.AreEqual(MathF.PI / 2f, YawOf(turning), 0.01f, "an NPC without the feature still faces its target");
+            Assert.IsTrue(SpecialAttacks.IsBehind(rogue, tower), "its back is where it spawned facing away from");
+        }
+
         [TestMethod]
         public void PlayerFightingAnotherPlayerTurnsSoABackstabFromTheOtherSideLands()
         {

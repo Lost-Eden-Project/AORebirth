@@ -77,6 +77,9 @@ namespace ZoneEngine_New.Core.Entities
                 || Stats.TryGetValue(CharacterStat.Features, out int features) && !StatCollection.IsUnset(features)
                 && GameData.MonsterBodyFeatures.IsImmobile(features);
 
+        /// <inheritdoc/>
+        public override bool KeepsHeading => MobTemplate?.Has(Mobs.NpcFeature.NoRotate) == true;
+
         /// <summary>
         /// Shop backing this NPC when its equipment includes a vending machine item. The machine is
         /// not registered as a world dynel: it exists only as the pane behind this character.

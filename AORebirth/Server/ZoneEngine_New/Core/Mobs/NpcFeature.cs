@@ -105,5 +105,13 @@ namespace ZoneEngine_New.Core.Mobs
         /// unresolved placeholder stays NoCombat.
         /// </summary>
         Combat,
+
+        /// <summary>
+        /// Keeps the heading it spawned with: never turns in a fight to face its target (NpcCharacter.KeepsHeading).
+        /// For towers and turrets whose script places things at offsets in their own frame (SpawnWorldItem, SpawnNpc
+        /// Offset) and whose summons inherit their heading (SpawnMonster2), so those land in the same spots every time.
+        /// Combine with <see cref="NoMove"/> for an NPC whose body can walk.
+        /// </summary>
+        NoRotate,
     }
 }

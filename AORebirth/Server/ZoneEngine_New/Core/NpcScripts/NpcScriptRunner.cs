@@ -951,7 +951,8 @@ public sealed class NpcScriptRunner
             at = new Vector3(at.x + turned.x, at.y + turned.y, at.z + turned.z);
         }
 
-        spawns.SpawnDroppedItem(item, at, _npc.Rotation, Identity.None, TimeSpan.FromSeconds(op.D));
+        // A collision item (Alien Mine 287850) fires its OnEnter on whoever steps onto it, as a placed one does.
+        spawns.SpawnScriptedItem(item, at, _npc.Rotation, TimeSpan.FromSeconds(op.D));
     }
 
     /// <summary>The Set function type (0xCF22): the effect identity type of a SetStat Show.</summary>

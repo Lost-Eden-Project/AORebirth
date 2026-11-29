@@ -2943,6 +2943,12 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>Leashing home: takes no damage, attacks miss and hostile nanos do not land.</summary>
         public virtual bool IsEvading => false;
 
+        /// <summary>
+        /// Never turns in a fight to face its target (<see cref="Movement.CharacterMotor.TickFightFacing"/>): an NPC
+        /// whose hash lists <see cref="Mobs.NpcFeature.NoRotate"/>.
+        /// </summary>
+        public virtual bool KeepsHeading => false;
+
         internal Character? TryResolveFightingTarget()
         {
             if (FightingTarget.Instance == 0 || Playfield == null)

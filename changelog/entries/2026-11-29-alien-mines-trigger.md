@@ -1,0 +1,1 @@
+- Fixed: the Alien Mines a Defense Drone Tower lays now go off when you step on one, fearing you and disappearing.

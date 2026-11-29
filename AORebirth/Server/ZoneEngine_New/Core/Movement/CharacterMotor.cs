@@ -1482,10 +1482,11 @@ namespace ZoneEngine_New.Core.Movement
         /// casting or no target restarts the timer; a keyboard turn holds it at 0. Without it a character fighting
         /// someone who walked around it kept its old heading on the server while every client showed it turned, so
         /// Backstab's "behind" was judged against a heading nobody saw. A player's next client heading still wins.
+        /// An NPC that keeps its heading (<see cref="Character.KeepsHeading"/>) never turns.
         /// </summary>
         public void TickFightFacing(double deltaTime, Character? target, bool casting)
         {
-            if (target == null || casting || IsMoving || _character.IsDead)
+            if (target == null || casting || IsMoving || _character.IsDead || _character.KeepsHeading)
             {
                 _fightFacingTimer = 0f;
                 _fightTurnLeft = -1f;

@@ -46,7 +46,8 @@
             "AggroesAllSides",
             "Passive",
             "Persistent",
-            "Combat"
+            "Combat",
+            "NoRotate"
           ]
         }
       },

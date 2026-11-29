@@ -515,6 +515,22 @@ namespace ZoneEngine_New.Core.Playfield
             return dynel;
         }
 
+        /// <summary>
+        /// Places an item an NPC script leaves in the world (NpcScripts SpawnWorldItem): ownerless, gone after
+        /// <paramref name="lifetime"/>, and with the walk-in pads its template's OnEnter and OnTargetInVicinity lists need,
+        /// as a hash-spawned static gets them. Alien Mine (287850, NOES), laid by the Defense Drone Tower's DDT Mine Leet,
+        /// runs Fear on the player stepping onto it and Set TimeExist 0 on itself; as a plain dropped item it never fired.
+        /// Its pad goes when it does (picked up, expired or set off: <see cref="DespawnStatic"/>). A player's own drop
+        /// (<see cref="SpawnDroppedItem"/>) gets no pad: nobody turns an inventory item into a trap or a teleporter.
+        /// </summary>
+        public WorldItem SpawnScriptedItem(Item item, Vector3 position, Quaternion rotation, TimeSpan lifetime)
+        {
+            WorldItem dynel = SpawnDroppedItem(item, position, rotation, Identity.None, lifetime);
+            _playfield.WorldAccess.Instance?.RegisterVicinityDynel(
+                dynel.Identity, dynel.Template, position.xf, position.yf, position.zf);
+            return dynel;
+        }
+
         /// <summary>Removes a hash-spawned static dynel from the playfield (visibility + registry).</summary>
         public void DespawnStatic(StaticDynel dynel)
         {
