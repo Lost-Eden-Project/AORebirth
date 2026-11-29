@@ -1,0 +1,1 @@
+- Fixed: when you hold more than one mission at the same door, entering now takes you into the team mission your teammates are on (or your newest mission), instead of an older mission where your team can't see you.

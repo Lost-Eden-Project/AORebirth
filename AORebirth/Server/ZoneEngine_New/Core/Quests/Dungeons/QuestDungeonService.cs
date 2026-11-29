@@ -711,13 +711,32 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 RemoveDeadKeys(player, keys.Where(key => !links.ContainsKey(key.InstanceId)));
 
                 long now = DateTime.UtcNow.Ticks;
-                foreach (string questId in links.Values.Distinct(StringComparer.Ordinal))
+                // Two missions can share one entrance (a terminal rolls the same door twice). The key that wins is the
+                // team mission a current teammate was rolled into, else the newest: a roller still holding an older solo
+                // mission at this door otherwise went into that one while the team went into the team's.
+                string? chosenId = null;
+                CachedDungeon? chosen = null;
+                IReadOnlyList<int>? teammates = null;
+                foreach (string candidateId in links.Values.Distinct(StringComparer.Ordinal))
                 {
-                    if (!TryGetDungeon(questId, out CachedDungeon dungeon) || dungeon.Ended || dungeon.ExpiresAtUtcTicks <= now
-                        || unchecked((uint)dungeon.Parameters.EntranceType) != entrance.IdentityType
-                        || unchecked((uint)dungeon.Parameters.EntranceInstance) != entrance.IdentityInstance)
+                    if (!TryGetDungeon(candidateId, out CachedDungeon candidate) || candidate.Ended || candidate.ExpiresAtUtcTicks <= now
+                        || unchecked((uint)candidate.Parameters.EntranceType) != entrance.IdentityType
+                        || unchecked((uint)candidate.Parameters.EntranceInstance) != entrance.IdentityInstance)
                         continue;
 
+                    if (chosen != null)
+                    {
+                        teammates ??= playfield.GetService<Teams.TeamService>()?.GetImmediateTeam(player)?.MemberIds ?? [];
+                        if (!EntersBefore(candidate, chosen, player.Identity.Instance, teammates))
+                            continue;
+                    }
+
+                    chosenId = candidateId;
+                    chosen = candidate;
+                }
+
+                if (chosenId is string questId && chosen is CachedDungeon dungeon)
+                {
                     // Already live here: it was built with its layout, kills and chests, so the tick only hands the player
                     // over. Face into the entrance room, not the heading carried in from outside (back at the exit door).
                     int dungeonPlayfield = dungeon.Parameters.DungeonPlayfield;
@@ -767,6 +786,32 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
 
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Of two missions behind the same entrance, <paramref name="candidate"/> is entered instead of
+        /// <paramref name="current"/>: it is a team mission whose roster holds one of <paramref name="teammates"/> and the
+        /// other is not, or neither or both are and it was given later.
+        /// </summary>
+        static bool EntersBefore(CachedDungeon candidate, CachedDungeon current, int self, IReadOnlyList<int> teammates)
+        {
+            bool candidateShared = SharedWithTeammate(candidate.Parameters, self, teammates);
+            if (candidateShared != SharedWithTeammate(current.Parameters, self, teammates))
+                return candidateShared;
+            return candidate.AssignedAtUtcTicks > current.AssignedAtUtcTicks;
+        }
+
+        static bool SharedWithTeammate(QuestDungeonParameters parameters, int self, IReadOnlyList<int> teammates)
+        {
+            if (parameters.TeamRoster is not { Length: > 1 } roster)
+                return false;
+            for (int i = 0; i < teammates.Count; i++)
+            {
+                if (teammates[i] != self && Array.IndexOf(roster, teammates[i]) >= 0)
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>
