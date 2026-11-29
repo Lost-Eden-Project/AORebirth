@@ -920,6 +920,8 @@ namespace ZoneEngine_New.Core.Playfield
                         "Character {0} held {1} credits, above the {2} cap; reduced to the cap", characterId, savedCash,
                         Characters.CashLimit.Max));
                 }
+                // A city playfield's houses stand first: their stairs are the floor a character leaving one lands on.
+                _playfield.GetService<ZoneEngine_New.Core.Cities.CityService>()?.EnsureFixtures(_playfield);
                 player.Position = _playfield.SnapFeetToFloor(player.Position);
                 player.Rebase();
                 PlayerSpawnPayloadValidator.RequireValid(player);
@@ -1216,7 +1218,8 @@ namespace ZoneEngine_New.Core.Playfield
 
             try
             {
-                // The Lost Eden client counts city advantages itself and keeps none across a playfield load.
+                // The Lost Eden client counts city advantages itself and keeps none across a playfield load: a member whose
+                // district gives some gets them again; nobody else is sent anything.
                 _playfield.GetService<Cities.CityService>()?.ClientEntered(player);
             }
             catch (Exception ex)

@@ -1205,7 +1205,16 @@ namespace ZoneEngine_New.Core.Cities
         {
             public readonly List<StaticDynel> Doors = [];
             public readonly List<NpcCharacter> Guards = [];
+            /// <summary>The house's collision is in the playfield's surface (keyed by the house id).</summary>
+            public bool HasCollision;
         }
+
+        /// <summary>
+        /// Every shown house of the playfield's districts standing, its collision with it, before an arriving character is
+        /// settled onto the floor: a freshly loaded city playfield otherwise put its first arrival's feet down before its
+        /// houses (and their stairs) were there. On the playfield's tick.
+        /// </summary>
+        public void EnsureFixtures(PlayfieldInstance playfield) => SyncFixtures(playfield);
 
         // Per playfield object, by house id. Read and written only on that playfield's tick.
         readonly ConditionalWeakTable<PlayfieldInstance, Dictionary<long, HouseFixtures>> _fixtures = new();
@@ -1272,6 +1281,13 @@ namespace ZoneEngine_New.Core.Cities
                     _logger.Warn("City house " + house.HouseId + " door template " + door.Template + " is not in the item catalog");
             }
 
+            // The house's own collision, as the client hangs it in the playfield (MakeHouseSurfaceAtTilePos 100168e7): its
+            // floors, stairs and walls, without which the server's body of a character on them stood in the air.
+            if (template.Collision.Count > 0
+                && playfield.GetService<WorldSimulation.WorldSimulationAccess>()?.Instance is { } world
+                && world.SetSurfaceOverlay(house.HouseId, PlaceCollision(template, house.Rotation, baseX, baseY, baseZ)))
+                fixtures.HasCollision = true;
+
             foreach (HouseGuardDefinition guard in template.Guards)
             {
                 (AORebirth.Core.Vector.Vector3 position, AORebirth.Core.Vector.Quaternion heading) =
@@ -1308,6 +1324,8 @@ namespace ZoneEngine_New.Core.Cities
             foreach (NpcCharacter guard in fixtures.Guards)
                 if (registry.TryGet(guard.Identity, out ZoneEngine_New.Core.Entities.Dynel? live) && ReferenceEquals(live, guard))
                     spawns.DespawnNpc(guard);
+            if (fixtures.HasCollision)
+                playfield.GetService<WorldSimulation.WorldSimulationAccess>()?.Instance?.RemoveSurfaceOverlay(houseId);
         }
 
         /// <summary>
@@ -1430,6 +1448,37 @@ namespace ZoneEngine_New.Core.Cities
             double yaw = (turn - rotation) * Math.PI / 180.0;
             var heading = new AORebirth.Core.Vector.Quaternion(0, Math.Sin(yaw / 2.0), 0, Math.Cos(yaw / 2.0));
             return (position, heading);
+        }
+
+        /// <summary>
+        /// The template's collision placed as <see cref="Place"/> places a door, which is how CityHouseTemplate_c::GetKDTree
+        /// (1000eafc) transforms it (less the layout's centre, turned by -rotation about up, plus the turned centre's
+        /// absolute components) before HouseSurface_c::SetTranslation puts it at the house's corner.
+        /// </summary>
+        internal static List<AORebirth.World.Collision.CollisionTriangleMesh> PlaceCollision(HouseTemplateDefinition template,
+            int rotation, float baseX, float baseY, float baseZ)
+        {
+            double a = -rotation * Math.PI / 180.0, cos = Math.Cos(a), sin = Math.Sin(a);
+            double cx = template.Footprint.TilesX * 4.0 * 0.5, cz = template.Footprint.TilesZ * 4.0 * 0.5;
+            double offsetX = baseX + Math.Abs(cx * cos + cz * sin), offsetZ = baseZ + Math.Abs(-cx * sin + cz * cos);
+            var placed = new List<AORebirth.World.Collision.CollisionTriangleMesh>(template.Collision.Count);
+            foreach (AORebirth.World.Collision.CollisionTriangleMesh mesh in template.Collision)
+            {
+                var vertices = new System.Numerics.Vector3[mesh.Vertices.Length];
+                for (int i = 0; i < vertices.Length; i++)
+                {
+                    System.Numerics.Vector3 local = mesh.Vertices[i];
+                    double px = local.X - cx, pz = local.Z - cz;
+                    vertices[i] = new System.Numerics.Vector3(
+                        (float)(offsetX + px * cos + pz * sin),
+                        baseY + local.Y,
+                        (float)(offsetZ - px * sin + pz * cos));
+                }
+
+                placed.Add(new AORebirth.World.Collision.CollisionTriangleMesh(vertices, mesh.Triangles, source: "house"));
+            }
+
+            return placed;
         }
 
         // ------------------------------------------------------------------------------------------------ timers
@@ -1591,7 +1640,10 @@ namespace ZoneEngine_New.Core.Cities
         /// </summary>
         public const byte AdvantagesRequested = 1, AdvantagesPushed = 0;
 
-        /// <summary>The list each player's client was last sent, so a district change that leaves it as it was sends nothing. Per login.</summary>
+        /// <summary>
+        /// The list each player's client holds, so a push that would leave it as it is sends nothing. Per playfield entry: no
+        /// entry means the client holds none (it starts every playfield load without advantages).
+        /// </summary>
         readonly ConditionalWeakTable<Player, AdvantagesItem[]> _sentAdvantages = new();
 
         /// <summary>OrgClient Benefits (31), "Dump city advantages to chat": one line per advantage, Active or Disabled.</summary>
@@ -1603,7 +1655,7 @@ namespace ZoneEngine_New.Core.Cities
 
         /// <summary>
         /// The player's organization changed (or was checked after login): its advantages follow, and its client gets the
-        /// full list again when it is not the one it has (an empty one when it has none).
+        /// full list again when it is not the one it holds (an empty one when it loses them all).
         /// </summary>
         void OnMembershipReconciled(Player player)
         {
@@ -1614,13 +1666,15 @@ namespace ZoneEngine_New.Core.Cities
 
         /// <summary>
         /// On the player's tick, after its client got its FullCharacter (login, a zone change, a reconnect): the client starts
-        /// with no advantages, so it gets the full list again.
+        /// with no advantages, so a member whose district gives some gets the full list again. Everyone else is sent nothing;
+        /// an empty list would tell the client what it already has.
         /// </summary>
         public void ClientEntered(Player player)
         {
             if (!Enabled)
                 return;
-            ApplyAdvantages(player, PlotOf(player.Organization?.Id ?? 0), always: true);
+            _sentAdvantages.AddOrUpdate(player, []);
+            ApplyAdvantages(player, PlotOf(player.Organization?.Id ?? 0), always: false);
         }
 
         /// <summary>
@@ -1641,7 +1695,7 @@ namespace ZoneEngine_New.Core.Cities
         {
             if (player.Session == null)
                 return;
-            if (!always && _sentAdvantages.TryGetValue(player, out AdvantagesItem[]? sent) && SameAdvantages(sent, list))
+            if (!always && SameAdvantages(_sentAdvantages.TryGetValue(player, out AdvantagesItem[]? sent) ? sent : [], list))
                 return;
             _sentAdvantages.AddOrUpdate(player, list);
             player.Session.Send(new CityAdvantagesMessage { Identity = player.Identity, Unknown = origin, Advantages = list });

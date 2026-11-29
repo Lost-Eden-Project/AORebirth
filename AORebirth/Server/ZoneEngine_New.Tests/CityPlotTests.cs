@@ -806,6 +806,164 @@ public sealed class CityPlotTests
         Assert.AreEqual(string.Empty, rig.Log.Problems, "no advantage update failed on a member's tick");
     }
 
+    [TestMethod]
+    public void APlayerWhoseCityGivesNoAdvantagesIsSentNothingOnPlayfieldEntry()
+    {
+        using var rig = new Rig();
+        rig.Templates.Known[HeadquartersItem] = new ItemTemplate
+        {
+            Id = HeadquartersItem, Quality = 1, Stats = { [CharacterStat.AdvantageHash1] = 0x4749484F }
+        };
+        rig.Templates.Known[254387] = new ItemTemplate { Id = 254387, Quality = 300 };
+        rig.Hashes["GIHO"] = new HashInstance("GIHO", [254387]);
+
+        // No district: login, zone changes and organization checks send no CityAdvantages at all.
+        rig.OnTick(() => rig.Cities.ClientEntered(rig.Member));
+        rig.Reconcile(rig.Member);
+        rig.Settle();
+        rig.OnTick(() => rig.Cities.ClientEntered(rig.Member));
+        Assert.AreEqual(0, rig.AdvantageLists(rig.Member).Count, "a member without advantages is sent nothing on entry");
+
+        // A district with no houses still gives nothing.
+        rig.GiveDistrict();
+        rig.Settle();
+        rig.OnTick(() => rig.Cities.ClientEntered(rig.Member));
+        Assert.AreEqual(0, rig.AdvantageLists(rig.Member).Count, "a district without advantage houses sends nothing on entry");
+
+        // The headquarters goes up: the member gets its list once, and again on each entry since the client forgets it.
+        Item hq = rig.GiveItem(rig.Buyer, HeadquartersItem, HeadquartersTemplate);
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(hq, HeadquartersTemplate, 10, 0)));
+        rig.Settle();
+        Assert.AreEqual(1, rig.AdvantageLists(rig.Member).Count);
+        rig.OnTick(() => rig.Cities.ClientEntered(rig.Member));
+        Assert.AreEqual(2, rig.AdvantageLists(rig.Member).Count, "a member with advantages gets them back after a playfield load");
+        Assert.AreEqual(254387, rig.AdvantageLists(rig.Member)[^1].Advantages.Single().LowId);
+        Assert.AreEqual(1, rig.Member.CityAdvantages.Count);
+
+        // Leaving: one empty list clears the client; the next entry sends nothing.
+        rig.RemoveFromOrganization(rig.Member);
+        rig.Settle();
+        Assert.AreEqual(3, rig.AdvantageLists(rig.Member).Count);
+        Assert.AreEqual(0, rig.AdvantageLists(rig.Member)[^1].Advantages.Length, "leaving clears the client's list");
+        rig.OnTick(() => rig.Cities.ClientEntered(rig.Member));
+        Assert.AreEqual(3, rig.AdvantageLists(rig.Member).Count, "an ex-member is sent nothing on entry");
+        Assert.AreEqual(0, rig.Member.CityAdvantages.Count);
+
+        // Asking still always answers, even with nothing to list.
+        rig.OnTick(() => rig.Cities.SendAdvantages(rig.Member));
+        Assert.AreEqual(CityService.AdvantagesRequested, rig.AdvantageLists(rig.Member)[^1].Unknown);
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    // ------------------------------------------------------------------------------------------------ house collision
+
+    const float GroundY = 100f;
+
+    /// <summary>
+    /// Leaving a planted headquarters puts the character 2.5 m in front of its door, up its stairs. The server's body of
+    /// that character must stand there too: with no house in the collision it fell to the ground below, and the height
+    /// check then pulled the client down to it (live defect: zoning out of a city HQ landed on the ground).
+    /// </summary>
+    [TestMethod]
+    public void LeavingAPlantedHeadquartersLandsOnItsStairsAndStaysThere()
+    {
+        (HouseTemplateDefinition hq, HouseDoorDefinition door) = RealHeadquarters();
+        using var rig = new Rig(hq, FlatGround());
+        rig.GiveDistrict();
+        Item item = rig.GiveItem(rig.Buyer, HeadquartersItem, HeadquartersTemplate);
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(item, HeadquartersTemplate, 10, 0)));
+        rig.Settle();
+        Assert.AreEqual(1, rig.World!.SurfaceData!.OverlayCount, "the standing headquarters is in the playfield's collision");
+
+        // The exit's landing as CityService records it for the door (rotation 0: house corner + door, 2.5 m along its facing).
+        Vector3 landing = HeadquartersExitLanding(door, tileX: 10, tileZ: 0);
+        Assert.IsTrue(landing.y > GroundY + 5, "the door is up the stairs, well above the ground");
+
+        Player player = rig.Member;
+        rig.OnTick(() =>
+        {
+            // Arrival: feet settled onto the floor (SpawnService), the body placed there (the transfer's warp).
+            Vector3 arrived = rig.Field.SnapFeetToFloor(landing);
+            Assert.AreEqual(landing.y, arrived.y, 0.6, "the arrival lands on the stairs, not the ground");
+            player.Position = arrived;
+            player.Motor.Warp(arrived);
+            for (int i = 0; i < 90; i++)
+                player.Motor.Tick(1.0 / 30.0);
+        });
+
+        Assert.AreEqual(landing.y, player.Position.y, 0.6, "three seconds on, the server's body still stands at the door");
+        Assert.IsTrue(rig.World.TrySnapToFloor(player.Position, out Vector3 floor) && Math.Abs(floor.y - landing.y) < 0.6,
+            "a floor under the character, so the height check accepts its moves on the stairs");
+        Assert.AreEqual(string.Empty, rig.Log.Problems, "nothing failed on the tick");
+    }
+
+    [TestMethod]
+    public void ADemolishedHeadquartersLeavesNoFloorInTheAir()
+    {
+        (HouseTemplateDefinition hq, HouseDoorDefinition door) = RealHeadquarters();
+        using var rig = new Rig(hq, FlatGround());
+        rig.GiveDistrict();
+        Item item = rig.GiveItem(rig.Buyer, HeadquartersItem, HeadquartersTemplate);
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(item, HeadquartersTemplate, 10, 0)));
+        rig.Settle();
+        Vector3 landing = HeadquartersExitLanding(door, tileX: 10, tileZ: 0);
+        Assert.IsTrue(rig.World!.TrySnapToFloor(landing, out _));
+
+        rig.OnTick(() => rig.Cities.Demolish(rig.Buyer, 0xC000, new CityTilePos(10, 0)));
+        rig.Settle();
+        rig.Store.Advance(TimeSpan.FromMinutes(3));
+        rig.Cities.SweepDueNow();
+        rig.Settle();
+
+        Assert.AreEqual(0, rig.Store.Load(Playfield, 0).Houses.Count);
+        Assert.AreEqual(0, rig.World.SurfaceData!.OverlayCount, "the house's collision goes with it");
+        Assert.IsFalse(rig.World.TrySnapToFloor(landing, out _), "nothing left to stand on where its stairs were");
+        Assert.IsTrue(rig.World.TrySnapToFloor(new Vector3(landing.x, GroundY, landing.z), out Vector3 ground)
+            && Math.Abs(ground.y - GroundY) < 0.01, "the ground is the floor again");
+    }
+
+    /// <summary>
+    /// The runtime GameData's headquarters (HouseTemplates.json with its collision), without its doors and guards: the
+    /// rig's SpawnService is blank. Its first door is returned for the landing.
+    /// </summary>
+    static (HouseTemplateDefinition Template, HouseDoorDefinition Door) RealHeadquarters()
+    {
+        var catalog = new CityCatalog(GameDataPaths.ResolveRuntimeRoot());
+        if (!catalog.TryGetTemplate(HeadquartersTemplate, out HouseTemplateDefinition real) || real.Collision.Count == 0 || real.Doors.Count == 0)
+            Assert.Inconclusive("The runtime HouseTemplates.json has no headquarters collision; re-run RDBDataExtractor into private GameData.");
+        var bare = new HouseTemplateDefinition(real.Id, HouseType.Headquarters, real.Upkeep, real.Footprint) { Collision = real.Collision };
+        return (bare, real.Doors[0]);
+    }
+
+    static Vector3 HeadquartersExitLanding(HouseDoorDefinition door, int tileX, int tileZ)
+    {
+        double yaw = door.Turn * Math.PI / 180.0;
+        var heading = new AORebirth.Core.Vector.Quaternion(0, Math.Sin(yaw / 2.0), 0, Math.Cos(yaw / 2.0));
+        var position = new Vector3(tileX * 4f + door.X, GroundY + door.Y, tileZ * 4f + door.Z);
+        return ZoneEngine_New.Core.WorldSimulation.PortalDoorLandingResolver.LandingInFront(position, heading,
+            ZoneEngine_New.Core.WorldSimulation.PortalDoorLandingResolver.ExitDoorClearance);
+    }
+
+    /// <summary>Playfield 585's 400 m square as flat ground at <see cref="GroundY"/>.</summary>
+    static PlayfieldGeometryData FlatGround()
+    {
+        const int samples = 101;
+        var heights = new float[samples, samples];
+        for (int x = 0; x < samples; x++)
+            for (int z = 0; z < samples; z++)
+                heights[x, z] = GroundY;
+        var terrain = new AORebirth.World.Collision.TerrainHeightfield(4f, 1f, samples, 1,
+            [new AORebirth.World.Collision.TerrainHeightChunk(heights, 0f, 0f)]);
+        return new PlayfieldGeometryData
+        {
+            Collision = new AORebirth.World.Collision.PlayfieldCollisionSet(Playfield,
+                Array.Empty<AORebirth.World.Collision.CollisionTriangleMesh>(), terrain)
+        };
+    }
+
     // ------------------------------------------------------------------------------------------------ helpers
 
     static CityControllerDefinition Controller(out CityPlayfieldDefinition playfield)
@@ -844,6 +1002,70 @@ public sealed class CityPlotTests
         }
     };
 
+    // ------------------------------------------------------------------------------------------------ GM .city
+
+    /// <summary>Runs <c>.city args</c> as the buyer on the playfield tick, settles, and returns the chat lines it was sent.</summary>
+    static List<string> Gm(Rig rig, params string[] args)
+    {
+        var command = new ZoneEngine_New.Core.Commands.CityCommand(rig.Cities);
+        var session = (Session)rig.Buyer.Session!;
+        int before = session.Sent.Count;
+        rig.OnTick(() => command.Execute(new ZoneEngine_New.Core.Commands.GmCommandContext(session, rig.Buyer, args, command)));
+        rig.Settle();
+        return session.Sent.Skip(before).OfType<ChatTextMessage>().Select(m => m.Text).ToList();
+    }
+
+    [TestMethod]
+    public void GmCloakGoesDownAndUpPastTheCooldownAndClearsIt()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        // A player raised the cloak a moment ago: the window would refuse a toggle for the whole cooldown.
+        rig.Store.CloakToggledAt(Playfield, 0, DateTime.UtcNow);
+
+        List<string> down = Gm(rig, "cloak", "disable");
+        CityPlotState plot = rig.Store.Load(Playfield, 0);
+        Assert.AreEqual(0, plot.CloakState, "the cloak is down despite the cooldown");
+        Assert.IsNull(plot.CloakToggledAtUtc, "and the cooldown is cleared");
+        Assert.IsTrue(down.Any(t => t.Contains("Cloak down", StringComparison.Ordinal)), string.Join(" | ", down));
+        StringAssert.Contains(string.Join(" | ", Gm(rig, "info")), "Cloak: down", "this instance publishes the new state");
+
+        Gm(rig, "cloak", "enable");
+        Assert.AreEqual(1, rig.Store.Load(Playfield, 0).CloakState, "and up again at once");
+        Assert.AreEqual(0, rig.Store.Charges.Count, "the charge is untouched");
+    }
+
+    [TestMethod]
+    public void GmCloakAndRaidOnAnUnownedDistrictAreRefusedAndChangeNothing()
+    {
+        using var rig = new Rig();
+        long version = rig.Store.Load(Playfield, 0).Version;
+
+        // The rig's SpawnService is a blank shell: a raid director spawned here would throw.
+        string cloak = string.Join(" | ", Gm(rig, "cloak", "disable"));
+        string start = string.Join(" | ", Gm(rig, "raid", "start"));
+        string stop = string.Join(" | ", Gm(rig, "raid", "stop"));
+
+        StringAssert.Contains(cloak, "No organization owns this district");
+        StringAssert.Contains(start, "No organization owns this district");
+        StringAssert.Contains(stop, "No raid is running");
+        Assert.AreEqual(version, rig.Store.Load(Playfield, 0).Version, "nothing is stored");
+        Assert.IsFalse(rig.Cities.RaidRunning(Playfield, 0));
+    }
+
+    [TestMethod]
+    public void GmCityInfoAndAMalformedCallNameTheDistrictOrTheUsage()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+
+        string info = string.Join(" | ", Gm(rig));
+        StringAssert.Contains(info, "Owner: Lost Eden (" + OrganizationId + ")");
+        StringAssert.Contains(info, "Raid: none");
+        Assert.IsTrue(Gm(rig, "raid", "go").Count > 0, "a malformed call answers with its usage");
+        Assert.IsFalse(rig.Cities.RaidRunning(Playfield, 0));
+    }
+
     sealed class Rig : IDisposable
     {
         internal readonly Player Buyer;
@@ -867,7 +1089,14 @@ public sealed class CityPlotTests
         readonly CityController _controller;
         int _nextInstance = 900000;
 
-        internal Rig()
+        /// <summary>The city playfield's collision, when the rig was given terrain.</summary>
+        internal readonly ZoneEngine_New.Core.WorldSimulation.PlayfieldWorldSimulation? World;
+
+        internal ZoneEngine_New.Core.Playfield.Playfield Field => _world;
+
+        /// <param name="headquarters">The headquarters template to use instead of a bare 20x20 one.</param>
+        /// <param name="geometry">The city playfield's geometry; with it the playfield gets a world simulation.</param>
+        internal Rig(HouseTemplateDefinition? headquarters = null, PlayfieldGeometryData? geometry = null)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             OrganizationRules rules = OrganizationRules.Load(root, Log);
@@ -879,7 +1108,7 @@ public sealed class CityPlotTests
             var items = new Items();
             Controller(out CityPlayfieldDefinition playfieldDefinition);
             var catalog = new CityCatalog(new CityRules(), [playfieldDefinition],
-                [Template(HeadquartersTemplate, HouseType.Headquarters, 20, 20), Template(GridTemplate, HouseType.Grid, 5, 5),
+                [headquarters ?? Template(HeadquartersTemplate, HouseType.Headquarters, 20, 20), Template(GridTemplate, HouseType.Grid, 5, 5),
                     Template(CafeTemplate, HouseType.Normal, 5, 5)]);
             Store = new MemoryCityStore(catalog, rules, Form);
             IGameData gameData = Fake<IGameData>((method, args) => method.Name switch
@@ -908,7 +1137,17 @@ public sealed class CityPlotTests
             Set(_world, "_dynelRegistry", registry);
             Set(_world, "_logger", Log);
             Set(_world, "_playfieldManager", _manager);
-            Set(_world, "<Geometry>k__BackingField", new PlayfieldGeometryData());
+            Set(_world, "<Geometry>k__BackingField", geometry ?? new PlayfieldGeometryData());
+            var worldAccess = new ZoneEngine_New.Core.WorldSimulation.WorldSimulationAccess();
+            if (geometry != null)
+            {
+                var data = new GameDataStore(Log);
+                ZoneEngine_New.Core.WorldSimulation.DestinationsCatalog.Instance.ConfigureRoot(data.RootPath);
+                World = ZoneEngine_New.Core.WorldSimulation.PlayfieldWorldSimulation.Create(Playfield, geometry, null,
+                    ZoneEngine_New.Core.WorldSimulation.DestinationsCatalog.Instance, data, Log);
+                worldAccess.Instance = World;
+                Log.Reset();
+            }
 
             _flush = new InventoryFlushService(id => id == BuyerId ? Buyer : id == MemberId ? Member : null, () => [Buyer, Member], Persistence, Log);
             var ids = new Ids();
@@ -936,8 +1175,9 @@ public sealed class CityPlotTests
             Cities = new CityService(Store, catalog, gameData, items, templates, actions, _flush, trades, _organizations,
                 new Lazy<PlayfieldManager>(() => _manager), Log);
             var locality = new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(Playfield, null);
+            // The rig's house templates have no doors, so a house's fixtures spawn nothing; the service only has to be there.
             _services = new ServiceCollection().AddSingleton(registry).AddSingleton(locality).AddSingleton(Cities).AddSingleton(actions)
-                .BuildServiceProvider();
+                .AddSingleton(Blank<ZoneEngine_New.Core.Playfield.SpawnService>()).AddSingleton(worldAccess).BuildServiceProvider();
             Set(_world, "_serviceProvider", _services);
 
             _controller = new CityController(new Identity(IdentityType.CityController, unchecked((int)(0xC0000000u | Playfield))),
@@ -1120,6 +1360,7 @@ public sealed class CityPlotTests
 
         public void Dispose()
         {
+            World?.Dispose();
             Cities.Dispose();
             _organizations.Dispose();
             _flush.Dispose();
@@ -1311,6 +1552,29 @@ public sealed class CityPlotTests
 
         public CityWriteResult ToggleCloak(CityControllerDefinition controller, CityCatalog cities, int organizationId, int characterId,
             CityManagePermission canManage) => CityWriteResult.Fail(CityWriteStatus.NoCloakingDevice);
+
+        public CityPlotState? SetCloak(int playfieldId, int controllerIndex, int cloakState)
+        {
+            lock (_sync)
+            {
+                CityPlotState plot = Get((playfieldId, controllerIndex));
+                if (!plot.IsActive)
+                    return null;
+                CityPlotState next = new(plot.PlayfieldId, plot.ControllerIndex, plot.OrganizationId, plot.OrganizationName, plot.OwnershipId,
+                    plot.ClaimPending, plot.PurchasedBy, plot.PurchasedAtUtc, plot.NextBillAtUtc, plot.UpkeepWarnedForUtc, plot.EmptySinceUtc,
+                    plot.HeadquartersBuiltAtUtc, cloakState != 0 ? 1 : 0, null, plot.ControllerCharge, plot.LockoutOrganizationId,
+                    plot.LockoutUntilUtc, plot.Version + 1, plot.Houses);
+                _plots[next.Key] = next;
+                return next;
+            }
+        }
+
+        /// <summary>A player toggled the cloak at <paramref name="at"/>: the cooldown a GM's cloak clears.</summary>
+        internal void CloakToggledAt(int pf, int idx, DateTime at)
+        {
+            lock (_sync)
+                _plots[(pf, idx)] = With(Get((pf, idx)), cloak: 1, cloakAt: at);
+        }
 
         /// <summary>Every charge adjustment asked of the store, in order.</summary>
         internal readonly List<float> Charges = new();

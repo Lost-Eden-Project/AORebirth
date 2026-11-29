@@ -121,6 +121,12 @@
               },
               "additionalProperties": false
             }
+          },
+          "Collision": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false

@@ -201,6 +201,13 @@ namespace ZoneEngine_New.Core.Cities
 
         /// <summary>The guards spawned with a standing house (GuardData_t), in record order.</summary>
         public IReadOnlyList<HouseGuardDefinition> Guards { get; init; } = [];
+
+        /// <summary>
+        /// What a player stands on and walks into, house-local (metres from the layout's corner, rotation 0) as the doors
+        /// are: the meshes of the template's collision blob (<see cref="AORebirth.World.Collision.HouseCollisionBlob"/>).
+        /// Empty for a template without one.
+        /// </summary>
+        public IReadOnlyList<AORebirth.World.Collision.CollisionTriangleMesh> Collision { get; init; } = [];
     }
 
     /// <summary>A house door: an item template spawned as a static, at a house-local position (metres from the layout's
@@ -549,11 +556,32 @@ namespace ZoneEngine_New.Core.Cities
                         guards.Add(new HouseGuardDefinition(guard.Hash, guard.Value, guard.X, guard.Y, guard.Z, guard.Turn));
                 }
 
+                IReadOnlyList<AORebirth.World.Collision.CollisionTriangleMesh> collision = [];
+                if (!string.IsNullOrEmpty(t.Collision))
+                {
+                    byte[]? blob = null;
+                    try
+                    {
+                        blob = Convert.FromHexString(t.Collision);
+                    }
+                    catch (FormatException)
+                    {
+                        problems.Add(where + ": the collision is not hex; the house has none.");
+                    }
+
+                    if (blob != null && !AORebirth.World.Collision.HouseCollisionBlob.TryDecode(blob, out collision, out string? error))
+                    {
+                        problems.Add(where + ": the collision does not decode (" + error + "); the house has none.");
+                        collision = [];
+                    }
+                }
+
                 templateMap[t.Id] = new HouseTemplateDefinition(t.Id, (HouseType)t.HouseType, t.Upkeep, footprint)
                 {
                     InsideTemplate = t.InsideTemplate,
                     Doors = doors,
                     Guards = guards,
+                    Collision = collision,
                 };
             }
 
@@ -670,6 +698,8 @@ namespace ZoneEngine_New.Core.Cities
             public string? Layout { get; set; }
             public List<DoorRow>? Doors { get; set; }
             public List<GuardRow>? Guards { get; set; }
+            /// <summary>The record's collision blob (range-coded meshes and KD tree), hex; absent for none.</summary>
+            public string? Collision { get; set; }
         }
 
         public sealed class DoorRow

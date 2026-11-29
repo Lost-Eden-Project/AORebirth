@@ -105,6 +105,12 @@ namespace ZoneEngine_New.Core.Cities
         CityWriteResult ToggleCloak(CityControllerDefinition controller, CityCatalog catalog, int organizationId, int characterId,
             CityManagePermission canManage);
 
+        /// <summary>
+        /// GM <c>.city cloak</c>: sets an owned, paid-for district's cloak (1 up, 0 down) with no permission, cloaking device or
+        /// cooldown check, and clears the cooldown so its owners may toggle it at once. Null when the district is not active.
+        /// </summary>
+        CityPlotState? SetCloak(int playfieldId, int controllerIndex, int cloakState);
+
         /// <summary>Districts with something due: a bill or its warning, a finished demolition, an empty or orphaned district, a stale claim.</summary>
         IReadOnlyList<(int PlayfieldId, int ControllerIndex)> DuePlots(CityRules rules);
 
@@ -424,6 +430,21 @@ namespace ZoneEngine_New.Core.Cities
             CityPlotState state = Read(connection, transaction, controller.PlayfieldId, controller.Index);
             transaction.Commit();
             return new CityWriteResult(CityWriteStatus.Done, BuildRefusal.None, 0, state);
+        }
+
+        public CityPlotState? SetCloak(int playfieldId, int controllerIndex, int cloakState)
+        {
+            using MySqlConnection connection = _open();
+            using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
+            PlotLock plot = LockPlot(connection, transaction, playfieldId, controllerIndex);
+            if (plot.OrganizationId == null || plot.ClaimPending)
+                return null;
+            connection.Execute("UPDATE city_plots SET CloakState=@State, CloakToggledAtUtc=NULL, Version=Version+1 "
+                + "WHERE PlayfieldId=@Pf AND ControllerIndex=@Idx",
+                new { State = cloakState != 0 ? 1 : 0, Pf = playfieldId, Idx = controllerIndex }, transaction);
+            CityPlotState state = Read(connection, transaction, playfieldId, controllerIndex);
+            transaction.Commit();
+            return state;
         }
 
         public CityPlotState? AdjustCharge(int playfieldId, int controllerIndex, float delta)

@@ -18,7 +18,7 @@ namespace AORebirth.Tools.RDBDataExtractor
     ///   controller's purchase and upkeep cost and its buildable zones (City.dll <c>RDBCityController_c::ReadBlob</c>
     ///   1000cf57, ZoneData_c reader 1000d7d1).</item>
     ///   <item>RDB 1000040 (<c>RDBHouseTemplate_t</c>) to HouseTemplates.json: each house's type, upkeep and footprint
-    ///   (City.dll <c>operator&gt;&gt;</c> 1000f1a7).</item>
+    ///   and collision (City.dll <c>operator&gt;&gt;</c> 1000f1a7).</item>
     /// </list>
     /// Both are little-endian after the 12-byte DbObject header. Vector counts are stored as <c>(n + 1) * 1009</c>.
     /// Landing points are read past and not exported.
@@ -174,8 +174,8 @@ namespace AORebirth.Tools.RDBDataExtractor
         /// <summary>
         /// One RDB 1000040 body (header stripped). Version 4 (every town template) and version 1 (the two playfield 6
         /// test templates) are read; after the layout, the visuals are skipped (City 10010e28) and the doors (10010c07)
-        /// and guards (10011166) exported; the advantages and collision after them are not. Null for a version this
-        /// does not know.
+        /// and guards (10011166) exported, the advantages (100113c5) read past, and the collision blob that ends the
+        /// record exported as it is stored. Null for a version this does not know.
         /// </summary>
         internal static HouseTemplateRow ParseHouseTemplate(int id, byte[] body)
         {
@@ -245,6 +245,24 @@ namespace AORebirth.Tools.RDBDataExtractor
                 });
             }
 
+            // Advantages (100113c5), version 4 only: a name and an int each, read past.
+            if (version == 4)
+            {
+                int advantages = reader.Count();
+                for (int i = 0; i < advantages; i++)
+                {
+                    int length = reader.UInt16();
+                    if (length >= 0x8000)
+                        throw new InvalidDataException("House template " + id + " advantage " + i + " has a " + length + "-byte name.");
+                    reader.Skip(length);
+                    reader.Int32();
+                }
+            }
+
+            // The rest of the record is the house's collision (CityHouseTemplate_c::GrabKDTreeBlob 1000e5f5). Version 4
+            // only: the two version 1 test templates' guards already read as garbage here, so what follows is no blob.
+            if (version == 4)
+                row.Collision = Hex(reader.Bytes(reader.Remaining));
             return row;
         }
 
@@ -351,6 +369,8 @@ namespace AORebirth.Tools.RDBDataExtractor
             public string Layout { get; set; }
             public List<HouseDoorRow> Doors { get; set; }
             public List<HouseGuardRow> Guards { get; set; }
+            /// <summary>The house's collision blob as the record stores it (range-coded meshes and KD tree); hex.</summary>
+            public string Collision { get; set; }
         }
 
         /// <summary>A door: its item template, its house-local position (metres from the layout's corner) and turn as stored.</summary>

@@ -17,7 +17,25 @@ namespace AORebirth.World.Collision
     /// </summary>
     public sealed class PlayfieldSurface
     {
-        internal PlayfieldSurface(ISurface root, TilemapSurface? terrain, CellSurface? cells, int triangles, int populatedCells, int outsideTriangles)
+        readonly float _cellSize;
+        readonly float _extentX;
+        readonly float _extentZ;
+        Vec3[]?[]? _staticCells;
+        ISurface?[]? _cellSurfaces;
+        readonly Dictionary<long, Dictionary<int, Vec3[]>> _overlays = new();
+
+        internal PlayfieldSurface(
+            ISurface root,
+            TilemapSurface? terrain,
+            CellSurface? cells,
+            int triangles,
+            int populatedCells,
+            int outsideTriangles,
+            float cellSize = 0f,
+            float extentX = 0f,
+            float extentZ = 0f,
+            Vec3[]?[]? staticCells = null,
+            ISurface?[]? cellSurfaces = null)
         {
             Root = root;
             Terrain = terrain;
@@ -25,6 +43,11 @@ namespace AORebirth.World.Collision
             TriangleCount = triangles;
             PopulatedCellCount = populatedCells;
             OutsideTriangleCount = outsideTriangles;
+            _cellSize = cellSize;
+            _extentX = extentX;
+            _extentZ = extentZ;
+            _staticCells = staticCells;
+            _cellSurfaces = cellSurfaces;
         }
 
         /// <summary>The surface every vehicle collides against.</summary>
@@ -32,7 +55,144 @@ namespace AORebirth.World.Collision
 
         public TilemapSurface? Terrain { get; }
 
-        public CellSurface? Cells { get; }
+        public CellSurface? Cells { get; private set; }
+
+        /// <summary>Overlays in place (<see cref="SetOverlay"/>).</summary>
+        public int OverlayCount => _overlays.Count;
+
+        /// <summary>
+        /// Puts world-space meshes into the collision under <paramref name="key"/>, replacing what that key held: geometry
+        /// the playfield's files do not have, such as an org city house. Each cell the meshes touch is rebuilt as one
+        /// surface of its static triangles and every overlay's, because a cell's closest-point query asks only its first
+        /// surface. A playfield with terrain and no static meshes gets its cell grid here. False when nothing could be
+        /// placed (no grid to place into, or every triangle outside it). Not thread-safe: call it where the surface is
+        /// read, on the playfield's tick.
+        /// </summary>
+        public bool SetOverlay(long key, IReadOnlyList<CollisionTriangleMesh> meshes)
+        {
+            ArgumentNullException.ThrowIfNull(meshes);
+            if (!EnsureCells())
+                return false;
+
+            CellSurface cells = Cells!;
+            var perCell = new Dictionary<int, List<Vec3>>();
+            float worldX = cells.CellsX * _cellSize;
+            float worldZ = cells.CellsZ * _cellSize;
+            for (int m = 0; m < meshes.Count; m++)
+            {
+                Vector3[] vertices = meshes[m].Vertices;
+                CollisionTriangle[] triangles = meshes[m].Triangles;
+                for (int t = 0; t < triangles.Length; t++)
+                {
+                    CollisionTriangle tri = triangles[t];
+                    if (!PlayfieldSurfaceFactory.TryCellRange(cells, vertices, tri, _cellSize, worldX, worldZ,
+                            out int x0, out int x1, out int z0, out int z1, out _))
+                        continue;
+
+                    Vector3 a = vertices[tri.A], b = vertices[tri.B], c = vertices[tri.C];
+                    for (int cz = z0; cz <= z1; cz++)
+                    {
+                        for (int cx = x0; cx <= x1; cx++)
+                        {
+                            int cell = (cz * cells.CellsX) + cx;
+                            if (!perCell.TryGetValue(cell, out List<Vec3>? list))
+                                perCell[cell] = list = new List<Vec3>();
+                            list.Add(new Vec3(a.X, a.Y, a.Z));
+                            list.Add(new Vec3(b.X, b.Y, b.Z));
+                            list.Add(new Vec3(c.X, c.Y, c.Z));
+                        }
+                    }
+                }
+            }
+
+            var touched = new HashSet<int>(perCell.Keys);
+            if (_overlays.Remove(key, out Dictionary<int, Vec3[]>? previous))
+                touched.UnionWith(previous.Keys);
+            if (perCell.Count > 0)
+            {
+                var placed = new Dictionary<int, Vec3[]>(perCell.Count);
+                foreach (KeyValuePair<int, List<Vec3>> pair in perCell)
+                    placed[pair.Key] = pair.Value.ToArray();
+                _overlays[key] = placed;
+            }
+
+            foreach (int cell in touched)
+                RebuildCell(cell);
+            return perCell.Count > 0;
+        }
+
+        /// <summary>Takes <paramref name="key"/>'s meshes back out of the collision; false when it held none.</summary>
+        public bool RemoveOverlay(long key)
+        {
+            if (!_overlays.Remove(key, out Dictionary<int, Vec3[]>? previous))
+                return false;
+            foreach (int cell in previous.Keys)
+                RebuildCell(cell);
+            return true;
+        }
+
+        bool EnsureCells()
+        {
+            if (Cells != null)
+            {
+                _cellSurfaces ??= new ISurface?[Cells.CellCount];
+                _staticCells ??= new Vec3[]?[Cells.CellCount];
+                return true;
+            }
+
+            // Only a terrain without static meshes or water has no grid; a playfield with neither has no surface at all.
+            if (Terrain == null || _cellSize <= 0f || _extentX <= 0f || _extentZ <= 0f)
+                return false;
+            int cellsX = Math.Max(1, (int)MathF.Ceiling(_extentX / _cellSize));
+            int cellsZ = Math.Max(1, (int)MathF.Ceiling(_extentZ / _cellSize));
+            var cells = new CellSurface(cellsX, cellsZ, cellsX * _cellSize, cellsZ * _cellSize);
+            Cells = cells;
+            Terrain.Child = cells;
+            _cellSurfaces = new ISurface?[cells.CellCount];
+            _staticCells = new Vec3[]?[cells.CellCount];
+            return true;
+        }
+
+        void RebuildCell(int cell)
+        {
+            CellSurface cells = Cells!;
+            Vec3[]? fixedPart = _staticCells![cell];
+            int count = fixedPart?.Length ?? 0;
+            foreach (Dictionary<int, Vec3[]> overlay in _overlays.Values)
+                if (overlay.TryGetValue(cell, out Vec3[]? part))
+                    count += part.Length;
+
+            ISurface? next = null;
+            if (count > 0)
+            {
+                var vertices = new Vec3[count];
+                int at = 0;
+                if (fixedPart != null)
+                {
+                    Array.Copy(fixedPart, vertices, fixedPart.Length);
+                    at = fixedPart.Length;
+                }
+
+                foreach (Dictionary<int, Vec3[]> overlay in _overlays.Values)
+                {
+                    if (!overlay.TryGetValue(cell, out Vec3[]? part))
+                        continue;
+                    Array.Copy(part, 0, vertices, at, part.Length);
+                    at += part.Length;
+                }
+
+                var indices = new int[count];
+                for (int i = 0; i < indices.Length; i++)
+                    indices[i] = i;
+                next = new TriangleMeshSurface(vertices, indices);
+            }
+
+            if (_cellSurfaces![cell] is { } current)
+                cells.RemoveSurfaceForCell(cell, current);
+            if (next != null)
+                cells.SetSurfaceForCell(cell, next);
+            _cellSurfaces[cell] = next;
+        }
 
         /// <summary>Static triangles placed into cells, counting a triangle once per cell it touches.</summary>
         public int TriangleCount { get; }
@@ -85,13 +245,15 @@ namespace AORebirth.World.Collision
             int triangles = 0;
             int populated = 0;
             int outside = 0;
+            Vec3[]?[]? staticCells = null;
+            ISurface?[]? cellSurfaces = null;
             if (meshes.Count > 0 && extentX > 0f && extentZ > 0f)
             {
                 // Square cells: GridSpace walks both axes with one cell size.
                 int cellsX = Math.Max(1, (int)MathF.Ceiling(extentX / cellSize));
                 int cellsZ = Math.Max(1, (int)MathF.Ceiling(extentZ / cellSize));
                 cells = new CellSurface(cellsX, cellsZ, cellsX * cellSize, cellsZ * cellSize);
-                FillCells(cells, meshes, cellSize, out triangles, out populated, out outside);
+                FillCells(cells, meshes, cellSize, out triangles, out populated, out outside, out staticCells, out cellSurfaces);
             }
 
             if (terrain != null)
@@ -107,7 +269,8 @@ namespace AORebirth.World.Collision
 
                 terrain.Child = cells;
                 terrain.Liquid = BuildLiquid(collision.Water, terrain, cells, terrainTiles!);
-                return new PlayfieldSurface(terrain, terrain, cells, triangles, populated, outside);
+                return new PlayfieldSurface(terrain, terrain, cells, triangles, populated, outside,
+                    cellSize, extentX, extentZ, staticCells, cellSurfaces);
             }
 
             if (cells == null)
@@ -117,7 +280,8 @@ namespace AORebirth.World.Collision
             ISurface root = collision.RoomWater != null
                 ? new DungeonRoomLiquidSurface(cells, collision.RoomWater)
                 : cells;
-            return new PlayfieldSurface(root, null, cells, triangles, populated, outside);
+            return new PlayfieldSurface(root, null, cells, triangles, populated, outside,
+                cellSize, extentX, extentZ, staticCells, cellSurfaces);
         }
 
         /// <summary>
@@ -176,7 +340,9 @@ namespace AORebirth.World.Collision
             float cellSize,
             out int triangles,
             out int populated,
-            out int outside)
+            out int outside,
+            out Vec3[]?[] perCell,
+            out ISurface?[] surfaces)
         {
             triangles = 0;
             populated = 0;
@@ -207,7 +373,8 @@ namespace AORebirth.World.Collision
                 }
             }
 
-            var perCell = new Vec3[]?[cells.CellCount];
+            perCell = new Vec3[]?[cells.CellCount];
+            surfaces = new ISurface?[cells.CellCount];
             var cursor = new int[cells.CellCount];
             for (int cell = 0; cell < counts.Length; cell++)
             {
@@ -257,6 +424,7 @@ namespace AORebirth.World.Collision
 
                 var surface = new TriangleMeshSurface(verts, indices);
                 cells.SetSurfaceForCell(cell, surface);
+                surfaces[cell] = surface;
                 populated++;
             }
         }
@@ -265,7 +433,7 @@ namespace AORebirth.World.Collision
         /// The cell range a triangle's XZ bounds touch. False for a triangle with an index outside its mesh (ignored)
         /// or one entirely outside the grid (<paramref name="isOutside"/>).
         /// </summary>
-        static bool TryCellRange(
+        internal static bool TryCellRange(
             CellSurface cells,
             Vector3[] vertices,
             CollisionTriangle tri,

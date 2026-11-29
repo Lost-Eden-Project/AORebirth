@@ -86,6 +86,26 @@
         /// <summary>What every <see cref="CharVehicleSim"/> in this playfield collides against.</summary>
         public ISurface? Surface => SurfaceData?.Root;
 
+        /// <summary>
+        /// Puts geometry the playfield's files lack into its collision under <paramref name="key"/> (an org city house),
+        /// replacing what the key held, for every body, floor snap and sight line here. On the playfield's tick.
+        /// </summary>
+        public bool SetSurfaceOverlay(long key, IReadOnlyList<AORebirth.World.Collision.CollisionTriangleMesh> meshes)
+        {
+            bool placed = SurfaceData?.SetOverlay(key, meshes) ?? false;
+            _losCache.Clear();
+            return placed;
+        }
+
+        /// <summary>Takes <paramref name="key"/>'s geometry back out of the collision. On the playfield's tick.</summary>
+        public bool RemoveSurfaceOverlay(long key)
+        {
+            bool removed = SurfaceData?.RemoveOverlay(key) ?? false;
+            if (removed)
+                _losCache.Clear();
+            return removed;
+        }
+
         /// <summary>Collision cells holding static geometry, plus the terrain when there is one.</summary>
         public int HardStaticCount =>
             (SurfaceData?.PopulatedCellCount ?? 0) + (SurfaceData?.Terrain != null ? 1 : 0);

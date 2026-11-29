@@ -1,0 +1,2 @@
+- Fixed: leaving an org city headquarters or another planted house now puts you on its stairs at the door, instead of dropping you to the ground below.
+- Fixed: you can stand and walk on the floors, stairs and roofs of planted org city houses without being pulled down to the ground, and their walls are solid.

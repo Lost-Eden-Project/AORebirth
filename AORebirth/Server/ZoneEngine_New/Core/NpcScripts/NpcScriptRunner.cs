@@ -1294,22 +1294,39 @@ public sealed class NpcScriptRunner
         }
     }
 
-    /// <summary>The owner died, reset or despawned: each live add despawns after its own delay (0 = next tick).</summary>
-    void ReleaseOwned(long now)
+    /// <summary>
+    /// A GM ends what this NPC runs (<c>.city raid stop</c>): every live add it owns, along the chain, leaves on its next
+    /// tick whatever its DespawnWithOwner delay, as a GM despawn (no corpse, loot or XP). The number of adds let go.
+    /// </summary>
+    public int ReleaseOwnedNow()
+    {
+        int released = 0;
+        long now = Now();
+        for (NpcScriptRunner? runner = this; runner != null; runner = runner.Next)
+            released += runner.ReleaseOwned(now, immediate: true);
+        return released;
+    }
+
+    /// <summary>The owner died, reset or despawned: each live add despawns after its own delay (0 = next tick), or at
+    /// once when <paramref name="immediate"/>. The number of live adds let go.</summary>
+    int ReleaseOwned(long now, bool immediate = false)
     {
         if (_owned == null || _owned.Count == 0)
-            return;
+            return 0;
+        int released = 0;
         for (int i = 0; i < _owned.Count; i++)
         {
             NpcCharacter owned = _owned[i];
             if (owned.IsDead || owned.Playfield == null || owned.OwnerDespawnDelayMs < 0)
                 continue;
-            long at = now + owned.OwnerDespawnDelayMs;
+            released++;
+            long at = now + (immediate ? 0 : owned.OwnerDespawnDelayMs);
             if (owned.DespawnAtMs == 0 || at < owned.DespawnAtMs)
                 owned.DespawnAtMs = at;
         }
 
         _owned.Clear();
+        return released;
     }
 
     // ----------------------------------------------------------------------------------------------------------------

@@ -82,28 +82,41 @@ namespace ZoneEngine_New.Core.Cities
                 || state.ControllerCharge < rules.MinCharge
                 || !_playfields.Value.TryGet(controller.PlayfieldId, out PlayfieldInstance? playfield) || playfield == null)
                 return;
-            playfield.Dispatch(() =>
-            {
-                if (RaidRunning(controller.PlayfieldId, controller.Index) || ControllerDynel(playfield, controller) is not { } dynel)
-                    return;
-                if (!_gameData.TryResolveMobTemplate(rules.DirectorHash, null, out Mobs.MobTemplate template))
-                {
-                    _logger.Warn("City raid director hash " + rules.DirectorHash + " is not an NPC template");
-                    return;
-                }
+            playfield.Dispatch(() => StartRaid(playfield, controller, initiatorId, out _));
+        }
 
-                // Server only and brainless: it stands at the controller and runs its script; no client ever has it.
-                NpcCharacter director = playfield.GetRequiredService<SpawnService>().SpawnMob(template,
-                    new Vector3(dynel.Position.xf, dynel.Position.yf, dynel.Position.zf),
-                    // Facing north (no turn): its script's offsets are world axes. Without a heading the rotation is all
-                    // zeros and every offset it turns comes out NaN.
-                    new AORebirth.Core.Vector.Quaternion(0, 0, 0, 1), null, SpawnSource.Script,
-                    spawnHash: rules.DirectorHash, configure: npc => npc.ServerOnly = true, attachDefaultBrain: false);
-                _raids[(controller.PlayfieldId, controller.Index)] = director;
-                _raidInitiators[director.Identity.Instance] = initiatorId;
-                _logger.Info("City raid started playfield=" + controller.PlayfieldId + " controller=" + controller.Index
-                    + " director=" + director.Identity.Instance);
-            });
+        /// <summary>
+        /// Spawns the raid director at the district's controller, its raid group the one <paramref name="initiatorId"/> is
+        /// in. On the city playfield's tick. Null when it started (<paramref name="director"/> is it); otherwise why not.
+        /// </summary>
+        string? StartRaid(PlayfieldInstance playfield, CityControllerDefinition controller, int initiatorId, out NpcCharacter? director)
+        {
+            director = null;
+            string hash = Rules.Raid.DirectorHash;
+            if (string.IsNullOrEmpty(hash))
+                return "CityRules.json Raid.DirectorHash is empty.";
+            if (RaidRunning(controller.PlayfieldId, controller.Index))
+                return "A raid is already running on this district.";
+            if (ControllerDynel(playfield, controller) is not { } dynel)
+                return "The district's city controller is not on this playfield.";
+            if (!_gameData.TryResolveMobTemplate(hash, null, out Mobs.MobTemplate template))
+            {
+                _logger.Warn("City raid director hash " + hash + " is not an NPC template");
+                return "Raid director hash " + hash + " is not an NPC template.";
+            }
+
+            // Server only and brainless: it stands at the controller and runs its script; no client ever has it.
+            director = playfield.GetRequiredService<SpawnService>().SpawnMob(template,
+                new Vector3(dynel.Position.xf, dynel.Position.yf, dynel.Position.zf),
+                // Facing north (no turn): its script's offsets are world axes. Without a heading the rotation is all
+                // zeros and every offset it turns comes out NaN.
+                new AORebirth.Core.Vector.Quaternion(0, 0, 0, 1), null, SpawnSource.Script,
+                spawnHash: hash, configure: npc => npc.ServerOnly = true, attachDefaultBrain: false);
+            _raids[(controller.PlayfieldId, controller.Index)] = director;
+            _raidInitiators[director.Identity.Instance] = initiatorId;
+            _logger.Info("City raid started playfield=" + controller.PlayfieldId + " controller=" + controller.Index
+                + " director=" + director.Identity.Instance);
+            return null;
         }
 
         /// <summary>The city controllers standing on <paramref name="playfield"/> (its districts' CityController dynels).</summary>

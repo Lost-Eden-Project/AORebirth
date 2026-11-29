@@ -486,6 +486,7 @@ namespace ZoneEngine_New
             services.AddSingleton<IGmCommand, OnlineCommand>();
             services.AddSingleton<IGmCommand, GameTimeCommand>();
             services.AddSingleton<IGmCommand, WeatherCommand>();
+            services.AddSingleton<IGmCommand, CityCommand>();
             services.AddSingleton<IGmCommand, AnnounceCommand>();
             services.AddSingleton<IGmCommand, DespawnCommand>();
             services.AddSingleton<IGmCommand, PlayfieldCommand>();
