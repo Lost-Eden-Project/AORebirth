@@ -454,8 +454,10 @@ public sealed partial class QuestService
     }
 
     /// <summary>
-    /// Find Item (not Return an item) completes when the mission's owner selects the world item (LookAt) in line of
-    /// sight; nothing is picked up. Only the registered owner-bound world objective can call this.
+    /// Find Item (not Return an item) of a terminal mission completes when the mission's owner selects the world item
+    /// (LookAt) in line of sight; nothing is picked up. A Quests.json quest's dungeon copy (<see cref="QuestTemplate.TemplateHash"/>)
+    /// is refused here: its item is a chain item the next step hands in, so it completes on pick-up
+    /// (<see cref="TryCollectFindItem"/>), as live did. Only the registered owner-bound world objective can call this.
     /// </summary>
     internal bool TryEarnTargetedFindItem(Player player, MissionObjectiveItem objective)
     {
@@ -467,6 +469,7 @@ public sealed partial class QuestService
                 || player.Identity.Instance != objective.Binding.OwnerId
                 || !GetLog(player).Quests.TryGetValue(objective.Binding.QuestId, out PlayerQuest? quest)
                 || !quest.IsActive || quest.IsRewardPending || !quest.Template.IsFindItem || quest.Progress != 0
+                || IsQuestsJsonCopy(quest)
                 || !QuestDungeonParameters.TryParse(quest.AcgBuildingGeneratorJson, out var parameters)
                 || parameters.DungeonPlayfield != world.Identity.Instance
                 || parameters.ObjectiveItem?.SameObjectiveAs(objective.Binding) != true
@@ -778,9 +781,12 @@ public sealed partial class QuestService
                     ?? throw new InvalidOperationException("Stored reward definition is unavailable.")
                 : quest.Template;
             var reward = rewardTemplate.Reward;
-            // A dungeon quest's reward roll gates its XP and items (and a sided token); credits pay on completion.
+            // A dungeon quest's reward roll gates its XP and a sided token, and a rolled mission's items; credits pay on
+            // completion. A Quests.json quest's copy pays its QuestRewards.json items whatever the roll: they are chain
+            // items a later step hands in, not mission loot.
             bool rewardLost = tokenReward is { Won: false };
-            List<QuestRewardItem> definitions = rewardLost ? new() : RewardItemsFor(player, quest, reward).ToList();
+            List<QuestRewardItem> definitions = rewardLost && !IsQuestsJsonCopy(quest)
+                ? new() : RewardItemsFor(player, quest, reward).ToList();
             if (tokenReward is { Won: true, ItemId: > 0 })
             {
                 definitions.Add(new QuestRewardItem { Id = tokenReward.ItemId, HighId = tokenReward.ItemId, Quality = tokenReward.Quality });
@@ -987,6 +993,10 @@ public sealed partial class QuestService
             return SelectRewardRecord(quest, reward).Count > 0;
         return _rewards != null && _rewards.HasItemsFor(reward?.Hash, player);
     }
+
+    /// <summary>A generated copy of a Quests.json quest (a quest dungeon run of it), not a terminal-rolled mission.</summary>
+    static bool IsQuestsJsonCopy(PlayerQuest quest)
+        => quest.Source == QuestSource.Generated && !string.IsNullOrEmpty(quest.Template.TemplateHash);
 
     /// <summary>A generated quest's stored record; records are alternatives, one chosen per accepted run.</summary>
     static IReadOnlyList<QuestRewardItem> SelectRewardRecord(PlayerQuest quest, QuestReward? reward)

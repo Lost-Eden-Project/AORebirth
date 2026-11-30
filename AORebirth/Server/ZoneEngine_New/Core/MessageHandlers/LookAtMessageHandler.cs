@@ -44,7 +44,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (!playfield.GetRequiredService<DynelRegistry>().TryGet(message.Target, out Dynel? dynel))
                 return;
 
-            // Find Item completes on selecting the mission's world item, only one this client was actually sent.
+            // A terminal mission's Find Item completes on selecting its world item, only one this client was actually sent;
+            // a Quests.json quest's dungeon copy refuses the select and completes on the pick-up instead.
             if (dynel is MissionObjectiveItem objective)
             {
                 if (playfield.GetService<QuestService>() is QuestService itemQuests

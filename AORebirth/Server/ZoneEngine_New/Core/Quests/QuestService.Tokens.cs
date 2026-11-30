@@ -222,10 +222,11 @@ public sealed partial class QuestService
     /// token for their side. With nothing behind it the dungeon does not roll and sends no chance line. Items count by
     /// configuration, not by resolving them: a reward item that no longer resolves neither throws on the kill tick nor
     /// skips the roll (which would pay the reward ungated once the data is fixed); its delivery stays pending instead.
+    /// A Quests.json quest's copy pays its items whatever the roll, so they put nothing behind it.
     /// </summary>
     bool HasGatedReward(Player player, PlayerQuest quest, MissionTokenRewardPolicy policy)
         => (quest.Template.Reward?.XpFor(player.Stats.GetOrOne(CharacterStat.Level)) ?? 0) > 0
-            || HasRewardItems(player, quest)
+            || (!IsQuestsJsonCopy(quest) && HasRewardItems(player, quest))
             || (policy.AwardsTokens && policy.SidedItems.ContainsKey(player.Stats.GetOrZero(CharacterStat.Side)));
 
     static void UpsertFlag(IMissionDaoTransaction tx, MissionKeyData key, string flagKey, string value, long now)

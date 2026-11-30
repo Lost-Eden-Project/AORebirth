@@ -110,7 +110,7 @@ public sealed class MissionObjectiveItem : WorldItem
     /// <summary>
     /// Find Item: the owner selected this item (LookAt). <paramref name="earn"/> queues the mission's earn and returns
     /// true; once it lands (<see cref="FinishFind"/>) the item leaves the world for everyone; it is never picked up.
-    /// Return an item still needs <see cref="TryPickup"/>.
+    /// Return an item, and a Quests.json quest's dungeon copy (whose earn refuses the select), still need <see cref="TryPickup"/>.
     /// </summary>
     public bool TryFindByTarget(Player player, Func<Player, MissionObjectiveItem, bool> earn)
     {

@@ -1,0 +1,2 @@
+- Fixed: in quest dungeons such as Uncle Bazzit's "Access Denied" and "Find the stolen weapons", selecting the item you were sent to find no longer completes the step and leaves the item behind. You now pick the item up, it goes into your inventory, and you can hand it in for the next step.
+- Fixed: items a quest dungeon step gives you to carry on the chain, such as the Omni-Tek Node Logs in "Hackers Connection", now arrive even if you killed nothing in the dungeon.
