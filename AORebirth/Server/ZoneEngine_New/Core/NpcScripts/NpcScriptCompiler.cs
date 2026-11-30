@@ -465,6 +465,10 @@ public sealed class NpcScriptCompiler
                 CompileCastNano(value, ctx);
                 return;
 
+            case "RemoveNano":
+                CompileRemoveNano(value, ctx);
+                return;
+
             case "Signal":
                 CompileSignal(value, ctx);
                 return;
@@ -659,6 +663,10 @@ public sealed class NpcScriptCompiler
                     CompileMove(value, false, ctx, false, ScriptOpCode.SetHome);
                 return;
 
+            case "Teleport":
+                CompileTeleport(value, ctx);
+                return;
+
             case "End":
                 ctx.Ops.Add(new ScriptOp(ScriptOpCode.End));
                 return;
@@ -759,6 +767,43 @@ public sealed class NpcScriptCompiler
 
         ctx.Ops.Add(new ScriptOp(code, ScriptOp.ParamRef(arraySlot), index, runFlag, 1));
     }
+
+    /// <summary>
+    /// <c>{ "To": point, "SetHome": bool }</c> or a bare move point: the NPC is placed there at once, fight and hate kept.
+    /// SetHome moves its home with it, so it does not leash back to where it stood.
+    /// </summary>
+    void CompileTeleport(JsonElement value, ProgramContext ctx)
+    {
+        JsonElement to = value;
+        bool setHome = false;
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            if (!value.TryGetProperty("To", out to))
+            {
+                ctx.Error("Teleport: needs { To, SetHome? }");
+                return;
+            }
+
+            setHome = GetBool(value, "SetHome", false);
+        }
+
+        if (to.ValueKind == JsonValueKind.Object)
+        {
+            ctx.Error("Teleport: To is [x, y, z], \"Home\", \"$Param\", \"$Param[i]\" or \"$Param[next]\"");
+            return;
+        }
+
+        int before = ctx.Ops.Count;
+        CompileMove(to, false, ctx, false, ScriptOpCode.Teleport);
+        if (setHome && ctx.Ops.Count == before + 1)
+            ctx.Ops[before] = ctx.Ops[before] with { C = TeleportSetHome };
+    }
+
+    /// <summary><see cref="ScriptOpCode.Teleport"/> C flag: the NPC's home moves with it.</summary>
+    public const int TeleportSetHome = 1;
+
+    /// <summary><see cref="ScriptOpCode.SpawnWorldItem"/> D flag: B is a world position rather than an offset in the NPC's frame.</summary>
+    public const int WorldItemAt = 1 << 30;
 
     void CompileEmote(JsonElement value, ProgramContext ctx)
     {
@@ -864,7 +909,7 @@ public sealed class NpcScriptCompiler
     {
         if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Item", out JsonElement item) || item.ValueKind != JsonValueKind.String)
         {
-            ctx.Error("SpawnWorldItem: needs { Item, LifetimeSeconds, Offset?, Quality? }");
+            ctx.Error("SpawnWorldItem: needs { Item, LifetimeSeconds, At? | Offset?, Quality? }");
             return;
         }
 
@@ -888,16 +933,37 @@ public sealed class NpcScriptCompiler
             itemRef = ctx.String(itemText);
         }
 
-        int offsetRef = ScriptOp.None;
-        if (value.TryGetProperty("Offset", out JsonElement offset))
+        // At is a fixed world position (a spot that stays put while the NPC moves, turns or teleports); Offset is in the
+        // NPC's frame. Either may be a $Vector3 param.
+        bool at = value.TryGetProperty("At", out JsonElement atElement);
+        bool hasOffset = value.TryGetProperty("Offset", out JsonElement offsetElement);
+        if (at && hasOffset)
         {
-            if (!TryParseVector(offset, out Vector3 vector))
+            ctx.Error("SpawnWorldItem: At or Offset, not both");
+            return;
+        }
+
+        int offsetRef = ScriptOp.None;
+        if (at || hasOffset)
+        {
+            JsonElement place = at ? atElement : offsetElement;
+            string? paramText = place.ValueKind == JsonValueKind.String ? place.GetString() : null;
+            if (paramText != null && paramText.StartsWith('$'))
             {
-                ctx.Error("SpawnWorldItem: Offset is [x, y, z]");
+                int slot = ctx.ParamSlot(paramText.Substring(1), ScriptParamType.Vector3, out _);
+                if (slot < 0)
+                    return;
+                offsetRef = ScriptOp.ParamRef(slot);
+            }
+            else if (TryParseVector(place, out Vector3 vector))
+            {
+                offsetRef = ctx.Vector(vector);
+            }
+            else
+            {
+                ctx.Error("SpawnWorldItem: " + (at ? "At" : "Offset") + " is [x, y, z] or a $Vector3 param");
                 return;
             }
-
-            offsetRef = ctx.Vector(vector);
         }
 
         int lifetime = GetInt(value, "LifetimeSeconds", 0);
@@ -908,7 +974,7 @@ public sealed class NpcScriptCompiler
         }
 
         int quality = Math.Max(1, GetInt(value, "Quality", 1));
-        ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnWorldItem, itemRef, offsetRef, quality, lifetime));
+        ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnWorldItem, itemRef, offsetRef, quality, lifetime | (at ? WorldItemAt : 0)));
     }
 
     /// <summary>
@@ -1049,15 +1115,16 @@ public sealed class NpcScriptCompiler
 
         int perMember = GetInt(value, "PerMember", 0);
         float groupRange = (float)GetDouble(value, "GroupRange", 150);
-        bool levelFromGroup = false;
+        bool levelFromGroup = false, levelPerMember = false;
         int levelOffset = 0, levelMin = 1, levelMax = 300;
         if (value.TryGetProperty("LevelFromGroup", out JsonElement group))
         {
-            // { "Use": "Highest", "Offset": -5, "Min": 1, "Max": 300 }
-            if (group.ValueKind != JsonValueKind.Object
-                || !string.Equals(GetString(group, "Use") ?? "Highest", "Highest", StringComparison.OrdinalIgnoreCase))
+            // { "Use": "Highest" | "Member", "Offset": -5, "Min": 1, "Max": 300 }
+            string use = group.ValueKind == JsonValueKind.Object ? GetString(group, "Use") ?? "Highest" : string.Empty;
+            levelPerMember = string.Equals(use, "Member", StringComparison.OrdinalIgnoreCase);
+            if (!levelPerMember && !string.Equals(use, "Highest", StringComparison.OrdinalIgnoreCase))
             {
-                ctx.Error("SpawnNpc: LevelFromGroup is { \"Use\": \"Highest\", \"Offset\", \"Min\", \"Max\" }");
+                ctx.Error("SpawnNpc: LevelFromGroup is { \"Use\": \"Highest\" or \"Member\", \"Offset\", \"Min\", \"Max\" }");
                 return;
             }
 
@@ -1080,7 +1147,7 @@ public sealed class NpcScriptCompiler
         }
 
         var spec = new SpawnNpcSpec(at, count, radius, lifetime, ownerDelay, level, GetBool(value, "JoinFight", true), levelPercent, tag,
-            perMember, levelFromGroup, levelOffset, levelMin, levelMax, groupRange, GetBool(value, "ServerOnly", false));
+            perMember, levelFromGroup, levelOffset, levelMin, levelMax, groupRange, GetBool(value, "ServerOnly", false), levelPerMember);
         ctx.Spawns.Add(spec);
         ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnNpc, hashRef, centreRef, ctx.Spawns.Count - 1));
     }
@@ -1239,6 +1306,40 @@ public sealed class NpcScriptCompiler
         }
 
         ctx.Ops.Add(new ScriptOp(ScriptOpCode.CastNano, nanoRef, (int)target, minDistance, flags));
+    }
+
+    /// <summary>
+    /// <c>287856</c> | <c>"$Param"</c> | <c>{ "Nano": 287856, "Target": "Self" | "Target" | "Playfield" }</c>: removes
+    /// that nano's NCU entry from the NPC (default), its fighting target or every player on its playfield instance.
+    /// </summary>
+    void CompileRemoveNano(JsonElement value, ProgramContext ctx)
+    {
+        JsonElement nanoElement = value;
+        NpcScriptTarget target = NpcScriptTarget.Self;
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            if (!value.TryGetProperty("Nano", out nanoElement))
+            {
+                ctx.Error("RemoveNano: object form needs Nano");
+                return;
+            }
+
+            string targetName = GetString(value, "Target") ?? "Self";
+            if (!Enum.TryParse(targetName, ignoreCase: true, out target)
+                || target is not (NpcScriptTarget.Self or NpcScriptTarget.Target or NpcScriptTarget.Playfield))
+            {
+                ctx.Error("RemoveNano: Target is Self, Target or Playfield");
+                return;
+            }
+        }
+
+        if (!TryValueRef(nanoElement, ScriptParamType.Int, ctx, out int nanoRef, ParseNanoId))
+        {
+            ctx.Error("RemoveNano: a positive nano id or an $Int param");
+            return;
+        }
+
+        ctx.Ops.Add(new ScriptOp(ScriptOpCode.RemoveNano, nanoRef, (int)target));
     }
 
     /// <summary><see cref="ScriptOpCode.CastNano"/> D flag: warp the recipient to the NPC's feet when the nano lands.</summary>
@@ -1719,7 +1820,7 @@ public sealed class NpcScriptCompiler
 
             if (program.HasMovement)
             {
-                problems.Add(where + "Feature overlay program '" + program.Id + "' moves the NPC (WalkTo/RunTo/SetHome/ReleaseMovement); only the NPC's own binding may");
+                problems.Add(where + "Feature overlay program '" + program.Id + "' moves the NPC (WalkTo/RunTo/Teleport/SetHome/ReleaseMovement); only the NPC's own binding may");
                 return null;
             }
 
@@ -1742,7 +1843,18 @@ public sealed class NpcScriptCompiler
                     return null;
                 }
 
-                patrol = new ScriptPatrol(route, GetBool(patrolElement, "Run", false));
+                double[]? stand = null;
+                if (patrolElement.TryGetProperty("StandSeconds", out JsonElement standElement))
+                {
+                    stand = ParseStandSeconds(standElement, route.Length);
+                    if (stand == null)
+                    {
+                        problems.Add(where + "Movement.Patrol.StandSeconds needs one number >= 0 per waypoint (" + route.Length + ")");
+                        return null;
+                    }
+                }
+
+                patrol = new ScriptPatrol(route, GetBool(patrolElement, "Run", false), stand is { Length: > 0 } ? stand : null);
             }
             else if (movement.TryGetProperty("Wander", out JsonElement wanderElement))
             {
@@ -1933,6 +2045,30 @@ public sealed class NpcScriptCompiler
 
         vectors = list.ToArray();
         return true;
+    }
+
+    /// <summary>
+    /// Movement.Patrol.StandSeconds: one finite number &gt;= 0 per waypoint, else null. A route that never stands
+    /// (all zeros) gives an empty array, so it patrols exactly like a binding without the field.
+    /// </summary>
+    static double[]? ParseStandSeconds(JsonElement element, int waypointCount)
+    {
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() != waypointCount)
+            return null;
+
+        var stand = new double[waypointCount];
+        bool any = false;
+        int i = 0;
+        foreach (JsonElement item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetDouble(out double seconds)
+                || !double.IsFinite(seconds) || seconds < 0)
+                return null;
+            stand[i++] = seconds;
+            any |= seconds > 0;
+        }
+
+        return any ? stand : Array.Empty<double>();
     }
 
     static bool TryGetRange(JsonElement element, out int min, out int max)

@@ -1,0 +1,1 @@
+- Fixed: using an item on another item, an object in the world or a character now tells you which requirement you don't meet, instead of failing without a word.

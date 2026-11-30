@@ -264,6 +264,8 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": socialAggro.maxHelpers must be 0 (no limit) or more.");
             if (Pets == null || !float.IsFinite(Pets.OwnerThreatSharePercent) || Pets.OwnerThreatSharePercent < 0)
                 throw new InvalidDataException(path + ": pets.ownerThreatSharePercent must be a finite, non-negative percent.");
+            if (!float.IsFinite(Pets.OwnerAggroStayPercent) || Pets.OwnerAggroStayPercent < 0 || Pets.OwnerAggroStayPercent > 100)
+                throw new InvalidDataException(path + ": pets.ownerAggroStayPercent must be 0 to 100.");
             if (Pets.OwnerAggroChance == null || !Pets.OwnerAggroChance.IsValid)
                 throw new InvalidDataException(path + ": pets.ownerAggroChance ceilingPercent, scalePercent and perAggressiveness must be finite numbers.");
             if (!double.IsFinite(AggroIntervalSeconds) || AggroIntervalSeconds < 0)
@@ -577,6 +579,15 @@ namespace ZoneEngine_New.Core.Configuration
         /// NPC's target, with no roll.
         /// </summary>
         public GameplayPetOwnerAggroChance OwnerAggroChance { get; init; } = new();
+
+        /// <summary>
+        /// How long a flicker lasts. An NPC the flicker turned on the owner holds them for one aggro decision (one
+        /// swing); at the next decision it stays on the owner with a chance of this percent times the owner's threat as
+        /// a fraction of the pet's (an owner at a quarter of the pet's threat: a quarter of this), otherwise it goes back
+        /// to the pet without a new flicker roll. An owner who stands back gets one swing and loses the NPC again; one
+        /// nuking hard keeps it. 0 always sends it back after one decision; the flicker roll itself is unchanged.
+        /// </summary>
+        public float OwnerAggroStayPercent { get; init; } = 100f;
     }
 
     /// <summary>
@@ -956,6 +967,13 @@ namespace ZoneEngine_New.Core.Configuration
         /// the last insurance save), at least 1 XP and at most what the pool holds. Live: 50.
         /// </summary>
         public int DefaultXpPoolRecoveryPercent { get; init; } = 50;
+
+        /// <summary>
+        /// The shadowlevel divider: at level 200 and above a kill's XP is paid as Shadow Knowledge (SK, stat 573), this
+        /// many XP to 1 SK (1,000,000 XP is 1,000 SK). Everything else about it works as XP does: the caps, the death
+        /// loss, the death pool and its recovery, the insurance save.
+        /// </summary>
+        public int XpPerShadowKnowledge { get; init; } = 1000;
 
         /// <summary>A successful tradeskill combine gives XP (<see cref="TradeskillXpPerQl"/> per result QL). Off by default.</summary>
         public bool TradeskillGrantsXp { get; init; }

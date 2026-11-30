@@ -1,0 +1,484 @@
+namespace ZoneEngine_New.Tests;
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+
+using AORebirth.Core.GameData;
+using AORebirth.Enums;
+
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Configuration;
+using ZoneEngine_New.Core.Data;
+using ZoneEngine_New.Core.Entities;
+using ZoneEngine_New.Core.Factions;
+using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Helpers;
+using ZoneEngine_New.Core.Inventory;
+using ZoneEngine_New.Core.Logging;
+using ZoneEngine_New.Core.Network;
+using ZoneEngine_New.Core.Playfield;
+
+using Vector3 = AORebirth.Core.Vector.Vector3;
+
+/// <summary>
+/// Shadowlevels (200-220): XP stops at 200 and NPC kills in the Shadowlands pay Shadow Knowledge, 1000 XP to 1 SK, with
+/// the XP rules (caps, death loss, death pool and its recovery, saves) applied to SK. The level bar the client draws is
+/// LastXP/NextXP in SK: 0 / 80,000 at 200 (live capture 2026-11-29, a level 200 with 7,791 SK). Live's grey kill at 200
+/// gave no SK of its own and recouped 1 from a pool of 517.
+/// </summary>
+[TestClass]
+public sealed class ShadowKnowledgeTests
+{
+    const int CharacterId = 4402;
+
+    // The level-200 XP total and the SK bars from Xp.json, as live sends them.
+    const int Floor200Xp = 2_061_253_150;
+    const int Bar199 = 73_393_900;
+    const int Bar200 = 80_000;
+    const int Bar201 = 96_000;
+
+    const int Redeemed = 572;
+    const int Unredeemed = 569;
+
+    [TestMethod]
+    public void GreyKillAtLevel200RecoupsOneSkFromThePoolAndLeavesXpAlone()
+    {
+        using var rig = new Rig(level: 200, sk: 7_791, pool: 517);
+
+        rig.Player.AwardXp(1, XpSource.Kill);
+
+        Assert.AreEqual(7_792, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(516, rig.Pool);
+        Assert.AreEqual(516, rig.Stat(CharacterStat.UnsavedXP));
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+        Assert.AreEqual(200, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(0, rig.Stat(CharacterStat.LastXP));
+        Assert.AreEqual(Bar200, rig.Stat(CharacterStat.NextXP));
+        CollectionAssert.Contains(rig.Texts(), ClientFeedback.FormatText(ClientFeedback.DeathShadowKnowledgeRecouped, 1, 516));
+        CollectionAssert.DoesNotContain(rig.Texts(), ClientFeedback.FormatText(ClientFeedback.DeathXpRecouped, 1, 516));
+    }
+
+    [TestMethod]
+    public void AMillionXpKillIsAThousandSk()
+    {
+        using var rig = new Rig(level: 200, sk: 0, pool: 0);
+
+        rig.Player.AwardXp(1_000_000, XpSource.Kill);
+
+        Assert.AreEqual(1_000, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+    }
+
+    [TestMethod]
+    public void OneKillIsCappedAtTenPercentOfTheSkBar()
+    {
+        using var rig = new Rig(level: 200, sk: 0, pool: 0);
+
+        rig.Player.AwardXp(500_000_000, XpSource.Kill);
+
+        Assert.AreEqual(Bar200 / 10, rig.Stat(CharacterStat.SK));
+    }
+
+    [TestMethod]
+    public void SkPastTheBarGainsAShadowlevelAndMovesTheBar()
+    {
+        using var rig = new Rig(level: 200, sk: Bar200 - 500, pool: 0);
+
+        rig.Player.AwardXp(1_000_000, XpSource.Kill);
+
+        Assert.AreEqual(Bar200 + 500, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(201, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Bar200, rig.Stat(CharacterStat.LastXP));
+        Assert.AreEqual(Bar200 + Bar201, rig.Stat(CharacterStat.NextXP));
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+
+        // A shadowlevel is announced with ShadowLevel, not NewLevel: the client sets the stats from it and says the gain.
+        Assert.IsFalse(rig.Session.Sent.OfType<NewLevelMessage>().Any());
+        ShadowLevelMessage up = rig.Session.Sent.OfType<ShadowLevelMessage>().Single();
+        Assert.AreEqual(201, up.Level);
+        Assert.AreEqual(Bar200 + 500, up.SK);
+        Assert.AreEqual(Bar200, up.LastXP);
+        Assert.AreEqual(Bar200 + Bar201, up.NextXP);
+        Assert.AreEqual(40, up.XPKillRange);
+        Assert.AreEqual(1_000, up.SKGained);
+    }
+
+    [TestMethod]
+    public void ReachingLevel200IsANewLevelWithThe200SkBar()
+    {
+        using var rig = new Rig(level: 199, sk: 0, pool: 0, xp: Floor200Xp - 10);
+
+        rig.Player.AwardXp(1_000, XpSource.Kill);
+
+        Assert.IsFalse(rig.Session.Sent.OfType<ShadowLevelMessage>().Any());
+        NewLevelMessage up = rig.Session.Sent.OfType<NewLevelMessage>().Single();
+        Assert.AreEqual(200, up.Level);
+        Assert.AreEqual(0, up.LastLevelXp);
+        Assert.AreEqual(Bar200, up.NextLevelXp);
+    }
+
+    [TestMethod]
+    public void AKillOutsideTheShadowlandsPaysNothingSilently()
+    {
+        using var rig = new Rig(level: 200, sk: 100, pool: 50, shadowlands: false);
+
+        rig.Player.AwardXp(1_000_000, XpSource.Kill);
+
+        Assert.AreEqual(100, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(50, rig.Pool);
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+        Assert.IsFalse(rig.Session.Sent.OfType<FeedbackMessage>()
+            .Any(m => m.MessageId == ClientFeedback.NoShadowKnowledgeOutsideShadowlands));
+    }
+
+    [TestMethod]
+    public void QuestRewardsPayNoSkAndNoXpAtShadowlevels()
+    {
+        using var rig = new Rig(level: 200, sk: 100, pool: 50);
+
+        rig.Player.AwardXp(1_000_000, XpSource.Quest);
+
+        Assert.AreEqual(100, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(50, rig.Pool);
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+        Assert.AreEqual(200, rig.Stat(CharacterStat.Level));
+    }
+
+    [TestMethod]
+    public void ADailyXpRewardAtAShadowlevelPaysItsPercentOfTheSkBarAnywhere()
+    {
+        using var rig = new Rig(level: 200, sk: 100, pool: 50, shadowlands: false);
+
+        rig.Player.AwardLevelPercentXp(10);
+
+        // 10% of the 80,000 SK bar, uncapped, outside the Shadowlands too; no XP, and nothing recouped.
+        Assert.AreEqual(100 + Bar200 / 10, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(50, rig.Pool);
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+        Assert.IsFalse(rig.Session.Sent.OfType<FeedbackMessage>()
+            .Any(m => m.MessageId == ClientFeedback.NoShadowKnowledgeOutsideShadowlands));
+    }
+
+    [TestMethod]
+    public void ADailyXpRewardPastTheSkBarGainsAShadowlevel()
+    {
+        using var rig = new Rig(level: 200, sk: Bar200 - 100, pool: 0);
+
+        rig.Player.AwardLevelPercentXp(1);
+
+        Assert.AreEqual(201, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Bar200 - 100 + Bar200 / 100, rig.Stat(CharacterStat.SK));
+    }
+
+    [TestMethod]
+    public void TheKillsFactionStandingScalesItsSkLinearly()
+    {
+        using var rig = new Rig(level: 200, sk: 0, pool: 0);
+        Player monster = rig.Monster(Unredeemed, 2_000);
+        rig.Player.Stats.Set((CharacterStat)Redeemed, 25_000, StatDetail.Base);
+
+        int percent = KillFaction.ShadowKnowledgePercent(new GameplayFactions(), monster, rig.Player, out int faction);
+        rig.Player.AwardXp(1_000_000, XpSource.Kill, percent, faction);
+
+        // An Unredeemed monster reads Redeemed standing: 25,000 of 50,000 is half the SK.
+        Assert.AreEqual(Redeemed, faction);
+        Assert.AreEqual(50, percent);
+        Assert.AreEqual(500, rig.Stat(CharacterStat.SK));
+    }
+
+    [TestMethod]
+    public void NoStandingWithTheKillsSidePaysNothingAndNamesTheFaction()
+    {
+        using var rig = new Rig(level: 200, sk: 0, pool: 40);
+        Player monster = rig.Monster(Redeemed, 2_000);
+
+        int percent = KillFaction.ShadowKnowledgePercent(new GameplayFactions(), monster, rig.Player, out int faction);
+        rig.Player.AwardXp(1_000_000, XpSource.Kill, percent, faction);
+
+        Assert.AreEqual(0, percent);
+        Assert.AreEqual(0, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(40, rig.Pool, "a kill that earns no SK recoups none either");
+        CollectionAssert.Contains(rig.Texts(), ClientFeedback.FormatText(ClientFeedback.ShadowKnowledgeNeedsFaction,
+            new ClientFeedback.TextReference(ClientFeedback.FactionNameCategoryId, Unredeemed)));
+    }
+
+    [TestMethod]
+    public void AnUnsidedMonsterPaysAllOfItsSk()
+    {
+        using var rig = new Rig(level: 200, sk: 0, pool: 0);
+        Player monster = rig.Monster(0, 0);
+
+        int percent = KillFaction.ShadowKnowledgePercent(new GameplayFactions(), monster, rig.Player, out int faction);
+
+        Assert.AreEqual(100, percent);
+        Assert.AreEqual(0, faction);
+    }
+
+    [TestMethod]
+    public void ADeathAtAShadowlevelLosesTheSkSinceTheLastSaveIntoThePool()
+    {
+        using var rig = new Rig(level: 200, sk: 7_791, pool: 0);
+        rig.Player.Stats.Set(CharacterStat.SavedXP, 3_020, StatDetail.Base);
+
+        rig.Die();
+
+        Assert.AreEqual(3_020, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(4_771, rig.Pool);
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+        CollectionAssert.Contains(rig.Texts(), ClientFeedback.FormatText(ClientFeedback.DeathShadowKnowledgeAddedToPool, 4_771));
+    }
+
+    [TestMethod]
+    public void ADeathNeverTakesSkBelowTheShadowlevelsStart()
+    {
+        using var rig = new Rig(level: 201, sk: Bar200 + 1_000, pool: 0);
+
+        rig.Die();
+
+        Assert.AreEqual(Bar200, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(1_000, rig.Pool);
+        Assert.AreEqual(201, rig.Stat(CharacterStat.Level));
+    }
+
+    [TestMethod]
+    public void KillsGiveBackNoMoreSkThanWasLost()
+    {
+        using var rig = new Rig(level: 200, sk: 7_000, pool: 0);
+        rig.Player.Stats.Set(CharacterStat.SavedXP, 6_997, StatDetail.Base);
+        rig.Die();
+        Assert.AreEqual(3, rig.Pool);
+
+        for (int i = 0; i < 6; i++)
+            rig.Player.AwardXp(1, XpSource.Kill);
+
+        // Three grey kills recoup the three lost; the other three recoup nothing and pay no SK of their own.
+        Assert.AreEqual(7_000, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
+    }
+
+    [TestMethod]
+    public void TheInsuranceSaveAtAShadowlevelStoresSk()
+    {
+        using var rig = new Rig(level: 200, sk: 7_791, pool: 0);
+
+        rig.Player.SaveHere();
+        rig.Die();
+
+        Assert.AreEqual(7_791, rig.Stat(CharacterStat.SavedXP));
+        Assert.AreEqual(7_791, rig.Stat(CharacterStat.SK), "a save of the current SK makes the next death free");
+        Assert.AreEqual(0, rig.Pool);
+    }
+
+    [TestMethod]
+    public void ReachingLevel200ByXpStopsThereKeepsTheExcessXpAndWipesThePool()
+    {
+        using var rig = new Rig(level: 199, sk: 0, pool: 5_000_000, xp: Floor200Xp - 10);
+
+        // 10% of the 199 bar: far more than the last 10 XP, and enough for 201 if XP still leveled past 200.
+        rig.Player.AwardXp(Bar199, XpSource.Kill);
+
+        Assert.AreEqual(200, rig.Stat(CharacterStat.Level));
+        Assert.IsTrue(rig.Stat(CharacterStat.XP) > Floor200Xp + Bar200, "the XP past 200 stays on the XP stat");
+        Assert.AreEqual(0, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Stat(CharacterStat.LastXP));
+        Assert.AreEqual(Bar200, rig.Stat(CharacterStat.NextXP));
+        // The kill recoups half its capped XP from the 5,000,000 lost; reaching 200 wipes the 1,330,305 left.
+        Assert.AreEqual(0, rig.Pool);
+        Assert.AreEqual(0, rig.Stat(CharacterStat.UnsavedXP));
+        CollectionAssert.Contains(rig.Texts(), ClientFeedback.FormatText(ClientFeedback.DeathXpRecouped, 3_669_695, 1_330_305));
+    }
+
+    [TestMethod]
+    public void ALostXpPoolIsWipedOnReaching200AndNeverComesBackAsSk()
+    {
+        using var rig = new Rig(level: 199, sk: 0, pool: 9_000_000, xp: Floor200Xp - 10);
+
+        rig.Player.AwardXp(1_000, XpSource.Kill);
+        Assert.AreEqual(200, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(0, rig.Pool);
+
+        // The next Shadowlands kill pays its own SK and recoups nothing.
+        rig.Player.AwardXp(1_000_000, XpSource.Kill);
+        Assert.AreEqual(1_000, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
+    }
+
+    [TestMethod]
+    public void SettingAShadowlevelPutsSkAtItsStartAndXpAt200sFloor()
+    {
+        using var rig = new Rig(level: 150, sk: 0, pool: 5_000, xp: 1_000);
+
+        Assert.IsTrue(rig.Player.TrySetLevel(201));
+
+        Assert.AreEqual(0, rig.Pool, "lost XP is wiped, not carried into the shadowlevels");
+        Assert.AreEqual(201, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Bar200, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+        Assert.AreEqual(Bar200, rig.Stat(CharacterStat.LastXP));
+        Assert.AreEqual(Bar200 + Bar201, rig.Stat(CharacterStat.NextXP));
+    }
+
+    sealed class Rig : IDisposable
+    {
+        internal readonly Player Player;
+        internal readonly Session Session = new();
+        readonly ServiceProvider _services;
+        readonly Playfield _world = Blank<Playfield>();
+        readonly Items _items = new();
+        readonly Logger _log = new();
+
+        internal Rig(int level, int sk, int pool, bool shadowlands = true, int? xp = null)
+        {
+            var levels = new Dictionary<int, XpLevelEntry>
+            {
+                [150] = new() { Level = 150, NextLevelXp = 1_000_000, FloorXp = 0 },
+                [199] = new() { Level = 199, NextLevelXp = Bar199, FloorXp = Floor200Xp - Bar199, XpKillRange = 51 },
+                [200] = new() { Level = 200, NextLevelXp = Bar200, FloorXp = Floor200Xp, XpKillRange = 51 },
+                [201] = new() { Level = 201, NextLevelXp = Bar201, FloorXp = Floor200Xp + Bar200, XpKillRange = 40 },
+                [202] = new() { Level = 202, NextLevelXp = 115_200, FloorXp = Floor200Xp + Bar200 + Bar201, XpKillRange = 35 }
+            };
+            IGameData data = Fake<IGameData>((method, args) =>
+            {
+                if (method.Name == nameof(IGameData.TryGetXpLevel))
+                {
+                    bool found = levels.TryGetValue((int)args![0]!, out XpLevelEntry? entry);
+                    args[1] = entry;
+                    return found;
+                }
+
+                return method.ReturnType.IsValueType && method.ReturnType != typeof(void)
+                    ? Activator.CreateInstance(method.ReturnType)
+                    : null;
+            });
+
+            Player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = CharacterId }, _log, _items) { FirstName = "Shade" };
+            Player.Inventory.Apply(new CharacterHydrationResult(), CharacterId, _items);
+            Player.Stats.Set(CharacterStat.Level, level);
+            Player.Stats.Set(CharacterStat.XP, xp ?? Floor200Xp);
+            Player.Stats.Set(CharacterStat.SK, sk, StatDetail.Base);
+            Player.Stats.Set(CharacterStat.XPModifier, 0);
+            Player.Stats.Set(CharacterStat.RegainXPPercentage, 0);
+            Player.Stats.Set(CharacterStat.DeathXpPool, pool, StatDetail.Base);
+            Player.Stats.Set(CharacterStat.UnsavedXP, pool, StatDetail.Base);
+            Player.EnterOnline(Session);
+
+            _services = new ServiceCollection()
+                .AddSingleton(data)
+                .AddSingleton(new GameplaySettings())
+                .AddSingleton(new DynelRegistry())
+                .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(4001, null))
+                .BuildServiceProvider();
+            Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = 4001 });
+            Set(_world, "<MetaData>k__BackingField",
+                new PlayfieldMetaData { UnknownV9A = shadowlands ? PlayfieldEntryFlags.ShadowlandsMetaDataBit : 0 });
+            Set(_world, "_serviceProvider", _services);
+            Set(_world, "_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
+            Set(_world, "_lifecycleSync", new Lock());
+            Set(_world, "_logger", _log);
+            Player.Playfield = _world;
+        }
+
+        internal int Pool => Player.Stats.GetOrZero(CharacterStat.DeathXpPool, StatDetail.Base);
+
+        internal int Stat(CharacterStat stat) => Player.Stats.GetOrZero(stat, StatDetail.Base);
+
+        internal List<string> Texts() => Session.Sent.OfType<FormatFeedbackMessage>().Select(m => m.Message).ToList();
+
+        /// <summary>A stand-in victim: only its faction stat is read.</summary>
+        internal Player Monster(int factionStat, int value)
+        {
+            var monster = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = CharacterId + 1 }, _log, _items);
+            if (factionStat > 0)
+                monster.Stats.Set((CharacterStat)factionStat, value, StatDetail.Base);
+            return monster;
+        }
+
+        /// <summary>The death's XP/SK loss, as <see cref="Player.OnDeath"/> applies it.</summary>
+        internal void Die()
+            => typeof(Player).GetMethod("ApplyDeathXpLoss", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(Player, [null]);
+
+        public void Dispose() => _services.Dispose();
+    }
+
+    internal sealed class Session : IZoneSession
+    {
+        internal readonly List<MessageBody> Sent = [];
+        public SessionState State { get; set; } = SessionState.InPlay;
+        public Player? Player { get; private set; }
+        public void BindPlayer(Player player) => Player = player;
+        public void UnbindPlayer() => Player = null;
+        public bool TransferToPlayfield(Playfield destination, Vector3 landing) => false;
+        public void Send(byte[] packet) { }
+        public void Send(MessageBody body) => Sent.Add(body);
+        public void Send(MessageBody body, int sender, int receiver) => Send(body);
+        public void SendInitiateCompression() { }
+        public void Close() => State = SessionState.Closed;
+    }
+
+    sealed class Logger : IZoneLogger
+    {
+        public void Debug(string message) { }
+        public void Info(string message) { }
+        public void Warn(string message) { }
+        public void Error(string message) => throw new AssertFailedException("ERROR " + message);
+        public void Error(Exception exception, string message) => throw new AssertFailedException("ERROR " + message + " " + exception);
+        public IZoneLogger CreateForPlayfield(int playfieldId) => this;
+    }
+
+    sealed class Items : IItemBuilder
+    {
+        // A level-up rebases weapons, which arms the martial arts fist.
+        public Item Create(int lowId, int highId, int quality, ItemSource source, int stackCount = 1, int instanceId = 0,
+            Identity? identity = null, byte[]? statsBlob = null)
+            => new()
+            {
+                LowId = lowId,
+                HighId = highId,
+                Quality = quality,
+                Source = source,
+                StackCount = stackCount,
+                InstanceId = instanceId,
+                Identity = identity ?? Identity.None,
+                Definition = CreateTemplate(lowId, highId, quality)
+            };
+        public Item CreateWithNewInstance(int lowId, int highId, int quality, ItemSource source, int stackCount = 1)
+            => throw new NotSupportedException();
+        public ItemTemplate CreateTemplate(int lowId, int highId, int quality) => new() { Id = lowId, Quality = quality };
+        public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item) => throw new NotSupportedException();
+    }
+
+    /// <summary>An interface stub: every call goes to <see cref="Handler"/>.</summary>
+    public class FakeProxy : DispatchProxy
+    {
+        internal Func<MethodInfo, object?[]?, object?>? Handler;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => Handler != null ? Handler(targetMethod!, args) : throw new AssertFailedException("Unexpected call " + targetMethod!.Name);
+    }
+
+    static T Fake<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
+    {
+        T proxy = DispatchProxy.Create<T, FakeProxy>();
+        ((FakeProxy)(object)proxy).Handler = handler;
+        return proxy;
+    }
+
+    static T Blank<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    static void Set(object target, string name, object value)
+        => (target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new AssertFailedException("No field " + name + " on " + target.GetType().Name)).SetValue(target, value);
+}

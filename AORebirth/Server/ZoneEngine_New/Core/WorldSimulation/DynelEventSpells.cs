@@ -42,7 +42,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
             // Ordinary portal entry remains owned by the portal resolver. Trigger-bearing entry
             // lists also need their static owner and authored retained actions on the server.
             List<ItemSpell>? walkIn = ReadWalkIn(dynel);
-            if (walkIn != null && walkIn.Exists(IsAreaTrigger))
+            if (walkIn != null && walkIn.Exists(NeedsEntryPad))
             {
                 spellList[EventType.OnEnter] = walkIn;
                 added = true;
@@ -91,6 +91,13 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
         public static bool IsAreaTrigger(ItemSpell spell)
             => spell.Is(FunctionType.AreaTrigger) || spell.Is(FunctionType.RemoteAreaTrigger);
+
+        /// <summary>
+        /// A walk-in row only the server can run, so its placed static needs an entry pad: an AreaTrigger, or the Grid's
+        /// Exit to Controller (pf 152 C0480098: OnEnter OrganizationGrid on the character stepping in).
+        /// </summary>
+        public static bool NeedsEntryPad(ItemSpell spell)
+            => IsAreaTrigger(spell) || spell.Is(FunctionType.OrganizationGrid);
 
         /// <summary>
         /// Whether a walk-in list is also checked against NPCs that step into it: a row acting on the entering character

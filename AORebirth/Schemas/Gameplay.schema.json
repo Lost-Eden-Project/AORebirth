@@ -113,6 +113,9 @@
         "defaultXpPoolRecoveryPercent": {
           "type": "integer"
         },
+        "xpPerShadowKnowledge": {
+          "type": "integer"
+        },
         "tradeskillGrantsXp": {
           "type": "boolean"
         },
@@ -292,6 +295,9 @@
             }
           },
           "additionalProperties": false
+        },
+        "ownerAggroStayPercent": {
+          "type": "number"
         }
       },
       "additionalProperties": false

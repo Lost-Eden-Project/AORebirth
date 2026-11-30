@@ -1,0 +1,1 @@
+- Added: the Grid's Exit to Controller now opens a destination window. If your organization's city has a Grid House, you can pick it to come out in front of that Grid House.

@@ -75,7 +75,20 @@ namespace ZoneEngine_New.Core.Inventory
             if (player.Session == null || template.MeetsActionRequirements(getStat, actionType, resolve, getTargetStat, resolveTarget))
                 return;
 
-            IReadOnlyList<UnmetRequirement> unmet = template.UnmetActionRequirements(getStat, actionType, resolve, getTargetStat, resolveTarget);
+            SendUnmet(player, template.UnmetActionRequirements(getStat, actionType, resolve, getTargetStat, resolveTarget), nameOf);
+        }
+
+        /// <summary>
+        /// Sends <paramref name="unmet"/>, checks that refused an action, as feedback; the client's generic "check the
+        /// requirements" line when the list is empty or none of its checks can be worded.
+        /// </summary>
+        public static void SendUnmet(Player player, IReadOnlyList<UnmetRequirement> unmet, Func<int, string?>? nameOf = null)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            ArgumentNullException.ThrowIfNull(unmet);
+
+            if (player.Session == null)
+                return;
             if (unmet.Count == 0)
             {
                 ClientFeedback.Send(player, ClientFeedback.CheckItemRequirements);

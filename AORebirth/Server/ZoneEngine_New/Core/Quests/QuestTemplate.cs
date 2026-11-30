@@ -103,6 +103,13 @@ namespace ZoneEngine_New.Core.Quests
         public DateTime? ExpiresAt(DateTime assignedAtUtc)
             => ExpiresAfterHours is int hours and > 0 ? assignedAtUtc.AddHours(hours) : null;
 
+        /// <summary>
+        /// The items.dat SpawnQuest hash that gives this quest: an item whose OnUse SpawnQuest names it gives this step to
+        /// its user (Dark Ruins Solo: the Sacrificed Corpses' 622I gives JVZU, the Bookshelf's GIP5 gives DRHQ). Unique
+        /// across Quests.json; null when no item gives it.
+        /// </summary>
+        public string? SpawnQuest { get; set; }
+
         public QuestReward? Reward { get; set; }
 
         /// <summary>

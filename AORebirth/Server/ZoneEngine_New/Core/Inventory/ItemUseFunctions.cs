@@ -157,6 +157,12 @@ namespace ZoneEngine_New.Core.Inventory
                     return NanoRuntime.StripAllBuffs(target);
                 case FunctionType.SpawnItem:
                     return SpawnItem(target, spell);
+                // [quest hash, 6, 0]: the user gets the Quests.json step that SpawnQuest hash names (Sacrificed Corpses
+                // 281455 [622I, 6, 0]).
+                case FunctionType.SpawnQuest:
+                    return (source as Player ?? target as Player) is Player questUser
+                        && spell.TryReadString(0, out string spawnQuest) && !string.IsNullOrWhiteSpace(spawnQuest)
+                        && questUser.Playfield?.GetService<Quests.QuestService>()?.TryGiveSpawnQuest(questUser, spawnQuest) == true;
                 case FunctionType.NpcSocialAnim:
                     return NpcSocialAnim(target, spell);
                 case FunctionType.NpcWipeHateList:
@@ -172,6 +178,11 @@ namespace ZoneEngine_New.Core.Inventory
                         { ExecutionTarget = target };
                     return context.Owner.Playfield?.GetService<AreaTriggerService>()?.TryExecute(spell, context) == true;
                 }
+                // The Grid's Exit to Controller (pf 152, OnEnter on the character stepping in): the window of the places
+                // its organization's Grid can take it.
+                case FunctionType.OrganizationGrid:
+                    return target is Player gridPlayer && gridPlayer.Playfield?.GetService<Cities.CityService>() is { } cities
+                        && cities.OpenGridDestinations(gridPlayer);
                 case FunctionType.NpcStopMoving:
                     return NpcStopMoving(target);
                 case FunctionType.NpcTeleportToSpawnPoint:

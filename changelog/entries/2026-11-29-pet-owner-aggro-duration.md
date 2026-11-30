@@ -1,0 +1,1 @@
+- Changed: A mob fighting your pet that turns on you now goes back to the pet after one swing unless you have been drawing threat yourself. The more damage or healing you do compared with your pet, the longer it stays on you; stand back and it leaves you alone again. How often it turns on you is unchanged, and pet trimmers still reduce that.

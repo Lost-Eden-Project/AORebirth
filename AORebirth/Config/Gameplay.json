@@ -28,6 +28,7 @@
     "noKillXpNpcFamilies": [0],
     "deathXpLossGraceLevel": 20,
     "defaultXpPoolRecoveryPercent": 50,
+    "xpPerShadowKnowledge": 1000,
     "tradeskillGrantsXp": false,
     "tradeskillXpPerQl": 5,
     "doorPickXpPerLevel": 100,
@@ -79,7 +80,8 @@
     "ownerThreatSharePercent": 0,
     "ownerAlwaysOnHateList": true,
     "ownerSharesPetEngageRange": true,
-    "ownerAggroChance": { "ceilingPercent": 79.181, "scalePercent": 28.683, "perAggressiveness": 0.0088877 }
+    "ownerAggroChance": { "ceilingPercent": 79.181, "scalePercent": 28.683, "perAggressiveness": 0.0088877 },
+    "ownerAggroStayPercent": 100
   },
   "worldClock": {
     "epochUtc": "2026-01-01T00:00:00Z",

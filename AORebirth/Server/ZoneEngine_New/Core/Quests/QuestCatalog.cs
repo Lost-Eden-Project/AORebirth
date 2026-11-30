@@ -26,6 +26,9 @@ namespace ZoneEngine_New.Core.Quests
 
         volatile IReadOnlyDictionary<string, QuestTemplate> _templates = new Dictionary<string, QuestTemplate>(StringComparer.Ordinal);
 
+        /// <summary>Quests by their <see cref="QuestTemplate.SpawnQuest"/> hash; swapped with <see cref="_templates"/>.</summary>
+        volatile IReadOnlyDictionary<string, QuestTemplate> _bySpawnQuest = new Dictionary<string, QuestTemplate>(StringComparer.Ordinal);
+
         readonly IGameData _gameData;
         readonly IZoneLogger _logger;
         readonly HashItemMinter? _minter;
@@ -46,6 +49,10 @@ namespace ZoneEngine_New.Core.Quests
         public bool TryGet(string hash, out QuestTemplate template)
             => _templates.TryGetValue(hash ?? string.Empty, out template!);
 
+        /// <summary>The quest an item's OnUse SpawnQuest <paramref name="spawnQuestHash"/> gives (its <see cref="QuestTemplate.SpawnQuest"/>).</summary>
+        public bool TryGetBySpawnQuest(string spawnQuestHash, out QuestTemplate template)
+            => _bySpawnQuest.TryGetValue(spawnQuestHash ?? string.Empty, out template!);
+
         /// <summary>Every loaded template (read-only after load).</summary>
         public IEnumerable<QuestTemplate> Templates => _templates.Values;
 
@@ -56,6 +63,7 @@ namespace ZoneEngine_New.Core.Quests
             if (!File.Exists(path))
             {
                 _templates = new Dictionary<string, QuestTemplate>(StringComparer.Ordinal);
+                _bySpawnQuest = new Dictionary<string, QuestTemplate>(StringComparer.Ordinal);
                 _logger.Warn(string.Format(CultureInfo.InvariantCulture, "{0} not found at {1}; no quest templates", FileName, path));
                 return new GameDataReloadResult(ReloadName, true, 0, []);
             }
@@ -63,7 +71,9 @@ namespace ZoneEngine_New.Core.Quests
             try
             {
                 Dictionary<string, QuestTemplate> templates = LoadTemplates(path, out List<string> warnings);
+                Dictionary<string, QuestTemplate> bySpawnQuest = IndexSpawnQuests(templates.Values, warnings);
                 _templates = templates;
+                _bySpawnQuest = bySpawnQuest;
                 return new GameDataReloadResult(ReloadName, true, templates.Count, warnings);
             }
             catch (Exception exception)
@@ -144,6 +154,30 @@ namespace ZoneEngine_New.Core.Quests
             logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData quests={0} skipped={1} from {2}", templates.Count, skipped, path));
 
             return templates;
+        }
+
+        /// <summary>
+        /// Quests by <see cref="QuestTemplate.SpawnQuest"/>. A hash two quests claim gives the first (file order) and is
+        /// warned about, so one item use never hands out two steps.
+        /// </summary>
+        Dictionary<string, QuestTemplate> IndexSpawnQuests(IEnumerable<QuestTemplate> templates, List<string> warnings)
+        {
+            var bySpawnQuest = new Dictionary<string, QuestTemplate>(StringComparer.Ordinal);
+            foreach (QuestTemplate template in templates)
+            {
+                if (string.IsNullOrWhiteSpace(template.SpawnQuest))
+                    continue;
+
+                if (bySpawnQuest.TryAdd(template.SpawnQuest, template))
+                    continue;
+
+                string warning = string.Format(CultureInfo.InvariantCulture, "Quest {0} SpawnQuest {1} is already {2}'s; ignored",
+                    template.Hash, template.SpawnQuest, bySpawnQuest[template.SpawnQuest].Hash);
+                warnings.Add(warning);
+                _logger.Warn(warning);
+            }
+
+            return bySpawnQuest;
         }
 
         /// <summary>

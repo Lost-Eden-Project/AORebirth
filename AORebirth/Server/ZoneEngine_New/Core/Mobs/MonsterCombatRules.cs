@@ -130,6 +130,13 @@ namespace ZoneEngine_New.Core.Mobs
         /// </summary>
         public int[]? Hates { get; set; }
 
+        /// <summary>
+        /// Item ids (low or high) that let a player pass: this NPC never starts a fight with a player wearing one of
+        /// them on the weapon, armor or implant page (Foreman's security clearance cards). It still fights back when
+        /// that player attacks it, and answers its mates' calls for help as usual.
+        /// </summary>
+        public int[]? IgnoresWearers { get; set; }
+
         /// <summary><see cref="Hates"/> as a set; null when the NPC hates no family. Not part of the file.</summary>
         [System.Text.Json.Serialization.JsonIgnore]
         public IReadOnlySet<int>? HatedFamilies

@@ -2292,12 +2292,14 @@ namespace ZoneEngine_New.Core.Entities
 
             StoreSavePoint();
 
-            int xp = Stats.GetOrZero(CharacterStat.XP, StatDetail.Base);
+            // At a shadowlevel the save stores SK: "Character stored. %d Shadowknowledge saved."
+            int xp = Stats.GetOrZero(ProgressStat, StatDetail.Base);
             int saved = Math.Max(0, xp - SavedXpWatermark(gameData));
             Stats.Set(CharacterStat.SavedXP, xp, StatDetail.Base, dirty: true);
             FlushDirtyStats();
             SaveState.MarkDirty();
-            ClientFeedback.SendFormatted(this, ClientFeedback.CharacterStored, saved);
+            ClientFeedback.SendFormatted(this,
+                IsShadowLevel ? ClientFeedback.CharacterStoredShadowKnowledge : ClientFeedback.CharacterStored, saved);
             Logger.Info(string.Format(CultureInfo.InvariantCulture,
                 "Insurance save character={0} level={1} fee={2} xp={3} saved={4} deathPool={5}",
                 Identity.Instance, level, fee, xp, saved, Stats.GetOrZero(CharacterStat.DeathXpPool, StatDetail.Base)));
@@ -2315,7 +2317,7 @@ namespace ZoneEngine_New.Core.Entities
                 return false;
 
             StoreSavePoint();
-            int xp = Stats.GetOrZero(CharacterStat.XP, StatDetail.Base);
+            int xp = Stats.GetOrZero(ProgressStat, StatDetail.Base);
             Stats.Set(CharacterStat.SavedXP, xp, StatDetail.Base, dirty: true);
             FlushDirtyStats();
             SaveState.MarkDirty();
@@ -2327,40 +2329,45 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// The XP a death cannot take: the last insurance save, or the start of the current level if later. A save above
         /// the current XP cannot be real (a save stores the XP of the moment, and a death never goes below it), so it counts
-        /// as no save: one such stale value (2076225398 on a level 21 character) made every death free.
+        /// as no save: one such stale value (2076225398 on a level 21 character) made every death free. At a shadowlevel
+        /// it is SK (the save, or the SK the level starts at); an XP save from before 200 is above the SK and counts as none.
         /// </summary>
         int SavedXpWatermark(IGameData gameData)
         {
-            int floor = gameData.TryGetXpLevel(Stats.GetOrOne(CharacterStat.Level), out XpLevelEntry entry) ? entry.FloorXp : 0;
+            int floor = gameData.TryGetXpLevel(Stats.GetOrOne(CharacterStat.Level), out XpLevelEntry entry)
+                ? LevelBounds(gameData, entry).Last
+                : 0;
             int saved = Stats.GetOrZero(CharacterStat.SavedXP, StatDetail.Base);
-            int xp = Stats.GetOrZero(CharacterStat.XP, StatDetail.Base);
+            int xp = Stats.GetOrZero(ProgressStat, StatDetail.Base);
             return StatCollection.IsUnset(saved) || saved > xp ? floor : Math.Max(floor, saved);
         }
 
         /// <summary>
         /// A death takes the XP earned since the last save (never below the level's start; nothing below Gameplay.json
-        /// xp.deathXpLossGraceLevel, nor at shadow levels, which earn SK). The lost XP goes into the death pool, which
-        /// later kills give back (<see cref="TakeDeathPoolRecovery"/>).
+        /// xp.deathXpLossGraceLevel). At a shadowlevel it takes SK the same way (live keeps a pool of lost SK: 517 on a
+        /// level 200, capture 2026-11-29T06:17:19Z). The loss goes into the death pool, which later kills give back
+        /// (<see cref="TakeDeathPoolRecovery"/>).
         /// </summary>
         void ApplyDeathXpLoss(Character? killer)
         {
             IGameData? gameData = Playfield?.GetService<IGameData>();
             int level = Stats.GetOrOne(CharacterStat.Level);
-            if (gameData == null || level < XpRules.DeathXpLossGraceLevel || level >= 200)
+            if (gameData == null || level < XpRules.DeathXpLossGraceLevel)
                 return;
 
-            int xp = Stats.GetOrZero(CharacterStat.XP, StatDetail.Base);
+            CharacterStat progress = ProgressStat;
+            int xp = Stats.GetOrZero(progress, StatDetail.Base);
             int keep = Math.Min(xp, SavedXpWatermark(gameData));
             int lost = xp - keep;
             if (lost <= 0)
                 return;
 
             using (Modules.StatChangeScope.Begin(AORebirth.Modules.Events.StatChangeReason.Death, Modules.ModuleHooks.SourceOf(killer)))
-                Stats.Set(CharacterStat.XP, keep, StatDetail.Base, dirty: true);
+                Stats.Set(progress, keep, StatDetail.Base, dirty: true);
             int pool = AddToDeathXpPool(lost);
             Logger.Info(string.Format(CultureInfo.InvariantCulture,
-                "Death XP loss character={0} level={1} xp={2}->{3} lost={4} pool={5}",
-                Identity.Instance, level, xp, keep, lost, pool));
+                "Death {6} loss character={0} level={1} xp={2}->{3} lost={4} pool={5}",
+                Identity.Instance, level, xp, keep, lost, pool, progress == CharacterStat.SK ? "SK" : "XP"));
         }
 
         /// <summary>
@@ -2378,8 +2385,29 @@ namespace ZoneEngine_New.Core.Entities
             SetDeathXpPool(grown);
             FlushDirtyStats();
             SaveState.MarkDirty();
-            ClientFeedback.SendFormatted(this, ClientFeedback.DeathXpAddedToPool, grown);
+            ClientFeedback.SendFormatted(this,
+                IsShadowLevel ? ClientFeedback.DeathShadowKnowledgeAddedToPool : ClientFeedback.DeathXpAddedToPool, grown);
             return grown;
+        }
+
+        /// <summary>At level 200 or above: progress is Shadow Knowledge, and the death pool and saves count SK.</summary>
+        bool IsShadowLevel => Stats.GetOrOne(CharacterStat.Level) >= ShadowLevelStart;
+
+        /// <summary>The stat a death takes from and a save stores: SK at a shadowlevel, XP below.</summary>
+        CharacterStat ProgressStat => IsShadowLevel ? CharacterStat.SK : CharacterStat.XP;
+
+        /// <summary>
+        /// Crossing 200 wipes the death pool: lost XP does not come back as SK (live), and lost SK set back below 200
+        /// does not come back as XP.
+        /// </summary>
+        internal void WipeDeathPool()
+        {
+            if (Stats.GetOrZero(CharacterStat.DeathXpPool, StatDetail.Base) == 0
+                && Stats.GetOrZero(CharacterStat.UnsavedXP, StatDetail.Base) == 0)
+                return;
+
+            SetDeathXpPool(0);
+            SaveState.MarkDirty();
         }
 
         /// <summary>
@@ -2389,14 +2417,16 @@ namespace ZoneEngine_New.Core.Entities
         /// going 691 to 360). Regain XP Percentage comes from Insurance Claim (+50 to +150), Insurance Agent (+280 to +650),
         /// Explorer (+10 to +40) and similar; it adds percentage points to the default. 0 when the sum is 0.
         /// </summary>
-        internal int TakeDeathPoolRecovery(int killXp)
+        /// At a shadowlevel the pool is lost SK: <paramref name="divider"/> (xp.xpPerShadowKnowledge) turns the kill's XP
+        /// share into SK, still at least 1 (live: a grey kill at 200 recouped 1, capture 2026-11-29T06:18:56Z).
+        internal int TakeDeathPoolRecovery(int killXp, int divider = 1)
         {
             int pool = Stats.GetOrZero(CharacterStat.DeathXpPool, StatDetail.Base);
             long percent = (long)XpRules.DefaultXpPoolRecoveryPercent + Math.Max(0, Stats.GetOrZero(CharacterStat.RegainXPPercentage));
             if (pool <= 0 || percent <= 0 || killXp <= 0)
                 return 0;
 
-            int recovered = (int)Math.Min(pool, Math.Max(1L, (long)killXp * percent / 100));
+            int recovered = (int)Math.Min(pool, Math.Max(1L, (long)killXp * percent / 100 / Math.Max(1, divider)));
             SetDeathXpPool(pool - recovered);
             return recovered;
         }
@@ -2410,9 +2440,6 @@ namespace ZoneEngine_New.Core.Entities
             Stats.Set(CharacterStat.DeathXpPool, pool, StatDetail.Base);
             Stats.Set(CharacterStat.UnsavedXP, pool, StatDetail.Base, dirty: true);
         }
-
-        /// <summary>Gameplay.json xp, or its defaults off a playfield.</summary>
-        GameplayXp XpRules => Playfield?.GetService<GameplaySettings>()?.Xp ?? new GameplayXp();
 
         /// <summary>The stored save point, if any (see <see cref="StoreSavePoint"/>).</summary>
         bool TryGetSavePoint(out int playfieldId, out Vector3 position)
@@ -2849,8 +2876,18 @@ namespace ZoneEngine_New.Core.Entities
             Inventory.ApplyWearBonuses(Stats);
         }
 
-        /// <summary>Every bonus layer from scratch: equipment (clears the layer first), perks, buffs, city advantages, level IP, trickle.</summary>
-        void ApplyBonusLayers()
+        /// <summary>Settles the passive spell conditions of each bonus rebuild on its final stats.</summary>
+        readonly SpellConditionSettler _spellConditions = new();
+
+        /// <summary>
+        /// Every bonus layer from scratch: equipment (clears the layer first), perks, buffs, timed effects, city advantages,
+        /// level IP, trickle. Spell conditions are answered on the stats the layers end on (<see cref="SpellConditionSettler"/>).
+        /// </summary>
+        void ApplyBonusLayers() => _spellConditions.Rebuild(Stats, _applyBonusLayerPass ??= ApplyBonusLayerPass);
+
+        Action? _applyBonusLayerPass;
+
+        void ApplyBonusLayerPass()
         {
             RebaseEquipBonuses();
             RebasePerks();
@@ -2901,7 +2938,8 @@ namespace ZoneEngine_New.Core.Entities
             Container[] pages = Inventory.IsHydrated
                 ? [Inventory.Equipment, Inventory.Armor, Inventory.Implant] : [];
             var overEquip = new Dictionary<Item, int>();
-            ApplyLayers();
+            var conditions = new SpellConditionSettler();
+            conditions.Rebuild(projected, ApplyLayers);
             bool anyOverEquip = false;
             foreach (Container page in pages)
                 foreach (var slot in page.EnumerateSlots())
@@ -2911,7 +2949,7 @@ namespace ZoneEngine_New.Core.Entities
                     anyOverEquip |= level > 0;
                 }
             if (anyOverEquip)
-                ApplyLayers();
+                conditions.Rebuild(projected, ApplyLayers);
 
             if (MaxHealthCalculator.TryCompute(projected, out int health))
                 projected.Set(CharacterStat.MaxHealth, health);
@@ -3580,6 +3618,8 @@ namespace ZoneEngine_New.Core.Entities
             CharacterStat.LastSaveXP,
             CharacterStat.UnsavedXP,
             CharacterStat.SavedXP,
+            // Live sends SK 0 on a level 200 that has none yet (capture 2026-11-29T05:49:38Z).
+            CharacterStat.SK,
             CharacterStat.Specialization,
             CharacterStat.VP,
             CharacterStat.Commendations,

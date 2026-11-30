@@ -146,7 +146,7 @@ unambiguous.
 optionally with `Playfield`), binds a program to every NPC whose template has that feature. Overlays run *beside* the
 primary program: each is its own runner chained after the primary one (`NpcScriptRunner.Next`), and every hook
 (`Tick`, `Raise`, despawn, cast landed) walks the chain. So a boss with its own scene script still gets the shared
-`Summoner` program. To keep movement ownership single, an overlay program may not contain `WalkTo`/`RunTo`/`SetHome`/
+`Summoner` program. To keep movement ownership single, an overlay program may not contain `WalkTo`/`RunTo`/`Teleport`/`SetHome`/
 `ReleaseMovement` and its binding carries no `Movement`; the loader rejects either.
 
 **Spawn point key**: `<hashText>@<x>,<y>,<z>` with the position rounded to 0.1 m, derived by the server at load from
@@ -157,7 +157,9 @@ order. No extractor change, readable in a diff; the loader rejects a key that ma
 **Plain movement without a program.** A binding may carry `"Movement": { "Patrol": {...} }` or `"Wander": {...}`
 and no `Script`; that configures the existing `PatrolNode` / `EnableWander` directly. Scripts are for anything beyond
 plain movement. Both may be present: a program's movement verbs take precedence while a handler holds the movement
-lease (below), and the plain patrol resumes when it is released.
+lease (below), and the plain patrol resumes when it is released. A patrol's optional `StandSeconds` (one number per
+waypoint, 0 = walk straight on) makes it stand that long at a waypoint before the next leg, as live stock patrols do
+(team request 43); a fight, leash or chat during a stand drops the rest of it.
 
 ### Compiled form
 
@@ -265,7 +267,7 @@ Instant unless marked blocking. Operands are constants or `$Param` slots.
 | `Face` heading or target | set heading, announce | |
 | `Emote` SocialAction | the player emote message from the NPC (below); blocking for the anim's duration | 1..71 |
 | `Say` text, `Type` | `VicinityChatRelay.Speak` | rate limit 1/s per NPC |
-| `SpawnWorldItem` item, offset (in the NPC's frame: x right, y up, z ahead), lifetime, `Count` | mint via `HashItemMinter`, `SpawnDroppedItem` with no owner | lifetime mandatory, per-runner live cap (8) |
+| `SpawnWorldItem` item, `Offset` (in the NPC's frame: x right, y up, z ahead) or `At` (a fixed world position, item facing the world's way; either may be a `$Vector3` param), lifetime, `Count` | mint via `HashItemMinter`, `SpawnDroppedItem` with no owner | lifetime mandatory, per-runner live cap (8) |
 | `SpawnNpc` hash, `At`/`Offset`, `Count`+`Radius`, `LifetimeSeconds`, `DespawnWithOwner`, `Level` or `LevelPercent`, `JoinFight` | `SpawnMob` with `SpawnSource.Script`; `LevelPercent` levels the add at that percent of the owner's level (rounded, at least 1), so mission-scaled owners bring scaled adds; one NPC, or `Count` evenly on a circle of `Radius` from a random start angle; the adds are owned by the runner: a per-runner live cap (16), two generations at most (an add's adds may not spawn), `LifetimeSeconds` as a hard cap, and `DespawnWithOwner` (true: at once; seconds: that long after; false: never) once the owner dies, resets or despawns, which is the only way to despawn another NPC from data. `JoinFight` (default) puts the owner's current target on the add's hate list. The add's own `Hash` binding attaches, so adds of varying hashes run their own programs. Random add types: a `Random` block with one `SpawnNpc` per option | |
 | `Despawn` | `SpawnService.DespawnNpc(self)`, ends the program | |
 | `Gfx` id, `On` / `At` / `From`+`To` | `GfxTriggerMessage` (below) to the NPC's observers | |
@@ -276,6 +278,7 @@ Instant unless marked blocking. Operands are constants or `$Param` slots.
 | `Signal` `Hash`, `Radius`, `Event` | `Raise(Signal, Event)` on living scripted NPCs (not itself, not pets) whose spawn or template hash is in `Hash`, within `Radius` m edge to edge (`PlayfieldLocality.CollectNearby`, ring grown to the radius); does not block, receivers start on their own tick | multi-NPC scenes; `Hash` required, `Radius` 1..100 |
 | `ReleaseMovement` | gives movement back to patrol / wander / idle without ending the handler | |
 | `SetHome` `Here` or point | re-posts the NPC: `brain.Home` (leash, return, wander anchor) becomes the point. While a `WalkTo`/`RunTo` (or a brain patrol leg) is under way the brain's distance leash measures from the walk's target (`NpcBrain.LeashAnchor`), not the spawn, so a march or patrol may go beyond the 70 m leash range | |
+| `Teleport` point or `{ To, SetHome }` | `NpcBrain.WarpTo` (set down on the floor, observers told by a FollowTarget stop); hate, target and fight carry on; a rooted NPC moves too. `SetHome: true` moves `brain.Home` to the landing, else the leash still measures from the old home. Does not block | |
 | `Restart` trigger | re-enter a handler (used by `Reset` to resume a route) | |
 | `End` | stop the handler | implicit at `End` index |
 
@@ -432,7 +435,7 @@ In: triggers `Spawned`, `Arrived`, `Stuck`, `HealthBelow`, `Death`, `Reset`, `Co
 `NanoEnded`, `Timer` (`EveryMs`), `Used`, `AddDied` (2026-11-08: optional `Tag`, `DelayMs`), `Dialog` (2026-11-15: optional `Event`, from the Knubot tag `{npcevent N}`); verbs `Wait`, `WalkTo`/`RunTo` (object form `To` + `Direct` for a straight-line step off the navmesh), `Emote` (optional `DurationMs`), `Say`,
 `SpawnWorldItem`, `SpawnNpc` (2026-11-06: circle spawns, lifetimes, owner-bound despawn, `$NpcHash` params), `Gfx` (anchors `On: Self`, `At`, `Offset`, `From`/`To`),
 `CastNano` (2026-11-06: `Self`/`Target`/`RandomHostile` with `MinDistance`, `Warp: "ToSelf"` on landing), `Despawn`, `SetStat`, `SetVar`/`AddVar`,
-`If` (jumps to its `Goto` label when the condition holds), `Goto`/`Label`, `Random` (2026-11-08: `{ Weight, Do }` blocks), `Restart`, `ReleaseMovement`, `SetHome`,
+`If` (jumps to its `Goto` label when the condition holds), `Goto`/`Label`, `Random` (2026-11-08: `{ Weight, Do }` blocks), `Restart`, `ReleaseMovement`, `SetHome`, `Teleport` (2026-11-30),
 `End`; bindings by `Hash` (optionally per `Playfield`), `SpawnPoint`, `NpcKey`, `Feature` (overlay, 2026-11-06); `Movement` shorthand (`Patrol`,
 `Wander`). Timer handlers re-arm themselves and never queue up. An interrupting handler suspends the running one,
 which resumes where it was (a cut-short walk is re-issued). `NanoRuntime` tells the caster's runners when one of its

@@ -179,7 +179,7 @@ namespace ZoneEngine_New.Core.Ai
             TickStallWatch.Stage("node.patrol", _brain.Npc.Identity.Instance);
             // Success, like WanderNode: a Running patrol was resumed by the root Selector every think without
             // re-checking leash or hate, so a hit patroller kept walking its route. The route cursor lives in the brain.
-            return _nodeState = _brain.TickPatrol() ? NodeState.Success : NodeState.Failure;
+            return _nodeState = _brain.TickPatrol(deltaTime) ? NodeState.Success : NodeState.Failure;
         }
     }
 

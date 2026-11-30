@@ -1,0 +1,2 @@
+- Fixed: applying a city plan that places a new headquarters together with other buildings now builds all of them at once, instead of only the headquarters.
+- Fixed: a city building that can't be started yet now tells you why instead of silently doing nothing.

@@ -157,14 +157,23 @@
         },
         "SpawnWorldItem": {
           "type": "object",
+          "description": "Places an item in the world for LifetimeSeconds: at the NPC, at Offset in its frame, or at a fixed world position At. A collision item (a mine, a cure cloud) fires its OnEnter on whoever steps onto it.",
           "additionalProperties": false,
           "required": ["Item", "LifetimeSeconds"],
           "properties": {
             "Item": { "type": "string", "minLength": 1, "description": "An item hash or a $ItemHash param." },
-            "Offset": { "$ref": "#/$defs/vector3", "description": "Relative to the NPC's position." },
+            "At": {
+              "description": "World position: [x, y, z] or a $Vector3 param. Stays put whatever the NPC's position, facing or teleports; the item faces the world's own way. Not with Offset.",
+              "oneOf": [ { "$ref": "#/$defs/vector3" }, { "$ref": "#/$defs/paramRef" } ]
+            },
+            "Offset": {
+              "description": "Relative to the NPC, in its frame (x right, y up, z ahead): [x, y, z] or a $Vector3 param. Not with At.",
+              "oneOf": [ { "$ref": "#/$defs/vector3" }, { "$ref": "#/$defs/paramRef" } ]
+            },
             "LifetimeSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
             "Quality": { "type": "integer", "minimum": 1 }
-          }
+          },
+          "not": { "required": ["At", "Offset"] }
         },
         "Gfx": {
           "description": "GfxTrigger to the NPC's observers. A bare id plays on the NPC (type 2).",
@@ -207,9 +216,9 @@
             "LevelFromGroup": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Spawn level from the raid group: its highest level plus Offset, clamped to Min..Max; Min when nobody counts. Not with Level or LevelPercent.",
+              "description": "Spawn level from the raid group, plus Offset, clamped to Min..Max; Min when nobody counts. Highest: the group's highest level. Member: each spawn takes the next member's level in turn (ordered by character id, continuing across the script's spawns), so adds match the players they came for. Not with Level or LevelPercent.",
               "properties": {
-                "Use": { "type": "string", "enum": ["Highest"], "default": "Highest" },
+                "Use": { "type": "string", "enum": ["Highest", "Member"], "default": "Highest" },
                 "Offset": { "type": "integer", "default": 0 },
                 "Min": { "type": "integer", "minimum": 1, "default": 1 },
                 "Max": { "type": "integer", "minimum": 1, "default": 300 }
@@ -251,6 +260,22 @@
                 "Hashes": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "string", "minLength": 1 }, "description": "RandomNearby (required): pick only NPCs spawned with one of these NPC template hashes." },
                 "Warp": { "type": "string", "enum": ["ToSelf"], "description": "Move the recipient to the NPC's feet (and a player's living pets with it) when the nano lands. Needs a Target other than Self or Playfield." },
                 "NoNanoCost": { "type": "boolean", "default": false, "description": "Cast without needing or spending the NPC's nano. Requirements, recharge and target legality still apply." }
+              }
+            }
+          ]
+        },
+        "RemoveNano": {
+          "description": "Removes a nano's NCU entry as a strip does (even an uncancellable one; its OnTerminate runs and observers see it go). A bare id removes it from the NPC itself. Recipients without it are left alone. Does not block.",
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "$ref": "#/$defs/paramRef" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["Nano"],
+              "properties": {
+                "Nano": { "description": "A nano id or a $Int param.", "oneOf": [ { "type": "integer", "minimum": 1 }, { "$ref": "#/$defs/paramRef" } ] },
+                "Target": { "type": "string", "enum": ["Self", "Target", "Playfield"], "default": "Self", "description": "Self: the NPC; Target: its current fighting target; Playfield: every player on the NPC's playfield instance." }
               }
             }
           ]
@@ -394,6 +419,21 @@
             { "$ref": "#/$defs/movePoint" }
           ]
         },
+        "Teleport": {
+          "description": "Places the NPC at a move point at once (set down on the floor there); does not block. Its fight, target and hate carry on from the new spot, and a rooted NPC moves too. Without SetHome the leash still measures from its old home.",
+          "oneOf": [
+            { "$ref": "#/$defs/movePoint" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["To"],
+              "properties": {
+                "To": { "$ref": "#/$defs/movePoint" },
+                "SetHome": { "type": "boolean", "default": false, "description": "Its home moves to the landing, so it does not leash or return back to where it stood." }
+              }
+            }
+          ]
+        },
         "End": { "type": "boolean" }
       }
     },
@@ -455,7 +495,12 @@
               "required": ["Waypoints"],
               "properties": {
                 "Waypoints": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/vector3" } },
-                "Run": { "type": "boolean", "default": false }
+                "Run": { "type": "boolean", "default": false },
+                "StandSeconds": {
+                  "description": "Seconds the NPC stands at each waypoint before walking the next leg, one number per waypoint in Waypoints order (0 = walk straight on). Omit to never stand.",
+                  "type": "array",
+                  "items": { "type": "number", "minimum": 0 }
+                }
               }
             },
             "Wander": {

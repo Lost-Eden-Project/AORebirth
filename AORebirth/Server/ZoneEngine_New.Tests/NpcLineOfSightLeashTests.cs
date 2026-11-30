@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Tests;
 
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
@@ -17,6 +18,7 @@ using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
+using ZoneEngine_New.Core.Mobs;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Playfield.Locality;
 using ZoneEngine_New.Core.WorldSimulation;
@@ -132,6 +134,123 @@ public sealed class NpcLineOfSightLeashTests
         Assert.AreEqual(player.Identity, rig.Npc.FightingTarget);
     }
 
+    [TestMethod]
+    public void StickyAggroMonsterKeepsChasingAPlayerItHasNotSeenForTheOutOfSightTime()
+    {
+        using var rig = new Rig(features: [NpcFeature.StickyAggro]);
+        Player player = rig.Player(47, BehindTheDoor);
+        rig.Npc.Position = new Vector3(10, 0, -4);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        Assert.IsFalse(rig.Npc.HasLineOfSightTo(player), "fixture: the door hides the player");
+        rig.Brain.AddThreat(player.Identity, 50f);
+        rig.Brain.Hate.MarkSeen(player.Identity, DateTime.UtcNow.AddSeconds(-(GameplayLeash.Default.OutOfSightSeconds + 60)));
+
+        rig.Tick();
+        rig.Tick();
+        rig.Tick();
+
+        Assert.IsFalse(rig.Brain.IsEvading, "losing sight never ends a sticky monster's fight");
+        Assert.IsTrue(rig.Brain.Hate.Contains(player.Identity));
+        Assert.AreEqual(player.Identity, rig.Npc.FightingTarget);
+        Assert.AreEqual(400, rig.Npc.Stats.GetOrZero(CharacterStat.Health), "no reset, no heal");
+    }
+
+    [TestMethod]
+    public void StickyAggroIgnoresDistanceUntilItsLastEnemyLeavesThenResets()
+    {
+        using var rig = new Rig(features: [NpcFeature.StickyAggro]);
+        // Dragged 82 m from home (past the 70 m indoor leash), the player 100 m further on (past the chase range).
+        rig.Npc.Position = new Vector3(10, 0, -90);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        Player player = rig.Player(48, new Vector3(10, 0, -190));
+        rig.Brain.AddThreat(player.Identity, 50f);
+
+        rig.Tick();
+        rig.Tick();
+
+        Assert.IsFalse(rig.Brain.IsEvading, "no distance leash while anyone is hated");
+        Assert.AreEqual(player.Identity, rig.Npc.FightingTarget);
+
+        // The player zones out: off the hate list, the list is empty, the monster resets.
+        rig.Remove(player);
+        rig.Tick();
+        rig.Tick();
+
+        Assert.IsTrue(rig.Brain.IsEvading, "with nobody left to fight it walks home");
+        Assert.IsTrue(rig.Brain.Hate.IsEmpty);
+        Assert.AreEqual(1000, rig.Npc.Stats.GetOrZero(CharacterStat.Health), "a reset heals it");
+    }
+
+    [TestMethod]
+    public void NoMoveMonsterWithoutStickyAggroResetsWhenItsOnlyEnemyHides()
+    {
+        using var rig = new Rig(features: [NpcFeature.NoMove]);
+        Player player = rig.Player(49, BehindTheDoor);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        rig.Brain.AddThreat(player.Identity, 50f);
+
+        rig.Tick();
+        rig.Tick();
+
+        // At home already, an immobile monster's reset finishes in the think it starts: judge it by what it leaves.
+        Assert.IsTrue(rig.Brain.Hate.IsEmpty, "fixture: an ordinary immobile monster lets a hidden enemy go");
+        Assert.AreEqual(1000, rig.Npc.Stats.GetOrZero(CharacterStat.Health), "fixture: and resets");
+    }
+
+    [TestMethod]
+    public void StickyAggroNoMoveMonsterWaitsForAnEnemyHidingOutOfSight()
+    {
+        using var rig = new Rig(features: [NpcFeature.NoMove, NpcFeature.StickyAggro]);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        Player player = rig.Player(50, BehindTheDoor);
+        Assert.IsTrue(rig.Npc.IsImmobile);
+        rig.Brain.AddThreat(player.Identity, 50f);
+
+        rig.Tick();
+        rig.Tick();
+        rig.Tick();
+
+        Assert.IsFalse(rig.Brain.IsEvading, "it waits for the hidden enemy");
+        Assert.IsTrue(rig.Brain.Hate.Contains(player.Identity));
+        Assert.AreEqual(400, rig.Npc.Stats.GetOrZero(CharacterStat.Health));
+    }
+
+    [TestMethod]
+    public void StickyAggroNoMoveMonsterStillResetsWhenFoughtFromOutOfItsReach()
+    {
+        using var rig = new Rig(features: [NpcFeature.NoMove, NpcFeature.StickyAggro]);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        // One hides behind the door while the other hits it from 17 m in plain sight, out of its reach.
+        Player hider = rig.Player(51, BehindTheDoor);
+        Player shooter = rig.Player(52, InTheOpen);
+        Assert.IsTrue(rig.Npc.HasLineOfSightTo(shooter), "fixture: the shooter is in sight");
+        Assert.IsFalse(rig.Brain.IsInAttackRange(shooter), "fixture: and out of reach");
+        rig.Brain.AddThreat(hider.Identity, 100f);
+        rig.Brain.AddThreat(shooter.Identity, 50f);
+
+        rig.Tick();
+        rig.Tick();
+
+        Assert.IsTrue(rig.Brain.Hate.IsEmpty, "a hider does not hold the monster while another fights it from safety");
+        Assert.AreEqual(Identity.None, rig.Npc.FightingTarget);
+        Assert.AreEqual(1000, rig.Npc.Stats.GetOrZero(CharacterStat.Health), "the reset heals off the free damage");
+    }
+
+    [TestMethod]
+    public void StickyAggroNoMoveMonsterStillResetsWhenItsOnlyEnemyShootsFromOutOfReach()
+    {
+        using var rig = new Rig(features: [NpcFeature.NoMove, NpcFeature.StickyAggro]);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        Player shooter = rig.Player(53, InTheOpen);
+        rig.Brain.AddThreat(shooter.Identity, 50f);
+
+        rig.Tick();
+        rig.Tick();
+
+        Assert.IsTrue(rig.Brain.Hate.IsEmpty, "out of reach in plain sight is not a fight it can have");
+        Assert.AreEqual(1000, rig.Npc.Stats.GetOrZero(CharacterStat.Health));
+    }
+
     sealed class Rig : IDisposable
     {
         readonly ServiceProvider _services;
@@ -141,7 +260,7 @@ public sealed class NpcLineOfSightLeashTests
         internal NpcCharacter Npc { get; }
         internal NpcBrain Brain { get; }
 
-        internal Rig(GameplaySettings? gameplay = null)
+        internal Rig(GameplaySettings? gameplay = null, params NpcFeature[] features)
         {
             var logger = new StubLogger();
             _world = (PlayfieldWorldSimulation)Activator.CreateInstance(typeof(PlayfieldWorldSimulation),
@@ -168,6 +287,8 @@ public sealed class NpcLineOfSightLeashTests
             Npc.Stats.Set(CharacterStat.MaxHealth, 1000);
             Npc.Stats.Set(CharacterStat.Health, 1000);
             Npc.Position = Home;
+            if (features.Length > 0)
+                Npc.MobTemplate = new MobTemplate { Features = new HashSet<NpcFeature>(features) };
             Place(Npc);
             Brain = NpcBrain.Create(Npc, Home);
         }
@@ -180,6 +301,13 @@ public sealed class NpcLineOfSightLeashTests
             player.Position = at;
             Place(player);
             return player;
+        }
+
+        /// <summary>The player leaves the playfield (zones out, logs off).</summary>
+        internal void Remove(Character character)
+        {
+            _services.GetRequiredService<PlayfieldLocality>().UnregisterDynel(character);
+            _services.GetRequiredService<DynelRegistry>().Unregister(character.Identity);
         }
 
         void Place(Character character)

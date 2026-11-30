@@ -1,0 +1,1 @@
+- Fixed: wearing a Biomare Security Clearance ID Card lets you walk past Foreman's monsters again. Alpha covers the first level, Beta the levels after it and Gamma the deepest levels including the mutant caves, and a higher card also covers the lower levels. Monsters still fight back if you attack them, and bosses and the hangar still attack.

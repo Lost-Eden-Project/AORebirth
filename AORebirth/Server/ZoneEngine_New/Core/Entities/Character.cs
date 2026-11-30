@@ -81,6 +81,9 @@ namespace ZoneEngine_New.Core.Entities
     {
         internal const int MaxXpLevel = 220;
 
+        /// <summary>The first shadowlevel: from here XP stops and kills pay Shadow Knowledge (SK, stat 573) instead.</summary>
+        internal const int ShadowLevelStart = 200;
+
         /// <summary>NPCFamily of alien NPCs; only these grant alien XP.</summary>
         const int AlienNpcFamily = 220;
 
@@ -660,8 +663,12 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// Adds XP and levels from <c>Xp.json</c> NextLevelXp. One grant is capped at
         /// Gameplay.json xp.caps percent (killXp or quest) of the current level bar, after the research share.
+        /// XP levels a character up to 200. From 200 only an NPC kill on a Shadowlands playfield pays, and it pays Shadow
+        /// Knowledge (<see cref="AwardShadowKnowledge"/>): <paramref name="shadowKnowledgePercent"/> of it, the kill's
+        /// faction scale (<see cref="Factions.KillFaction.ShadowKnowledgePercent"/>), read from the standing
+        /// <paramref name="shadowKnowledgeFaction"/> (0 for an unsided kill).
         /// </summary>
-        public void AwardXp(int amount, XpSource source)
+        public void AwardXp(int amount, XpSource source, int shadowKnowledgePercent = 100, int shadowKnowledgeFaction = 0)
         {
             if (amount <= 0 || !IsPlayer)
                 return;
@@ -673,6 +680,15 @@ namespace ZoneEngine_New.Core.Entities
             int level = Stats.GetOrOne(CharacterStat.Level);
             if (!gameData.TryGetXpLevel(level, out XpLevelEntry current))
                 return;
+
+            bool shadow = level >= ShadowLevelStart;
+            if (shadow)
+            {
+                if (!CanEarnShadowKnowledge(source, shadowKnowledgePercent, shadowKnowledgeFaction))
+                    return;
+                if (shadowKnowledgePercent < 100)
+                    amount = (int)Math.Max(1, Math.Round((long)amount * shadowKnowledgePercent / 100.0, MidpointRounding.AwayFromZero));
+            }
 
             using var reason = Modules.StatChangeScope.Default(source switch
             {
@@ -711,6 +727,12 @@ namespace ZoneEngine_New.Core.Entities
                     suppressed = researcher;
             }
 
+            if (shadow)
+            {
+                AwardShadowKnowledge(gameData, current, amount, earned, sideBonus, source, suppressed);
+                return;
+            }
+
             long grantCap = long.MaxValue;
             if (current.NextLevelXp > 0 && source != XpSource.Daily)
             {
@@ -738,7 +760,9 @@ namespace ZoneEngine_New.Core.Entities
 
             int levelBefore = level;
             int xp = Stats.GetOrZero(CharacterStat.XP) + amount;
-            while (level < MaxXpLevel
+            // XP takes a character to 200 and no further: what it carries past 200's floor stays on the XP stat, as live
+            // keeps it (2,061,256,842 on a fresh 200, capture 2026-11-29T05:49:38Z), and the levels after need SK.
+            while (level < ShadowLevelStart
                 && current.NextLevelXp > 0
                 && xp >= current.FloorXp + current.NextLevelXp)
             {
@@ -749,10 +773,22 @@ namespace ZoneEngine_New.Core.Entities
                 current = next;
             }
 
+            (int lastXp, int nextXp) = LevelBounds(gameData, current);
             Stats.Set(CharacterStat.XP, xp, StatDetail.Base, dirty: true);
             Stats.Set(CharacterStat.Level, level, StatDetail.Base, dirty: true);
-            Stats.Set(CharacterStat.LastXP, current.FloorXp, StatDetail.Base, dirty: true);
-            Stats.Set(CharacterStat.NextXP, current.NextLevelXp > 0 ? current.FloorXp + current.NextLevelXp : 0, StatDetail.Base, dirty: true);
+            Stats.Set(CharacterStat.LastXP, lastXp, StatDetail.Base, dirty: true);
+            Stats.Set(CharacterStat.NextXP, nextXp, StatDetail.Base, dirty: true);
+
+            // The pool the recoup line reports is still XP; reaching 200 then wipes what is left.
+            int poolLeft = Math.Max(0, Stats.GetOrZero(CharacterStat.DeathXpPool, StatDetail.Base));
+            if (levelBefore < ShadowLevelStart && level >= ShadowLevelStart && this is Player crossed)
+            {
+                // Stored, not sent: the client already holds 0 (FullCharacter), and a Stat message would make it print
+                // "You gained 0 points of Shadowknowledge." (it says that line itself from every SK change, Gamecode
+                // stat handler 0x100a1de0).
+                Stats.Set(CharacterStat.SK, 0, StatDetail.Base);
+                crossed.WipeDeathPool();
+            }
 
             if (level > levelBefore)
             {
@@ -769,13 +805,128 @@ namespace ZoneEngine_New.Core.Entities
             if (sideBonus > 0)
                 ClientFeedback.SendFormatted(this, ClientFeedback.SideXpBonus, sideBonus);
             if (recouped > 0)
-                ClientFeedback.SendFormatted(this, ClientFeedback.DeathXpRecouped, recouped,
+                ClientFeedback.SendFormatted(this, ClientFeedback.DeathXpRecouped, recouped, poolLeft);
+        }
+
+        /// <summary>
+        /// Whether a grant at a shadowlevel pays anything: a daily XP reward always; otherwise only an NPC kill (not quests,
+        /// missions, tradeskills or door picks), only on a Shadowlands playfield ("No Shadowknowledge is learned! You are not in the Shadowlands!"),
+        /// and only with some standing with the side the kill serves ("You need to increase your faction standing with %s
+        /// to gain Shadow Knowledge.", as live sent it at level 200 with none, capture 2026-11-29T05:59:06Z).
+        /// </summary>
+        bool CanEarnShadowKnowledge(XpSource source, int percent, int factionStat)
+        {
+            // A daily XP reward pays its percent of the SK bar, wherever it is used.
+            if (source == XpSource.Daily)
+                return true;
+
+            if (source != XpSource.Kill)
+                return false;
+
+            // Outside the Shadowlands a kill pays nothing, silently.
+            if (Playfield is not { } playfield || PlayfieldEntryFlags.ExpansionPlayfield(playfield.MetaData) != 1)
+                return false;
+
+            if (percent > 0)
+                return true;
+
+            if (factionStat > 0)
+                ClientFeedback.SendFormatted(this, ClientFeedback.ShadowKnowledgeNeedsFaction,
+                    new ClientFeedback.TextReference(ClientFeedback.FactionNameCategoryId, factionStat));
+            return false;
+        }
+
+        /// <summary>
+        /// The shadowlevel half of <see cref="AwardXp"/>: the grant's XP after the research share, divided by Gameplay.json
+        /// xp.xpPerShadowKnowledge, is SK, capped at xp.caps percent of the level's SK bar. A kill also gives back from the
+        /// death pool (lost SK) xp.defaultXpPoolRecoveryPercent of its own, at least 1, held to the same cap. SK levels
+        /// the character from 200 to 220; XP no longer moves. Live sends UnsavedXP, then SK, then the recoup line (capture
+        /// 2026-11-29T06:18:56Z: a grey kill at 200 gave no SK of its own, recouped 1 and left 516 in the pool).
+        /// </summary>
+        void AwardShadowKnowledge(IGameData gameData, XpLevelEntry current, int xp, int earnedXp, int sideBonusXp,
+            XpSource source, Player? suppressed)
+        {
+            int divider = Math.Max(1, XpRules.XpPerShadowKnowledge);
+            long knowledge = xp / divider;
+            long capSk = long.MaxValue;
+            if (current.NextLevelXp > 0 && source != XpSource.Daily)
+            {
+                capSk = GameplayXpCaps.Of(source == XpSource.Kill ? XpCaps.KillXp : XpCaps.Quest, current.NextLevelXp);
+                knowledge = Math.Min(knowledge, capSk);
+            }
+
+            // SK gain turned off: it goes into the pool of lost SK instead, to come back later.
+            if (suppressed != null)
+            {
+                if (knowledge > 0)
+                    suppressed.AddToDeathXpPool((int)Math.Min(knowledge, int.MaxValue));
+                return;
+            }
+
+            int recouped = 0;
+            if (source == XpSource.Kill && this is Player recovering)
+            {
+                long killXp = capSk == long.MaxValue ? earnedXp : Math.Min(earnedXp, capSk * divider);
+                recouped = recovering.TakeDeathPoolRecovery((int)Math.Min(killXp, int.MaxValue), divider);
+            }
+
+            if (knowledge <= 0 && recouped <= 0)
+                return;
+
+            int levelBefore = current.Level;
+            int level = levelBefore;
+            long gained = knowledge + recouped;
+            int total = (int)Math.Min(int.MaxValue, Math.Max(0, Stats.GetOrZero(CharacterStat.SK)) + gained);
+            (int lastSk, int nextSk) = LevelBounds(gameData, current);
+            while (level < MaxXpLevel && nextSk > 0 && total >= nextSk)
+            {
+                if (!gameData.TryGetXpLevel(level + 1, out XpLevelEntry next))
+                    break;
+
+                level = next.Level;
+                current = next;
+                (lastSk, nextSk) = LevelBounds(gameData, current);
+            }
+
+            Stats.Set(CharacterStat.SK, total, StatDetail.Base, dirty: true);
+            Stats.Set(CharacterStat.Level, level, StatDetail.Base, dirty: true);
+            Stats.Set(CharacterStat.LastXP, lastSk, StatDetail.Base, dirty: true);
+            Stats.Set(CharacterStat.NextXP, nextSk, StatDetail.Base, dirty: true);
+
+            if (level > levelBefore)
+                ApplyLevelUp(gameData, levelBefore, level, (int)Math.Min(gained, int.MaxValue));
+            else
+                FlushDirtyStats();
+
+            int sideBonus = sideBonusXp / divider;
+            if (sideBonus > 0)
+                ClientFeedback.SendFormatted(this, ClientFeedback.SideShadowKnowledgeBonus, sideBonus);
+            if (recouped > 0)
+                ClientFeedback.SendFormatted(this, ClientFeedback.DeathShadowKnowledgeRecouped, recouped,
                     Math.Max(0, Stats.GetOrZero(CharacterStat.DeathXpPool, StatDetail.Base)));
         }
 
         /// <summary>
+        /// The LastXP / NextXP pair the client draws the level bar with. Below 200 they are XP totals: the level's floor
+        /// and the next level's. From 200 they are SK totals: the SK the levels from 200 up to this one need, and that plus
+        /// this level's NextLevelXp. Live: 0 and 80,000 at level 200, 14,935,041 and 18,002,049 at 220 (captures
+        /// 2026-11-29). Next is 0 at the end of the table.
+        /// </summary>
+        internal static (int Last, int Next) LevelBounds(IGameData gameData, XpLevelEntry entry)
+        {
+            int floor = entry.FloorXp;
+            if (entry.Level >= ShadowLevelStart)
+                floor = gameData.TryGetXpLevel(ShadowLevelStart, out XpLevelEntry start) ? Math.Max(0, entry.FloorXp - start.FloorXp) : 0;
+            return (floor, entry.NextLevelXp > 0 ? floor + entry.NextLevelXp : 0);
+        }
+
+        /// <summary>Gameplay.json xp, or its defaults off a playfield.</summary>
+        private protected GameplayXp XpRules => Playfield?.GetService<GameplaySettings>()?.Xp ?? new GameplayXp();
+
+        /// <summary>
         /// Daily reward XP (item Hit [XP, percent, 0, 0]): <paramref name="percent"/> of the current level's bar, awarded
-        /// uncapped; what passes the next level carries into it.
+        /// uncapped; what passes the next level carries into it. At a shadowlevel the bar is SK, so the reward is that
+        /// percent of it in SK (granted as its XP worth, which AwardXp divides back by xp.xpPerShadowKnowledge).
         /// </summary>
         public void AwardLevelPercentXp(int percent)
         {
@@ -784,7 +935,10 @@ namespace ZoneEngine_New.Core.Entities
                 || current.NextLevelXp <= 0)
                 return;
 
-            AwardXp((int)Math.Min(int.MaxValue, (long)current.NextLevelXp * percent / 100), XpSource.Daily);
+            long reward = (long)current.NextLevelXp * percent / 100;
+            if (current.Level >= ShadowLevelStart)
+                reward *= Math.Max(1, XpRules.XpPerShadowKnowledge);
+            AwardXp((int)Math.Min(int.MaxValue, reward), XpSource.Daily);
         }
 
         /// <summary>
@@ -802,15 +956,26 @@ namespace ZoneEngine_New.Core.Entities
                 return false;
 
             int levelBefore = Stats.GetOrOne(CharacterStat.Level);
+            (int last, int next) = LevelBounds(gameData, entry);
 
-            Stats.Set(CharacterStat.XP, entry.FloorXp, StatDetail.Base, dirty: true);
+            if (level >= ShadowLevelStart)
+            {
+                // A shadowlevel: XP stays at (at least) 200's floor and SK starts at the level's own floor.
+                int shadowFloorXp = gameData.TryGetXpLevel(ShadowLevelStart, out XpLevelEntry start) ? start.FloorXp : entry.FloorXp;
+                if (levelBefore < ShadowLevelStart || Stats.GetOrZero(CharacterStat.XP) < shadowFloorXp)
+                    Stats.Set(CharacterStat.XP, shadowFloorXp, StatDetail.Base, dirty: true);
+                Stats.Set(CharacterStat.SK, last, StatDetail.Base, dirty: true);
+            }
+            else
+            {
+                Stats.Set(CharacterStat.XP, entry.FloorXp, StatDetail.Base, dirty: true);
+            }
+
             Stats.Set(CharacterStat.Level, level, StatDetail.Base, dirty: true);
-            Stats.Set(CharacterStat.LastXP, entry.FloorXp, StatDetail.Base, dirty: true);
-            Stats.Set(
-                CharacterStat.NextXP,
-                entry.NextLevelXp > 0 ? entry.FloorXp + entry.NextLevelXp : 0,
-                StatDetail.Base,
-                dirty: true);
+            Stats.Set(CharacterStat.LastXP, last, StatDetail.Base, dirty: true);
+            Stats.Set(CharacterStat.NextXP, next, StatDetail.Base, dirty: true);
+            if (this is Player crossed && (levelBefore >= ShadowLevelStart) != (level >= ShadowLevelStart))
+                crossed.WipeDeathPool();
 
             if (level > levelBefore)
             {
@@ -899,7 +1064,12 @@ namespace ZoneEngine_New.Core.Entities
             if (this is Player player && player.Session != null)
             {
                 for (int gained = levelBefore + 1; gained <= levelAfter; gained++)
-                    player.Session.Send(BuildNewLevelMessage(gameData, gained, lastGain));
+                {
+                    if (gained > ShadowLevelStart)
+                        player.Session.Send(BuildShadowLevelMessage(gameData, gained, gained == levelAfter ? lastGain : 0));
+                    else
+                        player.Session.Send(BuildNewLevelMessage(gameData, gained, lastGain));
+                }
             }
 
             // Alien XP held full by the old level's cap takes the alien levels the new level allows (after NewLevel, as
@@ -929,10 +1099,10 @@ namespace ZoneEngine_New.Core.Entities
             // The client writes this field straight into XPKillRange (275) (Gamecode NewLevelIIR_t 0x10075f55, SetStat
             // 0x113 from message +0x30), so it carries the new level's Xp.json range, the value SyncXpKillRange sets.
             int xpKillRange = Stats.GetOrZero(CharacterStat.XPKillRange, StatDetail.Base);
+            // Reaching 200 is still a NewLevel; its LastXP/NextXP are already 200's SK bar (LevelBounds: 0 / 80,000).
             if (gameData.TryGetXpLevel(level, out XpLevelEntry current))
             {
-                lastSaveXp = current.FloorXp;
-                nextLevelXp = current.NextLevelXp > 0 ? current.FloorXp + current.NextLevelXp : 0;
+                (lastSaveXp, nextLevelXp) = LevelBounds(gameData, current);
                 if (current.XpKillRange > 0)
                     xpKillRange = current.XpKillRange;
             }
@@ -949,6 +1119,40 @@ namespace ZoneEngine_New.Core.Entities
                 IpResetPointsGained = 0,
                 XpKillRange = xpKillRange,
                 LastAwardedXp = lastGain
+            };
+        }
+
+        /// <summary>
+        /// A shadowlevel's level-up (201 to 220): ShadowLevel (N3 0x3C1E2803), not NewLevel. The client (Gamecode
+        /// ShadowLevelIIR_t 0x100778c5) sets Level, IP, SK, LastXP, NextXP and XPKillRange from it in that order, says
+        /// "You gained N points of Shadowknowledge." from SKGained (nothing for 0), raises the got_ip / got_perk hints,
+        /// shows "Welcome to Shadowlevel %d." and, for Unknown1 above 0, the title line, as NewLevel's IpResetPointsGained.
+        /// NOTE: not yet seen in a capture; the field meanings come from the client.
+        /// </summary>
+        ShadowLevelMessage BuildShadowLevelMessage(IGameData gameData, int level, int skGained)
+        {
+            int last = 0;
+            int next = 0;
+            int xpKillRange = Stats.GetOrZero(CharacterStat.XPKillRange, StatDetail.Base);
+            if (gameData.TryGetXpLevel(level, out XpLevelEntry current))
+            {
+                (last, next) = LevelBounds(gameData, current);
+                if (current.XpKillRange > 0)
+                    xpKillRange = current.XpKillRange;
+            }
+
+            return new ShadowLevelMessage
+            {
+                Identity = Identity,
+                Unknown = 0,
+                Level = level,
+                IP = Math.Max(0, AvailableIp),
+                SK = Stats.GetOrZero(CharacterStat.SK),
+                LastXP = last,
+                NextXP = next,
+                XPKillRange = xpKillRange,
+                SKGained = Math.Max(0, skGained),
+                Unknown1 = 0
             };
         }
 
@@ -1217,6 +1421,7 @@ namespace ZoneEngine_New.Core.Entities
                 return;
 
             double percentPerLevel = xpRules.KillPercentPerLevelDifference;
+            GameplayFactions? factionRules = playfield.GetService<GameplaySettings>()?.Factions;
             DynelRegistry registry = playfield.GetRequiredService<DynelRegistry>();
             // One share per team (or solo player), split evenly between the team's nearby members, so every member gets
             // the same cut whatever they dealt and each player gets one grant per kill (the per-grant cap applies once).
@@ -1260,9 +1465,16 @@ namespace ZoneEngine_New.Core.Entities
                     // whatever the share.
                     using var kill = Modules.StatChangeScope.Default(AORebirth.Modules.Events.StatChangeReason.Kill,
                         KillSource(victim, recipients[r], killer));
+
+                    // At a shadowlevel the kill pays SK scaled by the recipient's standing with the side it serves.
+                    int skPercent = 100;
+                    int skFaction = 0;
+                    if (recipients[r].Stats.GetOrOne(CharacterStat.Level) >= ShadowLevelStart && factionRules != null)
+                        skPercent = Factions.KillFaction.ShadowKnowledgePercent(factionRules, this, recipients[r], out skFaction);
+
                     if (IsGreyFor(recipients[r], victimLevel, gameData))
                     {
-                        recipients[r].AwardXp(1, XpSource.Kill);
+                        recipients[r].AwardXp(1, XpSource.Kill, skPercent, skFaction);
                         continue;
                     }
 
@@ -1271,7 +1483,7 @@ namespace ZoneEngine_New.Core.Entities
                         continue;
 
                     amount = ScaleForLevelDifference(amount, victimLevel, recipients[r].Stats.GetOrOne(CharacterStat.Level), percentPerLevel);
-                    recipients[r].AwardXp(amount, XpSource.Kill);
+                    recipients[r].AwardXp(amount, XpSource.Kill, skPercent, skFaction);
                 }
             }
         }

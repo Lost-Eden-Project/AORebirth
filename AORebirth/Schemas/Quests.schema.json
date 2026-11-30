@@ -137,6 +137,12 @@
           "null"
         ]
       },
+      "SpawnQuest": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "Reward": {
         "type": [
           "object",

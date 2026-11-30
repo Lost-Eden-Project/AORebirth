@@ -47,6 +47,11 @@ namespace ZoneEngine_New.Core.Network
     /// <summary>Registers Lost Eden's messages with the codec (once per process; safe to repeat).</summary>
     public static class ExtendedMessages
     {
-        public static void Register() => LostEdenMessages.Register();
+        public static void Register()
+        {
+            LostEdenMessages.Register();
+            // Stock messages the protocol names but cannot read: the Grid's destination window.
+            GridMessages.Register();
+        }
     }
 }

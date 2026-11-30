@@ -56,6 +56,28 @@ namespace ZoneEngine_New.Core.Factions
             return gain <= 0 ? 0 : (int)gain;
         }
 
+        /// <summary>
+        /// Percent (0-100) of a kill's Shadow Knowledge <paramref name="recipient"/> earns from <paramref name="victim"/>:
+        /// the recipient's standing with the side the kill serves (the rule's gain standing: an Unredeemed monster needs
+        /// Redeemed faction and the other way round), linear from 0 at no standing to 100 at
+        /// <see cref="GameplayFactions.MaxStanding"/>. A monster of no faction (an unsided kill) gives all of it.
+        /// <paramref name="factionStat"/> is that standing's stat, 0 for an unsided kill.
+        /// NOTE: the linear curve is a stand-in until live's faction scale is known.
+        /// </summary>
+        public static int ShadowKnowledgePercent(GameplayFactions rules, Character victim, Character recipient, out int factionStat)
+        {
+            factionStat = 0;
+            if (!TryGetRule(rules, victim, out GameplayFactionKillRule rule, out _))
+                return 100;
+
+            factionStat = rule.Gain;
+            if (rules.MaxStanding <= 0)
+                return 100;
+
+            long standing = Math.Max(0, recipient.Stats.GetOrZero(rule.GainStat, StatDetail.Base));
+            return (int)Math.Clamp(standing * 100 / rules.MaxStanding, 0, 100);
+        }
+
         /// <summary>Points the same kill takes from the lose standing: <see cref="GameplayFactions.LossPercent"/> of <paramref name="gain"/>.</summary>
         public static int Loss(GameplayFactions rules, int gain)
             => gain <= 0 ? 0 : (int)Math.Min(int.MaxValue, Math.Round(gain * rules.LossPercent / 100, MidpointRounding.AwayFromZero));

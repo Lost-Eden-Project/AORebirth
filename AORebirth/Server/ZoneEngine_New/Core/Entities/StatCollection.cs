@@ -99,6 +99,12 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         public Func<CharacterStat, int?>? WireValueOverride { get; set; }
 
+        /// <summary>
+        /// Set while a bonus rebuild runs (<see cref="Inventory.SpellConditionSettler.Rebuild"/>): passive spell conditions
+        /// are tested through it, against the stats the rebuild ends on instead of the layers applied so far.
+        /// </summary>
+        internal Inventory.SpellConditionSettler? SpellConditions { get; set; }
+
         /// <summary>The value the client is sent for <paramref name="stat"/>: the override, else the base.</summary>
         public int WireValue(CharacterStat stat) => WireValueOverride?.Invoke(stat) ?? Get(stat, StatDetail.Base);
 

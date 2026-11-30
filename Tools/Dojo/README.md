@@ -51,6 +51,24 @@ The report shows, for each pull:
 `--verbose` prints every trial: who joined, how far each was from the caller, and how far the caller's own
 kind stood.
 
+## pets / aggro
+
+`pets [--name text] [--profession 12]` lists the summon nanos and items: id, pet level, pet hash, profession.
+
+`aggro <pf> --at x,z --pet-nano id` measures pet tanking. Each fight is a fresh copy of the mob (the spawn
+point nearest `--at`, or `--mob HASH --mob-level N`), an owner `--owner-range` m back and the real summoned pet
+sent at it. Every fight runs at once for `--seconds` (real time, default 120), one per value of
+`--aggressiveness` (pet trimmers) and `--owner` style (`idle`; `heal`, the pet every `--heal-every` s for
+`--heal-amount`, with the engine's heal threat; `nuke`, `--nuke-damage` every `--nuke-every` s), `--fights`
+times each, laid out `--spacing` m apart. The mob cannot die and a pet about to die is topped up (counted), so
+every fight runs its full length. Wild NPCs near the arenas are cleared.
+
+The report gives, per group: the share of the fight the mob targeted the owner and the pet, the damage each took,
+owner and pet aggro spells (per minute, average, median, longest), switches per minute, time to the first owner
+aggro and the end threat. `--verbose` prints each fight's timeline, one letter a second (`O` owner, `p` pet).
+The dojo owner has no armour or evades, so the owner's damage share reads high; the target share is the number
+to tune on.
+
 ## Scenarios
 
 `run <file>` takes the pull options as JSON, with the same names as above (`Playfield`, `At`, `From`,

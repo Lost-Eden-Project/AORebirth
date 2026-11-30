@@ -342,6 +342,33 @@ namespace ZoneEngine_New.Core.Quests
         }
 
         /// <summary>
+        /// An item's OnUse SpawnQuest (<paramref name="spawnQuestHash"/>, its first argument): gives the Quests.json quest
+        /// whose <see cref="QuestTemplate.SpawnQuest"/> it is, as live gave Dark Ruins Solo's steps from the Sacrificed
+        /// Corpses, the Bookshelf and the Spirit Energy Bottle. Unlike <see cref="TryAssignTemplate"/> it never starts a
+        /// quest over: one the player holds active or has completed is left alone, so using the item again cannot hand
+        /// out the step (and its reward) a second time. False when nothing was given.
+        /// </summary>
+        public bool TryGiveSpawnQuest(Player player, string spawnQuestHash)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            if (!_catalog.TryGetBySpawnQuest(spawnQuestHash, out QuestTemplate template))
+            {
+                _logger.Warn(string.Format(CultureInfo.InvariantCulture, "SpawnQuest {0} names no Quests.json quest; char={1}",
+                    spawnQuestHash, player.Identity.Instance));
+                return false;
+            }
+
+            if (GetLog(player).TryFind(template.Hash, out PlayerQuest? held)
+                && held.State is QuestState.Active or QuestState.Completed)
+                return false;
+
+            bool given = TryAssignTemplate(player, template.Hash, out string result);
+            _logger.Info(string.Format(CultureInfo.InvariantCulture, "SpawnQuest {0} char={1}: {2}",
+                spawnQuestHash, player.Identity.Instance, result));
+            return given;
+        }
+
+        /// <summary>
         /// A dungeon quest given while the caller holds the player's persistence gate: a Knubot line applies its effects
         /// under it, and a completed quest gives its NextStep under it. Accepting a dungeon quest hard-flushes the
         /// player's write-behind lane before it takes that gate (lane first, then gate), so the give is queued on the

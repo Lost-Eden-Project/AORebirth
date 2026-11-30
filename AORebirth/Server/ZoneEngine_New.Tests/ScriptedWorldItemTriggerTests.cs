@@ -48,6 +48,7 @@ public sealed class ScriptedWorldItemTriggerTests
 {
     const string MineHash = "MINE";
     const string LayerHash = "DNLT";
+    const string FixedLayerHash = "DNLF";
     const int MineTemplate = 900101;
     static readonly Vector3 LayerSite = new(20f, 0f, 20f);
 
@@ -132,6 +133,40 @@ public sealed class ScriptedWorldItemTriggerTests
         Assert.AreSame(world.Playfield, dropped.Playfield);
     }
 
+    /// <summary>
+    /// Script request (Faffy, 2026-11-14): an offset turns with the layer and moves with it, so a tower's mines rotate
+    /// with its facing and Ground Chief Aune's cure cloud follows her teleports. At places the item on a fixed world
+    /// spot whatever the spawner's position or facing.
+    /// </summary>
+    [TestMethod]
+    public void MinesLaidAtFixedPointsLandThereWhereverTheLayerStandsOrFaces()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+
+        // Away from the mines' spots and turned a quarter about the vertical (facing +X instead of +Z).
+        NpcCharacter layer = world.AddLayer(FixedLayerHash, new Vector3(60f, 0f, 60f), new Quaternion(0, 0.70710678, 0, 0.70710678));
+        layer.Scripts!.Tick(Environment.TickCount64);
+
+        WorldItem[] mines = world.Mines();
+        Assert.AreEqual(2, mines.Length);
+        AssertAt(new Vector3(30f, 0f, 10f), mines[0].Position, "The first mine is on its own grid point.");
+        AssertAt(new Vector3(10f, 0f, 30f), mines[1].Position, "The second mine is on its own grid point.");
+        Assert.AreEqual(2, world.Simulation.VicinityTriggerCount, "A fixed-point mine is armed like any script-laid one.");
+
+        Player player = world.AddPlayer(1);
+        world.WalkOnto(player, new Vector3(30f, 0f, 10f));
+        Assert.AreEqual(1, world.Session(player).Texts, "Stepping on the fixed spot sets the mine off.");
+        Assert.IsNull(mines[0].Playfield);
+    }
+
+    static void AssertAt(Vector3 expected, Vector3 actual, string message)
+    {
+        Assert.AreEqual(expected.x, actual.x, 0.01, message);
+        Assert.AreEqual(expected.y, actual.y, 0.01, message);
+        Assert.AreEqual(expected.z, actual.z, 0.01, message);
+    }
+
     /// <summary>Alien Mine 287850's OnEnter as the item catalog maps it (ApplyOn 2 = Wearer, 1 = User), with the Fear
     /// cast swapped for a SystemText the test session can count.</summary>
     static ItemTemplate MineEvents()
@@ -177,7 +212,8 @@ public sealed class ScriptedWorldItemTriggerTests
             Directory.CreateDirectory(scripts);
             File.WriteAllText(Path.Combine(Root, "NpcTemplates.json"),
                 "{\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]},"
-                + "\"" + LayerHash + "\":{\"Templates\":[{\"Name\":\"DDT Mine Leet\",\"Level\":1,\"Stats\":{\"54\":1}}]}}");
+                + "\"" + LayerHash + "\":{\"Templates\":[{\"Name\":\"DDT Mine Leet\",\"Level\":1,\"Stats\":{\"54\":1}}]},"
+                + "\"" + FixedLayerHash + "\":{\"Templates\":[{\"Name\":\"DDT Mine Grid\",\"Level\":1,\"Stats\":{\"54\":1}}]}}");
             File.WriteAllText(Path.Combine(Root, "ItemTemplates.json"),
                 "{\"" + MineHash + "\":{\"Templates\":[" + MineTemplate + "," + MineTemplate + "]}}");
             File.WriteAllText(Path.Combine(scripts, "Test_MineLayer.json"),
@@ -194,6 +230,23 @@ public sealed class ScriptedWorldItemTriggerTests
                     }
                   ],
                   "Bindings": [ { "Hash": "DNLT", "Playfield": 667 } ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(scripts, "Test_FixedMines.json"),
+                """
+                {
+                  "Id": "Test_FixedMines",
+                  "Params": { "Spot": "Vector3" },
+                  "Handlers": [
+                    {
+                      "On": "Spawned",
+                      "Do": [
+                        { "SpawnWorldItem": { "Item": "MINE", "At": [30, 0, 10], "LifetimeSeconds": 300 } },
+                        { "SpawnWorldItem": { "Item": "MINE", "At": "$Spot", "LifetimeSeconds": 300 } }
+                      ]
+                    }
+                  ],
+                  "Bindings": [ { "Hash": "DNLF", "Playfield": 667, "Args": { "Spot": [10, 0, 30] } } ]
                 }
                 """);
         }
@@ -264,17 +317,19 @@ public sealed class ScriptedWorldItemTriggerTests
             .OrderBy(item => item.Position.z).ToArray();
 
         /// <summary>DDT Mine Leet: an NPC of the bound hash, standing at the site and facing +Z, with its script attached.</summary>
-        internal NpcCharacter AddLayer()
+        internal NpcCharacter AddLayer() => AddLayer(LayerHash, LayerSite, new Quaternion(0, 0, 0, 1));
+
+        internal NpcCharacter AddLayer(string hash, Vector3 site, Quaternion facing)
         {
             var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 51001 }, ItemBuilder)
             {
-                SpawnHash = LayerHash
+                SpawnHash = hash
             };
             npc.Stats.Set(CharacterStat.MaxHealth, 100);
             npc.Stats.Set(CharacterStat.Health, 100);
             npc.Playfield = Playfield;
-            npc.Position = LayerSite;
-            npc.Rotation = new Quaternion(0, 0, 0, 1);
+            npc.Position = site;
+            npc.Rotation = facing;
             Registry.Register(npc);
             Assert.IsTrue(_scripts.TryAttach(npc, Content.PlayfieldId, null, null), "The layer binds the mine script.");
             return npc;

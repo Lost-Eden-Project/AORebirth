@@ -25,6 +25,16 @@ static class Program
               Casts the nano at the camp's mob --trials times through the engine's cast completion (resists, then its
               functions, CastChance included) and reports how often it landed and which nanos it left on the mob.
 
+          dojo pets [--name text] [--profession 12]
+              Summon nanos and items: id, pet level, pet hash, profession, name.
+
+          dojo aggro <playfield> --at x,z (--pet-nano id | --pet-hash HASH [--pet-level N]) [--mob HASH --mob-level N]
+                    [--aggressiveness 0,45,90] [--owner idle,heal,nuke] [--fights 4] [--seconds 120] [--owner-range 12]
+                    [--heal-every 4 --heal-amount 1500] [--nuke-every 4 --nuke-damage 800] [--spacing 70] [--verbose]
+              Pet tanking: fresh copies of the mob each fight the owner's real pet at once on the real brain, and the
+              report gives how much of the fight the mob spent on the owner and the pet, aggro spell lengths and the
+              damage split.
+
           dojo run <scenario.json>
               A pull scenario saved as JSON: the pull options by name, e.g.
               { "Playfield": 585, "At": [ 1234, 2345 ], "Pulls": [ "face", "taunt" ], "Trials": 20 }
@@ -48,6 +58,8 @@ static class Program
                 "pull" => Pull(ParsePull(args)),
                 "run" => Pull(LoadScenario(args)),
                 "nano" => Nano(args),
+                "aggro" => Aggro(args),
+                "pets" => Pets(args),
                 _ => throw new DojoException("Unknown command '" + args[0] + "'.\n" + Usage)
             };
         }
@@ -81,6 +93,60 @@ static class Program
         using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
         options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
         return new NanoSim(world, options).Run();
+    }
+
+    static int Pets(string[] args)
+    {
+        var logger = new DojoLogger(verbose: false);
+        var data = new GameDataStore(logger);
+        var templates = new ZoneEngine_New.Core.Inventory.ItemTemplateCatalog(data, logger);
+        return AggroSim.ListPets(templates, Option(args, "--name"),
+            Option(args, "--profession") is string prof ? int.Parse(prof, CultureInfo.InvariantCulture) : null);
+    }
+
+    static int Aggro(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo aggro <playfield> --at x,z --pet-nano id ...");
+        static int[] Ints(string text) => text.Split(',', StringSplitOptions.TrimEntries).Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+        var options = new AggroOptions
+        {
+            Playfield = playfield,
+            At = Floats(Option(args, "--at") ?? throw new DojoException("--at x,z is required")),
+            Mob = Option(args, "--mob"),
+            MobLevel = Option(args, "--mob-level") is string ml ? int.Parse(ml, CultureInfo.InvariantCulture) : null,
+            PetNano = Option(args, "--pet-nano") is string pn ? int.Parse(pn, CultureInfo.InvariantCulture) : null,
+            PetHash = Option(args, "--pet-hash"),
+            PetLevel = Option(args, "--pet-level") is string pl ? int.Parse(pl, CultureInfo.InvariantCulture) : null,
+            Gameplay = Option(args, "--gameplay"),
+            Verbose = args.Contains("--verbose")
+        };
+        if (Option(args, "--aggressiveness") is string aggr)
+            options.Aggressiveness = Ints(aggr);
+        if (Option(args, "--owner") is string owner)
+            options.Owner = owner.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (options.Owner.Any(style => style is not ("idle" or "heal" or "nuke")))
+            throw new DojoException("--owner takes idle, heal and/or nuke.");
+        if (Option(args, "--fights") is string fights)
+            options.Fights = int.Parse(fights, CultureInfo.InvariantCulture);
+        if (Option(args, "--seconds") is string seconds)
+            options.Seconds = double.Parse(seconds, CultureInfo.InvariantCulture);
+        if (Option(args, "--owner-range") is string range)
+            options.OwnerRange = float.Parse(range, CultureInfo.InvariantCulture);
+        if (Option(args, "--heal-every") is string he)
+            options.HealEvery = double.Parse(he, CultureInfo.InvariantCulture);
+        if (Option(args, "--heal-amount") is string ha)
+            options.HealAmount = int.Parse(ha, CultureInfo.InvariantCulture);
+        if (Option(args, "--nuke-every") is string ne)
+            options.NukeEvery = double.Parse(ne, CultureInfo.InvariantCulture);
+        if (Option(args, "--nuke-damage") is string nd)
+            options.NukeDamage = int.Parse(nd, CultureInfo.InvariantCulture);
+        if (Option(args, "--spacing") is string spacing)
+            options.Spacing = float.Parse(spacing, CultureInfo.InvariantCulture);
+
+        using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
+        options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
+        return new AggroSim(world, options).Run();
     }
 
     static int Pull(PullOptions options)

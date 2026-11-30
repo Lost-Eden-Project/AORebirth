@@ -457,19 +457,32 @@ namespace ZoneEngine_New.Core.Ai
         /// </summary>
         internal int PatrolIndex { get; private set; }
 
+        /// <summary>
+        /// Movement.Patrol.StandSeconds: seconds the NPC stands at each waypoint before walking the next leg, one per
+        /// waypoint; null (or a shorter list) walks straight on. Live stock patrols stand a fixed time per route point
+        /// (South of Elysium Callous Mortiigs, 11-30 s at the route ends, the same every lap).
+        /// </summary>
+        public IReadOnlyList<double>? PatrolStandSeconds { get; set; }
+
+        /// <summary>Think time left standing at the waypoint just reached; 0 when the patrol is walking.</summary>
+        internal double PatrolStandRemaining => _patrolStandRemaining;
+
         bool _patrolledThisThink;
         bool _patrolWalking;
+        double _patrolStandRemaining;
+        Vector3? _patrolStandAt;
 
         /// <summary>
-        /// One patrol think: head for the current waypoint at the patrol's pace, and on to the next one on arrival.
-        /// False when there is no route.
+        /// One patrol think: head for the current waypoint at the patrol's pace, and on arrival stand there for its
+        /// StandSeconds, if any, then head for the next one. False when there is no route.
         /// </summary>
-        internal bool TickPatrol()
+        internal bool TickPatrol(double deltaTime)
         {
             IReadOnlyList<Vector3> points = PatrolWaypoints;
             if (points.Count == 0)
             {
                 PatrolAnchor = null;
+                _patrolStandRemaining = 0;
                 return false;
             }
 
@@ -477,13 +490,41 @@ namespace ZoneEngine_New.Core.Ai
             if (PatrolIndex >= points.Count)
                 PatrolIndex = 0;
 
+            // Standing at the waypoint it reached: the leash measures from there and the next leg waits. The cursor
+            // already points at the next waypoint, so a stand another branch interrupted (a fight, a leash, a chat)
+            // walks straight on when the patrol picks up again.
+            if (_patrolStandRemaining > 0)
+            {
+                _patrolStandRemaining -= deltaTime;
+                if (_patrolStandRemaining > 0)
+                {
+                    PatrolAnchor = _patrolStandAt;
+                    StopPathing();
+                    return true;
+                }
+
+                _patrolStandRemaining = 0;
+            }
+
             // Each NPC walks the route shifted by its own stable offset (NpcSpread), so a shared route does not stack.
             Vector3 dest = NpcSpread.Destination(Npc, points[PatrolIndex]);
             if (NpcAiRules.IsNearby(Npc.Position, dest, NpcAiRules.ArriveHomeMeters))
             {
+                int reached = PatrolIndex;
                 // A program bound to this NPC may act at the waypoint (NpcScripts Arrived).
-                Npc.Scripts?.Raise(NpcScripts.NpcScriptTrigger.Arrived, PatrolIndex);
+                Npc.Scripts?.Raise(NpcScripts.NpcScriptTrigger.Arrived, reached);
                 PatrolIndex = (PatrolIndex + 1) % points.Count;
+
+                IReadOnlyList<double>? stand = PatrolStandSeconds;
+                if (stand != null && reached < stand.Count && stand[reached] > 0)
+                {
+                    _patrolStandRemaining = stand[reached];
+                    _patrolStandAt = dest;
+                    PatrolAnchor = dest;
+                    StopPathing();
+                    return true;
+                }
+
                 dest = NpcSpread.Destination(Npc, points[PatrolIndex]);
             }
 
@@ -607,6 +648,7 @@ namespace ZoneEngine_New.Core.Ai
                 // After a reset the patrol starts its route over, as it did when the node held the cursor.
                 PatrolIndex = 0;
                 PatrolAnchor = null;
+                _patrolStandRemaining = 0;
             }
 
             // Pacified: no aggression. Drop whatever hate or fight got in and stand down.
@@ -660,7 +702,10 @@ namespace ZoneEngine_New.Core.Ai
             if (!_wanderedThisThink)
                 StopWandering();
             if (!_patrolledThisThink)
+            {
                 LeavePatrolPace();
+                _patrolStandRemaining = 0;
+            }
             TickStallWatch.Stage("brain.nanos", Npc.Identity.Instance);
             _nanos.Tick(DateTime.UtcNow);
 
@@ -871,6 +916,7 @@ namespace ZoneEngine_New.Core.Ai
             _quietCalls.Clear();
             _currentTarget = Identity.None;
             _aggroHoldSeconds = 0;
+            _flickeredToOwner = false;
             _approachTarget = Identity.None;
             _engageTarget = Identity.None;
             _lastChanceUtc = default;
@@ -943,6 +989,40 @@ namespace ZoneEngine_New.Core.Ai
 
         IReadOnlySet<int>? _hated;
         bool _hatedLookedUp;
+
+        /// <summary>
+        /// The player wears an item this NPC lets pass (GameData MonsterCombatRules.json "IgnoresWearers", by its spawn
+        /// hash or its template's). The list is looked up once.
+        /// </summary>
+        bool WearsIgnoredItem(Player player)
+        {
+            if (!_ignoredLookedUp)
+            {
+                _ignoredLookedUp = true;
+                if (Pet == null && Npc.Playfield?.GetService<GameData.IGameData>()?.RootPath is string root && root.Length > 0)
+                {
+                    var catalog = Mobs.MonsterCombatRulesCatalog.For(root);
+                    if (catalog.TryGet(Npc.SpawnHash, out Mobs.MonsterCombatRules rules) && rules.IgnoresWearers is { Length: > 0 } bySpawn)
+                        _ignoredItems = bySpawn;
+                    else if (catalog.TryGet(Npc.MobTemplate?.Hash, out rules) && rules.IgnoresWearers is { Length: > 0 } byTemplate)
+                        _ignoredItems = byTemplate;
+                }
+            }
+
+            int[]? items = _ignoredItems;
+            if (items == null)
+                return false;
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (player.Inventory.IsEquipped(items[i], wieldedOnly: false))
+                    return true;
+            }
+
+            return false;
+        }
+
+        int[]? _ignoredItems;
+        bool _ignoredLookedUp;
 
         /// <summary>The NPC this one was fighting started resetting and nobody else is left: reset as well.</summary>
         bool _resetForTargetReset;
@@ -1028,6 +1108,9 @@ namespace ZoneEngine_New.Core.Ai
                 return;
             float range = ProximityRange();
             if (Npc.GetEdgeDistanceTo(player) > range)
+                return;
+            // MonsterCombatRules.json "IgnoresWearers": a player wearing one of these items (a clearance card) is let be.
+            if (player is Player wearer && WearsIgnoredItem(wearer))
                 return;
             // Unprovoked aggro needs sight. Once the player is on the hate list, chasing around walls is fine.
             if (!Npc.HasLineOfSightTo(player))
@@ -1118,7 +1201,7 @@ namespace ZoneEngine_New.Core.Ai
         /// </summary>
         bool LostFromSight(Character target)
         {
-            if (Pet != null || !Hate.Contains(target.Identity))
+            if (Pet != null || HasStickyAggro || !Hate.Contains(target.Identity))
                 return false;
             ZoneEngine_New.Core.Configuration.GameplayLeash rules = LeashRules();
             if (rules.OutOfSightSeconds <= 0f)
@@ -1144,8 +1227,10 @@ namespace ZoneEngine_New.Core.Ai
                 && !PatrolEnabled && !WanderEnabled && !ScriptHoldsMovement && !HasArrivedHome();
             // A target whose reach map was too costly to build means this fight cannot be judged: reset now rather
             // than search again (and stop players standing out of reach from farming a stuck mob).
+            // StickyAggro: no distance leash while anyone is still hated; once the list is empty it walks home as usual.
+            Vector3? anchor = HasStickyAggro && !Hate.IsEmpty ? null : DistanceLeashAnchor();
             bool leash = _evading || _resetForUnreachable || (_resetForTargetReset && Hate.IsEmpty) || guardAwayFromPost
-                || NpcAiRules.ShouldLeash(Hate, DistanceLeashAnchor(), Npc.Position, LeashRange(), _isEngageable);
+                || NpcAiRules.ShouldLeash(Hate, anchor, Npc.Position, LeashRange(), _isEngageable);
             _resetForUnreachable = false;
             _resetForTargetReset = false;
             if (leash)
@@ -1254,7 +1339,7 @@ namespace ZoneEngine_New.Core.Ai
                 return true;
             }
 
-            _currentTarget = PetOwnerAggro(BreakThreatTie(identity, top, candidate), settings?.Pets, candidate);
+            _currentTarget = PetOwnerAggro(BreakThreatTie(identity, top, candidate), top, settings?.Pets, candidate);
             return true;
         }
 
@@ -1330,20 +1415,42 @@ namespace ZoneEngine_New.Core.Ai
         /// pet. The chance falls with the pet's Aggressiveness. The NPC only switches to one it can see; failing that it
         /// stays on its current one of the two. Only pet and owner flicker: other players keep plain threat order.
         /// </summary>
-        Identity PetOwnerAggro(Identity top, ZoneEngine_New.Core.Configuration.GameplayPets? rules, Func<Identity, bool> candidate)
+        Identity PetOwnerAggro(Identity top, float topThreat, ZoneEngine_New.Core.Configuration.GameplayPets? rules, Func<Identity, bool> candidate)
         {
             if (rules?.OwnerAggroChance is not { } chance
                 || Resolve(top) is not NpcCharacter { PetOwner: Player owner } pet
                 || !Hate.Contains(owner.Identity) || !candidate(owner.Identity))
+            {
+                _flickeredToOwner = false;
                 return top;
+            }
+
+            // On the owner by the last flicker: how long the NPC stays is the owner's own threat against the pet's
+            // (pets.ownerAggroStayPercent). An owner who has done nothing loses it after this one decision; one who
+            // has nuked up to the pet's threat keeps it. No new flicker roll on the way back.
+            if (_flickeredToOwner && _currentTarget == owner.Identity)
+            {
+                double ratio = topThreat > 0f ? Math.Clamp(Hate.ThreatOf(owner.Identity) / topThreat, 0f, 1f) : 0;
+                if (AggroRandom.NextDouble() * 100 < ratio * rules.OwnerAggroStayPercent)
+                    return owner.Identity;
+                _flickeredToOwner = false;
+                return top;
+            }
 
             double percent = chance.PercentFor(pet.Stats.GetOrZero(CharacterStat.Aggressiveness));
             Character wanted = AggroRandom.NextDouble() * 100 < percent ? owner : pet;
             if (wanted.Identity == _currentTarget || Npc.HasLineOfSightTo(wanted))
+            {
+                _flickeredToOwner = ReferenceEquals(wanted, owner);
                 return wanted.Identity;
+            }
 
-            return _currentTarget == owner.Identity ? owner.Identity : top;
+            _flickeredToOwner = _currentTarget == owner.Identity;
+            return _flickeredToOwner ? owner.Identity : top;
         }
+
+        /// <summary>The current target is the pet's owner by a flicker roll, not by threat; see <see cref="PetOwnerAggro"/>.</summary>
+        bool _flickeredToOwner;
 
         /// <summary>
         /// Several enemies on the same top threat (a pack that only has proximity hate on everyone) are not an even
@@ -1462,8 +1569,47 @@ namespace ZoneEngine_New.Core.Ai
             // Give up only with no path, or already on the last point.
             if (target.Identity == _currentTarget && HasUnfinishedPath())
                 return true;
-            return CanPathTo(target);
+            if (CanPathTo(target))
+                return true;
+            // StickyAggro on a body that cannot move: an enemy hiding out of its sight is still in the fight (it waits for
+            // them). One in sight but out of every weapon's reach is not: that is someone fighting it from safety, and
+            // while anyone hated does that, a hider does not hold the NPC either (one hides, another shoots, and the
+            // NPC never resets).
+            return HasStickyAggro && Npc.IsImmobile && !Npc.HasLineOfSightTo(target) && !FoughtFromSafety();
         }
+
+        /// <summary>
+        /// Some enemy on the hate list stands in this NPC's sight but out of every weapon's reach. Worked out once per
+        /// think: every hidden enemy's engage check asks it.
+        /// </summary>
+        bool FoughtFromSafety()
+        {
+            if (_fromSafetySerial == _thinkSerial)
+                return _fromSafety;
+
+            bool found = false;
+            foreach (HateEntry entry in Hate.Entries)
+            {
+                if (Resolve(entry.Identity) is Character enemy && !IsInAttackRange(enemy) && Npc.HasLineOfSightTo(enemy))
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            _fromSafetySerial = _thinkSerial;
+            _fromSafety = found;
+            return found;
+        }
+
+        long _fromSafetySerial = -1;
+        bool _fromSafety;
+
+        /// <summary>
+        /// MonsterCombatRules.json <see cref="Mobs.NpcFeature.StickyAggro"/>: losing sight of a hated enemy, or distance,
+        /// never ends the fight. Pets keep to their owner's fight.
+        /// </summary>
+        bool HasStickyAggro => Pet == null && Npc.HasFeature(Mobs.NpcFeature.StickyAggro);
 
         public bool HasChanceWithGrace(Character target)
         {
@@ -2444,7 +2590,8 @@ namespace ZoneEngine_New.Core.Ai
         {
             Character? target = Resolve(identity);
             return target != null
-                && Npc.GetEdgeDistanceTo(target) <= NpcAiRules.EngageRange(identity == _currentTarget || OwnsCurrentPetTarget(identity), LeashRange())
+                && (HasStickyAggro
+                    || Npc.GetEdgeDistanceTo(target) <= NpcAiRules.EngageRange(identity == _currentTarget || OwnsCurrentPetTarget(identity), LeashRange()))
                 && !LostFromSight(target)
                 && HasChanceWithGrace(target);
         }

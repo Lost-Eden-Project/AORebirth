@@ -62,7 +62,11 @@ public enum ScriptOpCode : byte
     /// <summary>A = text (string table index or Text param ref), B = chat type.</summary>
     Say,
 
-    /// <summary>A = item hash (string table index or ItemHash param ref), B = offset vector ref or <see cref="ScriptOp.None"/>, C = quality, D = lifetime seconds.</summary>
+    /// <summary>
+    /// A = item hash (string table index or ItemHash param ref), B = vector ref or <see cref="ScriptOp.None"/>, C = quality,
+    /// D = lifetime seconds, plus <see cref="NpcScriptCompiler.WorldItemAt"/> when B is a world position (else an offset
+    /// in the NPC's frame).
+    /// </summary>
     SpawnWorldItem,
 
     /// <summary>A = gfx id value ref, B = anchor mode (<see cref="GfxAnchor"/>), C = vector ref 1, D = vector ref 2.</summary>
@@ -163,7 +167,22 @@ public enum ScriptOpCode : byte
     /// Blocking: waits until every live add this runner spawned with tag A is gone, then C ms more; or B ms in all,
     /// whichever comes first (a wave cleared fast brings the next sooner; a slow one is overrun on time).
     /// </summary>
-    WaitWave
+    WaitWave,
+
+    /// <summary>
+    /// Places the NPC at a point at once (on the floor there), keeping its fight, target and hate. A, B, D as
+    /// <see cref="MoveTo"/>; C = flags: <see cref="NpcScriptCompiler.TeleportSetHome"/> moves its home there too.
+    /// Does not block.
+    /// </summary>
+    Teleport,
+
+    /// <summary>
+    /// Removes the NCU entry of nano A (a value ref) as a strip does (<see cref="Nanos.NanoRuntime.StripBuff"/>, so
+    /// even an uncancellable one goes and its OnTerminate runs) from B = <see cref="NpcScriptTarget.Self"/>,
+    /// <see cref="NpcScriptTarget.Target"/> or <see cref="NpcScriptTarget.Playfield"/> (every player on the NPC's
+    /// playfield instance). Recipients without it are left alone. Does not block.
+    /// </summary>
+    RemoveNano
 }
 
 /// <summary>Who a <see cref="ScriptOpCode.CastNano"/> lands on.</summary>
@@ -211,10 +230,14 @@ public enum NpcScriptTarget
 /// <param name="Tag">Index into <see cref="NpcScriptProgram.Tags"/> the spawns carry for AddDied; -1 for none.</param>
 /// <param name="PerMember">One spawn more for each this many members of the raid group (0: none), read at the spawn.</param>
 /// <param name="LevelFromGroup">The level is the raid group's highest plus <paramref name="LevelOffset"/>, kept within
-/// <paramref name="LevelMin"/>..<paramref name="LevelMax"/>; with nobody in the group, <paramref name="LevelMin"/>.</param>
+/// <paramref name="LevelMin"/>..<paramref name="LevelMax"/>; with nobody in the group, <paramref name="LevelMin"/>.
+/// With <paramref name="LevelPerMember"/> each spawn instead takes the next member's level in turn.</param>
 /// <param name="GroupRange">The raid group counts members within this many metres of the spawning NPC.</param>
 /// <param name="ServerOnly">The spawn is never on any client (<see cref="Entities.NpcCharacter.ServerOnly"/>): a helper
 /// that only runs a script, such as a raid's ship fly-bys.</param>
+/// <param name="LevelPerMember">LevelFromGroup's <c>"Use": "Member"</c>: each spawn takes one raid group member's level
+/// plus <paramref name="LevelOffset"/>, the members taken in turn across every such spawn of the runner (ordered by
+/// character id), so a wave's support aliens match the levels of the players they came for.</param>
 public readonly record struct SpawnNpcSpec(
     bool Absolute,
     int Count,
@@ -231,7 +254,8 @@ public readonly record struct SpawnNpcSpec(
     int LevelMin = 1,
     int LevelMax = 300,
     float GroupRange = 150f,
-    bool ServerOnly = false);
+    bool ServerOnly = false,
+    bool LevelPerMember = false);
 
 /// <summary>
 /// What a SpawnNpc add remembers of the runner that spawned it, so its kill reaches that runner as AddDied. Only
@@ -368,7 +392,7 @@ public sealed class NpcScriptProgram
                 vars = Math.Max(vars, op.A + 1);
             else if (op.Code == ScriptOpCode.If && op.A <= (int)ScriptPredicate.VarGreaterThan)
                 vars = Math.Max(vars, op.B + 1);
-            else if (op.Code is ScriptOpCode.MoveTo or ScriptOpCode.SetHome or ScriptOpCode.ReleaseMovement)
+            else if (op.Code is ScriptOpCode.MoveTo or ScriptOpCode.SetHome or ScriptOpCode.ReleaseMovement or ScriptOpCode.Teleport)
                 moves = true;
         }
 
@@ -466,15 +490,22 @@ public sealed class ScriptArgs
 
 public sealed class ScriptPatrol
 {
-    public ScriptPatrol(Vector3[] waypoints, bool run)
+    public ScriptPatrol(Vector3[] waypoints, bool run, double[]? standSeconds = null)
     {
         Waypoints = waypoints;
         Run = run;
+        StandSeconds = standSeconds;
     }
 
     public Vector3[] Waypoints { get; }
 
     public bool Run { get; }
+
+    /// <summary>
+    /// Movement.Patrol.StandSeconds: how long the NPC stands at each waypoint before the next leg, one entry per
+    /// waypoint (0 = walk straight on). Null when the binding gives none, so every waypoint walks straight on.
+    /// </summary>
+    public double[]? StandSeconds { get; }
 }
 
 public sealed class ScriptWander

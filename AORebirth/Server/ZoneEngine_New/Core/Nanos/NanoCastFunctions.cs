@@ -277,6 +277,14 @@ namespace ZoneEngine_New.Core.Nanos
         static bool MeetsTeamChildRequirements(NanoSpell child, Character member)
             => child.MeetsActionRequirements(stat => member.Stats.Get(stat), ActionType.ToUse, member.ResolveRequirement);
 
+        /// <summary>
+        /// PlayfieldNano ("CastOnPf") [nano id]: the child lands on every living player on the caster's playfield, the
+        /// caster too when it is a player; never on NPCs or pets. Its users are playfield events, whatever the child's
+        /// Can flags: Touched by the Ancient 281064 (friendly, Can 0), the Solve Mission Playfield items (hostile
+        /// children a player uses on its own mission), the S7 tower's Life Absorber 287858 and Stunned 287855.
+        /// A hostile child from a character that could attack that player lands as its attack (evade, strain resist,
+        /// aggro); otherwise it lands as a playfield effect, an attack by no one, as a GM-applied nano does.
+        /// </summary>
         static bool PlayfieldNano(
             Character caster,
             ItemSpell spell,
@@ -293,24 +301,33 @@ namespace ZoneEngine_New.Core.Nanos
             DynelRegistry? registry = playfield?.GetService<DynelRegistry>();
             if (registry == null)
             {
-                if (AcceptsRecipient(caster, caster, child))
-                    NanoRuntime.TryApplyImmediate(caster, caster, nanoId, items, inventory, nowUtc);
+                if (caster is Player alone)
+                    LandPlayfieldNano(caster, alone, child, items, inventory, nowUtc);
                 return true;
             }
 
-            foreach (Dynel dynel in registry.Dynels())
+            // A snapshot: a landing can spawn NPCs (Life Absorber's DFLE) or move a player off the playfield.
+            foreach (Player player in registry.PlayerEntities())
             {
-                if (dynel is not Character candidate)
-                    continue;
-                if (!ReferenceEquals(candidate.Playfield, playfield))
-                    continue;
-                if (!AcceptsRecipient(caster, candidate, child))
+                if (player.IsDead || !ReferenceEquals(player.Playfield, playfield))
                     continue;
 
-                NanoRuntime.TryApplyImmediate(caster, candidate, nanoId, items, inventory, nowUtc);
+                LandPlayfieldNano(caster, player, child, items, inventory, nowUtc);
             }
 
             return true;
+        }
+
+        static void LandPlayfieldNano(
+            Character caster,
+            Player player,
+            NanoSpell child,
+            IItemBuilder items,
+            IInventoryRepository inventory,
+            DateTime nowUtc)
+        {
+            bool attack = child.IsHostile && CombatRules.CanAttack(caster, player);
+            NanoRuntime.TryApplyImmediate(caster, player, child.Id, items, inventory, nowUtc, gmApply: !attack);
         }
 
         /// <summary>

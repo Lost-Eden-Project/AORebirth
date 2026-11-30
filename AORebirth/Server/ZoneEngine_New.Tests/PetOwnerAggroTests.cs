@@ -118,6 +118,87 @@ namespace ZoneEngine_New.Tests
         }
 
         [TestMethod]
+        public void IdleOwnerGetsOneSwingAndTheMobGoesBackToThePet()
+        {
+            using var world = new AggroWorld();
+            // The pet has tanked for 100; the owner has only the minimum the first pet hit gave them.
+            var roll = new FixedRoll(0.30);
+            world.Brain.AggroRandom = roll;
+            world.Brain.AddThreatFrom(world.PetNpc, 100f, fromDamage: true);
+            world.Mob.Tick(Think);
+            Assert.AreEqual(world.Owner.Identity, world.Mob.FightingTarget, "the flicker roll turns the mob on the owner");
+
+            // The same roll used to flicker the mob onto the owner again at the next decision and chain the swings.
+            // The stay roll is the owner's threat against the pet's, 1%, so the mob goes back to the pet.
+            for (int i = 0; i < 4; i++)
+                world.Mob.Tick(Think);
+            Assert.AreEqual(world.PetNpc.Identity, world.Mob.FightingTarget);
+
+            // It is a plain flicker roll again from the pet, so the owner is hit again later, for one decision each time.
+            for (int i = 0; i < 4; i++)
+                world.Mob.Tick(Think);
+            Assert.AreEqual(world.Owner.Identity, world.Mob.FightingTarget);
+            for (int i = 0; i < 4; i++)
+                world.Mob.Tick(Think);
+            Assert.AreEqual(world.PetNpc.Identity, world.Mob.FightingTarget);
+        }
+
+        [TestMethod]
+        public void OwnerWhoNukesNearThePetsThreatKeepsTheMob()
+        {
+            using var world = new AggroWorld();
+            var roll = new FixedRoll(0.30);
+            world.Brain.AggroRandom = roll;
+            world.Brain.AddThreatFrom(world.PetNpc, 100f, fromDamage: true);
+            world.Brain.AddThreat(world.Owner.Identity, 89f, fromDamage: true);
+            world.Mob.Tick(Think);
+            Assert.AreEqual(world.Owner.Identity, world.Mob.FightingTarget);
+
+            // The stay roll is 90%: 0.30 keeps the mob on the owner decision after decision...
+            for (int i = 0; i < 12; i++)
+            {
+                world.Mob.Tick(Think);
+                Assert.AreEqual(world.Owner.Identity, world.Mob.FightingTarget);
+            }
+
+            // ...until a roll above it, which sends the mob back to the pet without a new flicker roll.
+            roll.Value = 0.95;
+            for (int i = 0; i < 4; i++)
+                world.Mob.Tick(Think);
+            Assert.AreEqual(world.PetNpc.Identity, world.Mob.FightingTarget);
+        }
+
+        [TestMethod]
+        public void StayPercentZeroAlwaysSendsTheMobBackAfterOneDecision()
+        {
+            using var world = new AggroWorld(new GameplaySettings { Pets = new GameplayPets { OwnerAggroStayPercent = 0f } });
+            world.Brain.AggroRandom = new FixedRoll(0.0);
+            world.Brain.AddThreatFrom(world.PetNpc, 100f, fromDamage: true);
+            world.Brain.AddThreat(world.Owner.Identity, 99f, fromDamage: true);
+            world.Mob.Tick(Think);
+            Assert.AreEqual(world.Owner.Identity, world.Mob.FightingTarget);
+
+            for (int i = 0; i < 4; i++)
+                world.Mob.Tick(Think);
+            Assert.AreEqual(world.PetNpc.Identity, world.Mob.FightingTarget);
+        }
+
+        [TestMethod]
+        public void StayPercentOutsideZeroToHundredIsRejected()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gameplay-stay-" + Guid.NewGuid().ToString("N") + ".json");
+            System.IO.File.WriteAllText(path, "{ \"pets\": { \"ownerAggroStayPercent\": 150 } }");
+            try
+            {
+                Assert.ThrowsExactly<System.IO.InvalidDataException>(() => GameplaySettings.Load(path));
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+
+        [TestMethod]
         public void OwnerOutOfSightIsNotSwitchedTo()
         {
             using var world = new AggroWorld();
@@ -243,6 +324,7 @@ namespace ZoneEngine_New.Tests
 
             Assert.AreEqual(0f, shipped.Pets.OwnerThreatSharePercent);
             Assert.IsTrue(shipped.Pets.OwnerAlwaysOnHateList);
+            Assert.AreEqual(100f, shipped.Pets.OwnerAggroStayPercent);
             Assert.AreEqual(0f, new GameplaySettings().Pets.OwnerThreatSharePercent);
         }
 
@@ -275,13 +357,13 @@ namespace ZoneEngine_New.Tests
 
             readonly DynelRegistry _registry = new();
 
-            public AggroWorld()
+            public AggroWorld(GameplaySettings? gameplay = null)
             {
                 Services = new ServiceCollection()
                     .AddSingleton(_registry)
                     .AddSingleton(new PlayfieldLocality(PlayfieldId, null))
                     .AddSingleton(new WorldSimulationAccess())
-                    .AddSingleton(new GameplaySettings())
+                    .AddSingleton(gameplay ?? new GameplaySettings())
                     .BuildServiceProvider();
                 Playfield = CreatePlayfield(PlayfieldId, Services);
 

@@ -1,0 +1,2 @@
+- Fixed: effects meant for everyone in an area, such as boss encounter buffs and debuffs, event effects and mission-solving effects, now reach every player in that area instead of only the one who set them off, or no one.
+- Changed: those area-wide effects no longer land on monsters or pets.

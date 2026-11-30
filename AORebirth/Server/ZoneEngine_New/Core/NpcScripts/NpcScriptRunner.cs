@@ -20,6 +20,7 @@ using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Playfield.Locality;
 
 using MsgVector3 = LostEden.Protocol.GameData.Vector3;
+using Quaternion = AORebirth.Core.Vector.Quaternion;
 using Vector3 = AORebirth.Core.Vector.Vector3;
 
 /// <summary>
@@ -650,6 +651,10 @@ public sealed class NpcScriptRunner
                     DoCompleteQuest(op);
                     break;
 
+                case ScriptOpCode.RemoveNano:
+                    DoRemoveNano(op);
+                    break;
+
                 case ScriptOpCode.SendScript:
                     DoSendScript(op);
                     break;
@@ -737,6 +742,10 @@ public sealed class NpcScriptRunner
                 case ScriptOpCode.SetHome:
                     if (_npc.Brain is { } homeBrain && TryResolvePoint(op, out Vector3 newHome, out _))
                         homeBrain.SetHome(newHome);
+                    break;
+
+                case ScriptOpCode.Teleport:
+                    DoTeleport(op);
                     break;
             }
         }
@@ -927,6 +936,21 @@ public sealed class NpcScriptRunner
         _npc.Playfield?.GetService<VicinityChatRelay>()?.Speak(_npc, text, (ChatMessageType)op.B);
     }
 
+    /// <summary>
+    /// <see cref="ScriptOpCode.Teleport"/>: the NPC is set down at the point on the floor, as a returning pet is, and its
+    /// observers told where it stands. Hate, fighting target and the fight go on from there; with SetHome its home moves
+    /// to the landing so the leash measures from it. A rooted or immobile NPC moves too: the script places it.
+    /// </summary>
+    void DoTeleport(ScriptOp op)
+    {
+        if (_npc.Brain is not { } brain || _npc.IsDead || !TryResolvePoint(op, out Vector3 to, out _))
+            return;
+
+        brain.WarpTo(to);
+        if ((op.C & NpcScriptCompiler.TeleportSetHome) != 0)
+            brain.SetHome(_npc.Position);
+    }
+
     void DoSpawnWorldItem(ScriptOp op)
     {
         // A Death handler runs on the corpse-to-be, so it may still drop an item where the NPC fell; any other
@@ -934,6 +958,31 @@ public sealed class NpcScriptRunner
         Playfield? playfield = _npc.Playfield;
         if (playfield == null || (_npc.IsDead && !InDeathHandler))
             return;
+        // At is a world position, unmoved by where the NPC stands, faces or teleports, and the item faces the world's
+        // own way. An offset is in the NPC's own frame: x to its right, y up, z ahead, so [1, 0, 0] lands at its right
+        // side whichever way it faces.
+        bool absolute = (op.D & NpcScriptCompiler.WorldItemAt) != 0;
+        Vector3 at = _npc.Position;
+        Quaternion facing = _npc.Rotation;
+        if (VectorValue(op.B) is Vector3 place)
+        {
+            if (absolute)
+            {
+                at = new Vector3(place.x, place.y, place.z);
+                facing = new Quaternion(0, 0, 0, 1);
+            }
+            else
+            {
+                var turned = (Vector3)_npc.Rotation.RotateVector3(place);
+                at = new Vector3(at.x + turned.x, at.y + turned.y, at.z + turned.z);
+            }
+        }
+        else if (absolute)
+        {
+            // An At param the binding left unset names no place: nothing is laid rather than one at the NPC's feet.
+            return;
+        }
+
         string? hash = StringValue(op.A);
         if (string.IsNullOrEmpty(hash))
             return;
@@ -942,17 +991,8 @@ public sealed class NpcScriptRunner
         if (minter == null || spawns == null || !minter.TryMint(hash, Math.Max(1, op.C), ItemSource.Other, out Item item))
             return;
 
-        // The offset is in the NPC's own frame: x to its right, y up, z ahead, so [1, 0, 0] lands at its right side
-        // whichever way it faces.
-        Vector3 at = _npc.Position;
-        if (VectorValue(op.B) is Vector3 offset)
-        {
-            var turned = (Vector3)_npc.Rotation.RotateVector3(offset);
-            at = new Vector3(at.x + turned.x, at.y + turned.y, at.z + turned.z);
-        }
-
         // A collision item (Alien Mine 287850) fires its OnEnter on whoever steps onto it, as a placed one does.
-        spawns.SpawnScriptedItem(item, at, _npc.Rotation, TimeSpan.FromSeconds(op.D));
+        spawns.SpawnScriptedItem(item, at, facing, TimeSpan.FromSeconds(op.D & ~NpcScriptCompiler.WorldItemAt));
     }
 
     /// <summary>The Set function type (0xCF22): the effect identity type of a SetStat Show.</summary>
@@ -1160,8 +1200,25 @@ public sealed class NpcScriptRunner
     }
 
     /// <summary>The raid group this NPC's raid counts (members, highest level); nobody when it runs no raid.</summary>
-    (int Members, int Highest) RaidGroup(float range)
-        => _npc.Playfield?.GetService<Cities.CityService>()?.RaidGroup(_npc, range) ?? (0, 0);
+    (int Members, int Highest) RaidGroup(float range, List<(int Id, int Level)>? levels = null)
+    {
+        levels?.Clear();
+        return _npc.Playfield?.GetService<Cities.CityService>()?.RaidGroup(_npc, range, levels) ?? (0, 0);
+    }
+
+    /// <summary>Members' levels for LevelFromGroup Member, reused across spawns.</summary>
+    List<(int Id, int Level)>? _memberLevels;
+
+    /// <summary>The next member a LevelFromGroup Member spawn takes; runs on across ops so a wave's adds spread over the group.</summary>
+    int _memberTurn;
+
+    /// <summary>
+    /// LevelFromGroup Member: the level of the member whose <paramref name="turn"/> it is (turns wrap over the members)
+    /// plus <paramref name="offset"/>, clamped to <paramref name="min"/>..<paramref name="max"/>; <paramref name="min"/>
+    /// with nobody in the group.
+    /// </summary>
+    internal static int MemberSpawnLevel(IReadOnlyList<(int Id, int Level)> members, int turn, int offset, int min, int max)
+        => members.Count == 0 ? min : Math.Clamp(members[(int)((uint)turn % (uint)members.Count)].Level + offset, min, max);
 
     /// <summary><see cref="ScriptOpCode.SummonPet"/>.</summary>
     void DoSummonPet(ScriptOp op)
@@ -1195,7 +1252,8 @@ public sealed class NpcScriptRunner
 
         SpawnNpcSpec spec = _program.Spawns[op.C];
         PruneOwned();
-        (int members, int highest) = spec.PerMember > 0 || spec.LevelFromGroup ? RaidGroup(spec.GroupRange) : (0, 0);
+        List<(int Id, int Level)>? memberLevels = spec.LevelPerMember ? _memberLevels ??= new List<(int Id, int Level)>() : null;
+        (int members, int highest) = spec.PerMember > 0 || spec.LevelFromGroup ? RaidGroup(spec.GroupRange, memberLevels) : (0, 0);
         int count = spec.Count + (spec.PerMember > 0 ? members / spec.PerMember : 0);
         int wanted = Math.Min(count, _program.MaxOwned - (_owned?.Count ?? 0));
         if (wanted <= 0)
@@ -1210,8 +1268,11 @@ public sealed class NpcScriptRunner
             level = Math.Max(1, (int)Math.Round(_npc.Stats.GetOrOne(CharacterStat.Level) * spec.LevelPercent / 100.0, MidpointRounding.AwayFromZero));
         if (spec.LevelFromGroup)
             level = members > 0 ? Math.Clamp(highest + spec.LevelOffset, spec.LevelMin, spec.LevelMax) : spec.LevelMin;
+        if (memberLevels != null)
+            level = MemberSpawnLevel(memberLevels, _memberTurn, spec.LevelOffset, spec.LevelMin, spec.LevelMax);
+        IGameData gameData = playfield.GetRequiredService<IGameData>();
         if (spawns == null
-            || !playfield.GetRequiredService<IGameData>().TryResolveMobTemplate(hash, level, out MobTemplate template)
+            || !gameData.TryResolveMobTemplate(hash, level, out MobTemplate template)
             || !NpcTemplateValidation.CanSpawn(template))
             return;
 
@@ -1239,6 +1300,20 @@ public sealed class NpcScriptRunner
             {
                 double angle = phase + (Math.PI * 2.0 * i / count);
                 at = new Vector3(centre.x + (spec.Radius * Math.Cos(angle)), centre.y, centre.z + (spec.Radius * Math.Sin(angle)));
+            }
+
+            if (memberLevels != null)
+            {
+                // Each add is the next member's: its own level, so its own template band.
+                int memberLevel = MemberSpawnLevel(memberLevels, _memberTurn++, spec.LevelOffset, spec.LevelMin, spec.LevelMax);
+                if (memberLevel != level)
+                {
+                    if (!gameData.TryResolveMobTemplate(hash, memberLevel, out MobTemplate memberTemplate)
+                        || !NpcTemplateValidation.CanSpawn(memberTemplate))
+                        return;
+                    template = memberTemplate;
+                    level = memberLevel;
+                }
             }
 
             NpcCharacter add;
@@ -1698,6 +1773,39 @@ public sealed class NpcScriptRunner
     /// who holds it active; anyone else is left alone. The locality query is this playfield instance's own, so another
     /// instance's players are never reached. A Death handler may complete; any other handler stops once the NPC is dead.
     /// </summary>
+    /// <summary>
+    /// <see cref="ScriptOpCode.RemoveNano"/>: strips nano A from the NPC, its fighting target or every player on its
+    /// playfield instance. A recipient without the entry is left alone.
+    /// </summary>
+    void DoRemoveNano(ScriptOp op)
+    {
+        Playfield? playfield = _npc.Playfield;
+        int nanoId = IntValue(op.A);
+        if (playfield == null || nanoId <= 0)
+            return;
+
+        switch ((NpcScriptTarget)op.B)
+        {
+            case NpcScriptTarget.Self:
+                NanoRuntime.StripBuff(_npc, nanoId);
+                return;
+
+            case NpcScriptTarget.Target:
+                if (_npc.Brain?.ResolveCurrentTarget() is Character target && ReferenceEquals(target.Playfield, playfield))
+                    NanoRuntime.StripBuff(target, nanoId);
+                return;
+
+            case NpcScriptTarget.Playfield:
+                foreach (Player player in playfield.GetRequiredService<DynelRegistry>().PlayerEntities())
+                {
+                    if (ReferenceEquals(player.Playfield, playfield))
+                        NanoRuntime.StripBuff(player, nanoId);
+                }
+
+                return;
+        }
+    }
+
     void DoCompleteQuest(ScriptOp op)
     {
         Playfield? playfield = _npc.Playfield;

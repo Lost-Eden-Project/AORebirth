@@ -79,7 +79,15 @@ namespace ZoneEngine_New.Core.Cities
         /// group that leaves, goes inside a building (another playfield) or dies counts no more. (0, 0) with nobody.
         /// </summary>
         public (int Members, int Highest) RaidGroup(NpcCharacter director, float range)
+            => RaidGroup(director, range, null);
+
+        /// <summary>
+        /// <see cref="RaidGroup(NpcCharacter, float)"/>, also filling <paramref name="levels"/> (cleared first) with each
+        /// counted member's level, ordered by character id so successive calls rotate over members the same way.
+        /// </summary>
+        public (int Members, int Highest) RaidGroup(NpcCharacter director, float range, List<(int Id, int Level)>? levels)
         {
+            levels?.Clear();
             if (!_raidInitiators.TryGetValue(director.Identity.Instance, out int initiatorId)
                 || director.Playfield is not { } playfield
                 || !_playfields.Value.FindPlayer(initiatorId, out Player initiator))
@@ -98,8 +106,11 @@ namespace ZoneEngine_New.Core.Cities
                 if (dx * dx + dz * dz > range2)
                     continue;
                 members++;
-                highest = Math.Max(highest, member.Stats.GetOrOne(CharacterStat.Level));
+                int level = member.Stats.GetOrOne(CharacterStat.Level);
+                highest = Math.Max(highest, level);
+                levels?.Add((id, level));
             }
+            levels?.Sort(static (a, b) => a.Id.CompareTo(b.Id));
             return (members, highest);
         }
 
@@ -191,29 +202,18 @@ namespace ZoneEngine_New.Core.Cities
                 ? new Vector3(found.Dynel.Position.xf, found.Dynel.Position.yf, found.Dynel.Position.zf)
                 : null;
 
-        /// <summary>The charge (0..1) of the city controller <paramref name="npc"/> acts on, less what is drained and not
-        /// written yet; null with none (NPC script condition ControllerChargeBelow).</summary>
+        /// <summary>The charge (0..1) of the city controller <paramref name="npc"/> acts on; null with none (NPC script
+        /// condition ControllerChargeBelow).</summary>
         public float? ChargeNear(PlayfieldInstance playfield, NpcCharacter npc)
-        {
-            if (ControllerFor(playfield, npc) is not { } found)
-                return null;
-            var key = (found.Controller.PlayfieldId, found.Controller.Index);
-            float pending = _drains.TryGetValue(key, out Drain? drain) ? drain.Pending : 0f;
-            return Plot(key.PlayfieldId, key.Index).ControllerCharge - pending;
-        }
-
-        sealed class Drain
-        {
-            public float Pending;
-            public DateTime NextWriteUtc;
-        }
-
-        readonly ConcurrentDictionary<(int, int), Drain> _drains = new();
+            => ControllerFor(playfield, npc) is { } found
+                ? Plot(found.Controller.PlayfieldId, found.Controller.Index).ControllerCharge
+                : null;
 
         /// <summary>
         /// Takes <paramref name="amount"/> (0..1) off the charge of the city controller <paramref name="npc"/> acts on (its
         /// raid's district's, else the nearest) when within <paramref name="range"/> metres of it (NPC script
-        /// DrainController, an alien hacker's). Written at most every few seconds; on the playfield's tick.
+        /// DrainController, an alien hacker's). Each drain is its own queued write: hackers drain a few percent a minute,
+        /// and one held back to be batched with a later drain was lost when no later drain came (the raid ended).
         /// </summary>
         public void DrainNear(PlayfieldInstance playfield, NpcCharacter npc, float range, float amount)
         {
@@ -221,14 +221,7 @@ namespace ZoneEngine_New.Core.Cities
                 || !Plot(found.Controller.PlayfieldId, found.Controller.Index).IsOwned)
                 return;
             var key = (found.Controller.PlayfieldId, found.Controller.Index);
-            Drain drain = _drains.GetOrAdd(key, _ => new Drain());
-            drain.Pending += amount;
-            DateTime now = DateTime.UtcNow;
-            if (now < drain.NextWriteUtc)
-                return;
-            float take = drain.Pending;
-            drain.Pending = 0;
-            drain.NextWriteUtc = now.AddSeconds(5);
+            float take = amount;
             Queue(key, () =>
             {
                 CityPlotState? state = _store.AdjustCharge(key.PlayfieldId, key.Index, -take);

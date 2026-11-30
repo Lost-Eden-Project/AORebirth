@@ -1,0 +1,197 @@
+namespace ZoneEngine_New.Tests
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.IO;
+    using System.Reflection;
+    using System.Runtime.CompilerServices;
+
+    using LostEden.Protocol.GameData;
+
+    using Microsoft.Extensions.DependencyInjection;
+    using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+    using ZoneEngine_New.Core.Ai;
+    using ZoneEngine_New.Core.Characters;
+    using ZoneEngine_New.Core.Configuration;
+    using ZoneEngine_New.Core.Entities;
+    using ZoneEngine_New.Core.GameData;
+    using ZoneEngine_New.Core.Inventory;
+    using ZoneEngine_New.Core.Mobs;
+    using ZoneEngine_New.Core.Playfield;
+    using ZoneEngine_New.Core.Playfield.Locality;
+    using ZoneEngine_New.Core.WorldSimulation;
+
+    using Vector3 = AORebirth.Core.Vector.Vector3;
+
+    /// <summary>
+    /// Team request 30: Foreman's monsters let a player wearing the clearance card for their area pass
+    /// (MonsterCombatRules.json "IgnoresWearers"). They never start the fight, but still fight back and still answer a
+    /// call for help.
+    /// </summary>
+    [TestClass]
+    public sealed class ClearanceCardAggroTests
+    {
+        const string LowerAreaHash = "CLRA";
+        const string UpperAreaHash = "CLRG";
+        const int Alpha = 258739;
+        const int Beta = 258784;
+        const int Gamma = 258785;
+
+        [TestMethod]
+        public void MonsterLetsAPlayerWearingItsCardPassAndStillPullsOneWithout()
+        {
+            using var world = new World();
+            NpcCharacter npc = world.Npc(LowerAreaHash, 1001);
+            Player wearer = world.Player(11);
+            Player bare = world.Player(12);
+            Assert.IsTrue(wearer.Inventory.Equipment.Add(1, Card(Alpha)), "the card goes on HUD 1");
+
+            npc.Brain!.TryProximityAggro(wearer);
+            npc.Brain.TryProximityAggro(bare);
+
+            Assert.IsFalse(npc.Brain.Hate.Contains(wearer.Identity), "the clearance card wearer was attacked on sight");
+            Assert.IsTrue(npc.Brain.Hate.Contains(bare.Identity), "a player without a card was let pass");
+        }
+
+        [TestMethod]
+        public void AHigherCardCoversTheLowerAreasAndALowerCardDoesNotCoverAHigherOne()
+        {
+            using var world = new World();
+            NpcCharacter lower = world.Npc(LowerAreaHash, 1001);
+            NpcCharacter upper = world.Npc(UpperAreaHash, 1002);
+            Player gamma = world.Player(21);
+            Player alpha = world.Player(22);
+            Assert.IsTrue(gamma.Inventory.Equipment.Add(1, Card(Gamma)));
+            Assert.IsTrue(alpha.Inventory.Equipment.Add(1, Card(Alpha)));
+
+            lower.Brain!.TryProximityAggro(gamma);
+            upper.Brain!.TryProximityAggro(gamma);
+            upper.Brain.TryProximityAggro(alpha);
+
+            Assert.IsFalse(lower.Brain.Hate.Contains(gamma.Identity), "Gamma must cover the Alpha area");
+            Assert.IsFalse(upper.Brain.Hate.Contains(gamma.Identity), "Gamma must cover its own area");
+            Assert.IsTrue(upper.Brain.Hate.Contains(alpha.Identity), "an Alpha card got a player through the Gamma area");
+        }
+
+        [TestMethod]
+        public void ACardInTheBagDoesNotCount()
+        {
+            using var world = new World();
+            NpcCharacter npc = world.Npc(LowerAreaHash, 1001);
+            Player carrier = world.Player(31);
+            Assert.IsTrue(carrier.Inventory.Inventory.Add(carrier.Inventory.Inventory.Offset, Card(Gamma)));
+
+            npc.Brain!.TryProximityAggro(carrier);
+
+            Assert.IsTrue(npc.Brain.Hate.Contains(carrier.Identity), "a card carried in the bag let the player pass");
+        }
+
+        [TestMethod]
+        public void MonsterFightsBackAgainstACardWearerAndAnswersCallsForHelp()
+        {
+            using var world = new World();
+            NpcCharacter hit = world.Npc(LowerAreaHash, 1001);
+            NpcCharacter mate = world.Npc(LowerAreaHash, 1002, new Vector3(2, 0, 0));
+            Player wearer = world.Player(41);
+            Assert.IsTrue(wearer.Inventory.Equipment.Add(1, Card(Beta)));
+
+            hit.Brain!.AddThreatFrom(wearer, 50f, fromDamage: true);
+
+            Assert.IsTrue(hit.Brain.Hate.Contains(wearer.Identity), "the card wearer hit it and it did not fight back");
+            Assert.IsTrue(mate.Brain!.Hate.Contains(wearer.Identity), "its mate did not answer the call for help");
+
+            // Taking the card off: the next monster pulls on sight again.
+            NpcCharacter next = world.Npc(LowerAreaHash, 1003, new Vector3(6, 0, 0));
+            Assert.IsNotNull(wearer.Inventory.Equipment.Remove(1));
+            next.Brain!.TryProximityAggro(wearer);
+            Assert.IsTrue(next.Brain.Hate.Contains(wearer.Identity), "a player who took the card off still passed");
+        }
+
+        static Item Card(int id) => TestWorld.CreateItem(lowId: id, highId: id, name: "Security Clearance ID Card");
+
+        sealed class World : IDisposable
+        {
+            const int PlayfieldId = 1941;
+
+            readonly string _root = Path.Combine(Path.GetTempPath(), "aorebirth-clearance-test-" + Guid.NewGuid().ToString("N"));
+            readonly DynelRegistry _registry = new();
+            readonly PlayfieldLocality _locality = new(PlayfieldId, null);
+            readonly ServiceProvider _services;
+            readonly Playfield _playfield;
+
+            internal World()
+            {
+                Directory.CreateDirectory(_root);
+                File.WriteAllText(Path.Combine(_root, MonsterCombatRulesCatalog.FileName),
+                    "{\"" + LowerAreaHash + "\":{\"IgnoresWearers\":[" + Alpha + "," + Beta + "," + Gamma + "]},"
+                    + "\"" + UpperAreaHash + "\":{\"IgnoresWearers\":[" + Gamma + "]}}");
+                _services = new ServiceCollection()
+                    .AddSingleton(_registry)
+                    .AddSingleton(_locality)
+                    .AddSingleton(new WorldSimulationAccess())
+                    .AddSingleton<IGameData>(new StubGameData(HashItemCatalog.Parse("{}"), rootPath: _root))
+                    .AddSingleton(new GameplaySettings
+                    {
+                        SocialAggro = new GameplaySocialAggro
+                        {
+                            DefaultRadius = 20, MaxRadius = 30, ProximityRadiusPercent = 25, ThreatOnlyRadiusPercent = 60,
+                            TauntRadiusPercent = 100
+                        }
+                    })
+                    .BuildServiceProvider();
+                _playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
+                Set("<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = PlayfieldId });
+                Set("_serviceProvider", _services);
+                Set("_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
+                Set("_lifecycleSync", new System.Threading.Lock());
+                Set("<FightModes>k__BackingField", DistrictFightModes.None);
+            }
+
+            void Set(string field, object value)
+                => typeof(Playfield).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_playfield, value);
+
+            /// <summary>A hostile level 60 Foreman's monster of <paramref name="hash"/>, with its brain.</summary>
+            internal NpcCharacter Npc(string hash, int instance, Vector3? position = null)
+            {
+                Vector3 at = position ?? new Vector3(0, 0, 0);
+                var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = instance }, new StubItemBuilder())
+                {
+                    Playfield = _playfield,
+                    Attackable = true,
+                    Position = at,
+                    SpawnHash = hash,
+                    MobTemplate = new MobTemplate { Hash = hash }
+                };
+                npc.Stats.Set(CharacterStat.Level, 60);
+                npc.Stats.Set(CharacterStat.MaxHealth, 1000);
+                npc.Stats.Set(CharacterStat.Health, 1000);
+                npc.Stats.Set(CharacterStat.BreedHostility, 100);
+                npc.Stats.Set(CharacterStat.Side, 3);
+                npc.SetWeapon(WeaponSlot.MainHand, new CharacterWeapon());
+                _registry.Register(npc);
+                _locality.RegisterDynel(npc);
+                NpcBrain.Create(npc, at);
+                return npc;
+            }
+
+            internal Player Player(int instance)
+            {
+                Player player = TestWorld.CreatePlayer(instance);
+                player.Playfield = _playfield;
+                player.Position = new Vector3(4, 0, 0);
+                player.Stats.Set(CharacterStat.Level, 60);
+                player.Stats.Set(CharacterStat.MaxHealth, 1000);
+                player.Stats.Set(CharacterStat.Health, 1000);
+                _registry.Register(player);
+                return player;
+            }
+
+            public void Dispose()
+            {
+                _services.Dispose();
+                Directory.Delete(_root, true);
+            }
+        }
+    }
+}

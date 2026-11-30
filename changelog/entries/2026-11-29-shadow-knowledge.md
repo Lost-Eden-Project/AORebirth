@@ -1,0 +1,5 @@
+- Fixed: from level 200, killing monsters in the Shadowlands earns Shadow Knowledge instead of experience, and your level bar fills with Shadow Knowledge toward your next shadowlevel.
+- Added: the Shadow Knowledge you earn from a Redeemed or Unredeemed monster grows with your standing with the opposing side; with no standing you earn none and are told which faction to improve.
+- Changed: at shadowlevels, dying loses the Shadow Knowledge earned since your last save, and later kills win it back the same way lost experience comes back.
+- Changed: at shadowlevels, Daily Mission experience rewards give the same share of your Shadow Knowledge bar instead.
+- Changed: experience still waiting to be won back from deaths is cleared when you reach level 200; it does not become Shadow Knowledge.

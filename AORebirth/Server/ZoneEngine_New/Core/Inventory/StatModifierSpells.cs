@@ -39,9 +39,7 @@ namespace ZoneEngine_New.Core.Inventory
                     && !spell.Is(FunctionType.Modify) && !spell.Is(FunctionType.ScalingModify)
                     && !spell.Is(FunctionType.Skill))
                     continue;
-                if (resolve == null
-                        ? !spell.MeetsRequirements(stats)
-                        : !ItemTemplate.MeetsRequirements(spell.Requirements, stat => stats.Get(stat), resolve))
+                if (!MeetsConditions(spell, stats, resolve))
                     continue;
                 if (canFly)
                 {
@@ -91,6 +89,19 @@ namespace ZoneEngine_New.Core.Inventory
                     delta = ScaleByLevel(delta, stats.GetOrOne(CharacterStat.Level));
                 stats.AddBonus(stat, delta, dirty: true);
             }
+        }
+
+        /// <summary>
+        /// A spell without conditions always runs. Inside a bonus rebuild its conditions go to the rebuild's
+        /// <see cref="SpellConditionSettler"/>; elsewhere they read the stats as they stand.
+        /// </summary>
+        static bool MeetsConditions(ItemSpell spell, StatCollection stats, System.Func<ItemRequirement, bool?>? resolve)
+        {
+            if (spell.Requirements is not { Count: > 0 } requirements)
+                return true;
+            return stats.SpellConditions is { } settler
+                ? settler.Test(requirements, stats, resolve)
+                : ItemTemplate.MeetsRequirements(requirements, stat => stats.Get(stat), resolve);
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.MessageHandlers
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
 
@@ -178,7 +179,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                              && playfield.GetService<Cities.CityService>() is { } cities
                              && cities.TryRecharge(player, playfield, source, message.Target))
                         Acknowledge(session, message, message.Target);
-                    else if (TryUseItemOnItem(player, playfield, source, message.Target))
+                    else if (TryUseItemOnItem(player, playfield, source, message.Target, out IReadOnlyList<UnmetRequirement>? unmet))
                         Acknowledge(session, message, message.Target);
                     else if (_tradeskills != null
                         && _tradeskills.TryCombineDrag(player, source, message.Target) is var combine
@@ -190,7 +191,15 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         else
                             Deny(session, message);
                     }
-                    else Deny(session, message, player, "no accepted item-on-target interaction");
+                    else
+                    {
+                        // Nothing else took the drop: name the checks the player failed.
+                        if (unmet != null)
+                            RequirementFeedback.SendUnmet(player, unmet);
+                        Deny(session, message, player, unmet != null
+                            ? "item-on-target requirements not met"
+                            : "no accepted item-on-target interaction");
+                    }
                     break;
 
                 case GenericCmdAction.UseItemOnCharacter:
@@ -366,6 +375,23 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return;
             }
 
+            // A world item the player may carry is picked up on Use, exactly as a ClientGetItem would: live, Dark Ruins
+            // Solo (4335), Use on the Spirit Energy Bottle 281352 at spawn point SREY moved it into the inventory
+            // (LiveCapture 2026-11-28 01:46:10, team request 50). Its OnUse belongs to the carried bottle.
+            if (dynel is WorldItem worldItem and not MissionObjectiveItem && worldItem.CanBePickedUpBy(player))
+            {
+                if (playfield.GetService<InventoryActionService>() is not { } actions
+                    || !WorldItemTransfers.TryPickup(player, worldItem, actions, _items,
+                        playfield.GetService<Logging.IZoneLogger>()))
+                {
+                    Deny(session, message, player, "pickup on use refused for " + target);
+                    return;
+                }
+
+                Acknowledge(session, message, target);
+                return;
+            }
+
             if (dynel is not IUsableDynel usable)
             {
                 Deny(
@@ -432,10 +458,14 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
         /// <summary>
         /// Target's OnUseItemOn functions. Criteria stat 273 is the used item's low id, so a
-        /// statue can teleport for the right key and reject everything else.
+        /// statue can teleport for the right key and reject everything else. <paramref name="unmet"/> holds the checks that
+        /// refused the player, the target's UseItemOnItem requirements or the criteria of the functions written for the
+        /// used item, when nothing used it (empty: refused, but no single check can be named).
         /// </summary>
-        bool TryUseItemOnItem(Player player, Playfield playfield, Identity sourceSlot, Identity target)
+        bool TryUseItemOnItem(Player player, Playfield playfield, Identity sourceSlot, Identity target,
+            out IReadOnlyList<UnmetRequirement>? unmet)
         {
+            unmet = null;
             // The used item comes from the inventory, a carried bag (packed Backpack handle/slot) or a wear page, as a
             // plain use does: a garden key is worn in a HUD slot and picked up from there onto its statue.
             bool worn = IsWearPage(sourceSlot.Type);
@@ -480,19 +510,24 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (!template.SpellList.ContainsKey(EventType.OnUseItemOn))
                 return questUsed;
             if (!template.MeetsActionRequirements(stat => player.Stats.Get(stat), ActionType.UseItemOnItem))
+            {
+                if (!questUsed)
+                    unmet = template.UnmetActionRequirements(stat => player.Stats.Get(stat), ActionType.UseItemOnItem);
                 return questUsed;
+            }
 
-            return questUsed | template.ExecuteSpells(
-                EventType.OnUseItemOn,
-                player,
-                _inventoryRepository,
-                _items,
-                new SpellCriteria
-                {
-                    SecondaryItemTemplate = source.LowId,
-                    Subject = source,
-                    SubjectSlot = sourceSlot
-                });
+            var criteria = new SpellCriteria
+            {
+                SecondaryItemTemplate = source.LowId,
+                Subject = source,
+                SubjectSlot = sourceSlot
+            };
+            if (template.ExecuteSpells(EventType.OnUseItemOn, player, _inventoryRepository, _items, criteria))
+                return true;
+            // The functions written for this item refused it on their own checks (a statue's GOS standing for its key).
+            if (!questUsed)
+                unmet = template.UnmetUseItemOnCriteria(player, null, criteria);
+            return questUsed;
         }
 
         /// <summary>
@@ -524,10 +559,11 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 && playfield.GetService<Quests.QuestService>()?.OnItemUsedOnNpc(player, item, npc) == true;
 
             ItemTemplate template = item.Definition;
+            bool hasFunctions = template.SpellList.ContainsKey(EventType.OnUseItemOn);
+            bool meets = hasFunctions
+                && template.MeetsActionRequirements(stat => player.Stats.Get(stat), ActionType.UseItemOnCharacter);
             // Completing a step can hand out items, so the item is looked up again before its functions run.
-            if (template.SpellList.ContainsKey(EventType.OnUseItemOn)
-                && template.MeetsActionRequirements(stat => player.Stats.Get(stat), ActionType.UseItemOnCharacter)
-                && player.Inventory.TryGetUseItem(sourceSlot, out Item current) && ReferenceEquals(current, item) && !item.Locked)
+            if (meets && player.Inventory.TryGetUseItem(sourceSlot, out Item current) && ReferenceEquals(current, item) && !item.Locked)
             {
                 used |= template.ExecuteSpells(
                     EventType.OnUseItemOn,
@@ -541,6 +577,14 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         SubjectSlot = sourceSlot
                     },
                     source: player);
+            }
+
+            if (!used && hasFunctions && !meets)
+            {
+                // The item's own checks refused it: tell the player which.
+                RequirementFeedback.SendIfUnmet(player, template, ActionType.UseItemOnCharacter);
+                refusal = "item-on-character requirements not met";
+                return false;
             }
 
             refusal = "no active quest step or item function for this item on this character";

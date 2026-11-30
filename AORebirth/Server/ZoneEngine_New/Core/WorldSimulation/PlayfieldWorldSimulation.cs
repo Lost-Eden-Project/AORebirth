@@ -1637,7 +1637,7 @@
                     events = template;
                 }
                 if (!events.SpellList.TryGetValue(EventType.OnEnter, out List<ItemSpell>? rows)
-                    || !rows.Exists(DynelEventSpells.IsAreaTrigger))
+                    || !rows.Exists(DynelEventSpells.NeedsEntryPad))
                     continue;
                 PlacedLook(dynel, out int mesh, out int scale);
                 AddVicinityPad(new Identity { Type = (IdentityType)dynel.IdentityType, Instance = dynel.IdentityInstance },

@@ -237,6 +237,35 @@ namespace ZoneEngine_New.Core.Helpers
         /// </summary>
         public const int DeathXpAddedToPool = 7144452;
 
+        /// <summary>"You gained %d points of Shadowknowledge as a side bonus." (category 110): the shadowlevel <see cref="SideXpBonus"/>.</summary>
+        public const int SideShadowKnowledgeBonus = 227193107;
+
+        /// <summary>
+        /// "You recouped %d of your previously lost Shadowknowledge - remaining to be recouped: %d." (category 110): the
+        /// shadowlevel <see cref="DeathXpRecouped"/>. Live, after the UnsavedXP and SK stats (capture 2026-11-29T06:18:56Z,
+        /// a grey kill at level 200: 1, 516).
+        /// </summary>
+        public const int DeathShadowKnowledgeRecouped = 629451;
+
+        /// <summary>
+        /// "This Shadowknowledge was added to the pool of unsaved experience points … Your current pool of unsaved
+        /// experience is %d." (category 110): the shadowlevel <see cref="DeathXpAddedToPool"/>.
+        /// </summary>
+        public const int DeathShadowKnowledgeAddedToPool = 7184644;
+
+        /// <summary>"Character stored. %d Shadowknowledge saved." (category 110): the shadowlevel <see cref="CharacterStored"/>.</summary>
+        public const int CharacterStoredShadowKnowledge = 70098404;
+
+        /// <summary>
+        /// "You need to increase your faction standing with %s to gain Shadow Knowledge." (category 110): the standing's
+        /// name (<see cref="FactionNameCategoryId"/> reference). Live, on a kill at level 200 with no such standing
+        /// (capture 2026-11-29T05:59:06Z, The Unredeemed).
+        /// </summary>
+        public const int ShadowKnowledgeNeedsFaction = 176204491;
+
+        /// <summary>"No Shadowknowledge is learned! You are not in the Shadowlands!" (category 110): a shadowlevel kill outside the Shadowlands.</summary>
+        public const int NoShadowKnowledgeOutsideShadowlands = 167200732;
+
         /// <summary>
         /// "%s looted %s from %s." (category 110, 60420421): looter name, item low id, high id, QL, item name, corpse name.
         /// Live sends it from the chat server (retail 2026-10-28, "Kustephe looted Battered Low-Tech Armor Shorts from

@@ -647,6 +647,56 @@ namespace ZoneEngine_New.Core.Inventory
                         WithUseLocation(eventTarget.ResolveRequirement, usedFrom)));
         }
 
+        /// <summary>
+        /// Why no <see cref="EventType.OnUseItemOn"/> function took the item <paramref name="criteria"/> names, when the
+        /// functions written for it (a SecondaryItemTemplate EqualTo check on its low id) all fail: their failing checks,
+        /// each read as the function reads it. A Shining Ancient Statue 229067 teleports for the Enel key 226987 only
+        /// with [GOS GreaterThan 0]. Null when no function is written for the item or one of them passes; empty when
+        /// they fail but no single check can be named (an Or, a Not or a subject selector in the expression).
+        /// </summary>
+        public IReadOnlyList<UnmetRequirement>? UnmetUseItemOnCriteria(Character eventTarget, Character? source,
+            SpellCriteria criteria)
+        {
+            ArgumentNullException.ThrowIfNull(eventTarget);
+            ArgumentNullException.ThrowIfNull(criteria);
+
+            if (!SpellList.TryGetValue(EventType.OnUseItemOn, out List<ItemSpell>? spells))
+                return null;
+
+            List<UnmetRequirement>? unmet = null;
+            foreach (ItemSpell spell in spells)
+            {
+                if (!spell.Requirements.Exists(requirement => IsEventCriterion(requirement)
+                        && (CharacterStat)requirement.StatNumber == CharacterStat.SecondaryItemTemplate
+                        && (Operator)requirement.Operator == Operator.EqualTo
+                        && requirement.Value == criteria.SecondaryItemTemplate))
+                    continue;
+                if (SpellRequirementsMet(eventTarget, source, spell, criteria))
+                    return null;
+
+                unmet ??= [];
+                // Only a plain And chain fails on each of its failing checks.
+                if (spell.Requirements.Exists(requirement => IsSubjectSelector(requirement)
+                        || (Operator)requirement.Operator is Operator.Or or Operator.Not
+                        || (Operator)requirement.ChildOperator == Operator.Or))
+                    continue;
+
+                Character applyOn = ResolveApplyOn(eventTarget, source, spell);
+                Func<CharacterStat, int> read = stat => criteria.Resolve(stat, id => applyOn.Stats.Get(id));
+                Func<ItemRequirement, bool?> resolve = WithUseLocation(applyOn.ResolveRequirement, criteria.SubjectSlot);
+                foreach (ItemRequirement requirement in spell.Requirements)
+                {
+                    if (IsRequirementLinkOperator(requirement) || IsEventCriterion(requirement)
+                        || EvaluateLeaf(requirement, read, resolve))
+                        continue;
+                    unmet.Add(new UnmetRequirement(requirement,
+                        StatCollection.Normalize(read((CharacterStat)requirement.StatNumber)), OnTarget: false));
+                }
+            }
+
+            return unmet;
+        }
+
         bool ExecuteSpell(
             Character target,
             Character? source,

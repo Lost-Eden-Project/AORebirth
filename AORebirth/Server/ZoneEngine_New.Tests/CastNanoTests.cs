@@ -857,7 +857,8 @@ namespace ZoneEngine_New.Tests
 
             Assert.IsTrue(UseCast(caster, items, FunctionType.PlayfieldNano, BuffId));
             Assert.AreEqual(1, caster.Buffs.Count);
-            Assert.AreEqual(1, local.Buffs.Count);
+            // Players only: an NPC on the playfield is not one of them.
+            Assert.AreEqual(0, local.Buffs.Count);
             Assert.AreEqual(0, stranger.Buffs.Count);
         }
 

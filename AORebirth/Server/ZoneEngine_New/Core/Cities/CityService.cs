@@ -110,6 +110,11 @@ namespace ZoneEngine_New.Core.Cities
         // Per player object, so a count a lost step never brought back ends with that login.
         readonly ConditionalWeakTable<Player, StrongBox<int>> _inFlight = new();
         readonly ConcurrentDictionary<TickStep, byte> _tickSteps = new();
+        // Houses a build request passed on the tick whose reservation is not in the cache yet, per district: the planner
+        // sends a whole plan in one burst (the headquarters first, City GUI 100e498a), so the requests behind the first are
+        // checked against the houses before them. Only the tick's check reads these; the store checks the rows again.
+        readonly Dictionary<(int, int), List<CityHouse>> _accepted = new();
+        readonly object _acceptedLock = new();
         Timer? _syncTimer;
         Timer? _dueTimer;
         int _syncing;
@@ -478,13 +483,13 @@ namespace ZoneEngine_New.Core.Cities
             return true;
         }
 
-        bool BeginWork(Player player)
+        bool BeginWork(Player player, int limit = MaxRequestsInFlight)
         {
             StrongBox<int> count = _inFlight.GetValue(player, _ => new StrongBox<int>());
             while (true)
             {
                 int current = Volatile.Read(ref count.Value);
-                if (current >= MaxRequestsInFlight)
+                if (current >= limit)
                     return false;
                 if (Interlocked.CompareExchange(ref count.Value, current + 1, current) == current)
                     return true;
@@ -780,53 +785,116 @@ namespace ZoneEngine_New.Core.Cities
                 return;
             }
 
-            BuildRefusal refusal = CityPlacement.Check(controller, template, message.Tile.X, message.Tile.Z, message.Rotation, state.Houses,
-                TemplateOf, Rules.MaxHousesPerPlot, allowMarket: true);
+            int characterId = player.Identity.Instance;
+            int instanceId = item.InstanceId, low = item.LowId, high = item.HighId, quality = item.Quality;
+            int tileX = message.Tile.X, tileZ = message.Tile.Z, rotation = message.Rotation;
+            (int, int) key = (controller.PlayfieldId, controller.Index);
+            var accepted = new CityHouse(0, template.Id, tileX, tileZ, rotation, characterId, true, DateTime.UtcNow, null, low, high, quality);
+            BuildRefusal refusal;
+            bool busy = false;
+            lock (_acceptedLock)
+            {
+                // Beside every house the cache holds and every one this district's earlier requests passed, so a plan's
+                // houses behind its new headquarters are checked with that headquarters standing.
+                refusal = CityPlacement.Check(controller, template, tileX, tileZ, rotation, HousesWithAccepted(key, Plot(key.Item1, key.Item2)),
+                    TemplateOf, Rules.MaxHousesPerPlot, allowMarket: true);
+                // A whole plan may be in flight at once; the district's house limit already bounds how many builds pass.
+                if (refusal == BuildRefusal.None && !(busy = !BeginWork(player, Math.Max(MaxRequestsInFlight, Rules.MaxHousesPerPlot))))
+                {
+                    if (!_accepted.TryGetValue(key, out List<CityHouse>? list))
+                        _accepted[key] = list = [];
+                    list.Add(accepted);
+                }
+            }
+
             if (refusal != BuildRefusal.None)
             {
                 SendRefusal(player, refusal, template);
                 return;
             }
 
-            if (!BeginWork(player))
-                return;
-            int characterId = player.Identity.Instance;
-            int instanceId = item.InstanceId, low = item.LowId, high = item.HighId, quality = item.Quality;
-            int tileX = message.Tile.X, tileZ = message.Tile.Z, rotation = message.Rotation;
-            CityManagePermission permission = ManagePermission();
-            Queue((controller.PlayfieldId, controller.Index), () =>
+            if (busy)
             {
-                CityWriteResult reserved;
+                SendText(player, "Your earlier city changes are still being made. Try that house again in a moment.");
+                return;
+            }
+
+            CityManagePermission permission = ManagePermission();
+            Queue(key, () =>
+            {
                 try
                 {
-                    reserved = _store.ReserveHouse(controller, _catalog, organizationId, characterId, template, tileX, tileZ, rotation,
-                        low, high, quality, permission);
-                }
-                catch
-                {
-                    EndWork(player);
-                    throw;
-                }
-
-                if (reserved.Status != CityWriteStatus.Done || reserved.State == null)
-                {
-                    EndWork(player);
-                    Refresh(controller.PlayfieldId, controller.Index);
-                    Dispatch(player, () =>
+                    CityWriteResult reserved;
+                    try
                     {
-                        if (reserved.Status == CityWriteStatus.Refused)
-                            SendRefusal(player, reserved.Refusal, template);
-                        else
-                            SendText(player, "The house could not be built.");
-                    });
-                    return;
-                }
+                        reserved = _store.ReserveHouse(controller, _catalog, organizationId, characterId, template, tileX, tileZ, rotation,
+                            low, high, quality, permission);
+                    }
+                    catch
+                    {
+                        EndWork(player);
+                        throw;
+                    }
 
-                Publish(reserved.State);
-                long houseId = reserved.HouseId;
-                DispatchOrElse(player, () => TakeHouseItem(player, controller, template, organizationId, houseId, slot, instanceId),
-                    () => AbandonHouse(player, controller, houseId), TickStepTimeout);
+                    if (reserved.Status != CityWriteStatus.Done || reserved.State == null)
+                    {
+                        EndWork(player);
+                        Refresh(controller.PlayfieldId, controller.Index);
+                        Dispatch(player, () =>
+                        {
+                            if (reserved.Status == CityWriteStatus.Refused)
+                                SendRefusal(player, reserved.Refusal, template);
+                            else
+                                SendText(player, "The house could not be built.");
+                        });
+                        return;
+                    }
+
+                    Publish(reserved.State);
+                    long houseId = reserved.HouseId;
+                    DispatchOrElse(player, () => TakeHouseItem(player, controller, template, organizationId, houseId, slot, instanceId),
+                        () => AbandonHouse(player, controller, houseId), TickStepTimeout);
+                }
+                finally
+                {
+                    // After the publish: the cache now holds the reservation, or the district as the store refused it.
+                    lock (_acceptedLock)
+                        if (_accepted.TryGetValue(key, out List<CityHouse>? list))
+                        {
+                            int at = list.FindIndex(h => ReferenceEquals(h, accepted));
+                            if (at >= 0)
+                                list.RemoveAt(at);
+                            if (list.Count == 0)
+                                _accepted.Remove(key);
+                        }
+                }
             });
+        }
+
+        /// <summary>
+        /// The district's houses and the ones its passed requests are still reserving. A reservation the cache already
+        /// holds (a sync read it before its own publish) is counted once. Under <see cref="_acceptedLock"/>.
+        /// </summary>
+        IReadOnlyList<CityHouse> HousesWithAccepted((int, int) key, CityPlotState state)
+        {
+            if (!_accepted.TryGetValue(key, out List<CityHouse>? accepted) || accepted.Count == 0)
+                return state.Houses;
+            var houses = new List<CityHouse>(state.Houses);
+            foreach (CityHouse house in accepted)
+                if (!state.Houses.Any(h => h.BuiltBy == house.BuiltBy && h.TemplateId == house.TemplateId
+                        && h.TileX == house.TileX && h.TileZ == house.TileZ && h.Rotation == house.Rotation))
+                    houses.Add(house);
+            return houses;
+        }
+
+        /// <summary>The houses this instance's build requests passed and are still reserving, for tests.</summary>
+        internal int AcceptedBuilds
+        {
+            get
+            {
+                lock (_acceptedLock)
+                    return _accepted.Values.Sum(list => list.Count);
+            }
         }
 
         /// <summary>

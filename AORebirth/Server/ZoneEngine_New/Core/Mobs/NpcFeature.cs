@@ -113,5 +113,16 @@ namespace ZoneEngine_New.Core.Mobs
         /// Combine with <see cref="NoMove"/> for an NPC whose body can walk.
         /// </summary>
         NoRotate,
+
+        /// <summary>
+        /// Never gives up on an enemy it hates while that enemy can still be fought: losing sight of it (a pillar, a
+        /// corner, a ramp) does not take it off the hate list, nor does distance from the NPC or from the NPC's home
+        /// (Gameplay.json leash). The enemy leaves the hate list only by dying, leaving the playfield or going out of
+        /// the fight (a GM hiding, a resetting NPC), and the NPC resets only once that list is empty. It chases a hated
+        /// enemy it cannot see; with <see cref="NoMove"/> it waits for one hiding out of sight or in its reach. An enemy
+        /// it can see but never reach or hit (standing out of reach, on a ledge the NPC cannot get to) still resets it,
+        /// so it cannot be farmed from safety. For bosses whose fight runs round cover.
+        /// </summary>
+        StickyAggro,
     }
 }

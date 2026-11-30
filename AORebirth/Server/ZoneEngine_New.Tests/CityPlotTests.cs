@@ -42,7 +42,7 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// </summary>
 [TestClass]
 [DoNotParallelize]
-public sealed class CityPlotTests
+public sealed partial class CityPlotTests
 {
     const int Playfield = 585;
     const int OrganizationId = 4242;
@@ -1134,7 +1134,43 @@ public sealed class CityPlotTests
         Assert.AreEqual(-0.002f, rig.Store.ChargedPlots[0].Delta, 0.0001f);
     }
 
-    sealed class Rig : IDisposable
+    /// <summary>
+    /// Lost Eden 2026-11-30 pf 550: the raided controller never lost charge. Hackers drain 5% as they land (73 m out) and
+    /// 5% a minute after; a second hacker's drain right after the first was held back to be batched with a later drain
+    /// and lost when none came. Every drain is written, from the landing too.
+    /// </summary>
+    [TestMethod]
+    public void EveryHackerDrainIsWrittenEvenTwoInAQuickRowFromTheLanding()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        var items = new Items();
+        var director = new NpcCharacter(new Identity(IdentityType.SimpleChar, 1_033_442), items)
+        {
+            Playfield = rig.Field, Position = new Vector3(100, 10, 100)
+        };
+        ((ConcurrentDictionary<(int, int), NpcCharacter>)Get(rig.Cities, "_raids"))[(Playfield, 0)] = director;
+        ((ConcurrentDictionary<int, CityControllerDefinition>)Get(rig.Cities, "_raidDistricts"))[director.Identity.Instance] = Controller(out _);
+
+        // Two waves' hackers at the landing, 73 m from the controller, draining in the same second.
+        NpcCharacter Hacker(int instance) => new(new Identity(IdentityType.SimpleChar, instance), items)
+        {
+            Playfield = rig.Field, Position = new Vector3(100, 10, 173), ScriptOwner = director, ScriptSpawnDepth = 1
+        };
+        NpcCharacter first = Hacker(1_033_443), second = Hacker(1_033_444);
+        rig.OnTick(() =>
+        {
+            rig.Cities.DrainNear(rig.Field, first, 500, 0.05f);
+            rig.Cities.DrainNear(rig.Field, second, 500, 0.05f);
+        });
+        rig.Settle();
+
+        Assert.AreEqual(2, rig.Store.ChargedPlots.Count, "both hackers' 5% reach the store, none waits on a later drain");
+        Assert.AreEqual(-0.10f, rig.Store.ChargedPlots[0].Delta + rig.Store.ChargedPlots[1].Delta, 0.0001f);
+        Assert.IsTrue(rig.Store.ChargedPlots.TrueForAll(c => (c.PlayfieldId, c.Index) == (Playfield, 0)), "the raided controller");
+    }
+
+    sealed partial class Rig : IDisposable
     {
         internal readonly Player Buyer;
         internal readonly Player Member;
@@ -1165,7 +1201,8 @@ public sealed class CityPlotTests
         /// <param name="headquarters">The headquarters template to use instead of a bare 20x20 one.</param>
         /// <param name="geometry">The city playfield's geometry; with it the playfield gets a world simulation.</param>
         /// <param name="secondDistrict">A second district on the playfield, its controller at (100, 10, 200).</param>
-        internal Rig(HouseTemplateDefinition? headquarters = null, PlayfieldGeometryData? geometry = null, bool secondDistrict = false)
+        internal Rig(HouseTemplateDefinition? headquarters = null, PlayfieldGeometryData? geometry = null, bool secondDistrict = false,
+            HouseTemplateDefinition? grid = null)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             OrganizationRules rules = OrganizationRules.Load(root, Log);
@@ -1177,7 +1214,7 @@ public sealed class CityPlotTests
             var items = new Items();
             Controller(out CityPlayfieldDefinition playfieldDefinition, secondDistrict);
             var catalog = new CityCatalog(new CityRules(), [playfieldDefinition],
-                [headquarters ?? Template(HeadquartersTemplate, HouseType.Headquarters, 20, 20), Template(GridTemplate, HouseType.Grid, 5, 5),
+                [headquarters ?? Template(HeadquartersTemplate, HouseType.Headquarters, 20, 20), grid ?? Template(GridTemplate, HouseType.Grid, 5, 5),
                     Template(CafeTemplate, HouseType.Normal, 5, 5)]);
             Store = new MemoryCityStore(catalog, rules, Form);
             IGameData gameData = Fake<IGameData>((method, args) => method.Name switch
@@ -1185,6 +1222,7 @@ public sealed class CityPlotTests
                 "get_Organizations" => rules,
                 "get_RootPath" => root,
                 nameof(IGameData.TryGetHashInstance) => TryGetHash(args!),
+                nameof(IGameData.GetPlayfieldGeometry) => geometry ?? new PlayfieldGeometryData(),
                 _ => throw new AssertFailedException("Unexpected game data call " + method.Name)
             });
 
@@ -1745,6 +1783,12 @@ public sealed class CityPlotTests
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;
         public bool TransferToPlayfield(ZoneEngine_New.Core.Playfield.Playfield destination, Vector3 landing) => false;
+        internal readonly List<(ZoneEngine_New.Core.Playfield.Playfield World, Vector3 Landing, AORebirth.Core.Vector.Quaternion Heading)> Transfers = [];
+        public bool TransferToPlayfield(ZoneEngine_New.Core.Playfield.Playfield destination, Vector3 landing, AORebirth.Core.Vector.Quaternion heading)
+        {
+            lock (Transfers) Transfers.Add((destination, landing, heading));
+            return true;
+        }
         public void Send(byte[] packet) { }
         public void Send(MessageBody body) { lock (Sent) Sent.Add(body); }
         public void Send(MessageBody body, int sender, int receiver) => Send(body);

@@ -47,11 +47,21 @@
             "Passive",
             "Persistent",
             "Combat",
-            "NoRotate"
+            "NoRotate",
+            "StickyAggro"
           ]
         }
       },
       "Hates": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "integer"
+        }
+      },
+      "IgnoresWearers": {
         "type": [
           "array",
           "null"
