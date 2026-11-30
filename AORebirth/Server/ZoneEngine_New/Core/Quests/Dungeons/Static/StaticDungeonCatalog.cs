@@ -156,7 +156,8 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
 
         sealed record Snapshot(IReadOnlyDictionary<MissionPlacementIdentity, EntranceDungeons> ByEntrance,
             IReadOnlyDictionary<MissionPlacementIdentity, StaticDungeonBlueprint> ByKey,
-            IReadOnlyDictionary<int, StaticDungeonSitePool> Sites, IReadOnlyList<string> Problems);
+            IReadOnlyDictionary<int, StaticDungeonSitePool> Sites, IReadOnlyList<string> Problems,
+            IReadOnlyDictionary<string, StaticDungeonBlueprint> ByQuestStep);
 
         readonly IGameData _gameData;
         readonly MissionDestinationSource _entrances;
@@ -164,7 +165,8 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         readonly IItemTemplateCatalog _items;
         readonly IZoneLogger _logger;
         volatile Snapshot _snapshot = new(new Dictionary<MissionPlacementIdentity, EntranceDungeons>(),
-            new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>(), new Dictionary<int, StaticDungeonSitePool>(), []);
+            new Dictionary<MissionPlacementIdentity, StaticDungeonBlueprint>(), new Dictionary<int, StaticDungeonSitePool>(), [],
+            new Dictionary<string, StaticDungeonBlueprint>(StringComparer.Ordinal));
 
         public StaticDungeonCatalog(IGameData gameData, MissionDestinationSource entrances, DungeonLayoutGenerator layouts,
             IItemTemplateCatalog items, IZoneLogger logger)
@@ -206,6 +208,16 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         /// <summary>The dungeon whose instances are recorded under <paramref name="key"/> (<see cref="StaticDungeonBlueprint.Key"/>).</summary>
         public bool TryGetByKey(MissionPlacementIdentity key, out StaticDungeonBlueprint blueprint)
             => _snapshot.ByKey.TryGetValue(key, out blueprint!);
+
+        /// <summary>
+        /// The quest dungeon a holder of <paramref name="step"/> is sent to: the first loaded file (in file order) that lists
+        /// it. The journal points the step at that dungeon's entrance and names its building, as live did.
+        /// </summary>
+        public bool TryGetQuestDungeon(string step, out StaticDungeonBlueprint blueprint)
+        {
+            blueprint = null!;
+            return !string.IsNullOrEmpty(step) && _snapshot.ByQuestStep.TryGetValue(step, out blueprint!);
+        }
 
         /// <summary>True when any dungeon, quest dungeons included, is behind the entrance.</summary>
         public bool HasEntrance(Identity entrance)
@@ -310,7 +322,15 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 byEntrance[entrance] = new EntranceDungeons(defaults.GetValueOrDefault(entrance),
                     questDungeons.TryGetValue(entrance, out List<StaticDungeonBlueprint>? quests) ? quests.AsReadOnly() : []);
 
-            _snapshot = new Snapshot(byEntrance, byKey, sites, problems.AsReadOnly());
+            var byQuestStep = new Dictionary<string, StaticDungeonBlueprint>(StringComparer.Ordinal);
+            foreach (List<StaticDungeonBlueprint> behind in questDungeons.Values)
+                foreach (StaticDungeonBlueprint quest in behind)
+                    foreach (string step in quest.Quests)
+                        if (!byQuestStep.TryGetValue(step, out StaticDungeonBlueprint? first)
+                            || string.Compare(quest.FileName, first.FileName, StringComparison.OrdinalIgnoreCase) < 0)
+                            byQuestStep[step] = quest;
+
+            _snapshot = new Snapshot(byEntrance, byKey, sites, problems.AsReadOnly(), byQuestStep);
             _logger.Info(string.Format(CultureInfo.InvariantCulture, "GameData static dungeons={0} entrances={1} sitePools={2} problems={3}",
                 byKey.Count, byEntrance.Count, sites.Count, problems.Count));
             return new GameDataReloadResult(Name, true, byKey.Count, problems);

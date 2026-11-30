@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Core.Quests
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Text;
 
     using LostEden.Protocol.GameData;
@@ -13,6 +14,9 @@ namespace ZoneEngine_New.Core.Quests
     using ZoneEngine_New.Core.GameData;
     using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Quests.Dungeons;
+    using ZoneEngine_New.Core.Quests.Dungeons.Static;
+
+    using Utility.GameData.Missions;
 
     /// <summary>
     /// Client journal entries for Quests.json quests, laid out like the retail Rubi-Ka tutorial chain
@@ -88,6 +92,22 @@ namespace ZoneEngine_New.Core.Quests
         /// waypoint (captured journals, PR #46): talk and use 24, return 23, assemble 18, deliver 6, use on an object 8.
         /// The protocol values live here, by action, not in the content.
         /// </summary>
+        /// <summary>
+        /// An EscortItem step bound to one world item (Objective.WorldItemInstance, the Cama Phase 3 calibration steps):
+        /// live's use-on-object action, captured 2026-11-27 (team request 46): version 8, icon 11342, slot type 0xD2FE,
+        /// the tool's hash in Identity04 and the device's Terminal in Identity0C.
+        /// </summary>
+        static readonly ActionLayout BoundEscortLayout = new(8, 11342, 0xD2FE, TargetInSlot3: false, NamesTarget: false);
+
+        /// <summary>Live's identity type for the ruin a bound step's device stands in (IdentityB4, ACGBuildingGeneratorData).</summary>
+        const int RuinIdentityType = 0xC79F;
+
+        /// <summary>
+        /// Live lists a bound step's device in PairsC8 three times, with 4, 2 and 1 (captured KHAD and XEEK journals). Live's
+        /// other three pairs name a MissionKey this server does not mint for Quests.json steps; they are left out.
+        /// </summary>
+        static readonly int[] BoundDevicePairFlags = [4, 2, 1];
+
         static readonly Dictionary<string, ActionLayout> WaypointLayouts = new(StringComparer.Ordinal)
         {
             ["TalkTo"] = new(24, DefaultIconId, 0xD2FC, TargetInSlot3: false, NamesTarget: false),
@@ -180,6 +200,19 @@ namespace ZoneEngine_New.Core.Quests
                 layout = new ActionLayout(DungeonMissionTypes.Action((MissionRollType)dungeon.MissionType),
                     DefaultIconId, dungeon.MissionType == (int)MissionRollType.FindPerson ? 0xD2F1 : 0xD2FC, TargetInSlot3: false);
 
+            // A step bound to one device: live names the tool and the device, the ruin it stands in, and points at the
+            // ruin's entrance (the static dungeon file that lists the step).
+            Identity? boundDevice = !isDungeon && BoundDevice(template) is uint deviceInstance
+                ? new Identity { Type = IdentityType.Terminal, Instance = unchecked((int)deviceInstance) } : null;
+            StaticDungeonBlueprint? ruin = null;
+            if (boundDevice != null)
+            {
+                layout = BoundEscortLayout;
+                if (player.Playfield?.GetService<StaticDungeonCatalog>() is StaticDungeonCatalog ruins
+                    && ruins.TryGetQuestDungeon(template.Hash, out StaticDungeonBlueprint found))
+                    ruin = found;
+            }
+
             // Retail's per-quest slot pair: the action's UnknownId7 instance and UnknownArray1's entry share their low
             // 27 bits. Their meaning is unknown; any stable value per quest is sent.
             int slot = 0x04000000 | (journalInstance & 0x00FFFFFF);
@@ -218,7 +251,7 @@ namespace ZoneEngine_New.Core.Quests
                     : layout?.IconId ?? DefaultIconId,
                 Unknown70 = 7200,
                 Unknown74 = 7200,
-                Actions = layout == null ? [] : [Action(player, layout, template, quest, slot, isDungeon ? dungeon : null)],
+                Actions = layout == null ? [] : [Action(player, layout, template, quest, slot, isDungeon ? dungeon : null, boundDevice, ruin)],
                 Receivers = [Copy(player.Identity)],
                 Ints60 = [slot],
                 Ints50 = [],
@@ -228,11 +261,16 @@ namespace ZoneEngine_New.Core.Quests
                 Unknown4C = string.Equals(template.Action, QuestTemplate.KillMultipleAction, StringComparison.Ordinal)
                     ? template.RequiredCount : 0,
                 UnknownB0 = template.QasInstance,
-                IdentityB4 = new Identity(),
+                // A bound step's ruin: the building its quest dungeon is recorded under, live's generator instance.
+                IdentityB4 = ruin != null && ruin.Key.IdentityType == (uint)DungeonLayoutGenerator.BuildingIdentityType
+                    ? new Identity { Type = (IdentityType)RuinIdentityType, Instance = unchecked((int)ruin.Key.IdentityInstance) }
+                    : new Identity(),
                 // Original Find Person capture 20261011-215642, IN32: the exact person is also listed with flag 64.
                 PairsC8 = isDungeon && dungeon.MissionType == (int)MissionRollType.FindPerson && dungeon.ObjectiveNpc != null
                     ? [new KeyValuePair<Identity, int>(dungeon.ObjectiveNpc.Identity, 64)]
-                    : [],
+                    : boundDevice is Identity device
+                        ? [.. BoundDevicePairFlags.Select(pairFlag => new KeyValuePair<Identity, int>(Copy(device), pairFlag))]
+                        : [],
                 UnknownD4 = 7,
                 IdentitiesD8 = []
             };
@@ -246,8 +284,13 @@ namespace ZoneEngine_New.Core.Quests
             };
         }
 
+        /// <summary>The Terminal instance an EscortItem step closes on, when it is bound to one.</summary>
+        static uint? BoundDevice(QuestTemplate template)
+            => string.Equals(template.Action, QuestTemplate.EscortItemAction, StringComparison.Ordinal)
+                && template.Objective.WorldItemInstance is uint instance && instance != 0 ? instance : null;
+
         static QuestActionInfo Action(Player player, ActionLayout layout, QuestTemplate template, PlayerQuest quest, int slot,
-            Dungeons.QuestDungeonParameters? dungeon)
+            Dungeons.QuestDungeonParameters? dungeon, Identity? boundDevice = null, StaticDungeonBlueprint? ruin = null)
         {
             int target = FourCc(template.Objective.Npc);
             var objectiveItem = template.IsFindItem ? dungeon?.ObjectiveItem : null;
@@ -284,6 +327,12 @@ namespace ZoneEngine_New.Core.Quests
                         break;
                 }
             }
+            if (boundDevice is Identity device)
+            {
+                actionIdentity = new Identity { Type = IdentityType.MobHash, Instance = FourCc(template.Objective.SpecItem) };
+                destinationIdentity = Copy(device);
+                npcIdentity = new Identity();
+            }
             DateTime expires = quest.ExpiresAtUtc ?? quest.AssignedAtUtc + DisplayedLifetime;
             uint expiresOnClient = ClientExpiry(player, DateTime.SpecifyKind(expires, DateTimeKind.Utc), DateTime.UtcNow);
 
@@ -300,6 +349,15 @@ namespace ZoneEngine_New.Core.Quests
             LostEden.Protocol.GameData.Vector3? waypointPosition = dungeon != null
                 ? new LostEden.Protocol.GameData.Vector3(dungeon.EntranceX, dungeon.EntranceY, dungeon.EntranceZ)
                 : waypointPoint;
+            // A bound step's ruin: live sends its entrance's exact catalog position (LocalXBits/LocalYBits/LocalZBits).
+            if (dungeon == null && ruin != null)
+            {
+                MissionEntrancePlacement door = ruin.Entrance;
+                waypoint = new QuestWaypoint { Playfield = door.PlayfieldId };
+                waypointPlayfield = new Identity { Type = (IdentityType)WaypointPlayfieldType, Instance = door.PlayfieldId };
+                waypointPosition = new LostEden.Protocol.GameData.Vector3(BitConverter.UInt32BitsToSingle(door.LocalXBits),
+                    BitConverter.UInt32BitsToSingle(door.LocalYBits), BitConverter.UInt32BitsToSingle(door.LocalZBits));
+            }
 
             return new QuestActionInfo
             {

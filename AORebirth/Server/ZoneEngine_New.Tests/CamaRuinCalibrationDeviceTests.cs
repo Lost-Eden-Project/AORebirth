@@ -212,6 +212,52 @@ public sealed class CamaRuinCalibrationDeviceTests
     }
 
     [TestMethod]
+    public void TheJournalNamesTheTunerTheDeviceAndTheRuinAndPointsAtItsDoor()
+    {
+        // Live's KHAD journal (QuestFullUpdate 16:25:58, team request 46): action 8, Identity04 MobHash CATU, Identity0C
+        // Terminal 1500382306, Identity64 type 54014, WorldPos Playfield2:4321 with 100000/100000 and An Icy Door's exact
+        // catalog position; IdentityB4 the ruin (ACGBuildingGeneratorData 14781372); the device in PairsC8 with 4, 2, 1.
+        DungeonRig rig = D;
+        foreach ((string step, uint generator, int device) in new[] { ("KHAD", KhadRuin, KhadDevice), ("GMZO", GmzoRuin, GmzoDevice) })
+        {
+            Player holder = rig.AddPlayer(4610100 + device % 97, step);
+            Quest entry = rig.Session(holder).Sent.OfType<QuestFullUpdateMessage>()
+                .SelectMany(update => update.Quests).Last(quest => quest.Identity.Instance == QuestJournal.JournalInstance(step));
+            Assert.AreEqual(1, entry.Actions.Count, step + ": one action");
+            QuestActionInfo action = entry.Actions[0];
+            Assert.AreEqual(8, action.Type, step);
+            Assert.AreEqual(IdentityType.MobHash, action.Identity04.Type, step + ": the tuner's hash");
+            Assert.AreEqual(QuestJournal.FourCc("CATU"), action.Identity04.Instance, step);
+            Assert.AreEqual(1128354901, action.Identity04.Instance, "CATU as live sent it");
+            Assert.AreEqual(IdentityType.Terminal, action.Identity0C.Type, step + ": the device");
+            Assert.AreEqual(device, action.Identity0C.Instance, step + ": the step's own device");
+            Assert.AreEqual(0, action.Identity14.Instance);
+            Assert.AreEqual(0, action.Identity1C.Instance);
+            Assert.AreEqual(0xD2FE, (int)action.Identity64.Type, step);
+            Assert.AreEqual(IdentityType.Playfield2, action.WorldPos.Playfield.Type, step + ": the waypoint is outdoors");
+            Assert.AreEqual(Penumbra, action.WorldPos.Playfield.Instance, step);
+            Assert.AreEqual(100000, action.WorldPos.X);
+            Assert.AreEqual(100000, action.WorldPos.Z);
+            Assert.AreEqual(rig.Door.LocalXBits, BitConverter.SingleToUInt32Bits(action.WorldPos.Offset.X), step + ": An Icy Door's exact x");
+            Assert.AreEqual(rig.Door.LocalZBits, BitConverter.SingleToUInt32Bits(action.WorldPos.Offset.Z), step + ": An Icy Door's exact z");
+            Assert.AreEqual(0x450FAB12u, BitConverter.SingleToUInt32Bits(action.WorldPos.Offset.X), "the x bits live sent");
+            Assert.AreEqual(0x44564FCAu, BitConverter.SingleToUInt32Bits(action.WorldPos.Offset.Z), "the z bits live sent");
+            Assert.AreEqual(0xC79F, (int)entry.IdentityB4.Type, step + ": the ruin");
+            Assert.AreEqual((int)generator, entry.IdentityB4.Instance, step + ": the step's own ruin");
+            CollectionAssert.AreEqual(new[] { 4, 2, 1 }, entry.PairsC8.Where(pair => pair.Key.Type == IdentityType.Terminal && pair.Key.Instance == device)
+                .Select(pair => pair.Value).ToArray(), step + ": the device in PairsC8");
+        }
+
+        // A bound step with no ruin file loaded still names the tuner and its device, and sends no waypoint or ruin.
+        Player xeek = rig.AddPlayer(4610200, "XEEK");
+        Quest xeekEntry = rig.Session(xeek).Sent.OfType<QuestFullUpdateMessage>().SelectMany(update => update.Quests)
+            .Last(quest => quest.Identity.Instance == QuestJournal.JournalInstance("XEEK"));
+        Assert.AreEqual(XeekDevice, xeekEntry.Actions.Single().Identity0C.Instance);
+        Assert.AreEqual(0, xeekEntry.Actions.Single().WorldPos.Playfield.Instance);
+        Assert.AreEqual(0, xeekEntry.IdentityB4.Instance);
+    }
+
+    [TestMethod]
     public void AQuestRuinFileIsCheckedAndOneStepOpensOneRuin()
     {
         DungeonRig rig = D;
@@ -385,7 +431,8 @@ public sealed class CamaRuinCalibrationDeviceTests
 
             Assert.IsTrue(entrances.TryGetByIdentity((uint)IdentityType.ACGEntrance, IcyDoor, out _door));
             Set(_exterior, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = Penumbra });
-            Set(_exterior, "_serviceProvider", new ServiceCollection().AddSingleton(_quests).AddSingleton<IGameData>(data).BuildServiceProvider());
+            Set(_exterior, "_serviceProvider", new ServiceCollection().AddSingleton(_quests).AddSingleton<IGameData>(data).AddSingleton(Catalog)
+                .BuildServiceProvider());
         }
 
         /// <summary>A player at An Icy Door, holding <paramref name="step"/> when given.</summary>
@@ -413,6 +460,8 @@ public sealed class CamaRuinCalibrationDeviceTests
         }
 
         internal Session Session(Player player) => _sessions[player];
+
+        internal MissionEntrancePlacement Door => _door;
     }
 
     /// <summary>The instance table in memory, with the real table's unique keys.</summary>
