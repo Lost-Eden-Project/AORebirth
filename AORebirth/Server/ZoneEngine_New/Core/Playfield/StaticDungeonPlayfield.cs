@@ -180,7 +180,9 @@ public sealed class StaticDungeonPlayfield : AcgDungeonPlayfield
                 foreach (StaticDungeonSpot spot in PickSpots(room.Chests, random, placement, taken))
                 {
                     NVector3 world = SpotWorld(placement, spot);
-                    ChestSpawnDefinition appearance = appearances[random.Next(appearances.Length)];
+                    int kind = random.Next(appearances.Length);
+                    ChestSpawnDefinition appearance = appearances[kind];
+                    IReadOnlyList<Mobs.MobItemTableEntry> loot = chests.LootFor(chests.Templates[kind]);
                     var chest = new Chest(new Identity { Type = IdentityType.Container, Instance = ids.Allocate() }, Chest.LootCapacity, chests.LockDifficulty)
                     {
                         Playfield = this,
@@ -188,12 +190,15 @@ public sealed class StaticDungeonPlayfield : AcgDungeonPlayfield
                         Rotation = Door.Heading(spot.Heading != null ? (StaticDungeonCatalog.YawDegrees(spot.Heading) + turn * 90) % 360 : random.Next(360)),
                         SpawnSource = SpawnSource.ContentPlacement,
                         SpawnDefinition = appearance,
-                        CollisionRadius = ChestRadius(appearance)
+                        CollisionRadius = ChestRadius(appearance),
+                        RolledTable = loot,
+                        RolledQuality = chests.Quality,
+                        RolledFrom = Blueprint.Name
                     };
                     // The chest's item table rolls exactly as an NPC corpse's does, at the dungeon's chest quality; its
                     // items live in memory for this instance and become rows only when a player takes them.
                     rolled.Clear();
-                    LootableDynel.RollItemTable(chests.LootTable, chests.Quality, minter, Chest.LootCapacity, 0, rolled);
+                    LootableDynel.RollItemTable(loot, chests.Quality, minter, Chest.LootCapacity, 0, rolled);
                     for (int slot = 0; slot < rolled.Count; slot++)
                     {
                         (int lowId, int highId, int quality) = rolled[slot];
@@ -226,7 +231,7 @@ public sealed class StaticDungeonPlayfield : AcgDungeonPlayfield
     }
 
     /// <summary>The spots of <paramref name="sites"/> this room gets this time: the rolled count, distinct, clear of what stands already.</summary>
-    static List<StaticDungeonSpot> PickSpots(StaticDungeonSiteKind sites, Random random, AORebirth.World.Collision.DungeonRoomPlacement placement,
+    internal static List<StaticDungeonSpot> PickSpots(StaticDungeonSiteKind sites, Random random, AORebirth.World.Collision.DungeonRoomPlacement placement,
         List<NVector3> taken)
     {
         var picked = new List<StaticDungeonSpot>();
@@ -261,7 +266,7 @@ public sealed class StaticDungeonPlayfield : AcgDungeonPlayfield
     }
 
     /// <summary>A pool spot (template X and Z, height above the floor) in this placed room.</summary>
-    static NVector3 SpotWorld(AORebirth.World.Collision.DungeonRoomPlacement placement, StaticDungeonSpot spot)
+    internal static NVector3 SpotWorld(AORebirth.World.Collision.DungeonRoomPlacement placement, StaticDungeonSpot spot)
     {
         float[] p = spot.Position!;
         return placement.TransformTemplatePoint(new NVector3(p[0], placement.Template.TemplatePos.Y + p[1], p[2]));

@@ -28,6 +28,7 @@ namespace ZoneEngine_New.Core.Commands
         private readonly IGameData _gameData;
         private readonly IItemTemplateCatalog _items;
         private readonly HashItemMinter _minter;
+        private readonly LootTableReport _report;
 
         public NpcCommand(IGameData gameData, IItemTemplateCatalog items, HashItemMinter minter)
         {
@@ -37,6 +38,7 @@ namespace ZoneEngine_New.Core.Commands
             _gameData = gameData;
             _items = items;
             _minter = minter;
+            _report = new LootTableReport(gameData, items, minter);
         }
 
         public string Name => "npc";
@@ -598,52 +600,10 @@ namespace ZoneEngine_New.Core.Commands
             if ((itemTable == null || itemTable.Count == 0) && rows.Count == 0)
                 return [GetStatsAomlBuilder.BuildLink("(no item table)", title)];
 
-            foreach (MobItemTableEntry entry in itemTable ?? [])
-            {
-                if (entry == null || string.IsNullOrEmpty(entry.Hash))
-                    continue;
-
-                if (rows.Count > 0)
-                    rows.Add(string.Empty);
-                rows.Add(
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "{0} Chance {1}% x{2} levelMod={3}{4}",
-                        entry.Hash.Replace('"', '\''),
-                        entry.Chance,
-                        entry.Repeats,
-                        entry.LevelMod,
-                        entry.IgnoreLevel ? " ignoreLevel" : string.Empty));
-
-                instances.Clear();
-                _gameData.CollectHashLeafInstances(entry.Hash, instances);
-                var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < instances.Count; i++)
-                    names.Add(LootItemName(instances[i]));
-
-                if (names.Count == 0)
-                {
-                    rows.Add("  (nothing resolvable)");
-                    continue;
-                }
-
-                foreach (string name in names)
-                    rows.Add("  " + name);
-                itemCount += names.Count;
-            }
+            itemCount += _report.AppendTableRows(rows, itemTable);
 
             title = string.Format(CultureInfo.InvariantCulture, "{0} ({1} items)", title, itemCount);
-            IReadOnlyList<string> chunks = GetStatsAomlBuilder.ChunkRows(rows, GetStatsAomlBuilder.DefaultMaxBodyLength);
-            var lines = new List<string>(chunks.Count);
-            for (int i = 0; i < chunks.Count; i++)
-            {
-                string label = chunks.Count == 1
-                    ? title
-                    : string.Format(CultureInfo.InvariantCulture, "{0} ({1}/{2})", title, i + 1, chunks.Count);
-                lines.Add(GetStatsAomlBuilder.BuildLink(chunks[i], label));
-            }
-
-            return lines;
+            return LootTableReport.Links(rows, title);
         }
 
         /// <summary>
@@ -652,11 +612,6 @@ namespace ZoneEngine_New.Core.Commands
         /// </summary>
         IReadOnlyList<string> SimulateLoot(NpcCharacter npc, int rolls)
         {
-            const string Gold = "#FFD700";
-            const string Grey = "#A0A0A0";
-            const string Green = "#66FF66";
-            const string White = "#FFFFFF";
-
             MobTemplate? template = npc.MobTemplate;
             if (template == null)
                 return ["No mob template on target."];
@@ -682,101 +637,13 @@ namespace ZoneEngine_New.Core.Commands
                     drops[item] = drops.GetValueOrDefault(item) + 1;
             }
 
-            var rows = new List<string>
-            {
-                Font(White, npcName.Replace('"', '\'')) + Font(Grey, string.Format(
-                    CultureInfo.InvariantCulture, "  level {0}, {1} {2}", level, rolls, rolls == 1 ? "roll" : "rolls")),
-                Font(Grey, string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Items: {0} ({1:0.##} per corpse)   Empty corpses: {2} ({3:0.#}%)",
-                    totalItems,
-                    (double)totalItems / rolls,
-                    emptyCorpses,
-                    100.0 * emptyCorpses / rolls)),
-                string.Empty
-            };
-
-            if (drops.Count == 0)
-                rows.Add(Font(Grey, "Nothing dropped."));
-
-            // One row per item name: the quality range it dropped at, its drop count and effective rate.
-            var byName = new Dictionary<string, (int MinQl, int MaxQl, int Drops)>(StringComparer.OrdinalIgnoreCase);
-            foreach (KeyValuePair<(int LowId, int HighId, int Quality), int> drop in drops)
-            {
-                string name = LootDropName(drop.Key.LowId, drop.Key.HighId, drop.Key.Quality);
-                int quality = drop.Key.Quality;
-                byName[name] = byName.TryGetValue(name, out var seen)
-                    ? (Math.Min(seen.MinQl, quality), Math.Max(seen.MaxQl, quality), seen.Drops + drop.Value)
-                    : (quality, quality, drop.Value);
-            }
-
-            foreach (KeyValuePair<string, (int MinQl, int MaxQl, int Drops)> item in byName
-                         .OrderByDescending(d => d.Value.Drops)
-                         .ThenBy(d => d.Key, StringComparer.OrdinalIgnoreCase))
-            {
-                (int minQl, int maxQl, int count) = item.Value;
-                string quality = minQl == maxQl
-                    ? minQl.ToString(CultureInfo.InvariantCulture)
-                    : string.Format(CultureInfo.InvariantCulture, "{0}-{1}", minQl, maxQl);
-                rows.Add(
-                    Font(Gold, "QL " + quality) + "  "
-                    + Font(White, item.Key) + "  "
-                    + Font(Grey, string.Format(
-                        CultureInfo.InvariantCulture, "{0} {1}", count, count == 1 ? "drop" : "drops")) + "  "
-                    + Font(Green, string.Format(CultureInfo.InvariantCulture, "{0:0.##}%", 100.0 * count / rolls)));
-            }
-
-            string title = string.Format(
-                CultureInfo.InvariantCulture, "{0} loot roll x{1} ({2} items)", npcName, rolls, byName.Count);
-            IReadOnlyList<string> chunks = GetStatsAomlBuilder.ChunkRows(rows, GetStatsAomlBuilder.DefaultMaxBodyLength);
-            var lines = new List<string>(chunks.Count);
-            for (int i = 0; i < chunks.Count; i++)
-            {
-                string label = chunks.Count == 1
-                    ? title
-                    : string.Format(CultureInfo.InvariantCulture, "{0} ({1}/{2})", title, i + 1, chunks.Count);
-                lines.Add(GetStatsAomlBuilder.BuildLink(chunks[i], label.Replace('"', '\'')));
-            }
-
-            return lines;
-
-            static string Font(string color, string text) => "<font color=" + color + ">" + text + "</font>";
+            string heading = LootTableReport.Heading(npcName, string.Format(
+                CultureInfo.InvariantCulture, "level {0}, {1} {2}", level, rolls, rolls == 1 ? "roll" : "rolls"));
+            string title = string.Format(CultureInfo.InvariantCulture, "{0} loot roll x{1}", npcName, rolls);
+            return _report.RollLinks(title, heading, "corpse", rolls, emptyCorpses, totalItems, drops);
         }
 
-        /// <summary>The name the rolled item would carry at its quality (built without an instance id).</summary>
-        string LootDropName(int lowId, int highId, int quality)
-        {
-            string name;
-            try
-            {
-                name = _minter.Create(lowId, highId, quality, ItemSource.Loot).Name;
-            }
-            catch (Exception)
-            {
-                name = string.Empty;
-            }
-
-            if (string.IsNullOrEmpty(name))
-                name = ItemName(lowId);
-
-            // A double quote would terminate the text:// href.
-            return name.Replace('"', '\'');
-        }
-
-        string LootItemName(HashInstance instance)
-        {
-            int[] ids = instance.TemplateIds;
-            string name = ids.Length > 0 ? ItemName(ids[0]) : "(none)";
-            if (ids.Length > 1)
-            {
-                string highName = ItemName(ids[^1]);
-                if (!string.Equals(name, highName, StringComparison.Ordinal))
-                    name = name + " / " + highName;
-            }
-
-            // A double quote would terminate the text:// href.
-            return name.Replace('"', '\'');
-        }
+        string LootItemName(HashInstance instance) => _report.LootItemName(instance);
 
         void AppendIdLists(List<string> lines, string label, List<List<int>> lists)
         {

@@ -13,7 +13,10 @@ namespace ZoneEngine_New.Core.Mobs
 
         public int Repeats { get; set; }
 
-        public int Chance { get; set; }
+        /// <summary>
+        /// Percent chance per repeat, above 0 up to 100. Fractions are allowed: 0.5 is 1 in 200, 0.05 is 1 in 2000.
+        /// </summary>
+        public double Chance { get; set; }
 
         public int LevelMod { get; set; }
 
@@ -33,12 +36,12 @@ namespace ZoneEngine_New.Core.Mobs
         public const int MaxQualityPercent = 1000;
 
         /// <summary>
-        /// A row a loot roll can use: a hash, at least one repeat, a chance from 1 to 100, no negative level window and a
+        /// A row a loot roll can use: a hash, at least one repeat, a chance above 0 up to 100, no negative level window and a
         /// quality percent from 1 to <see cref="MaxQualityPercent"/>.
         /// </summary>
         public static bool IsWellFormed(MobItemTableEntry? entry)
             => entry != null && !string.IsNullOrWhiteSpace(entry.Hash) && entry.Repeats > 0
-                && entry.Chance is > 0 and <= 100 && entry.LevelMod >= 0
+                && entry.Chance is > 0.0 and <= 100.0 && entry.LevelMod >= 0
                 && entry.QualityPercent is > 0 and <= MaxQualityPercent;
 
         /// <summary>The level this row's quality centres on for a mob (or mission) of <paramref name="level"/>.</summary>

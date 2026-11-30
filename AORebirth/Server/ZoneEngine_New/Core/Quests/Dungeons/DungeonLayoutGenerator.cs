@@ -366,6 +366,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         /// <summary>The journal icon for an objective kind, from the policy's MissionTypes.</summary>
         internal int Icon(MissionRollType type) => DungeonMissionTypes.Icon(type);
 
+        /// <summary>The loaded GameData/Dungeons presets; null while they failed to load.</summary>
+        public DungeonPresets? Presets => _definitions?.Presets;
+
         /// <summary>The request resolved against GameData/Dungeons for a mission of <paramref name="quality"/>; null with the reason.</summary>
         public ResolvedDungeon? Resolve(DungeonRequest? request, int quality, out string? problem)
         {

@@ -302,14 +302,14 @@ namespace ZoneEngine_New.Core.Entities
             }
         }
 
-        static bool RollChance(int chance)
+        static bool RollChance(double chance)
         {
             if (chance >= 100)
                 return true;
             if (chance <= 0)
                 return false;
 
-            return LootRandom.Next(1, 101) <= chance;
+            return LootRandom.NextDouble() * 100 < chance;
         }
 
         /// <summary>The QL window a drop centred on <paramref name="level"/> rolls in: ± <paramref name="percent"/>.</summary>

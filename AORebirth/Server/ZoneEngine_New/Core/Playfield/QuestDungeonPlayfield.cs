@@ -409,6 +409,50 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         return sites;
     }
 
+    /// <summary>
+    /// Where chests stand from the style's site pool: for each placed room, its template's PerRoom rolled on its recorded
+    /// spots as a static dungeon picks them, clear of the objective and of each other, each chest's kind rolled by weight
+    /// from the pool's chest kinds. Every chest stands unrotated: stock sends RK mission chests with an identity rotation
+    /// (2,522 of 2,522 recorded), whatever the room's turn.
+    /// </summary>
+    internal IReadOnlyList<MissionChestSite> PoolChestSites(AORebirth.World.Collision.DungeonWorldLayout dungeon,
+        ZoneEngine_New.Core.Quests.Dungeons.Static.StaticDungeonSitePool pool, Random random, Random kinds)
+    {
+        var sites = new List<MissionChestSite>();
+        var taken = new List<System.Numerics.Vector3>();
+        if (_objectiveNpc != null)
+            taken.Add(new System.Numerics.Vector3(_objectiveNpc.X, _objectiveNpc.Y, _objectiveNpc.Z));
+        if (_objectiveItem != null)
+            taken.Add(new System.Numerics.Vector3(_objectiveItem.X, _objectiveItem.Y, _objectiveItem.Z));
+        foreach (AORebirth.World.Collision.DungeonRoomPlacement placement in dungeon.Placements)
+        {
+            if (!pool.Rooms.TryGetValue(placement.Template.Name, out var room) || room.Chests == null)
+                continue;
+            foreach (var spot in StaticDungeonPlayfield.PickSpots(room.Chests, random, placement, taken))
+            {
+                System.Numerics.Vector3 world = StaticDungeonPlayfield.SpotWorld(placement, spot);
+                taken.Add(world);
+                sites.Add(new MissionChestSite(placement.Index, new AORebirth.Core.Vector.Vector3(world.X, world.Y, world.Z), 0, FromPool: true,
+                    Template: RollChestKind(pool.ChestTemplates, kinds)));
+            }
+        }
+        return sites;
+    }
+
+    static int? RollChestKind(IReadOnlyList<ZoneEngine_New.Core.Quests.Dungeons.Static.StaticDungeonChestKind> kinds, Random random)
+    {
+        if (kinds.Count == 0)
+            return null;
+        double pick = random.NextDouble() * kinds.Sum(kind => kind.Weight);
+        foreach (var kind in kinds)
+        {
+            pick -= kind.Weight;
+            if (pick < 0)
+                return kind.Template;
+        }
+        return kinds[^1].Template;
+    }
+
     bool IsObjectivePoint(System.Numerics.Vector3 placed)
         => (_objectiveNpc != null && placed.X == _objectiveNpc.X && placed.Y == _objectiveNpc.Y && placed.Z == _objectiveNpc.Z)
             || (_objectiveItem != null && placed.X == _objectiveItem.X && placed.Y == _objectiveItem.Y && placed.Z == _objectiveItem.Z);

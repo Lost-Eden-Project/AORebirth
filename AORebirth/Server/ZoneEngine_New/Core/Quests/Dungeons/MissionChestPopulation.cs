@@ -58,6 +58,9 @@ public sealed class MissionChestPopulation
 
     public void Retire() => _retired = true;
 
+    /// <summary>The rows a chest on <paramref name="site"/> rolls: the table of the kind it is drawn as, else the block's.</summary>
+    List<Mobs.MobItemTableEntry> LootFor(MissionChestSite site) => _chests.LootFor(site.Template ?? _chests.Template);
+
     /// <summary>Called from the dungeon's build. False (with <see cref="DeferredReason"/>) means try again on the next arrival.</summary>
     internal bool Populate(QuestDungeonPlayfield world, DungeonWorldLayout dungeon)
     {
@@ -67,7 +70,7 @@ public sealed class MissionChestPopulation
             return true;
         if (_parameters.Quality is < 1 or > QuestDungeonTemplate.MaxMissionQuality)
             return Defer("accepted-quality-unavailable");
-        if (_chests.LootTable is not { Count: > 0 } chestLoot)
+        if (!_chests.HasLoot && _chests.SitePool != true)
             return Defer("chest-loot-table-empty");
         IGameData data = world.GetRequiredService<IGameData>();
         IItemTemplateCatalog templates = world.GetRequiredService<IItemTemplateCatalog>();
@@ -75,9 +78,18 @@ public sealed class MissionChestPopulation
             return Defer("chest-collision-sphere-unavailable-or-invalid");
 
         // Placement is a function of the seed, so it is the same on every build of this dungeon.
-        IReadOnlyList<MissionChestSite> sites = _chests.Places
-            ? MissionChestPlacement.Plan(world.ChestSites(dungeon, _chests), _chests, new Random(unchecked(world.Layout.Seed * 48271)))
-            : [];
+        IReadOnlyList<MissionChestSite> sites;
+        if (_chests.SitePool == true)
+        {
+            Static.StaticDungeonSitePool? pool = world.GetService<PlayfieldManager>()?.StaticDungeons?.Catalog.SitesFor(world.Layout.Generator.TemplatePlayfield);
+            if (pool == null)
+                return Defer("chest-site-pool-missing style=" + world.Layout.Generator.TemplatePlayfield);
+            sites = world.PoolChestSites(dungeon, pool, new Random(unchecked(world.Layout.Seed * 48271)), new Random(unchecked(world.Layout.Seed * 16807 + 11)));
+        }
+        else
+            sites = _chests.Places
+                ? MissionChestPlacement.Plan(world.ChestSites(dungeon, _chests), _chests, new Random(unchecked(world.Layout.Seed * 48271)))
+                : [];
 
         int[]? stored = ReadStored();
         if (stored == null)
@@ -86,12 +98,13 @@ public sealed class MissionChestPopulation
             IItemInstanceIdAllocator ids = world.GetRequiredService<IItemInstanceIdAllocator>();
             var initial = new List<MissionChestInitialData>(sites.Count);
             var rolled = new List<(int LowId, int HighId, int Quality)>();
-            foreach (MissionChestSite _ in sites)
+            foreach (MissionChestSite site in sites)
             {
                 int container = ids.Allocate();
-                // The chest's item table rolls exactly as an NPC corpse's does, at the mission quality.
+                // The chest's item table (its kind's, else the block's) rolls exactly as an NPC corpse's does, at the
+                // mission quality.
                 rolled.Clear();
-                LootableDynel.RollItemTable(chestLoot, _parameters.Quality, minter, Chest.LootCapacity, 0, rolled);
+                LootableDynel.RollItemTable(LootFor(site), _parameters.Quality, minter, Chest.LootCapacity, 0, rolled);
                 var contents = new List<Item>(rolled.Count);
                 foreach ((int lowId, int highId, int quality) in rolled)
                     contents.Add(minter.CreateWithNewInstance(lowId, highId, quality, ItemSource.Loot));
@@ -132,19 +145,36 @@ public sealed class MissionChestPopulation
         var heading = new Random(unchecked(world.Layout.Seed * 31 + 7));
         // Which chests are locked comes from the seed too (the chest block's LockedChancePercent), at the mission quality.
         var locks = new Random(unchecked(world.Layout.Seed * 7349 + 3));
+        // A pool-rolled chest kind is drawn as its own template, with its own collision sphere when GameData has one
+        // (DynelCollision.json). Without one the radius is 0: those meshes (Barrel 8262, Box 44461, the skeletons and
+        // androids, ...) carry a zero packed torso sphere, so the client gives them no collision sphere.
+        var kinds = new Dictionary<int, (ChestSpawnDefinition Appearance, float Radius)>();
         for (int index = 0; index < count; index++)
         {
+            (ChestSpawnDefinition Appearance, float Radius) look = (appearance, sphere.Radius);
+            if (sites[index].Template is int kind && !kinds.TryGetValue(kind, out look))
+            {
+                ChestSpawnDefinition drawn = ChestSpawnDefinition.MissionChest(kind);
+                look = MissionChestPlacement.TryGetChestSphere(data, templates, drawn, out var kindSphere)
+                    ? (drawn, kindSphere.Radius)
+                    : (drawn, 0f);
+                kinds[kind] = look;
+            }
             int lockDifficulty = locks.Next(100) < (_chests.LockedChancePercent ?? 0) ? Math.Max(1, _parameters.Quality) : 0;
             var chest = new Chest(new Identity { Type = IdentityType.Container, Instance = stored[index] }, Chest.LootCapacity, lockDifficulty)
             {
                 Playfield = world,
                 // The district points sit about 0.4 m above the floor (style 386: y 8.4 over a floor at 8.01); the chest
                 // stands on the floor under its point, as an NPC spawned there does. No floor known: the point itself.
-                Position = world.SnapFeetToFloor(sites[index].Position),
-                Rotation = Door.Heading(heading.Next(360)),
+                // A site pool spot is where the recorded chest stood.
+                Position = sites[index].FromPool ? sites[index].Position : world.SnapFeetToFloor(sites[index].Position),
+                Rotation = Door.Heading(sites[index].HeadingDegrees is int yaw ? yaw : heading.Next(360)),
                 SpawnSource = SpawnSource.ContentPlacement,
-                SpawnDefinition = appearance,
-                CollisionRadius = sphere.Radius,
+                SpawnDefinition = look.Appearance,
+                CollisionRadius = look.Radius,
+                RolledTable = LootFor(sites[index]),
+                RolledQuality = _parameters.Quality,
+                RolledFrom = "mission chest",
                 AccessValidator = player => !_retired,
                 RefreshLoot = target => Refresh(target, inventory, catalog)
             };
