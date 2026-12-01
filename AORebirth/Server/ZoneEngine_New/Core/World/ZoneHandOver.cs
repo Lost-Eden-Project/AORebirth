@@ -21,8 +21,9 @@ namespace ZoneEngine_New.Core.World
     /// Carries out World's <see cref="HandOver"/> (an operator's zone swap), one playfield at a time: when nobody on a
     /// playfield is in combat (or the combat wait is over), all of its players start their cross-instance moves on that
     /// playfield's same tick (saved first, one loading screen). World hands the playfield to the new instance as the
-    /// first move begins, so the two instances never both run it with players in it. Whoever cannot be moved then (dead,
-    /// link-dead, a move that does not start, or still here a moment later) is saved and logged out; logging in again
+    /// first move begins, so the two instances never both run it with players in it. A player link-dead or still loading
+    /// then (most often between two playfields) moves once it is back in play, so its pets go with it. Whoever cannot be
+    /// moved (dead, a move that does not start, or still here a moment later) is saved and logged out; logging in again
     /// lands on the new instance. Quest dungeons follow the dungeon policy. At the deadline everyone left is logged out.
     /// </summary>
     public sealed class ZoneHandOver
@@ -83,6 +84,8 @@ namespace ZoneEngine_New.Core.World
             var moved = new Dictionary<int, DateTime>();
             var told = new HashSet<int>();
             var loggedOut = new ConcurrentDictionary<int, byte>();
+            // Characters whose move has been asked for: each is asked once.
+            var asked = new ConcurrentDictionary<int, byte>();
             try
             {
                 while (!stop.IsCancellationRequested)
@@ -118,9 +121,18 @@ namespace ZoneEngine_New.Core.World
                             continue;
                         }
 
-                        if (moved.ContainsKey(id))
-                            continue;
                         bool dungeon = ZoneEngine_New.Core.Quests.Dungeons.QuestDungeonIds.IsDungeonPlayfield(id);
+                        bool logout = dungeon && handOver.Dungeons == HandOverDungeons.Logout;
+                        if (moved.ContainsKey(id))
+                        {
+                            // Whoever the move had to wait for (link-dead mid-zone, a client still loading) moves once
+                            // it is back in play, so its pets go with it; the grace above logs out whoever never is.
+                            foreach (Player player in players)
+                                if (!asked.ContainsKey(player.Identity.Instance))
+                                    Dispatch(playfield, player, stop, () => Move(manager, playfield, player, dungeon, logout, loggedOut, asked, null));
+                            continue;
+                        }
+
                         if (dungeon && handOver.Dungeons == HandOverDungeons.Wait && now < dungeonsMoveAt)
                             continue;
                         // One move for the whole playfield: nobody stays behind fighting what the others left.
@@ -128,7 +140,6 @@ namespace ZoneEngine_New.Core.World
                             continue;
 
                         moved[id] = now;
-                        bool logout = dungeon && handOver.Dungeons == HandOverDungeons.Logout;
                         // Every player here runs on this playfield's tick: one dispatch moves them all in the same tick.
                         playfield.Dispatch(() =>
                         {
@@ -147,12 +158,8 @@ namespace ZoneEngine_New.Core.World
 
                             foreach (Player player in players)
                             {
-                                if (!ReferenceEquals(player.Playfield, playfield))
-                                    continue;
-                                if (logout)
-                                    LogOut(playfield, player, loggedOut, LoggedOut);
-                                else
-                                    Move(manager, playfield, player, dungeon, loggedOut, spawns);
+                                if (ReferenceEquals(player.Playfield, playfield))
+                                    Move(manager, playfield, player, dungeon, logout, loggedOut, asked, spawns);
                             }
                         });
                     }
@@ -179,18 +186,45 @@ namespace ZoneEngine_New.Core.World
             }
         }
 
-        /// <summary>On the playfield tick: moves one player where they stand, or logs them out when that is not possible.</summary>
-        void Move(PlayfieldManager manager, PlayfieldInstance playfield, Player player, bool dungeon, ConcurrentDictionary<int, byte> loggedOut,
-            PlayfieldSpawnState? spawns)
+        internal enum Step
         {
-            if (player.Session is not IZoneSession session || player.ConnectionPhase == PlayerConnectionPhase.LinkDead || player.IsDead)
+            Move,
+            Wait,
+            LogOut
+        }
+
+        /// <summary>
+        /// What the hand-over does with one player on a playfield whose moves have started. A link-dead player is
+        /// most often a client between two playfields that reconnects a moment later: it is waited for (up to the
+        /// grace and the deadline) rather than logged out, because a logout leaves its pets behind on this instance.
+        /// </summary>
+        internal static Step StepFor(Player player, bool logout)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            if (player.Session is IZoneSession { IsTransferring: true })
+                return Step.Wait;
+            if (logout || player.IsDead)
+                return Step.LogOut;
+            if (player.ConnectionPhase == PlayerConnectionPhase.LinkDead)
+                return Step.Wait;
+            return player.Session is IZoneSession ? Step.Move : Step.LogOut;
+        }
+
+        /// <summary>On the playfield tick: moves one player where they stand, or logs them out when that is not possible.</summary>
+        void Move(PlayfieldManager manager, PlayfieldInstance playfield, Player player, bool dungeon, bool logout,
+            ConcurrentDictionary<int, byte> loggedOut, ConcurrentDictionary<int, byte> asked, PlayfieldSpawnState? spawns)
+        {
+            switch (StepFor(player, logout))
             {
-                // No client to redirect, or nothing to stand on: saved; logging in again lands on the new instance.
-                LogOut(playfield, player, loggedOut, LoggedOut);
-                return;
+                case Step.Wait:
+                    return;
+                case Step.LogOut:
+                    // Nothing to stand on, or the dungeon policy: saved; logging in again lands on the new instance.
+                    LogOut(playfield, player, loggedOut, LoggedOut);
+                    return;
             }
 
-            if (session.IsTransferring)
+            if (!asked.TryAdd(player.Identity.Instance, 0))
                 return;
             CrossInstanceTransfer? transfer = manager.CrossInstance;
             var landing = new AORebirth.Core.Vector.Vector3(player.Position.x, player.Position.y, player.Position.z);

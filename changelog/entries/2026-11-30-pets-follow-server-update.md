@@ -1,0 +1,1 @@
+- Fixed: zoning just as a server update moved everyone to the new server no longer leaves your pets behind.
