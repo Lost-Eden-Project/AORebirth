@@ -1428,9 +1428,11 @@ namespace ZoneEngine_New.Core.Entities
             IGameData gameData = playfield.GetRequiredService<IGameData>();
             int victimLevel = Stats.GetOrOne(CharacterStat.Level);
 
-            // The level's kill award plus the monster's own XP stat (its template's extra worth), shared the same way.
+            // The level's kill award plus the monster's own XP stat (its template's extra worth), shared the same way. The
+            // stat can be negative and then takes worth away: the retail Alien Cocoon templates (BDXT, DIIL: -370487 at
+            // level 150 against a 22762 award) are worth nothing, so a cocoon room is no XP farm (bug #476).
             long pool = gameData.TryGetXpLevel(victimLevel, out XpLevelEntry extract) ? Math.Max(0, extract.KillAward) : 0;
-            pool += Math.Max(0, Stats.GetOrZero(CharacterStat.XP));
+            pool += Stats.GetOrZero(CharacterStat.XP);
             if (pool <= 0)
                 return;
 

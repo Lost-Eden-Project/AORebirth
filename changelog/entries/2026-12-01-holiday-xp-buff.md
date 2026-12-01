@@ -1,0 +1,1 @@
+- Added: Everyone gets a server-wide XP buff when they log in or change zones, until January 1st.

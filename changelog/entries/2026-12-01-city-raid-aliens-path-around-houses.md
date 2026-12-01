@@ -1,0 +1,1 @@
+- Fixed: Aliens attacking an org city now walk around the city's buildings instead of running into their walls and standing there.

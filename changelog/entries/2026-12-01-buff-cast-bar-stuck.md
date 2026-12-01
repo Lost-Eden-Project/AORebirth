@@ -1,0 +1,1 @@
+- Fixed: a buff someone else puts on you no longer leaves your cast bar stuck as if you were casting.

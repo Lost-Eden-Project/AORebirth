@@ -10,6 +10,7 @@ using LostEden.Protocol.Messages.N3Messages;
 
 using ZoneEngine_New.Core.Ai;
 using ZoneEngine_New.Core.Chat;
+using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Helpers;
@@ -47,6 +48,12 @@ public sealed class NpcScriptRunner
 
     /// <summary>AddDied events one runner holds waiting for their handler; more are dropped with a warning.</summary>
     public const int MaxQueuedAddDied = 32;
+
+    /// <summary>
+    /// UseItem functions one runner holds waiting to come due (Searing Flame Wearitem 268355 has 31); more are dropped
+    /// with a warning.
+    /// </summary>
+    public const int MaxPendingItemFunctions = 64;
 
     const int ArrivePollMs = 250;
     const int BusyPollMs = 500;
@@ -108,6 +115,25 @@ public sealed class NpcScriptRunner
 
     // Target Playfield: the op's resolved nano ids, reused across casts.
     List<int>? _castNanos;
+
+    // UseItem: the item functions still due, oldest use first, and the earliest due time (a wake of its own, so they
+    // come due during any handler's wait or none). Dropped at the NPC's death and despawn.
+    List<PendingItemFunction>? _itemFunctions;
+    long _itemWakeMs = long.MaxValue;
+    bool _itemFunctionsWarned;
+
+    sealed class PendingItemFunction(ItemTemplate template, ItemSpell spell, long dueMs, int remaining, long intervalMs)
+    {
+        public ItemTemplate Template { get; } = template;
+
+        public ItemSpell Spell { get; } = spell;
+
+        public long DueMs { get; set; } = dueMs;
+
+        public int Remaining { get; set; } = remaining;
+
+        public long IntervalMs { get; } = intervalMs;
+    }
 
     enum WaitKind : byte
     {
@@ -235,6 +261,10 @@ public sealed class NpcScriptRunner
             ReleaseOwned(Now());
             CancelAddDied(Now());
         }
+
+        // A dead NPC's used item does nothing more: the napalm's pulses stop with it.
+        if (trigger == NpcScriptTrigger.Death)
+            CancelItemFunctions();
 
         if (!_program.Subscribes(trigger))
             return;
@@ -403,6 +433,7 @@ public sealed class NpcScriptRunner
         _ownerEpoch++;
         _addDied?.Clear();
         _addDiedWakeMs = long.MaxValue;
+        CancelItemFunctions();
         ClearPendingWarp();
         _handler = -1;
         _suspendedHandler = -1;
@@ -439,8 +470,16 @@ public sealed class NpcScriptRunner
 
     void TickOwn(long nowMs)
     {
-        if ((nowMs < _wakeAtMs && nowMs < _addDiedWakeMs) || _detached)
+        if ((nowMs < _wakeAtMs && nowMs < _addDiedWakeMs && nowMs < _itemWakeMs) || _detached)
             return;
+
+        if (nowMs >= _itemWakeMs)
+        {
+            RunDueItemFunctions(nowMs);
+            // Woken only for the item, or the item ended the NPC: the handler's own wait goes on.
+            if (_detached || (nowMs < _wakeAtMs && nowMs < _addDiedWakeMs))
+                return;
+        }
 
         if (nowMs >= _addDiedWakeMs)
         {
@@ -653,6 +692,10 @@ public sealed class NpcScriptRunner
 
                 case ScriptOpCode.RemoveNano:
                     DoRemoveNano(op);
+                    break;
+
+                case ScriptOpCode.UseItem:
+                    DoUseItem(op, now);
                     break;
 
                 case ScriptOpCode.SendScript:
@@ -1804,6 +1847,130 @@ public sealed class NpcScriptRunner
 
                 return;
         }
+    }
+
+    /// <summary>
+    /// <see cref="ScriptOpCode.UseItem"/>: queues item template A's OnUse functions to run from and on the NPC. TickCount
+    /// 1 runs once, TickInterval centiseconds from now; a higher TickCount runs now and then every TickInterval (with no
+    /// interval, once now). Nothing runs inside the op: the functions come due on the runner's own wake, so one that
+    /// ends the NPC never does so in the middle of a handler.
+    /// </summary>
+    void DoUseItem(ScriptOp op, long now)
+    {
+        Playfield? playfield = _npc.Playfield;
+        int itemId = IntValue(op.A);
+        if (playfield == null || _npc.IsDead || itemId <= 0)
+            return;
+
+        ItemTemplate template = playfield.GetRequiredService<IItemBuilder>().CreateTemplate(itemId, itemId, quality: 1);
+        if (template.Id != itemId
+            || !template.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells) || spells.Count == 0)
+        {
+            Utility.LogUtil.Debug(
+                Utility.DebugInfoDetail.Engine,
+                "NpcScripts: program '" + _program.Id + "' on " + _npc.Name + " could not use item " + itemId
+                    + ": no template or no OnUse functions");
+            return;
+        }
+
+        List<PendingItemFunction> pending = _itemFunctions ??= new List<PendingItemFunction>(spells.Count);
+        for (int i = 0; i < spells.Count; i++)
+        {
+            if (pending.Count >= MaxPendingItemFunctions)
+            {
+                if (!_itemFunctionsWarned)
+                {
+                    _itemFunctionsWarned = true;
+                    playfield.GetService<Logging.IZoneLogger>()?.Warn(
+                        "NpcScripts: program '" + _program.Id + "' on " + _npc.Name + " holds " + MaxPendingItemFunctions
+                            + " item functions; item " + itemId + "'s others are dropped");
+                }
+
+                break;
+            }
+
+            ItemSpell spell = spells[i];
+            long intervalMs = spell.TickInterval * 10L;
+            bool repeats = spell.TickCount > 1 && intervalMs > 0;
+            pending.Add(new PendingItemFunction(
+                template,
+                spell,
+                repeats ? now : now + intervalMs,
+                repeats ? spell.TickCount : 1,
+                intervalMs));
+        }
+
+        ArmItemWake();
+    }
+
+    /// <summary>Runs the queued UseItem functions due by <paramref name="now"/>, in the order they were queued.</summary>
+    void RunDueItemFunctions(long now)
+    {
+        List<PendingItemFunction>? pending = _itemFunctions;
+        _itemWakeMs = long.MaxValue;
+        if (pending == null)
+            return;
+
+        if (_npc.IsDead || _npc.Playfield is not { } playfield)
+        {
+            CancelItemFunctions();
+            return;
+        }
+
+        IItemBuilder items = playfield.GetRequiredService<IItemBuilder>();
+        IInventoryRepository inventory = playfield.GetRequiredService<IInventoryRepository>();
+        // A function that kills or despawns the NPC cancels the queue (the field no longer holds this list); the walk stops.
+        for (int i = 0; i < pending.Count && ReferenceEquals(_itemFunctions, pending); i++)
+        {
+            PendingItemFunction function = pending[i];
+            while (function.Remaining > 0 && function.DueMs <= now && ReferenceEquals(_itemFunctions, pending))
+            {
+                function.Remaining--;
+                function.DueMs += function.IntervalMs;
+                RunItemFunction(function, items, inventory);
+            }
+        }
+
+        if (!ReferenceEquals(_itemFunctions, pending))
+            return;
+
+        pending.RemoveAll(static function => function.Remaining <= 0);
+        ArmItemWake();
+    }
+
+    /// <summary>
+    /// One UseItem function from and on the NPC, as an item use runs it: a CastNano lands its nano as the item's
+    /// (<see cref="NanoRuntime.TryApplyImmediate"/>, CastNanoSpell and FinishNanoCasting to the NPC's observers).
+    /// </summary>
+    void RunItemFunction(PendingItemFunction function, IItemBuilder items, IInventoryRepository inventory)
+    {
+        ItemSpell spell = function.Spell;
+        if (!spell.MeetsRequirements(_npc.Stats))
+            return;
+
+        using (Metrics.TickStallWatch.Enter("script.useitem", function.Template.Id))
+            ItemUseFunctions.TryExecute(function.Template.Id, _npc, _npc, spell, inventory, items, sourceTemplate: function.Template);
+    }
+
+    void ArmItemWake()
+    {
+        _itemWakeMs = long.MaxValue;
+        List<PendingItemFunction>? pending = _itemFunctions;
+        if (pending == null)
+            return;
+
+        for (int i = 0; i < pending.Count; i++)
+        {
+            if (pending[i].Remaining > 0 && pending[i].DueMs < _itemWakeMs)
+                _itemWakeMs = pending[i].DueMs;
+        }
+    }
+
+    /// <summary>Drops every UseItem function still due.</summary>
+    void CancelItemFunctions()
+    {
+        _itemFunctions = null;
+        _itemWakeMs = long.MaxValue;
     }
 
     void DoCompleteQuest(ScriptOp op)

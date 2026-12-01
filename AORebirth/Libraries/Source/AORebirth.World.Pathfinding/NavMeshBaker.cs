@@ -170,7 +170,7 @@ namespace AORebirth.World.Pathfinding
         /// One convex volume per water triangle, from below the whole mesh up to that triangle's surface: every walkable
         /// span under it is marked water, while a bridge or shore above the surface stays ground.
         /// </summary>
-        static void AddWaterVolumes(RcSampleInputGeomProvider geom, IReadOnlyList<PlayfieldWaterEntry> water)
+        internal static void AddWaterVolumes(RcSampleInputGeomProvider geom, IReadOnlyList<PlayfieldWaterEntry> water)
         {
             float floor = geom.GetMeshBoundsMin().Y - 1f;
             var area = new RcAreaModification(NavMeshAreas.Water);
@@ -205,7 +205,7 @@ namespace AORebirth.World.Pathfinding
             }
         }
 
-        static float[] PadVerticalBounds(float[] vertices, NavMeshBuildSettings settings)
+        internal static float[] PadVerticalBounds(float[] vertices, NavMeshBuildSettings settings)
         {
             if (vertices.Length < 3)
                 return vertices;
@@ -223,7 +223,7 @@ namespace AORebirth.World.Pathfinding
             return padded;
         }
 
-        static RcConfig CreateConfig(NavMeshBuildSettings settings)
+        internal static RcConfig CreateConfig(NavMeshBuildSettings settings)
         {
             float cell = settings.CellSize;
             float minRegion = settings.RegionMinSize * settings.RegionMinSize * cell * cell;
@@ -254,7 +254,7 @@ namespace AORebirth.World.Pathfinding
                 buildMeshDetail: true);
         }
 
-        static DtMeshData? CreateTile(
+        internal static DtMeshData? CreateTile(
             RcBuilderResult tile,
             RcConfig config,
             NavMeshBuildSettings settings,

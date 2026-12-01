@@ -110,6 +110,10 @@ namespace ZoneEngine_New.Core.Trade
                 return PurchaseStatus.Failed;
             }
 
+            // An item that went to overflow is shown: the overflow grant alone never opens the client's window, so a
+            // purchase that landed there was paid for and stored but never seen (bug 842, two NCUs with one free slot).
+            // The window is sent and kept to its capacity, as every other overflow arrival (stock shop, loot, give) does.
+            OverflowGrants.Trim(player);
             player.FlushDirtyStats();
             _logger.Info(string.Format(CultureInfo.InvariantCulture,
                 "Purchase character={0} item={1}/{2} ql={3} price={4} stat={5} balance={6} at={7}:{8}",

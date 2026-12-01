@@ -1,0 +1,1 @@
+- Fixed: Umbral Wrangler no longer gives its skill bonus to the trader who casts it. Only the rest of the team gets the bonus, as its description says.

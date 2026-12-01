@@ -1,0 +1,1 @@
+- Fixed: Granite Spiders released by the spider cracks in Scheol now leave after ten minutes instead of piling up when nobody kills them.

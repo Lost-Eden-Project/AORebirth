@@ -182,7 +182,15 @@ public enum ScriptOpCode : byte
     /// <see cref="NpcScriptTarget.Target"/> or <see cref="NpcScriptTarget.Playfield"/> (every player on the NPC's
     /// playfield instance). Recipients without it are left alone. Does not block.
     /// </summary>
-    RemoveNano
+    RemoveNano,
+
+    /// <summary>
+    /// Uses item template A (a value ref) on the NPC itself: its OnUse functions run from and on the NPC, each when its
+    /// TickCount / TickInterval says (TickCount 1: once, TickInterval centiseconds from now; more: the first now, the
+    /// rest one TickInterval apart), as retail's Searing Flame Wearitem 268355 casts the Alien Napalm's Searing Flame
+    /// 268372 and then its pulse 268363 every 2 s. Does not block; the NPC's death or despawn drops what is still due.
+    /// </summary>
+    UseItem
 }
 
 /// <summary>Who a <see cref="ScriptOpCode.CastNano"/> lands on.</summary>

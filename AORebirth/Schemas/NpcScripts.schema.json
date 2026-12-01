@@ -280,6 +280,10 @@
             }
           ]
         },
+        "UseItem": {
+          "description": "Uses an item template on the NPC itself: its OnUse functions run from and on the NPC, each when its TickCount / TickInterval says (TickCount 1: once, TickInterval centiseconds from now; more: the first now, the rest one TickInterval apart), as retail's Searing Flame Wearitem 268355 casts the Alien Napalm's Searing Flame and then its pulse every 2 s. Does not block; the NPC's death or despawn drops what is still due. An item template id or a $Int param.",
+          "oneOf": [ { "type": "integer", "minimum": 1 }, { "$ref": "#/$defs/paramRef" } ]
+        },
         "Signal": {
           "type": "object",
           "description": "Raises Signal event Event on every living NPC of the same playfield instance (never this one or a player's pet) within Radius metres, edge to edge, whose spawn or template hash is in Hash. Does not block; each receiver starts its On: Signal handler on its own next tick, as from any trigger (Emote, SpawnNpc from its position, Despawn counting as its death). A receiver already running a handler drops it unless that Signal handler Interrupts. A Death handler may signal.",

@@ -17,4 +17,8 @@
   <ItemGroup>
     <ProjectReference Include="..\AORebirth.World.Collision\AORebirth.World.Collision.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AORebirth.World.Pathfinding.Tests" />
+  </ItemGroup>
 </Project>

@@ -412,6 +412,29 @@
             }
           },
           "additionalProperties": false
+        },
+        "globalBuff": {
+          "type": "object",
+          "properties": {
+            "nanoId": {
+              "type": "integer"
+            },
+            "startUtc": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "endUtc": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

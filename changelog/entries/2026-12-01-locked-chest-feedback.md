@@ -1,0 +1,1 @@
+- Fixed: locked chests now show as locked, so using one tells you it is locked instead of nothing happening.

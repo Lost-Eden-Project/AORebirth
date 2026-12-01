@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Tests;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 using AORebirth.Enums;
 
@@ -14,6 +15,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ZoneEngine_New.Core.Ai;
 using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Commands;
+using ZoneEngine_New.Core.Commands.Setups;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Helpers;
@@ -22,6 +25,7 @@ using ZoneEngine_New.Core.Nanos;
 using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Playfield.Locality;
+using ZoneEngine_New.Core.Quests;
 using ZoneEngine_New.Core.WorldSimulation;
 
 using Vector3 = AORebirth.Core.Vector.Vector3;
@@ -59,9 +63,99 @@ public sealed class ProcCalmDrainFixesTests
         List<CharacterActionMessage> finishes = Finishes(world.Session(victim));
         Assert.AreEqual(0, finishes.Count,
             "a FinishNanoCasting for the victim's own character starts its client nano recharge");
-        Assert.IsTrue(world.Session(victim).Sent.OfType<CastNanoSpellMessage>().Any(m => m.NanoId == ProcId),
-            "the victim still sees the proc land");
+        Assert.AreEqual(0, CastsNaming(world.Session(victim), victim).Count,
+            "a CastNanoSpell naming the victim, with no finish, leaves its client a cast bar that never closes");
         Assert.IsFalse(victim.IsInNanoRecharge(Start.AddMilliseconds(1)), "and the server never locked the victim's casting");
+    }
+
+    // .give buff (stuck cast bar) -------------------------------------------------------------------------------------
+
+    const int GivenBuffId = 32006;
+
+    [TestMethod]
+    public void GiveBuffOnAnotherPlayerLandsTheBuffWithNoCastOnAnyClient()
+    {
+        NanoSpell buff = GivenBuff();
+        using var world = new World(new StubItemBuilder().Add(buff));
+        Player gm = world.Player(1);
+        Player other = world.Player(3);
+        World.SameCell(gm, other);
+        gm.Target = other.Identity;
+
+        Give(world, buff, gm, "buff", GivenBuffId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        Assert.IsTrue(other.Buffs.Any(b => b.Id == GivenBuffId), "the buff is in the other player's NCU");
+        Assert.IsTrue(world.Session(other).Sent.OfType<CharacterActionMessage>()
+                .Any(m => m.Action == CharacterActionType.SetNanoDuration && m.Target.Instance == GivenBuffId),
+            "the other player's client is sent the buff's duration");
+        foreach (Player player in new[] { gm, other })
+        {
+            Assert.AreEqual(0, world.Session(player).Sent.OfType<CastNanoSpellMessage>().Count(m => m.NanoId == GivenBuffId),
+                "no client is told of a cast: a .give is none, and the record it opened never closed");
+            Assert.AreEqual(0, Finishes(world.Session(player)).Count, "and none is finished, so no recharge starts");
+        }
+    }
+
+    [TestMethod]
+    public void GiveBuffOnYourselfLandsTheBuffWithNoCast()
+    {
+        NanoSpell buff = GivenBuff();
+        using var world = new World(new StubItemBuilder().Add(buff));
+        Player gm = world.Player(1);
+        World.SameCell(gm);
+
+        Give(world, buff, gm, "buff", GivenBuffId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        Assert.IsTrue(gm.Buffs.Any(b => b.Id == GivenBuffId));
+        Assert.AreEqual(0, world.Session(gm).Sent.OfType<CastNanoSpellMessage>().Count(m => m.NanoId == GivenBuffId));
+        Assert.AreEqual(0, Finishes(world.Session(gm)).Count, "a finish on the GM's own character would start their recharge");
+        Assert.IsFalse(gm.IsInNanoRecharge(Start.AddMilliseconds(1)));
+    }
+
+    [TestMethod]
+    public void ATeamBuffLandingOnAnotherPlayerOpensNoCastOnTheirClient()
+    {
+        NanoSpell buff = GivenBuff();
+        using var world = new World(new StubItemBuilder().Add(buff));
+        Player caster = world.Player(1);
+        Player member = world.Player(3);
+        World.SameCell(caster, member);
+
+        Assert.IsTrue(NanoRuntime.TryApplyImmediate(caster, member, GivenBuffId, world.Items, world.Inventory, Start));
+
+        Assert.IsTrue(member.Buffs.Any(b => b.Id == GivenBuffId));
+        Assert.AreEqual(0, CastsNaming(world.Session(member), member).Count,
+            "the member's client opens no cast record on its own character");
+        Assert.AreEqual(0, Finishes(world.Session(member)).Count);
+    }
+
+    static void Give(World world, NanoSpell nano, Player gm, params string[] args)
+    {
+        var command = new GiveCommand(world.Items, new OneNanoCatalog(nano), Blank<InventoryFlushService>(),
+            Blank<HashItemMinter>(), world.Inventory, Blank<QuestService>(), Blank<GiveSetupService>());
+        command.Execute(new GmCommandContext(world.Session(gm), gm, args, command));
+    }
+
+    static T Blank<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    static List<CastNanoSpellMessage> CastsNaming(RecordingZoneSession session, Character character)
+        => session.Sent.OfType<CastNanoSpellMessage>().Where(m => m.Identity == character.Identity).ToList();
+
+    /// <summary>A friendly buff with a minute's duration, like 121335: it runs in NCU and raises max health.</summary>
+    static NanoSpell GivenBuff()
+        => TestNanos.Create(GivenBuffId, durationCentiseconds: 6000, attackDelay: 300,
+            can: CanFlags.ApplyOnFriendly | CanFlags.ApplyOnSelf, modifiers: [TestNanos.Modify(CharacterStat.MaxHealth, 5)]);
+
+    sealed class OneNanoCatalog(NanoSpell nano) : IItemTemplateCatalog
+    {
+        public bool TryGet(int aoid, out ItemTemplate template)
+        {
+            template = nano;
+            return aoid == nano.Id;
+        }
+
+        public ItemTemplate Require(int aoid)
+            => TryGet(aoid, out ItemTemplate template) ? template : throw new KeyNotFoundException(aoid.ToString());
     }
 
     [TestMethod]

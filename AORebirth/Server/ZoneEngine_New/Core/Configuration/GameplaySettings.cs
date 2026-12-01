@@ -288,6 +288,8 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": inventory.maxCredits must be from 1 to " + int.MaxValue + ".");
             if (Events == null || Events.Halloween == null)
                 throw new InvalidDataException(path + ": events and events.halloween must be objects.");
+            if (Events.GlobalBuff == null || !Events.GlobalBuff.IsValid)
+                throw new InvalidDataException(path + ": events.globalBuff needs a nanoId of 0 (off) or more, and an endUtc after its startUtc.");
             if (Factions == null)
                 throw new InvalidDataException(path + ": factions must be an object (or omitted).");
             Factions.Validate(path);
@@ -453,6 +455,38 @@ namespace ZoneEngine_New.Core.Configuration
     public sealed class GameplayEvents
     {
         public GameplayHalloween Halloween { get; init; } = new();
+
+        /// <summary>A buff every player gets on entering the world while the event runs.</summary>
+        public GameplayGlobalBuff GlobalBuff { get; init; } = new();
+    }
+
+    /// <summary>
+    /// events.globalBuff: while <see cref="IsActive"/>, every player logging in, zoning or reconnecting who does not
+    /// already hold <see cref="NanoId"/> gets it, landed as a GM's .give buff lands (no cast). The buff runs its own
+    /// duration and is given again on the next entry once it is gone. Start and end are optional UTC times
+    /// ("2027-01-01T00:00:00Z"): no start runs it from startup, no end runs it until the config changes.
+    /// </summary>
+    public sealed class GameplayGlobalBuff
+    {
+        /// <summary>The buff nano; 0 turns the event off.</summary>
+        public int NanoId { get; init; }
+
+        /// <summary>When players start getting the buff (UTC). Null: from startup.</summary>
+        public DateTime? StartUtc { get; init; }
+
+        /// <summary>When players stop getting the buff (UTC). Null: never. Buffs already given run out on their own.</summary>
+        public DateTime? EndUtc { get; init; }
+
+        public bool IsActive(DateTime nowUtc)
+            => NanoId > 0
+                && (StartUtc is not DateTime start || nowUtc >= AsUtc(start))
+                && (EndUtc is not DateTime end || nowUtc < AsUtc(end));
+
+        internal bool IsValid
+            => NanoId >= 0 && !(StartUtc is DateTime start && EndUtc is DateTime end && AsUtc(end) <= AsUtc(start));
+
+        /// <summary>A time written with an offset reads as local; one with Z or no zone is taken as UTC.</summary>
+        static DateTime AsUtc(DateTime time) => time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : time;
     }
 
     public sealed class GameplayHalloween

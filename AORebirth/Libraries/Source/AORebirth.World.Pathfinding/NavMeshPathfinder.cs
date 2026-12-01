@@ -112,6 +112,12 @@ namespace AORebirth.World.Pathfinding
         /// <summary>Drop links the most recent <see cref="TryFindPath"/> route crosses. Diagnostics only.</summary>
         public int LastDropHops { get; private set; }
 
+        /// <summary>Tiles rebuilt around runtime obstacles that stand in for the baked file's (<see cref="NavMeshObstacles"/>).</summary>
+        public int OverriddenTiles => _streamer.OverrideCount;
+
+        /// <summary>The tile window; <see cref="NavMeshObstacles"/> swaps rebuilt tiles through it. Tick-thread state.</summary>
+        internal NavMeshTileStreamer Streamer => _streamer;
+
         public int PlayfieldId { get; }
 
         public NavMeshBuildSettings Settings { get; }

@@ -158,12 +158,14 @@
   },
   "ACCN": {
     "Features": [
-      "NoMove"
+      "NoMove",
+      "NoXp"
     ]
   },
   "AOCO": {
     "Features": [
-      "NoMove"
+      "NoMove",
+      "NoXp"
     ]
   },
   "RGCO": {

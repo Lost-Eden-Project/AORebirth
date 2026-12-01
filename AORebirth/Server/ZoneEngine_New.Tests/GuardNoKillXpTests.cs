@@ -42,6 +42,9 @@ public sealed class GuardNoKillXpTests
 {
     const string GuardHash = "GRDX";
     const string MobHash = "MOBX";
+    const string CocoonHash = "COCX";
+    const string NoXpHash = "NOXX";
+    const string LesserHash = "LESX";
     const int MobLevel = 10;
 
     [TestMethod]
@@ -82,6 +85,36 @@ public sealed class GuardNoKillXpTests
         Assert.AreEqual(before + 1, Xp(player), "A grey ordinary mob is still worth 1 XP.");
     }
 
+    /// <summary>
+    /// Bug #476: Alien Cocoons gave full kill XP. Their retail templates carry a negative XP stat far beyond the level's
+    /// kill award (BDXT: -370487 at level 150 against 22762), which was thrown away; the Mothership cocoons (AOCO, ACCN:
+    /// XP 0, 200 health, one hit) carry the NoXp feature instead. Both are worth nothing; a negative stat smaller than the
+    /// award still only takes its part away.
+    /// </summary>
+    [TestMethod]
+    public void ACocoonWithANegativeXpStatOrTheNoXpFeatureGivesNoXp()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        NpcCharacter cocoon = world.Spawn(CocoonHash);
+        NpcCharacter noXp = world.Spawn(NoXpHash);
+        NpcCharacter lesser = world.Spawn(LesserHash);
+        NpcCharacter mob = world.Spawn(MobHash);
+        Player player = world.Player(1, MobLevel);
+
+        int before = Xp(player);
+        Assert.IsTrue(world.Kill(player, cocoon));
+        Assert.AreEqual(before, Xp(player), "A negative XP stat past the kill award leaves nothing to share.");
+        Assert.IsTrue(world.Kill(player, noXp));
+        Assert.AreEqual(before, Xp(player), "A NoXp template is worth nothing.");
+
+        Assert.IsTrue(world.Kill(player, mob));
+        int full = Xp(player) - before;
+        Assert.IsTrue(world.Kill(player, lesser));
+        int reduced = Xp(player) - before - full;
+        Assert.IsTrue(reduced > 0 && reduced < full, "A small negative stat lowers the award (got " + reduced + " of " + full + ").");
+    }
+
     static int Xp(Player player) => player.Stats.GetOrZero(CharacterStat.XP);
 
     static T Blank<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
@@ -99,23 +132,29 @@ public sealed class GuardNoKillXpTests
             string spawns = Path.Combine(Root, "Playfields", PlayfieldId.ToString(), "Spawns.json");
             Directory.CreateDirectory(Path.GetDirectoryName(spawns)!);
             File.WriteAllText(Path.Combine(Root, "NpcTemplates.json"),
-                "{" + Template(GuardHash) + "," + Template(MobHash) + ","
+                "{" + Template(GuardHash) + "," + Template(MobHash) + "," + Template(CocoonHash, xp: -5000) + ","
+                + Template(NoXpHash) + "," + Template(LesserHash, xp: -100) + ","
                 + "\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]}}");
             File.WriteAllText(Path.Combine(Root, MonsterCombatRulesCatalog.FileName),
-                "{\"" + GuardHash + "\":{\"Features\":[\"Guard\"]}}");
+                "{\"" + GuardHash + "\":{\"Features\":[\"Guard\"]},\"" + NoXpHash + "\":{\"Features\":[\"NoXp\"]}}");
             File.WriteAllText(Path.Combine(Root, GameDataPaths.XpFileName), XpRows());
             File.WriteAllText(spawns, JsonSerializer.Serialize(new PlayfieldSpawnsData
             {
                 SchemaVersion = 1,
                 PlayfieldId = PlayfieldId,
-                Spawns = [Entry(GuardHash, [4, 5, 6]), Entry(MobHash, [5, 5, 6])]
+                Spawns =
+                [
+                    Entry(GuardHash, [4, 5, 6]), Entry(MobHash, [5, 5, 6]), Entry(CocoonHash, [6, 5, 6]),
+                    Entry(NoXpHash, [4, 5, 7]), Entry(LesserHash, [5, 5, 7])
+                ]
             }));
         }
 
         // A Clan (Side 1, NPCFamily 1) level 10 mob with 100 health and its own 500 XP stat, as Urban Guard Patroller.
-        static string Template(string hash)
+        // The level's kill award is 200; a negative XP stat takes from it (a cocoon's takes it all).
+        static string Template(string hash, int xp = 500)
             => "\"" + hash + "\":{\"Templates\":[{\"Name\":\"" + hash + " fixture\",\"Level\":" + MobLevel + ",\"Stats\":{\"54\":"
-               + MobLevel + ",\"33\":1,\"455\":1,\"52\":500,\"1\":100,\"27\":100}}]}";
+               + MobLevel + ",\"33\":1,\"455\":1,\"52\":" + xp + ",\"1\":100,\"27\":100}}]}";
 
         static string XpRows()
         {

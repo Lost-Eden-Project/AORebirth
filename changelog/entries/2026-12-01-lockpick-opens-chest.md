@@ -1,0 +1,1 @@
+- Fixed: picking the lock on a chest now opens it straight away, instead of leaving you to use the chest again to see what is inside.

@@ -1,0 +1,1 @@
+- Fixed: The Trader perk Accumulator, and the Agent perk Toxic Shock, now only trigger on attacks with ranged weapons.

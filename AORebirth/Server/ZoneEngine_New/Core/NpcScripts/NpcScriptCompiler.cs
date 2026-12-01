@@ -469,6 +469,13 @@ public sealed class NpcScriptCompiler
                 CompileRemoveNano(value, ctx);
                 return;
 
+            case "UseItem":
+                if (!TryValueRef(value, ScriptParamType.Int, ctx, out int useItemRef, ParseNanoId))
+                    ctx.Error("UseItem: a positive item template id or an $Int param");
+                else
+                    ctx.Ops.Add(new ScriptOp(ScriptOpCode.UseItem, useItemRef));
+                return;
+
             case "Signal":
                 CompileSignal(value, ctx);
                 return;

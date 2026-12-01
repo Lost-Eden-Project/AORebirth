@@ -75,35 +75,54 @@ namespace ZoneEngine_New.Core.Nanos
             if (kind == FunctionType.AddOffProc && weapon != null)
                 Add(weapon.SpellList, EventType.OnHit, kind, ref procs);
             if (kind == FunctionType.AddOffProc)
-                AddStatProcs(holder, ref procs);
+                AddStatProcs(holder, weapon, ref procs);
             return procs;
         }
 
-        /// <summary>The four proc slots a character's stats hold: the nano (552-555) and its chance in percent (556-559).</summary>
-        static readonly (CharacterStat Nano, CharacterStat Chance)[] StatProcSlots =
+        /// <summary>
+        /// The four proc slots a character's stats hold: the nano (552-555), its chance in percent (556-559) and the
+        /// kind of attack it fires on (ProcInitiative, 539-542).
+        /// </summary>
+        static readonly (CharacterStat Nano, CharacterStat Chance, CharacterStat Initiative)[] StatProcSlots =
         [
-            (CharacterStat.ProcNano1, CharacterStat.ProcChance1),
-            (CharacterStat.ProcNano2, CharacterStat.ProcChance2),
-            (CharacterStat.ProcNano3, CharacterStat.ProcChance3),
-            (CharacterStat.ProcNano4, CharacterStat.ProcChance4),
+            (CharacterStat.ProcNano1, CharacterStat.ProcChance1, CharacterStat.ProcInitiative1),
+            (CharacterStat.ProcNano2, CharacterStat.ProcChance2, CharacterStat.ProcInitiative2),
+            (CharacterStat.ProcNano3, CharacterStat.ProcChance3, CharacterStat.ProcInitiative3),
+            (CharacterStat.ProcNano4, CharacterStat.ProcChance4, CharacterStat.ProcInitiative4),
         ];
+
+        /// <summary>
+        /// ProcInitiative 4: the slot's proc fires only on ranged attacks. Every item that sets it says so: Trader
+        /// Accumulator 210830 ("when attacking with ranged weapons") and Agent Toxic Shock 226911-226917 ("This will only
+        /// occur on ranged attacks"). The only other value in the data, 3, is on Keeper Sanctifier 210484 and the
+        /// Keeper/Enforcer NF test items; it is not restricted here.
+        /// </summary>
+        const int RangedProcInitiative = 4;
 
         /// <summary>
         /// Offensive procs written to the holder's proc slots rather than given as AddOffProc: a perk's OnWear or a
         /// buff's ChangeVariable sets ProcNanoN and ProcChanceN (Keeper Sanctifier 210484: [553, 210478] [557, 13]; Trader
-        /// Accumulator 210830: [552, 210941] [556, 17]; MA Disharmony 211783: [552, 233816] [556, 50]). ProcInitiativeN
-        /// (539-542) is not read: what it does on live is not known.
+        /// Accumulator 210830: [552, 210941] [556, 17]; MA Disharmony 211783: [552, 233816] [556, 50]). A slot whose
+        /// ProcInitiativeN is <see cref="RangedProcInitiative"/> is left out when <paramref name="weapon"/> is not a
+        /// ranged weapon (bug #795: Accumulator fired on melee hits).
         /// </summary>
-        static void AddStatProcs(Character holder, ref List<(int Chance, int NanoId)>? procs)
+        static void AddStatProcs(Character holder, Item? weapon, ref List<(int Chance, int NanoId)>? procs)
         {
-            foreach ((CharacterStat nanoStat, CharacterStat chanceStat) in StatProcSlots)
+            foreach ((CharacterStat nanoStat, CharacterStat chanceStat, CharacterStat initiativeStat) in StatProcSlots)
             {
                 int nanoId = holder.Stats.GetOrZero(nanoStat);
                 int chance = holder.Stats.GetOrZero(chanceStat);
-                if (nanoId > 0 && chance > 0)
-                    (procs ??= new List<(int, int)>()).Add((Math.Min(chance, 100), nanoId));
+                if (nanoId <= 0 || chance <= 0)
+                    continue;
+                if (holder.Stats.GetOrZero(initiativeStat) == RangedProcInitiative && !IsRangedWeapon(weapon))
+                    continue;
+                (procs ??= new List<(int, int)>()).Add((Math.Min(chance, 100), nanoId));
             }
         }
+
+        /// <summary>The client's melee/ranged split, as <see cref="CharacterWeapon.IsRanged"/>: a weapon with AmmoType 1 or more.</summary>
+        static bool IsRangedWeapon(Item? weapon)
+            => weapon != null && weapon.IsWieldableCombatWeapon() && weapon.GetStat(CharacterStat.AmmoType) >= 1;
 
         static void Add(Dictionary<EventType, List<ItemSpell>> spellList, EventType eventType, FunctionType kind,
             ref List<(int Chance, int NanoId)>? procs)

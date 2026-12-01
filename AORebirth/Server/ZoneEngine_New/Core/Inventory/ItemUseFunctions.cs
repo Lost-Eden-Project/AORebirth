@@ -1418,10 +1418,6 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// Catalog shape from nano 205606: SpawnMonster2("KHAL", 73, 3600) — hash, level, lifetime.
-        /// Lifetime is stored on the function; one-shot summons do not hash-respawn.
-        /// </summary>
-        /// <summary>
         /// SummonPet (mob hash, level, duration seconds; -1 or 0: until dismissed): the character the function runs
         /// on gets the pet (the summoner: shell items and pet nanos target Self).
         /// </summary>
@@ -1443,6 +1439,12 @@ namespace ZoneEngine_New.Core.Inventory
                 .Summon(target, hash, level, duration, summonRequirements) != null;
         }
 
+        /// <summary>
+        /// Catalog shape from nano 205606: SpawnMonster2("KHAL", 73, 3600): hash, level, lifetime in seconds. One-shot
+        /// spawns do not hash-respawn. Each spawned NPC leaves the world when its lifetime runs out (0 or less: it stays):
+        /// Upper Scheol's vicinity trap CLIG spawns Granite Spiders GASD for 600 s and re-arms every 600 s, so spiders
+        /// nobody killed piled up at the crack until the lifetime was kept (bug #796).
+        /// </summary>
         static bool SpawnMonster2(Character target, ItemSpell spell)
         {
             Playfield? playfield = target.Playfield;
@@ -1453,6 +1455,8 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
             if (!spell.TryReadInt(1, out int level) || level <= 0)
                 return false;
+            if (!spell.TryReadInt(2, out int lifetimeSeconds))
+                lifetimeSeconds = 0;
 
             IGameData gameData = playfield.GetRequiredService<IGameData>();
             if (!gameData.CanResolveMobHash(hash))
@@ -1466,6 +1470,13 @@ namespace ZoneEngine_New.Core.Inventory
                     target.Rotation,
                     level,
                     SpawnSource.ItemSpawn);
+                if (lifetimeSeconds > 0)
+                {
+                    long despawnAt = Environment.TickCount64 + (lifetimeSeconds * 1000L);
+                    for (int i = 0; i < spawned.Count; i++)
+                        spawned[i].DespawnAtMs = despawnAt;
+                }
+
                 return spawned.Count > 0;
             }
             catch (Exception exception) when (exception is KeyNotFoundException

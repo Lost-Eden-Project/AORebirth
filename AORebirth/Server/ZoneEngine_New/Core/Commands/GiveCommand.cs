@@ -331,7 +331,10 @@ namespace ZoneEngine_New.Core.Commands
             // the subject casts it on themselves, so a team launcher (223199 -> 217788) reaches the subject's team
             // rather than the GM.
             Character caster = spell.IsSelfOnly ? subject : context.Player;
-            if (!NanoRuntime.TryApplyImmediate(caster, subject, nanoId, _items, _inventory, DateTime.UtcNow, gmApply: true))
+            // No cast happens, so none is announced: a CastNanoSpell naming the subject left their client a cast bar
+            // that never closed. The buff arrives as its duration and stats.
+            if (!NanoRuntime.TryApplyImmediate(caster, subject, nanoId, _items, _inventory, DateTime.UtcNow, gmApply: true,
+                    announceLand: false))
             {
                 GmCommandFeedback.Send(
                     context.Session,

@@ -1,0 +1,1 @@
+- Fixed: Alien cocoons no longer give experience or alien experience when you kill them.

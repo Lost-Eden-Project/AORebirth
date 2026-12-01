@@ -178,6 +178,13 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>Stat 299 a lockable chest must carry for the client to allow a lock pick on it.</summary>
         public int LockDifficulty { get; }
 
+        /// <summary>
+        /// Flags (stat 0) bit the client reads as Locked, as on doors: the captured retail locked mission chest is
+        /// 0x20001841 (mission-20261011-004128-b8e7bf2e, ordinal 480). Without it the client draws a locked chest as
+        /// unlocked and the server's refusal of its use is silent. The 0x64 unlock result clears it on the clients.
+        /// </summary>
+        public const uint LockedFlag = 0x40;
+
         public override MessageBody BuildSpawnMessage()
         {
             ChestSpawnDefinition definition = SpawnDefinition
@@ -185,11 +192,17 @@ namespace ZoneEngine_New.Core.Entities
             definition.Validate();
             var stats = new GameTuple<Stat, int>[definition.Stats.Length];
             for (int i = 0; i < stats.Length; i++)
+            {
+                uint value = definition.Stats[i].Value;
+                // The appearance is shared by every chest drawn from it; the Locked bit is this chest's own state.
+                if (definition.Stats[i].StatId == (int)CharacterStat.Flags)
+                    value = IsLocked ? value | LockedFlag : value & ~LockedFlag;
                 stats[i] = new GameTuple<Stat, int>
                 {
                     Value1 = (Stat)definition.Stats[i].StatId,
-                    Value2 = unchecked((int)definition.Stats[i].Value)
+                    Value2 = unchecked((int)value)
                 };
+            }
 
             // Retail mission-20261011-004128-b8e7bf2e, ordinal 480: positioned common prefix,
             // empty optional blob, lockable marker/list and chest marker; contents are a separate packet.
@@ -322,7 +335,12 @@ namespace ZoneEngine_New.Core.Entities
                 && Playfield.GetRequiredService<DynelRegistry>().TryGet(Identity, out Dynel? registered)
                 && ReferenceEquals(registered, this) && AccessValidator?.Invoke(player) != false;
 
-        /// <summary>A Break and Enter item used on the locked chest: it unlocks (and the client opens it) for the user.</summary>
+        /// <summary>
+        /// A Break and Enter item used on the locked chest: it unlocks, and opens for the picker through the same open a
+        /// Use takes (pending takes settled, combat and access checks, contents refreshed, Need or Greed rolls, OnOpen).
+        /// The 0x64 action result only unlocks the stock client's chest; without the open the picker had to use it again.
+        /// An open that the use checks refuse (the picker in a fight) leaves the chest unlocked for a later use.
+        /// </summary>
         public BreakAndEnterResult TryBreakAndEnter(Player player, int pickRating)
         {
             ArgumentNullException.ThrowIfNull(player);
@@ -339,6 +357,9 @@ namespace ZoneEngine_New.Core.Entities
             IsLocked = false;
             Playfield.GetRequiredService<PlayfieldLocality>().Announce(this,
                 BreakAndEnterActions.Result(Identity, player.Identity, BreakAndEnterActions.Unlocked), includeSelf: true);
+            // Never while open: a Use on an open chest by its opener closes it. A locked chest is never open.
+            if (!IsOpen)
+                TryUse(player);
             return BreakAndEnterResult.Unlocked;
         }
     }

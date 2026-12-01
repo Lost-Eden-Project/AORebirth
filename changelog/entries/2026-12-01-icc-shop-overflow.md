@@ -1,0 +1,1 @@
+- Fixed: An item bought at the ICC Reward Terminal with a full inventory now shows up in the overflow window right away. Before, the Commendations were taken and the item was kept, but it stayed out of sight until the next login.

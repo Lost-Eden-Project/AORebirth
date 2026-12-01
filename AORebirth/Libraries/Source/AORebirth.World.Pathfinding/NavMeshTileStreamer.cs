@@ -52,6 +52,10 @@ namespace AORebirth.World.Pathfinding
         // Per file entry: the slot holding it, or -1.
         readonly int[] _entrySlot;
 
+        // Per file entry: a tile rebuilt around runtime obstacles (<see cref="NavMeshObstacles"/>) that stands in for
+        // the file's record while set. A null value is a rebuilt tile with no walkable ground left.
+        Dictionary<int, DtMeshData?>? _overrides;
+
         readonly List<(long TouchMs, int Slot)> _evictScratch = new();
         byte[] _scratch;
         long _lastSweepMs;
@@ -269,22 +273,26 @@ namespace AORebirth.World.Pathfinding
             return slot >= 0 && slot < _capacity ? _slotEntry[slot] : -1;
         }
 
-        /// <summary>Mesh-wide polygon number (see <see cref="NavMeshTileIndex.PolyBase"/>), or -1 when not resident.</summary>
+        /// <summary>
+        /// Mesh-wide polygon number (see <see cref="NavMeshTileIndex.PolyBase"/>), or -1 when not resident. A rebuilt
+        /// tile's polygons are numbered differently from the file's, so they have no mesh-wide number: island and
+        /// drop-link answers fall back to the search for them.
+        /// </summary>
         public int GlobalPolyId(long polyRef)
         {
             int entry = EntryOf(polyRef);
-            if (entry < 0)
+            if (entry < 0 || IsOverridden(entry))
                 return -1;
             int poly = DtDetour.DecodePolyIdPoly(polyRef);
             return poly < _index.PolyCount(entry) ? _index.PolyBase(entry) + poly : -1;
         }
 
-        /// <summary>The live reference of a mesh-wide polygon number; false when its tile is not resident.</summary>
+        /// <summary>The live reference of a mesh-wide polygon number; false when its tile is not resident or rebuilt.</summary>
         public bool TryPolyRef(int globalPolyId, out long polyRef)
         {
             polyRef = 0;
             int entry = _index.EntryOfPoly(globalPolyId);
-            if (entry < 0)
+            if (entry < 0 || IsOverridden(entry))
                 return false;
             int slot = _entrySlot[entry];
             if (slot < 0)
@@ -294,6 +302,82 @@ namespace AORebirth.World.Pathfinding
             return true;
         }
 
+        /// <summary>Tiles currently standing in for their file record (<see cref="SetOverride"/>).</summary>
+        public int OverrideCount => _overrides?.Count ?? 0;
+
+        public bool HasOverride(int tx, int ty)
+        {
+            int entry = _index.EntryAt(tx, ty);
+            return entry >= 0 && IsOverridden(entry);
+        }
+
+        /// <summary>
+        /// Replaces the file's tile at (<paramref name="tx"/>, <paramref name="ty"/>) with <paramref name="data"/>, a
+        /// tile rebuilt around runtime obstacles; null when the rebuild left no walkable ground there. A resident copy
+        /// is unloaded so the next query that touches the tile loads the replacement (reach maps built before go
+        /// stale through <see cref="LastUnloadStamp"/>). False when the file has no tile there: a tile the bake left
+        /// empty can gain no obstacle. Tick thread.
+        /// </summary>
+        public bool SetOverride(int tx, int ty, DtMeshData? data)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            int entry = _index.EntryAt(tx, ty);
+            if (entry < 0)
+                return false;
+            Enter();
+            try
+            {
+                _overrides ??= new Dictionary<int, DtMeshData?>();
+                _overrides[entry] = data;
+                int slot = _entrySlot[entry];
+                if (slot >= 0)
+                    Unload(slot);
+                return true;
+            }
+            finally
+            {
+                Exit();
+            }
+        }
+
+        /// <summary>Puts the file's own tile back at (<paramref name="tx"/>, <paramref name="ty"/>); false when it was not overridden. Tick thread.</summary>
+        public bool ClearOverride(int tx, int ty)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            int entry = _index.EntryAt(tx, ty);
+            if (entry < 0 || _overrides == null)
+                return false;
+            Enter();
+            try
+            {
+                if (!_overrides.Remove(entry))
+                    return false;
+                int slot = _entrySlot[entry];
+                if (slot >= 0)
+                    Unload(slot);
+                return true;
+            }
+            finally
+            {
+                Exit();
+            }
+        }
+
+        /// <summary>
+        /// The file's own record of the tile at (<paramref name="tx"/>, <paramref name="ty"/>), whatever override
+        /// stands in for it; null when the file has none. Reads through its own buffer, so it may run off the tick
+        /// (the source's reads are position-explicit) while the streamer is in use.
+        /// </summary>
+        public DtMeshData? ReadFileTile(int tx, int ty)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            int entry = _index.EntryAt(tx, ty);
+            if (entry < 0)
+                return null;
+            byte[] scratch = new byte[Math.Max(_index.TileBytes(entry), 1024)];
+            return _index.ReadTile(_source, entry, ref scratch, new DtMeshDataReader());
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -301,6 +385,8 @@ namespace AORebirth.World.Pathfinding
             _disposed = true;
             _source.Dispose();
         }
+
+        bool IsOverridden(int entry) => _overrides != null && _overrides.ContainsKey(entry);
 
         /// <summary>
         /// Tiles are small and the mesh mutates only here and in <see cref="Sweep"/>; both run on the owning
@@ -335,7 +421,19 @@ namespace AORebirth.World.Pathfinding
                 return false;
 
             long started = Stopwatch.GetTimestamp();
-            DtMeshData data = _index.ReadTile(_source, entry, ref _scratch, _reader);
+            DtMeshData? data;
+            if (_overrides != null && _overrides.TryGetValue(entry, out DtMeshData? rebuilt))
+            {
+                // Rebuilt around obstacles; nothing walkable left there stays unloaded.
+                if (rebuilt == null)
+                    return false;
+                data = rebuilt;
+            }
+            else
+            {
+                data = _index.ReadTile(_source, entry, ref _scratch, _reader);
+            }
+
             DtStatus status = _mesh.AddTile(data, 0, 0, out long tileRef);
             LoadTicks += Stopwatch.GetTimestamp() - started;
             if (status.Failed())

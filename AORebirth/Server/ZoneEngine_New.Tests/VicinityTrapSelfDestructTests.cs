@@ -45,6 +45,8 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 public sealed class VicinityTrapSelfDestructTests
 {
     const string Hash = "TRAP";
+    const string SpiderHash = "SPDR";
+    const int SpiderLifetimeSeconds = 600;
     const int TrapTemplate = 900001;
     static readonly Vector3 TrapSite = new(20f, 0f, 20f);
 
@@ -108,6 +110,37 @@ public sealed class VicinityTrapSelfDestructTests
         Assert.AreEqual(HashSpawnState.Alive, point.State);
     }
 
+    /// <summary>
+    /// Bug #796: the trap's SpawnMonster2 ["GASD", 1, 600] ignored its lifetime, so Granite Spiders nobody killed stayed,
+    /// and the trap re-arming every 600 s piled them up at the crack. Each spider now leaves after its 600 s.
+    /// </summary>
+    [TestMethod]
+    public void TheTrapsSpidersLeaveWhenTheirLifetimeRunsOut()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        HashSpawnPoint point = world.Points.Single();
+        world.Tick(point);
+        WorldItem trap = point.MembersSnapshot().OfType<WorldItem>().Single();
+
+        Player player = world.AddPlayer(1, gmLevel: 0);
+        long before = Environment.TickCount64;
+        world.WalkOnto(player, trap.Position);
+
+        NpcCharacter spider = world.Registry.Dynels().OfType<NpcCharacter>().Single();
+        long lifetimeMs = SpiderLifetimeSeconds * 1000L;
+        Assert.IsTrue(spider.DespawnAtMs >= before + lifetimeMs && spider.DespawnAtMs <= Environment.TickCount64 + lifetimeMs,
+            "The spider is due to leave 600 s after the trap fired.");
+
+        spider.Tick(0.1);
+        Assert.AreSame(world.Playfield, spider.Playfield, "Before its time it stays.");
+
+        spider.DespawnAtMs = 1;
+        spider.Tick(0.1);
+        Assert.IsNull(spider.Playfield, "Past its time it leaves the world.");
+        Assert.IsFalse(world.Registry.TryGet(spider.Identity, out _));
+    }
+
     /// <summary>The Collision Item GASD rows as the item catalog maps them (ApplyOn 2 = Wearer, 1 = User).</summary>
     static ItemTemplate TrapEvents()
     {
@@ -119,6 +152,12 @@ public sealed class VicinityTrapSelfDestructTests
         var template = new ItemTemplate { Id = TrapTemplate, Quality = 1, Name = "Collision Item TRAP" };
         template.SpellList[EventType.OnTargetInVicinity] =
         [
+            new ItemSpell
+            {
+                FunctionType = (int)FunctionType.SpawnMonster2, Target = (int)ItemTarget.Wearer, TickCount = 1,
+                Arguments = [SpiderHash, 1, SpiderLifetimeSeconds],
+                Requirements = [Equal(CharacterStat.GmLevel)]
+            },
             new ItemSpell
             {
                 FunctionType = (int)FunctionType.SystemText, Target = (int)ItemTarget.Wearer, TickCount = 1,
@@ -160,7 +199,8 @@ public sealed class VicinityTrapSelfDestructTests
             string spawns = Path.Combine(Root, "Playfields", PlayfieldId.ToString(), "Spawns.json");
             Directory.CreateDirectory(Path.GetDirectoryName(spawns)!);
             File.WriteAllText(Path.Combine(Root, "NpcTemplates.json"),
-                "{\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]}}");
+                "{\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]},"
+                + "\"" + SpiderHash + "\":{\"Templates\":[{\"Name\":\"Granite Spider\",\"Level\":1,\"Stats\":{\"54\":1,\"1\":100,\"27\":100}}]}}");
             File.WriteAllText(Path.Combine(Root, "ItemTemplates.json"),
                 "{\"" + Hash + "\":{\"Templates\":[" + TrapTemplate + "," + TrapTemplate + "]}}");
             File.WriteAllText(spawns, JsonSerializer.Serialize(new PlayfieldSpawnsData

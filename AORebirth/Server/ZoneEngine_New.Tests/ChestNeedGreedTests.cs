@@ -196,6 +196,108 @@ public sealed class ChestNeedGreedTests
         rig.AssertNoFailure();
     }
 
+    /// <summary>
+    /// A lock pick that opens a locked chest opens it for the picker: before, the lock came off and the picker had to use
+    /// the chest again to see its contents.
+    /// </summary>
+    [TestMethod]
+    public void ASuccessfulPickOpensTheChestForThePicker()
+    {
+        using var rig = new Rig(lockDifficulty: 50);
+        Item sword = rig.Stock(0, 51500051);
+        Assert.IsFalse(rig.Chest.TryUse(rig.Leader), "a locked chest does not open on use");
+
+        Assert.AreEqual(BreakAndEnterResult.Unlocked, rig.Chest.TryBreakAndEnter(rig.Leader, 50));
+        Assert.IsFalse(rig.Chest.IsLocked);
+        Assert.IsTrue(rig.Chest.IsOpen, "the pick opened the chest");
+        Assert.AreEqual(rig.Leader.Identity, rig.Chest.OpenerIdentity);
+        Assert.IsTrue(rig.LeaderSession.Bodies.OfType<InventoryUpdateMessage>().Any(update => update.InventoryIdentity == rig.Chest.Identity),
+            "the picker was sent the chest's contents");
+
+        // A second pick on the open chest is refused and does not close it.
+        Assert.AreEqual(BreakAndEnterResult.Refused, rig.Chest.TryBreakAndEnter(rig.Leader, 50));
+        Assert.IsTrue(rig.Chest.IsOpen);
+
+        // The picker loots it as from any opened chest; the item is held once, in storage and in memory.
+        Assert.IsTrue(rig.TryTake(rig.Leader, 0));
+        rig.Flush.HardFlush(rig.Leader);
+        rig.AssertStorageMatchesMemory(sword);
+        rig.AssertNoFailure();
+    }
+
+    /// <summary>
+    /// A locked chest is drawn locked: its spawn Flags carry the client's Locked bit, so using it says it is locked instead
+    /// of nothing happening. Once picked, a newcomer's spawn of the same chest is unlocked, and an unlocked chest drawn
+    /// from the same shared appearance never carries the bit.
+    /// </summary>
+    [TestMethod]
+    public void ALockedChestSpawnsWithTheLockedFlagUntilItIsPicked()
+    {
+        using var rig = new Rig(lockDifficulty: 50);
+        ChestSpawnDefinition appearance = StaticDungeonPlayfield.ChestAppearance(162447, 50);
+        rig.Chest.SpawnDefinition = appearance;
+        Assert.AreEqual(Chest.LockedFlag, SpawnFlags(rig.Chest) & Chest.LockedFlag, "a locked chest spawns locked");
+
+        var unlocked = new Chest(new Identity { Type = IdentityType.Container, Instance = 0x7F00 }) { SpawnDefinition = appearance };
+        Assert.AreEqual(0u, SpawnFlags(unlocked) & Chest.LockedFlag, "an unlocked chest sharing the appearance spawns unlocked");
+
+        // In a fight the pick unlocks without opening (this rig has no item templates for the open's OnOpen lookup).
+        typeof(Character).GetProperty(nameof(Character.FightingTarget))!.SetValue(rig.Leader, rig.Member.Identity);
+        Assert.AreEqual(BreakAndEnterResult.Unlocked, rig.Chest.TryBreakAndEnter(rig.Leader, 50));
+        Assert.AreEqual(0u, SpawnFlags(rig.Chest) & Chest.LockedFlag, "a picked chest spawns unlocked to a newcomer");
+        Assert.AreEqual(SpawnFlags(unlocked), SpawnFlags(rig.Chest), "only the Locked bit differs from the appearance");
+    }
+
+    static uint SpawnFlags(Chest chest)
+        => unchecked((uint)((ChestFullUpdateMessage)chest.BuildSpawnMessage()).Stats
+            .Single(stat => stat.Value1 == (Stat)(int)CharacterStat.Flags).Value2);
+
+    [TestMethod]
+    public void AFailedPickLeavesTheChestLockedAndClosed()
+    {
+        using var rig = new Rig(lockDifficulty: 50);
+        Item sword = rig.Stock(0, 51500061);
+        Assert.AreEqual(BreakAndEnterResult.Failed, rig.Chest.TryBreakAndEnter(rig.Leader, 49));
+        Assert.IsTrue(rig.Chest.IsLocked);
+        Assert.IsFalse(rig.Chest.IsOpen);
+        Assert.IsFalse(rig.Chest.TryUse(rig.Leader));
+        rig.AssertStorageMatchesMemory(sword);
+    }
+
+    [TestMethod]
+    public void APickOpenPutsATeamsNeedOrGreedItemsUpForRollsAsAUseOpenDoes()
+    {
+        using var rig = new Rig(lockDifficulty: 50);
+        rig.FormTeam(TeamLootMode.NeedOrGreed);
+        Item sword = rig.Stock(0, 51500071);
+        Assert.AreEqual(BreakAndEnterResult.Unlocked, rig.Chest.TryBreakAndEnter(rig.Leader, 50));
+        Assert.IsTrue(rig.Chest.IsOpen);
+        Assert.IsTrue(rig.Chest.IsHeldForRoll(sword), "the picked chest's item is up for a roll");
+        Assert.IsFalse(rig.TryTake(rig.Leader, 0), "the picker cannot take an item up for a roll");
+        rig.Flush.HardFlush(rig.Leader);
+        rig.AssertStorageMatchesMemory(sword);
+        rig.AssertNoFailure();
+    }
+
+    [TestMethod]
+    public void APickerInAFightUnlocksTheChestAndOpensItOnALaterUse()
+    {
+        using var rig = new Rig(lockDifficulty: 50);
+        Item sword = rig.Stock(0, 51500081);
+        typeof(Character).GetProperty(nameof(Character.FightingTarget))!.SetValue(rig.Leader, rig.Member.Identity);
+        Assert.IsTrue(rig.Leader.IsInCombat);
+
+        Assert.AreEqual(BreakAndEnterResult.Unlocked, rig.Chest.TryBreakAndEnter(rig.Leader, 50));
+        Assert.IsFalse(rig.Chest.IsLocked, "the lock stays picked");
+        Assert.IsFalse(rig.Chest.IsOpen, "no chest opens in a fight");
+
+        typeof(Character).GetProperty(nameof(Character.FightingTarget))!.SetValue(rig.Leader, Identity.None);
+        Assert.IsTrue(rig.Chest.TryUse(rig.Leader), "out of the fight a use opens it");
+        Assert.IsTrue(rig.TryTake(rig.Leader, 0));
+        rig.Flush.HardFlush(rig.Leader);
+        rig.AssertStorageMatchesMemory(sword);
+    }
+
     sealed class Rig : IDisposable
     {
         internal readonly Store Store = new();
@@ -214,7 +316,7 @@ public sealed class ChestNeedGreedTests
         readonly Items _items = new();
         DateTime _now = new(2026, 11, 21, 12, 0, 0, DateTimeKind.Utc);
 
-        internal Rig()
+        internal Rig(int lockDifficulty = 0)
         {
             Leader = Online(LeaderId, "Leader", LeaderSession);
             Member = Online(MemberId, "Member", MemberSession);
@@ -260,7 +362,7 @@ public sealed class ChestNeedGreedTests
                 player.Inventory.SeedClientContainerHandle(117);
                 Registry.Register(player);
             }
-            Chest = new Chest(new Identity { Type = IdentityType.Container, Instance = ChestId })
+            Chest = new Chest(new Identity { Type = IdentityType.Container, Instance = ChestId }, lockDifficulty: lockDifficulty)
             {
                 SpawnDefinition = new ChestSpawnDefinition
                 {

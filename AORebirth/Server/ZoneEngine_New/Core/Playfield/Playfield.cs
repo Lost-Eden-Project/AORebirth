@@ -148,6 +148,7 @@ namespace ZoneEngine_New.Core.Playfield
             Geometry = _gameData.GetPlayfieldGeometry(ResourceId);
             ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.navmesh", id);
             Pathfinder = TryLoadPathfinder(_gameData.RootPath, ResourceId, _logger);
+            NavObstacles = CreateNavObstacles();
             FightModes = DistrictFightModes.Load(_gameData.RootPath, ResourceId, _logger);
 
             ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.services", id);
@@ -257,6 +258,32 @@ namespace ZoneEngine_New.Core.Playfield
         }
 
         NavMeshPathfinder? _pathfinder;
+
+        /// <summary>
+        /// Geometry placed after the bake that routes go around (an org city's houses): the tiles under it are rebuilt
+        /// off the tick and swapped into <see cref="Pathfinder"/>. Null without a baked mesh, without collision to rebuild
+        /// from, or when the mesh was baked on another tile grid than NavAgent.json describes.
+        /// </summary>
+        public NavMeshObstacles? NavObstacles { get; private set; }
+
+        NavMeshObstacles? CreateNavObstacles()
+        {
+            if (Pathfinder is not { } finder || Geometry.Collision is not { } collision)
+                return null;
+            string root = _gameData.RootPath;
+            int id = ResourceId;
+            var obstacles = new NavMeshObstacles(
+                finder,
+                collision,
+                () => NavMeshAreas.LoadPlayfieldWater(root, id),
+                work => _ = Task.Run(work),
+                Dispatch,
+                message => _logger.Warn(message));
+            if (obstacles.Supported)
+                return obstacles;
+            _logger.Warn("Playfield navmesh obstacles off id=" + id + ": " + obstacles.UnsupportedReason);
+            return null;
+        }
 
         /// <summary>
         /// Routes keep out of locked doors: the pathfinder takes the world's doors as its shut passages, whichever of
@@ -751,6 +778,8 @@ namespace ZoneEngine_New.Core.Playfield
             }
 
             OnDispose();
+            NavObstacles?.Dispose();
+            NavObstacles = null;
             Pathfinder?.Dispose();
             Pathfinder = null;
             _serviceProvider.Dispose();

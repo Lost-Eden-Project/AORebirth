@@ -156,6 +156,87 @@ public sealed class TeamNanoChildOnParentLineTests
             "Each running nano is stored once.");
     }
 
+    /// <summary>
+    /// Bugs #793, #800, #807, #827: Umbral Wrangler buffed the trader too. Its +skill wrangle takes NCU, so unlike the
+    /// Refresh Outfit heal it still meets the parent that launches it, and the stronger parent refuses it on the trader.
+    /// </summary>
+    [TestMethod]
+    public void TheUmbralParentRefusesItsOwnWrangleOnTheTrader()
+    {
+        Buff parent = Buff.Create(UmbralParent(), Caster, nanoInstance: 1, DateTime.UtcNow);
+
+        Assert.AreEqual(BuffApplyDecision.RefusedStrainStronger,
+            BuffApplyRules.Evaluate(UmbralChild(), [parent], maxNcu: 60, out _));
+        Assert.IsTrue(BuffApplyRules.IsRefusedByItsLauncher(UmbralChild(), [parent]));
+        Assert.IsFalse(BuffApplyRules.IsRefusedByItsLauncher(Child(), [Buff.Create(Parent(), Caster, 2, DateTime.UtcNow)]),
+            "The Refresh Outfit heal takes no NCU and still lands beside its parent.");
+    }
+
+    [TestMethod]
+    public void TheTraderKeepsTheUmbralParentButNeverGetsTheWrangleOrAnNcuError()
+    {
+        var items = new Items(UmbralParent(), UmbralChild());
+        var inventory = new Inventory();
+        var session = new Session();
+        Player trader = NewPlayer(session, items);
+        DateTime start = DateTime.UtcNow;
+
+        Assert.IsTrue(NanoRuntime.TryApplyImmediate(trader, trader, UmbralParentId, items, inventory, start));
+        Buff parent = Require(trader, UmbralParentId);
+        Assert.IsFalse(trader.TryGetBuff(UmbralChildId, out _), "The trader does not gain the benefits of the Umbral Wrangle.");
+
+        // The two-minute refresh, run the way NanoRuntime.Tick runs it from the parent's NCU entry.
+        ItemSpell refresh = parent.SpellList[EventType.OnUse].Single(spell => spell.TickCount == 30);
+        parent.ExecutePeriodicSpell(trader, trader, refresh, inventory, items);
+
+        Assert.AreSame(parent, Require(trader, UmbralParentId), "The parent keeps running.");
+        Assert.IsFalse(trader.TryGetBuff(UmbralChildId, out _), "Nor on the refresh.");
+        int ncuError = ClientFeedback.Create(trader.Identity, "Feedback_NCUErrorBetterProgramRunning").MessageId;
+        Assert.IsFalse(
+            session.Sent.OfType<FeedbackMessage>().Any(message => message.MessageId == ncuError),
+            "The trader is skipped quietly, not told \"Better nano program already running\" every two minutes.");
+    }
+
+    [TestMethod]
+    public void ATeammateWithoutTheUmbralParentStillGetsTheWrangle()
+    {
+        var items = new Items(UmbralParent(), UmbralChild());
+        Player trader = NewPlayer(new Session(), items);
+        var mate = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = 452 }, new Logger(), items) { FirstName = "Mate" };
+        mate.Inventory.Apply(new CharacterHydrationResult(), 452, items);
+        mate.Stats.Set(CharacterStat.Level, 54);
+        mate.Stats.Set(CharacterStat.MaxNCU, 116);
+        mate.EnterOnline(new Session());
+        mate.MarkClientInPlay(DateTime.UtcNow);
+
+        Assert.IsTrue(NanoRuntime.TryApplyImmediate(trader, trader, UmbralParentId, items, new Inventory(), DateTime.UtcNow));
+        Assert.IsFalse(BuffApplyRules.IsRefusedByItsLauncher(UmbralChild(), mate.Buffs));
+        Assert.IsTrue(NanoRuntime.TryApplyImmediate(trader, mate, UmbralChildId, items, new Inventory(), DateTime.UtcNow));
+        Require(mate, UmbralChildId);
+    }
+
+    const int UmbralParentId = 235271;
+    const int UmbralChildId = 235054;
+    const int UmbralLine = 220;
+
+    /// <summary>Umbral Wrangler (Patchy) 235271: flags 65538, line 220, order 200, 1 h; team-casts 235054 on the land and 30x every 120 s.</summary>
+    static NanoSpell UmbralParent()
+        => Nano(UmbralParentId, order: 200, flags: 65538, duration: 360000, line: UmbralLine,
+            modifiers: [TeamCast(UmbralChildId, ticks: 1), TeamCast(UmbralChildId, ticks: 30, interval: 12000u)]);
+
+    /// <summary>Umbral Wrangler (Patchy) 235054: flags 589826 (IsBuff, takes NCU), line 220, order 100, 250 s; +18 attack skills.</summary>
+    static NanoSpell UmbralChild()
+        => Nano(UmbralChildId, order: 100, flags: 589826, duration: 25000, line: UmbralLine,
+            modifiers:
+            [
+                new ItemSpell
+                {
+                    FunctionType = (int)FunctionType.Modify,
+                    Target = (int)ItemTarget.Target,
+                    Arguments = [(int)CharacterStat.AssaultRifle, 18]
+                }
+            ]);
+
     static Buff Require(Character character, int nanoId)
     {
         Assert.IsTrue(character.TryGetBuff(nanoId, out Buff? buff), "Nano " + nanoId + " must run on the character.");
@@ -180,7 +261,8 @@ public sealed class TeamNanoChildOnParentLineTests
                 }
             ]);
 
-    static NanoSpell Nano(int id, int order, int flags, int duration = 6000, IEnumerable<ItemSpell>? modifiers = null)
+    static NanoSpell Nano(int id, int order, int flags, int duration = 6000, IEnumerable<ItemSpell>? modifiers = null,
+        int line = Line)
         => NanoSpell.From(new ItemTemplate
         {
             Id = id,
@@ -191,7 +273,7 @@ public sealed class TeamNanoChildOnParentLineTests
             {
                 [CharacterStat.TimeExist] = duration,
                 [CharacterStat.Level] = 1,
-                [CharacterStat.MetaType] = Line,
+                [CharacterStat.MetaType] = line,
                 [CharacterStat.StackingOrder] = order,
                 [CharacterStat.Can] = unchecked((int)CanFlags.ApplyOnFriendly)
             },
@@ -202,14 +284,14 @@ public sealed class TeamNanoChildOnParentLineTests
             CanCancel = true
         });
 
-    static ItemSpell TeamCast(int nanoId, int ticks)
+    static ItemSpell TeamCast(int nanoId, int ticks, uint interval = 800u)
         => new()
         {
             FunctionType = (int)FunctionType.TeamCastNano,
             Target = (int)ItemTarget.Wearer,
             Arguments = [nanoId],
             TickCount = ticks,
-            TickInterval = ticks > 1 ? 800u : 0u
+            TickInterval = ticks > 1 ? interval : 0u
         };
 
     static Player NewPlayer(Session session, Items items)

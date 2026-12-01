@@ -105,6 +105,10 @@
   "events": {
     "halloween": {
       "enabled": false
+    },
+    "globalBuff": {
+      "nanoId": 10000004,
+      "endUtc": "2027-01-01T00:00:00Z"
     }
   },
   "ipResetPoints": {

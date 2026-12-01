@@ -245,7 +245,9 @@ namespace ZoneEngine_New.Core.Nanos
         /// Applies a team nano's child to one team member that meets the child's ToUse criteria. When that member is
         /// the caster, the caster's living pets on its playfield that meet them get it too: a team buff originating
         /// from a pet owner covers its pets, while a teammate's pets stay with their own owner. A caster below the
-        /// child's criteria still passes it on to its pets.
+        /// child's criteria still passes it on to its pets. A member whose own running buff launches the child and
+        /// outranks it is skipped without a land or an NCU error: the Umbral Wrangler trader keeps the parent and gives
+        /// the +skill wrangle only to the team (bugs #793, #800, #807, #827); its pets still get it.
         /// </summary>
         static void ApplyTeamNano(
             Character caster,
@@ -256,7 +258,7 @@ namespace ZoneEngine_New.Core.Nanos
             DateTime nowUtc)
         {
             int nanoId = child.Id;
-            if (MeetsTeamChildRequirements(child, member))
+            if (MeetsTeamChildRequirements(child, member) && !BuffApplyRules.IsRefusedByItsLauncher(child, member.Buffs))
                 NanoRuntime.TryApplyImmediate(caster, member, nanoId, items, inventory, nowUtc);
             if (!ReferenceEquals(member, caster) || caster.OwnedPets.Count == 0)
                 return;

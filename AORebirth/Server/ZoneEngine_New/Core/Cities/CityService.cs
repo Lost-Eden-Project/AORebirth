@@ -1350,11 +1350,18 @@ namespace ZoneEngine_New.Core.Cities
             }
 
             // The house's own collision, as the client hangs it in the playfield (MakeHouseSurfaceAtTilePos 100168e7): its
-            // floors, stairs and walls, without which the server's body of a character on them stood in the air.
+            // floors, stairs and walls, without which the server's body of a character on them stood in the air. The
+            // same geometry goes in the navmesh's way, so a raid's aliens walk around the house instead of into it.
             if (template.Collision.Count > 0
-                && playfield.GetService<WorldSimulation.WorldSimulationAccess>()?.Instance is { } world
-                && world.SetSurfaceOverlay(house.HouseId, PlaceCollision(template, house.Rotation, baseX, baseY, baseZ)))
-                fixtures.HasCollision = true;
+                && playfield.GetService<WorldSimulation.WorldSimulationAccess>()?.Instance is { } world)
+            {
+                List<AORebirth.World.Collision.CollisionTriangleMesh> placed = PlaceCollision(template, house.Rotation, baseX, baseY, baseZ);
+                if (world.SetSurfaceOverlay(house.HouseId, placed))
+                {
+                    fixtures.HasCollision = true;
+                    playfield.NavObstacles?.Set(house.HouseId, placed);
+                }
+            }
 
             foreach (HouseGuardDefinition guard in template.Guards)
             {
@@ -1393,7 +1400,10 @@ namespace ZoneEngine_New.Core.Cities
                 if (registry.TryGet(guard.Identity, out ZoneEngine_New.Core.Entities.Dynel? live) && ReferenceEquals(live, guard))
                     spawns.DespawnNpc(guard);
             if (fixtures.HasCollision)
+            {
                 playfield.GetService<WorldSimulation.WorldSimulationAccess>()?.Instance?.RemoveSurfaceOverlay(houseId);
+                playfield.NavObstacles?.Remove(houseId);
+            }
         }
 
         /// <summary>
