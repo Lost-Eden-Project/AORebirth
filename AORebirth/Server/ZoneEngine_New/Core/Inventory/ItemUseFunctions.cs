@@ -302,6 +302,14 @@ namespace ZoneEngine_New.Core.Inventory
             if (stat == CharacterStat.CurrentNano || stat == CharacterStat.NanoPool)
                 return ApplyNanoDelta(target, source, delta);
 
+            // A flat XP hit is an XP grant (caps, level-ups, the 220 cap); level progress is never written raw.
+            if (target.IsPlayer && IsLevelProgressStat(stat))
+            {
+                if (stat == CharacterStat.XP && delta > 0)
+                    target.AwardXp(delta, XpSource.Quest);
+                return stat == CharacterStat.XP && delta > 0;
+            }
+
             target.Stats.Set(stat, target.Stats.GetOrZero(stat, StatDetail.Base) + delta, StatDetail.Base, dirty: true);
             return true;
         }
@@ -652,9 +660,18 @@ namespace ZoneEngine_New.Core.Inventory
             if (!spell.TryReadInt(0, out int statId) || !spell.TryReadInt(1, out int value))
                 return false;
 
+            // Level and its progress move only through XP grants and the GM level set, which hold the 220 cap.
+            if (target.IsPlayer && IsLevelProgressStat((CharacterStat)statId))
+                return false;
+
             target.Stats.Set((CharacterStat)statId, value, StatDetail.Base, dirty: true);
             return true;
         }
+
+        /// <summary>Level, XP, SK and the level bar: player values only XP grants and the GM level set may change.</summary>
+        static bool IsLevelProgressStat(CharacterStat stat)
+            => stat is CharacterStat.Level or CharacterStat.XP or CharacterStat.SK
+                or CharacterStat.LastXP or CharacterStat.NextXP;
 
         static bool SetFlag(Character target, ItemSpell spell)
         {

@@ -154,6 +154,14 @@ namespace ZoneEngine_New.Core.Characters
         void CarryShadowLevelProgress(Player player, int last, int next)
         {
             int sk = player.Stats.Get(CharacterStat.SK, StatDetail.Base);
+
+            // 220 is the cap: SK earned there before the cap held gives no progress, so it rests at 220's start.
+            if (player.Stats.GetOrOne(CharacterStat.Level) >= Character.MaxXpLevel)
+            {
+                player.Stats.Set(CharacterStat.SK, last, StatDetail.Base);
+                return;
+            }
+
             if (!StatCollection.IsUnset(sk) && sk >= last)
                 return;
 

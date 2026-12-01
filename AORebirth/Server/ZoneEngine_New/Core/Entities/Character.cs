@@ -727,6 +727,10 @@ namespace ZoneEngine_New.Core.Entities
                     suppressed = researcher;
             }
 
+            // 220 is the level cap: what research did not take is not XP, SK or death pool.
+            if (level >= MaxXpLevel)
+                return;
+
             if (shadow)
             {
                 AwardShadowKnowledge(gameData, current, amount, earned, sideBonus, source, suppressed);
@@ -888,6 +892,15 @@ namespace ZoneEngine_New.Core.Entities
                 (lastSk, nextSk) = LevelBounds(gameData, current);
             }
 
+            // Reaching 220 ends progress: SK stays at 220's start and the death pool, which could only come back as SK,
+            // is wiped.
+            if (level >= MaxXpLevel)
+            {
+                total = Math.Min(total, lastSk);
+                if (this is Player capped)
+                    capped.WipeDeathPool();
+            }
+
             Stats.Set(CharacterStat.SK, total, StatDetail.Base, dirty: true);
             Stats.Set(CharacterStat.Level, level, StatDetail.Base, dirty: true);
             Stats.Set(CharacterStat.LastXP, lastSk, StatDetail.Base, dirty: true);
@@ -974,7 +987,8 @@ namespace ZoneEngine_New.Core.Entities
             Stats.Set(CharacterStat.Level, level, StatDetail.Base, dirty: true);
             Stats.Set(CharacterStat.LastXP, last, StatDetail.Base, dirty: true);
             Stats.Set(CharacterStat.NextXP, next, StatDetail.Base, dirty: true);
-            if (this is Player crossed && (levelBefore >= ShadowLevelStart) != (level >= ShadowLevelStart))
+            if (this is Player crossed
+                && ((levelBefore >= ShadowLevelStart) != (level >= ShadowLevelStart) || level >= MaxXpLevel))
                 crossed.WipeDeathPool();
 
             if (level > levelBefore)

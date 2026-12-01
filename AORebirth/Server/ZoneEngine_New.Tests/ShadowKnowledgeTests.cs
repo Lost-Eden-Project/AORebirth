@@ -49,6 +49,12 @@ public sealed class ShadowKnowledgeTests
     const int Bar200 = 80_000;
     const int Bar201 = 96_000;
 
+    // The last two shadowlevels, as live sends their SK bars (14,935,041 / 18,002,049 at 220).
+    const int Sk219Start = 12_379_201;
+    const int Bar219 = 2_555_840;
+    const int Sk220Start = 14_935_041;
+    const int Bar220 = 3_067_008;
+
     const int Redeemed = 572;
     const int Unredeemed = 569;
 
@@ -330,10 +336,126 @@ public sealed class ShadowKnowledgeTests
         Assert.AreEqual(Bar200 + Bar201, rig.Stat(CharacterStat.NextXP));
     }
 
+    [TestMethod]
+    public void AtLevel220KillsQuestsAndDailiesPayNothing()
+    {
+        using var rig = new Rig(level: 220, sk: Sk220Start, pool: 500);
+
+        rig.Player.AwardXp(1_000_000, XpSource.Kill);
+        rig.Player.AwardXp(1, XpSource.Kill);
+        rig.Player.AwardXp(1_000_000, XpSource.Quest);
+        rig.Player.AwardLevelPercentXp(100);
+
+        Assert.AreEqual(220, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+        Assert.AreEqual(500, rig.Pool, "a kill at 220 recoups nothing from the pool either");
+        Assert.IsFalse(rig.Session.Sent.OfType<ShadowLevelMessage>().Any());
+    }
+
+    [TestMethod]
+    public void AtLevel220WithXpGainOffNothingGoesIntoThePool()
+    {
+        using var rig = new Rig(level: 220, sk: Sk220Start, pool: 0);
+        rig.Player.SetXpGainOptions(0x10);
+
+        rig.Player.AwardXp(1_000_000, XpSource.Kill);
+
+        Assert.AreEqual(0, rig.Pool);
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+    }
+
+    [TestMethod]
+    public void ReachingLevel220StopsSkAtItsStartAndWipesThePool()
+    {
+        using var rig = new Rig(level: 219, sk: Sk220Start - 10, pool: 1_000);
+
+        // Half the 219 bar, uncapped: far past 220's start, enough for 221 if it existed.
+        rig.Player.AwardLevelPercentXp(50);
+
+        Assert.AreEqual(220, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK), "nothing carries past 220's start");
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.LastXP));
+        Assert.AreEqual(Sk220Start + Bar220, rig.Stat(CharacterStat.NextXP));
+        Assert.AreEqual(0, rig.Pool);
+        Assert.AreEqual(0, rig.Stat(CharacterStat.UnsavedXP));
+
+        rig.Player.AwardLevelPercentXp(100);
+        Assert.AreEqual(220, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+    }
+
+    [TestMethod]
+    public void ADeathAt220LosesNothing()
+    {
+        using var rig = new Rig(level: 220, sk: Sk220Start, pool: 0);
+
+        rig.Die();
+
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
+    }
+
+    [TestMethod]
+    public void TheGmLevelSetStopsAt220AndWipesThePoolThere()
+    {
+        using var rig = new Rig(level: 219, sk: Sk219Start, pool: 700);
+
+        Assert.IsFalse(rig.Player.TrySetLevel(221));
+        Assert.AreEqual(219, rig.Stat(CharacterStat.Level));
+
+        Assert.IsTrue(rig.Player.TrySetLevel(220));
+        Assert.AreEqual(220, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
+    }
+
+    [TestMethod]
+    public void ALevel220WithStoredSkPastItsStartLogsInAtTheStart()
+    {
+        // SK a 220 earned before the cap held: it bought no level, and logging in rests it at 220's start.
+        using var rig = new Rig(level: 220, sk: Sk220Start + 2_000_000, pool: 0);
+
+        rig.Login();
+
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.LastXP));
+        Assert.AreEqual(Sk220Start + Bar220, rig.Stat(CharacterStat.NextXP));
+    }
+
+    [TestMethod]
+    public void ItemSpellsCannotWriteLevelOrProgressPast220()
+    {
+        using var rig = new Rig(level: 220, sk: Sk220Start, pool: 0);
+
+        Assert.IsFalse(rig.UseItemFunction(FunctionType.Set, (int)CharacterStat.Level, 221));
+        Assert.IsFalse(rig.UseItemFunction(FunctionType.Hit, (int)CharacterStat.Level, 1, 1));
+        Assert.IsFalse(rig.UseItemFunction(FunctionType.Set, (int)CharacterStat.SK, Sk220Start + Bar220));
+        Assert.IsFalse(rig.UseItemFunction(FunctionType.Hit, (int)CharacterStat.SK, 5_000_000, 5_000_000));
+        rig.UseItemFunction(FunctionType.Hit, (int)CharacterStat.XP, 1_000_000, 1_000_000);
+
+        Assert.AreEqual(220, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+    }
+
+    [TestMethod]
+    public void AFlatXpItemHitBelow200IsAnXpGrant()
+    {
+        using var rig = new Rig(level: 199, sk: 0, pool: 0, xp: Floor200Xp - 10);
+
+        Assert.IsTrue(rig.UseItemFunction(FunctionType.Hit, (int)CharacterStat.XP, 1_000, 1_000));
+
+        // It levels through the XP rules, so it stops at 200 like any other XP.
+        Assert.AreEqual(200, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Floor200Xp + 990, rig.Stat(CharacterStat.XP));
+    }
+
     sealed class Rig : IDisposable
     {
         internal readonly Player Player;
         internal readonly Session Session = new();
+        internal readonly IGameData Data;
         readonly ServiceProvider _services;
         readonly Playfield _world = Blank<Playfield>();
         readonly Items _items = new();
@@ -347,9 +469,11 @@ public sealed class ShadowKnowledgeTests
                 [199] = new() { Level = 199, NextLevelXp = Bar199, FloorXp = Floor200Xp - Bar199, XpKillRange = 51 },
                 [200] = new() { Level = 200, NextLevelXp = Bar200, FloorXp = Floor200Xp, XpKillRange = 51 },
                 [201] = new() { Level = 201, NextLevelXp = Bar201, FloorXp = Floor200Xp + Bar200, XpKillRange = 40 },
-                [202] = new() { Level = 202, NextLevelXp = 115_200, FloorXp = Floor200Xp + Bar200 + Bar201, XpKillRange = 35 }
+                [202] = new() { Level = 202, NextLevelXp = 115_200, FloorXp = Floor200Xp + Bar200 + Bar201, XpKillRange = 35 },
+                [219] = new() { Level = 219, NextLevelXp = Bar219, FloorXp = Floor200Xp + Sk219Start, XpKillRange = 24 },
+                [220] = new() { Level = 220, NextLevelXp = Bar220, FloorXp = Floor200Xp + Sk220Start, XpKillRange = 25 }
             };
-            IGameData data = Fake<IGameData>((method, args) =>
+            IGameData data = Data = Fake<IGameData>((method, args) =>
             {
                 if (method.Name == nameof(IGameData.TryGetXpLevel))
                 {
@@ -404,6 +528,20 @@ public sealed class ShadowKnowledgeTests
                 monster.Stats.Set((CharacterStat)factionStat, value, StatDetail.Base);
             return monster;
         }
+
+        /// <summary>The level bar and SK a zone-in sets from the stored stats (PlayerHydrator.ApplyXpThresholds).</summary>
+        internal void Login()
+            => typeof(PlayerHydrator).GetMethod("ApplyXpThresholds", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(new PlayerHydrator(_items, Data), [Player]);
+
+        /// <summary>An item's spell function on the player, as using the item runs it.</summary>
+        internal bool UseItemFunction(FunctionType function, params object[] arguments)
+            => ItemUseFunctions.TryExecute(1, Player, null,
+                new ItemSpell { FunctionType = (int)function, Arguments = new List<object>(arguments) },
+                Fake<IInventoryRepository>((method, _) => method.ReturnType.IsValueType && method.ReturnType != typeof(void)
+                    ? Activator.CreateInstance(method.ReturnType)
+                    : null),
+                _items);
 
         /// <summary>The death's XP/SK loss, as <see cref="Player.OnDeath"/> applies it.</summary>
         internal void Die()
