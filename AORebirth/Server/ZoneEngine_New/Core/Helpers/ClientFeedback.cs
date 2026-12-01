@@ -28,6 +28,12 @@ namespace ZoneEngine_New.Core.Helpers
         /// </summary>
         public const int NanoExecutedSuccessfully = 124550313;
 
+        /// <summary>Client text category of <see cref="ChestInFight"/> (the text.mdb's category 100, plain ids).</summary>
+        public const int ChestTextCategory = 100;
+
+        /// <summary>"You can't open a chest while you're in a fight." (text.mdb category 100, id 282).</summary>
+        public const int ChestInFight = 282;
+
         /// <summary>"Target resisted." (category 110).</summary>
         public const int TargetResisted = 205237300;
 

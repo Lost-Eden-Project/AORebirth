@@ -1,0 +1,4 @@
+- Changed: dungeon and mission chests now roll loot by the kind of chest they are, and can turn up in more places around a dungeon.
+- Changed: you can no longer open a chest while you are in a fight.
+- Added: opening a Shadow Rift grants its blessing to you and to nearby living teammates, scaled to your level.
+- Fixed: some Shadowlands dungeon rooms that had missing doors now connect as they should.

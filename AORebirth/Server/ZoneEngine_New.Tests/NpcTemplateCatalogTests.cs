@@ -301,7 +301,7 @@ namespace ZoneEngine_New.Tests
             Assert.IsTrue(catalog.TryResolve("LEAF", 1, out MobTemplate template));
             Assert.AreEqual(1, template.ItemTable.Count);
             Assert.AreEqual("AAA1", template.ItemTable[0].Hash);
-            Assert.AreEqual(100, template.ItemTable[0].Chance);
+            Assert.AreEqual(100.0, template.ItemTable[0].Chance);
         }
 
         [TestMethod]

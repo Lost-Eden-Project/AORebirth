@@ -3,15 +3,20 @@ namespace ZoneEngine_New.Core.Entities
     using System;
     using System.Collections.Generic;
 
+    using AORebirth.Enums;
+
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages;
     using LostEden.Protocol.Messages.N3Messages;
 
+    using ZoneEngine_New.Core.Data;
+    using ZoneEngine_New.Core.Helpers;
     using ZoneEngine_New.Core.Network;
     using ZoneEngine_New.Core.Inventory;
     using ZoneEngine_New.Core.Loot;
     using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Playfield.Locality;
+    using ZoneEngine_New.Core.Teams;
 
     /// <summary>
     /// Treasure chest dynel. Shares open/loot flow with <see cref="Corpse"/> via <see cref="LootableDynel"/>.
@@ -31,6 +36,18 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         public bool IsLocked { get; private set; }
+
+        /// <summary>
+        /// The item table this chest's contents were rolled from (its dungeon's Chests.json block or static plan); null
+        /// when it was filled another way. Read by the GM <c>.chest</c> command.
+        /// </summary>
+        public IReadOnlyList<Mobs.MobItemTableEntry>? RolledTable { get; init; }
+
+        /// <summary>The quality <see cref="RolledTable"/> rolled at: the mission's, or the static dungeon's chest QL.</summary>
+        public int RolledQuality { get; init; }
+
+        /// <summary>Where <see cref="RolledTable"/> came from, for the GM view ("mission chest", the static dungeon's name).</summary>
+        public string? RolledFrom { get; init; }
 
         public object LootGate { get; } = new();
 
@@ -208,15 +225,84 @@ namespace ZoneEngine_New.Core.Entities
             // before this gate. Everything that opens or takes from a chest runs on its playfield's tick thread.
             if (!IsOpen && !SettlePendingTakes())
                 return false;
+            bool opening;
             lock (LootGate)
             {
                 if (!CanInteract(player))
                     return false;
+                // Only the opener's own fight stops it: a teammate's fight or the opener's pets fighting do not.
+                if (!IsOpen && player.IsInCombat)
+                {
+                    ClientFeedback.SendFormattedInCategory(player, ClientFeedback.ChestTextCategory, ClientFeedback.ChestInFight);
+                    return false;
+                }
                 if (!IsOpen && (!CanOpenLoot(player) || RefreshLoot?.Invoke(this) == false))
                     return false;
-                return base.TryUse(player);
+                opening = !IsOpen;
+                if (!base.TryUse(player))
+                    return false;
+            }
+
+            if (opening)
+                RunOnOpen(player);
+            return true;
+        }
+
+        /// <summary>The item template the chest is drawn as (its ACGItemTemplateID spawn stat), 0 when it has none.</summary>
+        public int TemplateId
+        {
+            get
+            {
+                foreach (ChestSpawnStat stat in SpawnDefinition?.Stats ?? [])
+                {
+                    if (stat.StatId == (int)CharacterStat.ACGItemTemplateID)
+                        return (int)stat.Value;
+                }
+
+                return 0;
             }
         }
+
+        /// <summary>
+        /// The chest template's OnOpen functions, on the opener as their own caster. A Shadow Rift (162451-162454,
+        /// 162630-162632) is an empty container whose OnOpen casts its blessing (162809 Blessed by the Eagle, whose
+        /// CastChance picks the opener's level tier): live, using one sent the empty container, CastNanoSpell 162809
+        /// then 162815 from the player on the player, the buff, and the rift's Despawn (capture 2026-11-27T13:46:46Z).
+        /// The rift goes as any opened empty chest does. Templates without OnOpen (the loot chests) do nothing here.
+        /// Here, not live: the opener's living teammates on this playfield within <see cref="TeamOnOpenRange"/> of the
+        /// chest get the same functions, each on themselves, so each gets the blessing tier of their own level.
+        /// </summary>
+        void RunOnOpen(Player player)
+        {
+            if (Playfield is not { } playfield || TemplateId <= 0
+                || playfield.GetService<IItemTemplateCatalog>() is not { } catalog
+                || !catalog.TryGet(TemplateId, out ItemTemplate template)
+                || !template.SpellList.ContainsKey(EventType.OnOpen))
+                return;
+
+            var inventory = playfield.GetRequiredService<IInventoryRepository>();
+            var items = playfield.GetRequiredService<IItemBuilder>();
+            template.ExecuteSpells(EventType.OnOpen, player, inventory, items, source: player);
+
+            if (playfield.GetService<TeamService>()?.GetTeam(player) is not { } team)
+                return;
+            var registry = playfield.GetRequiredService<DynelRegistry>();
+            foreach (int memberId in team.MemberIds)
+            {
+                if (memberId == player.Identity.Instance
+                    || !registry.TryGet(new Identity { Type = IdentityType.SimpleChar, Instance = memberId }, out Dynel? dynel)
+                    || dynel is not Player mate || mate.IsDead || !ReferenceEquals(mate.Playfield, playfield)
+                    || Distance3D(mate) > TeamOnOpenRange)
+                    continue;
+                template.ExecuteSpells(EventType.OnOpen, mate, inventory, items, source: mate);
+            }
+        }
+
+        /// <summary>
+        /// Teammates within this of the chest share its OnOpen (a Shadow Rift's blessing): the kill XP share range
+        /// (Character.TeamShareRange). Server choice, not capture-backed.
+        /// </summary>
+        const double TeamOnOpenRange = 100.0;
 
         protected override bool CanOpenLoot(Player player) => !IsLocked && CanInteract(player);
 

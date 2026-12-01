@@ -222,9 +222,11 @@ namespace AORebirth.World.Collision
             public int Yaw { get; }
 
             // Same floor too: stacked floors put rooms with identical footprints directly above each other.
+            // A room placed lower than its floor (the Shadowlands pit room SL_9x9_2, placed at 1 with doorways at 52 beside
+            // rooms placed at 52) still shares its doorways: the doorway floors match where the placed heights do not.
             public bool Meets(in DoorPoint other)
                 => MathF.Abs(X - other.X) < DoorMatchDistance && MathF.Abs(Z - other.Z) < DoorMatchDistance
-                    && MathF.Abs(Y - other.Y) < DoorMatchHeight;
+                    && (MathF.Abs(Y - other.Y) < DoorMatchHeight || MathF.Abs(FloorY - other.FloorY) < DoorMatchHeight);
         }
 
         /// <summary>

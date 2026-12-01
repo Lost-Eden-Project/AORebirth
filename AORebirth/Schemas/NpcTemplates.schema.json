@@ -132,7 +132,7 @@
                     "type": "integer"
                   },
                   "Chance": {
-                    "type": "integer"
+                    "type": "number"
                   },
                   "LevelMod": {
                     "type": "integer"

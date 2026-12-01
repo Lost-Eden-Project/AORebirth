@@ -482,7 +482,7 @@ public sealed class DungeonPopulationBlock : IDungeonBlock<DungeonPopulationBloc
         return null;
     }
 
-    internal const string LootRowRule = "rows need a Hash, Repeats of at least 1, Chance 1-100, LevelMod of at least 0 and QualityPercent 1-1000";
+    internal const string LootRowRule = "rows need a Hash, Repeats of at least 1, Chance above 0 up to 100 (fractions allowed), LevelMod of at least 0 and QualityPercent 1-1000";
 }
 
 /// <summary>The chests: whether there are any, how many, which rooms they avoid, and what they hold.</summary>
@@ -504,6 +504,13 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
     /// <summary>What a chest holds, rolled at the mission quality; empty: no chests.</summary>
     public List<Mobs.MobItemTableEntry>? LootTable { get; set; }
 
+    /// <summary>
+    /// Loot per chest kind, keyed by the item template the chest is drawn as (a site pool's ChestTemplates: Treasure
+    /// 162447 / 162448, Barrel 23163, ...): a chest of a listed kind rolls that table (an empty one: the chest spawns
+    /// empty), any other chest rolls <see cref="LootTable"/>.
+    /// </summary>
+    public Dictionary<int, List<Mobs.MobItemTableEntry>>? LootByTemplate { get; set; }
+
     /// <summary>Percent of chests that are locked (a Break and Enter lock at the mission quality).</summary>
     public int? LockedChancePercent { get; set; }
 
@@ -512,6 +519,13 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
     /// 162447. Appearance only: the loot, lock, Need or Greed and persistence are any mission chest's.
     /// </summary>
     public int? Template { get; set; }
+
+    /// <summary>
+    /// True: the chests stand on the style's site pool (Dungeons/Sites/&lt;template playfield&gt;.json), each placed room
+    /// rolling its template's PerRoom on its recorded spots at their headings; RoomDensity, CountVariation and
+    /// ExcludedRooms are not used, and an empty LootTable spawns empty chests.
+    /// </summary>
+    public bool? SitePool { get; set; }
 
     public const double MaxRoomDensity = 4;
 
@@ -522,17 +536,29 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
     public DungeonChestBlock Over(DungeonChestBlock under) => new()
     {
         Template = Template ?? under.Template,
+        SitePool = SitePool ?? under.SitePool,
         LockedChancePercent = LockedChancePercent ?? under.LockedChancePercent,
         Enabled = Enabled ?? under.Enabled,
         RoomDensity = RoomDensity ?? under.RoomDensity,
         CountVariation = CountVariation ?? under.CountVariation,
         ExcludedRooms = ExcludedRooms ?? under.ExcludedRooms,
-        LootTable = LootTable ?? under.LootTable
+        LootTable = LootTable ?? under.LootTable,
+        LootByTemplate = LootByTemplate ?? under.LootByTemplate
     };
 
-    /// <summary>True when the dungeon gets chests: enabled, a density above 0 and something to hold.</summary>
+    /// <summary>True when the dungeon gets chests: enabled, and placed from the site pool or with a density above 0 and something to hold.</summary>
     [JsonIgnore]
-    public bool Places => Enabled == true && RoomDensity > 0 && LootTable is { Count: > 0 };
+    public bool Places => Enabled == true && (SitePool == true || (RoomDensity > 0 && HasLoot));
+
+    /// <summary>True when any chest has rows to roll: <see cref="LootTable"/> or a <see cref="LootByTemplate"/> table.</summary>
+    [JsonIgnore]
+    public bool HasLoot => LootTable is { Count: > 0 } || (LootByTemplate?.Values.Any(rows => rows is { Count: > 0 }) ?? false);
+
+    /// <summary>The rows a chest drawn as <paramref name="template"/> rolls: its <see cref="LootByTemplate"/> table, else <see cref="LootTable"/>.</summary>
+    public List<Mobs.MobItemTableEntry> LootFor(int? template)
+        => template is int kind && LootByTemplate != null && LootByTemplate.TryGetValue(kind, out List<Mobs.MobItemTableEntry>? rows)
+            ? rows ?? []
+            : LootTable ?? [];
 
     /// <summary>The chest count over <paramref name="roomCount"/> eligible rooms; at least one when any room is eligible.</summary>
     public int RollCount(int roomCount, Random random)
@@ -562,6 +588,13 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
             return "Chests.ExcludedRooms must be a list of name parts (it may be empty)";
         if (LootTable != null && !LootTable.TrueForAll(Mobs.MobItemTableEntry.IsWellFormed))
             return "Chests.LootTable " + DungeonPopulationBlock.LootRowRule;
+        foreach ((int kind, List<Mobs.MobItemTableEntry>? rows) in LootByTemplate ?? [])
+        {
+            if (kind <= 0)
+                return "Chests.LootByTemplate keys must be item template ids";
+            if (rows != null && !rows.TrueForAll(Mobs.MobItemTableEntry.IsWellFormed))
+                return "Chests.LootByTemplate." + kind.ToString(CultureInfo.InvariantCulture) + " " + DungeonPopulationBlock.LootRowRule;
+        }
         if (Template is <= 0)
             return "Chests.Template must be an item template id or left out";
         return null;
@@ -711,6 +744,17 @@ public sealed class DungeonPresets
 
     /// <summary>The named presets of every kind.</summary>
     public int Count => _layouts.Count + _population.Count + _chests.Count + _objectives.Count;
+
+    /// <summary>The Chests.json preset names.</summary>
+    public IReadOnlyCollection<string> ChestPresetNames => _chests.Keys;
+
+    /// <summary>The Chests.json preset <paramref name="name"/> over the defaults; null with the reason when there is none.</summary>
+    public DungeonChestBlock? ResolveChests(string name, out string? problem)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        problem = ResolveBlock(new DungeonChestBlock { Preset = name }, _chests, _defaults.Chests, out DungeonChestBlock? chests);
+        return problem == null ? chests : null;
+    }
 
     /// <summary>
     /// Reads GameData/Dungeons (each file from the GameData override folder when it has a copy, else the shipped one);

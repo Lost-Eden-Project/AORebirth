@@ -97,6 +97,30 @@
         },
         "additionalProperties": false
       }
+    },
+    "ChestTemplates": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "Template": {
+            "type": "integer"
+          },
+          "Weight": {
+            "type": "number"
+          },
+          "Name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false

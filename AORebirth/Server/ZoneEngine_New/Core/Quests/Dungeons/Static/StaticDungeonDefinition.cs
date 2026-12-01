@@ -263,6 +263,20 @@ public sealed class StaticDungeonSitePoolFile
 
     /// <summary>By room template name (Rooms.json name).</summary>
     public Dictionary<string, StaticDungeonRoomSites>? Rooms { get; set; }
+
+    /// <summary>The style's chest kinds, each chest drawn as one rolled by weight; null or empty: the chest block's own.</summary>
+    public List<StaticDungeonChestKind>? ChestTemplates { get; set; }
+}
+
+/// <summary>A chest kind of a site pool: the item template a chest is drawn as and its share (times seen in captures).</summary>
+public sealed class StaticDungeonChestKind
+{
+    public int Template { get; set; }
+
+    public double Weight { get; set; }
+
+    /// <summary>The item's name, for reading the file (tools only).</summary>
+    public string? Name { get; set; }
 }
 
 public sealed class StaticDungeonRoomSites

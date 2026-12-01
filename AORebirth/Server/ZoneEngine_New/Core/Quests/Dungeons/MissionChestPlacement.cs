@@ -13,8 +13,13 @@ using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Inventory;
 
-/// <summary>A place a chest can stand: a style district spawn point in an eligible room that nothing else uses.</summary>
-public sealed record MissionChestSite(int RoomIndex, AORebirth.Core.Vector.Vector3 Position);
+/// <summary>
+/// A place a chest can stand: a style district spawn point in an eligible room that nothing else uses, or a site pool
+/// spot (<paramref name="FromPool"/>: the chest stands exactly there, at <paramref name="HeadingDegrees"/> when the spot has one,
+/// drawn as <paramref name="Template"/> when the pool rolled one).
+/// </summary>
+public sealed record MissionChestSite(int RoomIndex, AORebirth.Core.Vector.Vector3 Position, int? HeadingDegrees = null, bool FromPool = false,
+    int? Template = null);
 
 /// <summary>
 /// Chest placement on the style's authored district spawn points. The points are on the floor and reachable by

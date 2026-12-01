@@ -26,9 +26,18 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
     /// <summary>One fixed NPC of a static dungeon, resolved: the hash spawns at this level on this room's district point, facing this way.</summary>
     public sealed record StaticNpcPlacement(string Hash, int Level, int Room, int Point, int HeadingDegrees);
 
-    /// <summary>The dungeon's chests: appearances, QL, the loot rows each rolls (none: the chests spawn empty), and the trap share (recorded).</summary>
+    /// <summary>
+    /// The dungeon's chests: appearances, QL, the loot rows each rolls (none: the chests spawn empty; a chest whose
+    /// appearance <paramref name="LootByTemplate"/> lists rolls that table instead), and the trap share (recorded).
+    /// </summary>
     public sealed record StaticChestPlan(IReadOnlyList<int> Templates, int Quality, IReadOnlyList<MobItemTableEntry> LootTable,
-        int LockDifficulty, int TrapChancePercent, IReadOnlyList<int> Traps);
+        int LockDifficulty, int TrapChancePercent, IReadOnlyList<int> Traps,
+        IReadOnlyDictionary<int, List<MobItemTableEntry>>? LootByTemplate = null)
+    {
+        /// <summary>The rows a chest drawn as <paramref name="template"/> rolls.</summary>
+        public IReadOnlyList<MobItemTableEntry> LootFor(int template)
+            => LootByTemplate != null && LootByTemplate.TryGetValue(template, out List<MobItemTableEntry>? rows) ? rows ?? [] : LootTable;
+    }
 
     public sealed record StaticTurretPlan(string Hash, int Level);
 
@@ -39,11 +48,16 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
     /// <summary>A style's site pool, validated: chest, mine and turret spots per room template name.</summary>
     public sealed class StaticDungeonSitePool
     {
-        public StaticDungeonSitePool(int style, IReadOnlyDictionary<string, StaticDungeonRoomSites> rooms)
+        public StaticDungeonSitePool(int style, IReadOnlyDictionary<string, StaticDungeonRoomSites> rooms,
+            IReadOnlyList<StaticDungeonChestKind>? chestTemplates = null)
         {
             Style = style;
             Rooms = rooms ?? throw new ArgumentNullException(nameof(rooms));
+            ChestTemplates = chestTemplates ?? [];
         }
+
+        /// <summary>The style's chest kinds with a positive weight; empty when the file names none.</summary>
+        public IReadOnlyList<StaticDungeonChestKind> ChestTemplates { get; }
 
         public int Style { get; }
 
@@ -252,6 +266,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             return true;
         }
 
+        /// <summary>The site pool of <paramref name="style"/> (a template playfield), or null when it has none.</summary>
+        public StaticDungeonSitePool? SitesFor(int style) => _snapshot.Sites.GetValueOrDefault(style);
+
         public GameDataReloadResult Reload()
         {
             string root = _gameData.RootPath;
@@ -397,7 +414,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 rooms[name] = room;
             }
 
-            return new StaticDungeonSitePool(pool.Style, rooms);
+            var kinds = (pool.ChestTemplates ?? []).Where(kind => kind != null && kind.Template > 0
+                && double.IsFinite(kind.Weight) && kind.Weight > 0).ToList();
+            return new StaticDungeonSitePool(pool.Style, rooms, kinds);
         }
 
         StaticDungeonBlueprint? LoadDungeon(string root, string file, Dictionary<int, StaticDungeonSitePool> sites,
@@ -604,7 +623,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 // A block with no LootTable rows still places its chests; they spawn empty.
                 IReadOnlyList<MobItemTableEntry> lootTable = resolved.Chests.LootTable ?? [];
                 chests = new StaticChestPlan(chestTemplates.ToArray(), chestData.Quality, lootTable.ToArray(), chestData.LockDifficulty,
-                    chestData.TrapChancePercent, (chestData.Traps ?? []).ToArray());
+                    chestData.TrapChancePercent, (chestData.Traps ?? []).ToArray(), resolved.Chests.LootByTemplate);
             }
             // Mines and controllers are recorded, not spawned yet (no client message for them in the protocol library): a
             // bad entry is reported and dropped rather than keeping the dungeon out.

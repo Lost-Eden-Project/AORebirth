@@ -37,7 +37,7 @@
       "LostEden.Protocol": {
         "type": "Transitive",
         "resolved": "0.5.0",
-        "contentHash": "RTlcMtbbxeoOdFnZITrpK6tuZ+VfY6via3BnIhBch3IwcQw4LNzgoF6Sx6hCCtPcaOYqhDbikbo/EcNQo48ZzQ=="
+        "contentHash": "U+MI/eV5Ip/a0ZTIVrVKeTNGbY1kgeL5e/DcIlZ8ny8cVQ2pZFAcxRQ8G04CEjlXyCRBVZpqbdtPSCPKixTdjA=="
       },
       "MathNet.Numerics": {
         "type": "Transitive",
