@@ -198,6 +198,42 @@ public sealed class ModuleMessageApiTests
     }
 
     [TestMethod]
+    public async Task PlayerAnnounceIsACharacterOperationWithText()
+    {
+        var actions = new ZoneModuleActions(() => null!);
+        OperationDescriptor? descriptor = null;
+        foreach (OperationDescriptor candidate in actions.Operations)
+            if (candidate.Name == OperationNames.PlayerAnnounce)
+                descriptor = candidate;
+        Assert.IsNotNull(descriptor, "player.announce is registered (module API 1.21).");
+
+        OperationResult wrongTarget = await actions.Invoke(OperationNames.PlayerAnnounce, OperationTarget.ForAccount("someone"),
+            OperationArgs.Of(("text", "Server update in 2 minutes.")));
+        Assert.AreEqual(OperationCodes.BadTarget, wrongTarget.Code);
+
+        OperationResult noText = await actions.Invoke(OperationNames.PlayerAnnounce, OperationTarget.Character(901), OperationArgs.Empty);
+        Assert.AreEqual(OperationCodes.BadArgs, noText.Code);
+
+        OperationResult wrongType = await actions.Invoke(OperationNames.PlayerAnnounce, OperationTarget.Character(901),
+            OperationArgs.Of(("text", 5)));
+        Assert.AreEqual(OperationCodes.BadArgs, wrongType.Code);
+    }
+
+    [TestMethod]
+    public void PlayerAnnounceIsGrantedByItsNameOrSendMessages()
+    {
+        var byName = new CapabilityGate("Example", [OperationNames.PlayerAnnounce], new StubLogger());
+        Assert.IsTrue(byName.AllowsOperation(OperationNames.PlayerAnnounce));
+        Assert.IsFalse(byName.AllowsOperation(OperationNames.PlayerMessage), "player.announce does not grant player.message");
+
+        var legacy = new CapabilityGate("Example", [ModuleCapabilities.SendMessages], new StubLogger());
+        Assert.IsTrue(legacy.AllowsOperation(OperationNames.PlayerAnnounce), "send-messages grants it as it grants player.message");
+
+        var messageOnly = new CapabilityGate("Example", [OperationNames.PlayerMessage], new StubLogger());
+        Assert.IsFalse(messageOnly.AllowsOperation(OperationNames.PlayerAnnounce), "player.message alone does not grant it");
+    }
+
+    [TestMethod]
     public void AccountOperationsNeedAnAccountStore()
     {
         Assert.IsFalse(Names(new ZoneModuleActions(() => null!)).Contains(OperationNames.AccountBan));

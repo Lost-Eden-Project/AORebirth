@@ -26,6 +26,7 @@ namespace ZoneEngine_New.Core.Modules
                 [OperationNames.NpcRefresh] = ModuleCapabilities.RefreshNpc,
                 [OperationNames.NpcRespawn] = ModuleCapabilities.RespawnNpc,
                 [OperationNames.PlayerMessage] = ModuleCapabilities.SendMessages,
+                [OperationNames.PlayerAnnounce] = ModuleCapabilities.SendMessages,
                 [OperationNames.PlayerFeedback] = ModuleCapabilities.SendMessages
             };
 

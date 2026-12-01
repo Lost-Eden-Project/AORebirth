@@ -83,6 +83,27 @@ namespace ZoneEngine_New.Core.Modules
             });
         }
 
+        /// <summary>
+        /// The <c>player.announce</c> operation (module API 1.21): the chat line <see cref="SendSystemMessage"/> sends,
+        /// and the same text in the center-screen announcement window, as <see cref="Lifecycle.ShutdownScheduler"/>
+        /// sends each countdown line.
+        /// </summary>
+        public Task<bool> SendAnnouncement(int characterId, string text)
+        {
+            ArgumentNullException.ThrowIfNull(text);
+            return OnPlayer(characterId, player =>
+            {
+                if (player.Session is not { } session)
+                    return false;
+                session.Send(new ChatTextMessage
+                {
+                    Identity = player.Identity, Text = text, Unknown1 = 0, Unknown2 = 0
+                });
+                session.Send(CenterScreenAnnouncement.Build(player.Identity, text));
+                return true;
+            });
+        }
+
         public Task<bool> SendFeedback(int characterId, int feedbackId)
             => OnPlayer(characterId, player =>
             {

@@ -141,6 +141,11 @@ namespace ZoneEngine_New.Core.Modules
                 [Required("text", OperationValueType.String, "The text.")],
                 async (target, args) => Done(await SendSystemMessage(target.Id, args.GetString("text")).ConfigureAwait(false),
                     "The player is not in play here."));
+            Add(OperationNames.PlayerAnnounce, TargetKind.Character,
+                "The text as a system line in the player's chat window and in the center-screen announcement window.",
+                [Required("text", OperationValueType.String, "The text.")],
+                async (target, args) => Done(await SendAnnouncement(target.Id, args.GetString("text")).ConfigureAwait(false),
+                    "The player is not in play here."));
             Add(OperationNames.PlayerFeedback, TargetKind.Character,
                 "A client feedback message by id.",
                 [Required("id", OperationValueType.Int, "The feedback id.")],

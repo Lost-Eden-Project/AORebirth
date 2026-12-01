@@ -207,6 +207,14 @@ namespace AORebirth.Modules.World
         /// <summary>A line of system text in the player's chat window: <c>text</c>.</summary>
         public const string PlayerMessage = "player.message";
 
+        /// <summary>
+        /// An announcement (module API 1.21): <c>text</c> as a system line in the player's chat window and in the
+        /// center-screen announcement window, as the shutdown countdown shows its lines. Text longer than the window
+        /// takes is cut on screen; the chat line keeps all of it. A host older than 1.21 answers
+        /// <see cref="OperationCodes.UnknownOperation"/>, so a module can fall back to <see cref="PlayerMessage"/>.
+        /// </summary>
+        public const string PlayerAnnounce = "player.announce";
+
         /// <summary>A client feedback message by id: <c>id</c>.</summary>
         public const string PlayerFeedback = "player.feedback";
 

@@ -4,7 +4,7 @@ ZoneEngine_New loads external modules: trusted .NET assemblies that run in the z
 against `AORebirth.Modules.Abstractions` (`AORebirth/Libraries/Source/AORebirth.Modules.Abstractions`). That
 assembly is the whole contract. It holds primitives, strings and small records only, and no ZoneEngine type.
 
-The current version is **1.17**.
+The current version is **1.21**.
 
 ## Loading
 
@@ -53,6 +53,7 @@ The current version is **1.17**.
 | 1.15 | `MissionCompletedEvent.Mission`: the `Missions/Missions.json` mission a completed quest ran |
 | 1.16 | `Events.PlayerStatChanged` (credits, experience, level, alien experience and alien level, with a `StatChangeReason`); `Events.GmCommandUsed`; `CombatResolvedEvent.AttackerOwner` and `TargetOwner` (a pet's owner); `ItemMovedEvent.Reason` |
 | 1.17 | `StatChangeSource`; `PlayerStatChangedEvent.Source` and `ItemMovedEvent.Source`: who or what caused the change (the monster killed, the vendor, the other trader, the quest, the GM, the module) |
+| 1.21 | The `player.announce` operation (chat line plus center-screen announcement) |
 
 ## Context members
 
@@ -179,7 +180,7 @@ The `Capabilities` entry in Modules.json is optional.
 | an operation's name | `Actions.Invoke` of that operation (1.5), for example `player.teleport` |
 
 The operations that replace older actions are also granted by the older name: `refresh-npc` grants `npc.refresh`,
-`respawn-npc` grants `npc.respawn`, and `send-messages` grants `player.message` and `player.feedback`.
+`respawn-npc` grants `npc.respawn`, and `send-messages` grants `player.message`, `player.announce` (1.21) and `player.feedback`.
 
 ## Knubot reloads
 
@@ -322,6 +323,7 @@ engine additions and don't change the module API.
 | `npc.refresh` | NPC | | As `RefreshNpc`. |
 | `npc.respawn` | NPC | | As `RespawnNpc`. |
 | `player.message` | character | `text` | As `SendSystemMessage`. |
+| `player.announce` | character | `text` | The text as a system chat line and in the center-screen announcement window, as the shutdown countdown shows its lines (1.21). A host older than 1.21 answers `unknown_operation`; fall back to `player.message`. Granted by its name or by `send-messages`. |
 | `player.feedback` | character | `id` | As `SendFeedback`. |
 | `player.teleport` | character | `playfield`, `x`, `y`, `z` | Within the character's playfield, a soft teleport as `.tp` does. To another playfield, the normal playfield transfer (to another instance too), with no exit-proxy return. An unknown playfield is `bad_args`. |
 | `player.kick` | character | `reason` (optional) | Logs the character out as a client logout does, with the normal logout save. |

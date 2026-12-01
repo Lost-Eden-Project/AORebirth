@@ -1,0 +1,1 @@
+- Changed: the warning before a server update that keeps you online now also shows in the middle of your screen, as the restart countdown does, instead of only in chat.
