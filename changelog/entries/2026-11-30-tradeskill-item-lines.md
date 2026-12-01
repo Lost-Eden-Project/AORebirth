@@ -1,0 +1,2 @@
+- Fixed: tradeskill combines that take any quality of an item line (such as a Viral Weapon Upgrade on any Energy Shield) now work with every quality of that line, not only the highest.
+- Fixed: the tradeskill window now shows the item the combine will actually make at the chosen quality.

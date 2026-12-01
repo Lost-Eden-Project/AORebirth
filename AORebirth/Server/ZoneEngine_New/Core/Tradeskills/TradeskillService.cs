@@ -98,6 +98,46 @@ namespace ZoneEngine_New.Core.Tradeskills
             _gameDataRoot = gameData.RootPath;
             _skillNames = new Lazy<IReadOnlyDictionary<int, string>>(() => LoadSkillNames(gameData.RootPath));
             _lines = LoadLines() ?? GameData.ItemLineCatalog.Empty;
+            _catalog = _catalog.WithSpans(SpanIds);
+            foreach (string problem in _catalog.Problems)
+                _logger.Warn("Tradeskills: " + problem);
+        }
+
+        /// <summary>
+        /// The templates a recipe's item-line span covers (team request 55): <paramref name="first"/> and
+        /// <paramref name="second"/> must be templates of one ItemGroups.csv line with a known QL; the span is every
+        /// template of that line from the lower end through the higher by QL, then id (the order result bands use), so
+        /// 122378 (QL 101) .. 122386 takes the Energy Shield bands from QL 101 up and none below.
+        /// </summary>
+        IReadOnlyCollection<int>? SpanIds(int first, int second, out string refusal)
+        {
+            GameData.ItemLineCatalog lines = _lines;
+            if (!lines.TryGetLine(first, out IReadOnlyList<int> line) || !line.Contains(second))
+            {
+                refusal = "its two ends are not in one " + GameData.ItemLineCatalog.FileName + " line";
+                return null;
+            }
+            if (!_templates.TryGet(first, out ItemTemplate firstTemplate) || !_templates.TryGet(second, out ItemTemplate secondTemplate))
+            {
+                refusal = "an end is not a known item template";
+                return null;
+            }
+
+            var steps = new List<(int Id, int Ql)>(line.Count);
+            foreach (int id in line)
+            {
+                if (_templates.TryGet(id, out ItemTemplate template))
+                    steps.Add((id, template.Quality));
+            }
+            steps.Sort((a, b) => a.Ql != b.Ql ? a.Ql.CompareTo(b.Ql) : a.Id.CompareTo(b.Id));
+            int from = steps.FindIndex(step => step.Id == first), to = steps.FindIndex(step => step.Id == second);
+            if (from > to)
+                (from, to) = (to, from);
+            var covered = new List<int>(to - from + 1);
+            for (int i = from; i <= to; i++)
+                covered.Add(steps[i].Id);
+            refusal = string.Empty;
+            return covered;
         }
 
         public TradeskillCatalog Catalog => _catalog;
@@ -131,7 +171,7 @@ namespace ZoneEngine_New.Core.Tradeskills
             TradeskillCatalog loaded;
             try
             {
-                loaded = TradeskillCatalog.Load(_gameDataRoot, text => _logger.Info("Tradeskills: " + text));
+                loaded = TradeskillCatalog.Load(_gameDataRoot, text => _logger.Info("Tradeskills: " + text)).WithSpans(SpanIds);
             }
             catch (Exception exception) when (exception is System.Text.Json.JsonException or System.IO.IOException)
             {
@@ -139,8 +179,10 @@ namespace ZoneEngine_New.Core.Tradeskills
                 return new(TradeskillCatalog.ReloadName, false, _catalog.Count, [exception.Message]);
             }
 
+            foreach (string problem in loaded.Problems)
+                _logger.Warn("Tradeskills: " + problem);
             _catalog = loaded;
-            return new(TradeskillCatalog.ReloadName, true, loaded.Count, []);
+            return new(TradeskillCatalog.ReloadName, true, loaded.Count, loaded.Problems);
         }
 
         // ------------------------------------------------------------------ window
@@ -185,7 +227,9 @@ namespace ZoneEngine_New.Core.Tradeskills
 
             foreach ((int stat, int needed) in plan.MissingSkills)
                 Send(player, CharacterActionType.TradeskillRequirement, new Identity(), stat, needed);
-            (int low, int high) = ResultIds(plan.Recipe);
+            // The client builds the shown item from these ids at the QL, so a line result names the band the combine makes
+            // at the window's default QL (team request 56), not the line's ends.
+            (int low, int high) = ResultIdsAt(plan.Recipe, plan.MaxQl, new List<int>(2));
             Send(player, CharacterActionType.TradeskillResult, new Identity { Type = (IdentityType)plan.MaxQl, Instance = high },
                 plan.MinQl, low);
         }

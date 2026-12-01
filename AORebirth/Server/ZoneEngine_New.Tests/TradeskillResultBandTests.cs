@@ -171,6 +171,55 @@ public sealed class TradeskillResultBandTests
         rig.AssertOneResultAndNoFailure(result);
     }
 
+    /// <summary>
+    /// Team request 56: the window's result slot showed the line's end (the Superior / "Premium") because the preview
+    /// still sent the recipe's two end ids. It names the band pair the build makes, and the build makes that item.
+    /// </summary>
+    [TestMethod]
+    [DataRow(75, Ql50, Ql99, DisplayName = "QL 75: the first pair")]
+    [DataRow(125, Ql100, Ql149, DisplayName = "QL 125: the second pair, not the Superior end")]
+    [DataRow(175, Ql150, Ql199, DisplayName = "QL 175: the third pair")]
+    [DataRow(200, Superior, Superior, DisplayName = "QL 200: the Superior")]
+    public void TheWindowPreviewNamesTheBandTheBuildMakes(int targetQl, int expectedLow, int expectedHigh)
+    {
+        using var rig = new Rig(SniperLine, SniperLeaves);
+
+        CharacterActionMessage preview = rig.OpenWindow(targetQl);
+
+        Assert.AreEqual((expectedLow, expectedHigh), (preview.Parameter2, preview.Target.Instance), "preview ids");
+        Assert.AreEqual(targetQl, preview.Parameter1, "min QL unchanged");
+        Assert.AreEqual(targetQl, (int)preview.Target.Type, "max QL unchanged");
+
+        Item result = rig.Build();
+        Assert.AreEqual((preview.Parameter2, preview.Target.Instance), Ids(result), "the item made is the one previewed");
+        Assert.AreEqual(targetQl, result.Quality);
+        rig.AssertOneResultAndNoFailure(result);
+    }
+
+    [TestMethod]
+    public void WithoutItemGroupsThePreviewKeepsTheRecipesTwoTemplates()
+    {
+        using var rig = new Rig(itemGroups: null, SniperLeaves);
+
+        CharacterActionMessage preview = rig.OpenWindow(125);
+
+        Assert.AreEqual((Ql50, Superior), (preview.Parameter2, preview.Target.Instance), "no line known: as before");
+        Item result = rig.Build();
+        Assert.AreEqual((Ql50, Superior), Ids(result));
+        rig.AssertOneResultAndNoFailure(result);
+    }
+
+    [TestMethod]
+    public void APlainPairPreviewsAsBefore()
+    {
+        using var rig = new Rig(SniperLine, SniperLeaves, resultLow: Ql50, resultHigh: Ql99);
+
+        CharacterActionMessage preview = rig.OpenWindow(75);
+
+        Assert.AreEqual((Ql50, Ql99), (preview.Parameter2, preview.Target.Instance));
+        rig.AssertNoFailure();
+    }
+
     [TestMethod]
     public void PrivateItemGroupsHoldThePerenniumSniperLine()
     {
@@ -262,6 +311,33 @@ public sealed class TradeskillResultBandTests
             return Tradeskills.TryCombineDrag(Player,
                 new Identity { Type = IdentityType.Inventory, Instance = sourceSlot },
                 new Identity { Type = IdentityType.Inventory, Instance = targetSlot });
+        }
+
+        /// <summary>
+        /// Puts a fresh source and a fresh target of <paramref name="targetQl"/> in the tradeskill window the way the client
+        /// does (source, then target slot changed); returns the one TradeskillResult preview sent.
+        /// </summary>
+        internal CharacterActionMessage OpenWindow(int targetQl)
+        {
+            Container page = Player.Inventory.Inventory;
+            int sourceSlot = FreeSlot(page);
+            Add(page, sourceSlot, SourceId, 200);
+            int targetSlot = FreeSlot(page);
+            Add(page, targetSlot, TargetId, targetQl);
+            while (Session.Sent.TryDequeue(out _)) { }
+
+            Tradeskills.SourceChanged(Player, (int)IdentityType.Inventory, sourceSlot);
+            Tradeskills.TargetChanged(Player, (int)IdentityType.Inventory, targetSlot);
+
+            return Session.Sent.OfType<CharacterActionMessage>().Single(m => m.Action == CharacterActionType.TradeskillResult);
+        }
+
+        /// <summary>Presses Build in the open window at its default QL; returns the item made.</summary>
+        internal Item Build()
+        {
+            var before = new HashSet<Item>(Player.Inventory.Inventory.Content.Values, ReferenceEqualityComparer.Instance);
+            Tradeskills.BuildPressed(Player, 0);
+            return Player.Inventory.Inventory.Content.Values.Single(item => !before.Contains(item));
         }
 
         internal void Give(int lowId, int quality) => Add(Player.Inventory.Inventory, FreeSlot(Player.Inventory.Inventory), lowId, quality);
