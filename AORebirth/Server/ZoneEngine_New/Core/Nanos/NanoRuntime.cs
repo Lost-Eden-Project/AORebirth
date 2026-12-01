@@ -179,7 +179,8 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary>
         /// Death empties NCU, except the <see cref="NanoSpell.SurvivesDeath"/> (DontRemoveOnDeath) entries, and drops a
-        /// cast in flight, ignoring CanCancel.
+        /// cast in flight, ignoring CanCancel. The dropped cast is interrupted on the clients: its cast record would
+        /// otherwise stay open and refuse every later cast (bug #812).
         /// </summary>
         public static void ClearBuffsOnDeath(Character character)
         {
@@ -189,7 +190,10 @@ namespace ZoneEngine_New.Core.Nanos
             character.CancelNanoCast();
             character.CancelAftermaths = null;
             if (cast != null)
+            {
+                AnnounceCastInterrupted(character, cast.Spell.Id);
                 CastResolved(character, cast, PlayerActionOutcome.Interrupted, detail: "caster died");
+            }
             List<Buff> removed = character.RemoveBuffs(static buff => !buff.SurvivesDeath);
             for (int i = 0; i < removed.Count; i++)
                 AnnounceBuffRemoved(character, removed[i]);
@@ -197,13 +201,17 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary>
         /// A charm's end empties the released NPC's NCU: buffs its charmer and their friends ran on it while it served
-        /// must not stay on a monster that turns back on them. Removed as stripped, so no buff end effect runs.
+        /// must not stay on a monster that turns back on them. Removed as stripped, so no buff end effect runs. A cast it
+        /// had in flight is dropped and interrupted on the clients that saw it start.
         /// </summary>
         public static void ClearBuffsOnCharmEnd(Character character)
         {
             ArgumentNullException.ThrowIfNull(character);
 
+            PendingNanoCast? cast = character.PendingCast;
             character.CancelNanoCast();
+            if (cast != null)
+                AnnounceCastInterrupted(character, cast.Spell.Id);
             List<Buff> removed = character.RemoveAllBuffs(BuffRemovalReason.Stripped);
             for (int i = 0; i < removed.Count; i++)
                 AnnounceBuffRemoved(character, removed[i]);
@@ -964,9 +972,12 @@ namespace ZoneEngine_New.Core.Nanos
                 return;
             }
 
-            // Duplicate instant-cast packets can both reach Complete before the land window closes.
+            // Duplicate instant-cast packets can both reach Complete before the land window closes. The duplicate was
+            // announced (CastNanoSpell opened a cast record on the caster's client), so it is answered: a record with
+            // no finish or interrupt blocks every later cast on that client (bug #812).
             if (!caster.TryClaimNanoLand(spell.Id, cast.Target, nowUtc))
             {
+                AnnounceCastInterrupted(caster, spell.Id);
                 LogUtil.Debug(
                     DebugInfoDetail.Engine,
                     string.Format(

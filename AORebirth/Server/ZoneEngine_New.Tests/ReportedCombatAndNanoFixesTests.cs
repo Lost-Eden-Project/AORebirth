@@ -31,7 +31,8 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// #691 (a queued special on a mob that died left the client waiting), #539 (a calmed monster never regenerated),
 /// #323 (a resisted cast finished with a result the client did not know), #625/#318 (no "executes ... within your
 /// NCU" line for the player a nano landed on), #204 (a debuff landing mid-bar failed the cast) and #308 (a hostile
-/// nano's end-of-run Self function acted on the caster instead of the holder).
+/// nano's end-of-run Self function acted on the caster instead of the holder) and #812 (an announced cast left open on
+/// the client by a duplicate land or a death blocked every later cast).
 /// </summary>
 [TestClass]
 public sealed class ReportedCombatAndNanoFixesTests
@@ -41,6 +42,7 @@ public sealed class ReportedCombatAndNanoFixesTests
     const int GatedId = 31003;
     const int ParentId = 31004;
     const int ChildId = 31005;
+    const int InstantId = 31006;
 
     static readonly DateTime Start = new(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
 
@@ -202,6 +204,84 @@ public sealed class ReportedCombatAndNanoFixesTests
         Assert.IsTrue(victim.Buffs.Any(b => b.Id == ChildId), "the end-of-run field lands on the player it held");
         Assert.IsFalse(victim.Buffs.Any(b => b.Id == ParentId));
         Assert.IsFalse(boss.Buffs.Any(b => b.Id == ChildId), "not on the boss who cast it");
+    }
+
+    [TestMethod]
+    public void ADoubleStartPacketForAnInstantNanoNeverLeavesTheClientCastOpen()
+    {
+        // Instant, no recharge: the second start packet of one click passes every start gate and is announced.
+        NanoSpell instant = TestNanos.Create(InstantId, can: CanFlags.ApplyOnFriendly | CanFlags.ApplyOnSelf);
+        using var world = new World(new StubItemBuilder().Add(instant));
+        Player caster = world.Player(1);
+        Assert.IsTrue(caster.TryAddUploadedNano(InstantId));
+
+        Assert.AreEqual(NanoCastRefusal.None, NanoRuntime.TryStartCast(caster, InstantId, caster.Identity, Start));
+        Assert.AreEqual(NanoCastRefusal.None,
+            NanoRuntime.TryStartCast(caster, InstantId, caster.Identity, Start.AddMilliseconds(50)));
+
+        Assert.AreEqual(1, caster.Buffs.Count, "the duplicate still lands once");
+        AssertEveryCastClosed(world.Session(caster), InstantId, expectedCasts: 2);
+        Assert.IsTrue(world.Session(caster).Sent.OfType<CharacterActionMessage>()
+                .Any(m => m.Action == CharacterActionType.InterruptNanoCasting && m.Parameter1 == InstantId),
+            "the duplicate is answered with an interrupt for that nano");
+
+        // Past the land window the player casts again: the client is not stuck.
+        Assert.AreEqual(NanoCastRefusal.None, NanoRuntime.TryStartCast(caster, InstantId, caster.Identity, Start.AddSeconds(2)));
+        AssertEveryCastClosed(world.Session(caster), InstantId, expectedCasts: 3);
+    }
+
+    [TestMethod]
+    public void DyingMidCastInterruptsTheCastOnTheClient()
+    {
+        NanoSpell buff = TestNanos.Create(BuffId, can: CanFlags.ApplyOnFriendly | CanFlags.ApplyOnSelf, attackDelay: 300);
+        using var world = new World(new StubItemBuilder().Add(buff));
+        Player caster = world.Player(1);
+        Assert.IsTrue(caster.TryAddUploadedNano(BuffId));
+
+        Assert.AreEqual(NanoCastRefusal.None, NanoRuntime.TryStartCast(caster, BuffId, caster.Identity, Start));
+        Assert.IsTrue(caster.IsCastingNano, "a cast bar is running");
+
+        NanoRuntime.ClearBuffsOnDeath(caster);
+
+        Assert.IsFalse(caster.IsCastingNano);
+        AssertEveryCastClosed(world.Session(caster), BuffId, expectedCasts: 1);
+        CharacterActionMessage interrupt = world.Session(caster).Sent.OfType<CharacterActionMessage>()
+            .Single(m => m.Action == CharacterActionType.InterruptNanoCasting);
+        Assert.AreEqual(BuffId, interrupt.Parameter1, "InterruptNanoCasting names the nano in Parameter1");
+    }
+
+    [TestMethod]
+    public void ACharmEndingMidCastInterruptsTheCast()
+    {
+        NanoSpell buff = TestNanos.Create(BuffId, can: CanFlags.ApplyOnFriendly | CanFlags.ApplyOnSelf, attackDelay: 300);
+        using var world = new World(new StubItemBuilder().Add(buff));
+        Player caster = world.Player(1);
+        caster.BeginNanoCast(new PendingNanoCast(buff, caster.Identity, 0, 300, Start));
+
+        NanoRuntime.ClearBuffsOnCharmEnd(caster);
+
+        Assert.IsFalse(caster.IsCastingNano);
+        Assert.IsTrue(world.Session(caster).Sent.OfType<CharacterActionMessage>()
+            .Any(m => m.Action == CharacterActionType.InterruptNanoCasting && m.Parameter1 == BuffId));
+
+        world.Session(caster).Sent.Clear();
+        NanoRuntime.ClearBuffsOnCharmEnd(caster);
+        Assert.IsFalse(world.Session(caster).Sent.OfType<CharacterActionMessage>().Any(),
+            "no cast in flight, nothing to interrupt");
+    }
+
+    /// <summary>
+    /// The client keeps a cast record per announced CastNanoSpell until FinishNanoCasting (Parameter2 = nano) or
+    /// InterruptNanoCasting (Parameter1 = nano) answers it, and refuses every cast while one is open (bug #812).
+    /// </summary>
+    static void AssertEveryCastClosed(RecordingZoneSession session, int nanoId, int expectedCasts)
+    {
+        int started = session.Sent.OfType<CastNanoSpellMessage>().Count(m => m.NanoId == nanoId);
+        List<CharacterActionMessage> actions = session.Sent.OfType<CharacterActionMessage>().ToList();
+        int closed = actions.Count(m => m.Action == CharacterActionType.FinishNanoCasting && m.Parameter2 == nanoId)
+            + actions.Count(m => m.Action == CharacterActionType.InterruptNanoCasting && m.Parameter1 == nanoId);
+        Assert.AreEqual(expectedCasts, started, "casts announced");
+        Assert.AreEqual(started, closed, "every announced cast is finished or interrupted");
     }
 
     /// <summary>A bare playfield with a dynel registry, locality, item and inventory stubs: enough for casts and specials.</summary>

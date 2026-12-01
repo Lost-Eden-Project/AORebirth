@@ -1,0 +1,1 @@
+- Fixed: after dying, being released from a charm or sending a nano twice in a row, you could no longer cast any nano until you relogged.
