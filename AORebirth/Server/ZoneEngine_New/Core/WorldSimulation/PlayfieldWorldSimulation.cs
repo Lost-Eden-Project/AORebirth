@@ -1117,7 +1117,7 @@
 
                 float[] v = water.Vertices;
                 short[] tri = water.Triangles;
-                var xz = new List<float>(tri.Length * 2);
+                var corners = new List<float>(tri.Length * 3);
                 float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
                 float surface = float.MinValue;
                 for (int i = 0; i + 2 < tri.Length; i += 3)
@@ -1129,8 +1129,9 @@
                     {
                         int index = tri[i + k] * 3;
                         float x = v[index], y = v[index + 1], z = v[index + 2];
-                        xz.Add(x);
-                        xz.Add(z);
+                        corners.Add(x);
+                        corners.Add(y);
+                        corners.Add(z);
                         minX = MathF.Min(minX, x);
                         maxX = MathF.Max(maxX, x);
                         minZ = MathF.Min(minZ, z);
@@ -1139,7 +1140,7 @@
                     }
                 }
 
-                if (xz.Count < 6)
+                if (corners.Count < 9)
                     continue;
 
                 _triggers.Add(
@@ -1154,7 +1155,7 @@
                         MaxY = surface,
                         DestPlayfieldId = exit.DestinationPlayfield,
                         Landing = landing,
-                        WaterTriangles = xz.ToArray()
+                        WaterTriangles = corners.ToArray()
                     });
             }
         }

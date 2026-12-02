@@ -1,0 +1,1 @@
+- Changed: Organization city districts cost a tenth of their old price to buy, and city upkeep (land and buildings) is a tenth of what it was.

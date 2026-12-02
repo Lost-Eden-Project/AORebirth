@@ -10,6 +10,7 @@ namespace ZoneEngine_New.Core.Cities
     using AORebirth.Core.GameData;
     using AORebirth.Modules.Content;
 
+    using ZoneEngine_New.Core.Configuration;
     using ZoneEngine_New.Core.GameData;
     using ZoneEngine_New.Core.Logging;
 
@@ -102,6 +103,11 @@ namespace ZoneEngine_New.Core.Cities
         public int TileExtentX { get; }
         public int TileExtentZ { get; }
         public IReadOnlyCollection<CityZone> Zones => _zones.Values;
+
+        /// <summary>The same district at other prices (Gameplay.json cities modifiers).</summary>
+        internal CityControllerDefinition WithCosts(long purchaseCost, long upkeepCost)
+            => new(PlayfieldId, Index, DynelInstance, HouseMinLevel, HouseMaxLevel, purchaseCost, upkeepCost, TileExtentX, TileExtentZ,
+                _zones.Values.ToList());
 
         /// <summary>
         /// The instance the client's requests name the city by, and CityID_t's controller instance: the dynel instance
@@ -208,6 +214,15 @@ namespace ZoneEngine_New.Core.Cities
         /// Empty for a template without one.
         /// </summary>
         public IReadOnlyList<AORebirth.World.Collision.CollisionTriangleMesh> Collision { get; init; } = [];
+
+        /// <summary>The same template at another upkeep (Gameplay.json cities modifiers). Copies every other property.</summary>
+        internal HouseTemplateDefinition WithUpkeep(long upkeep) => new(Id, Type, upkeep, Footprint)
+        {
+            InsideTemplate = InsideTemplate,
+            Doors = Doors,
+            Guards = Guards,
+            Collision = Collision,
+        };
     }
 
     /// <summary>A house door: an item template spawned as a static, at a house-local position (metres from the layout's
@@ -352,10 +367,12 @@ namespace ZoneEngine_New.Core.Cities
         };
 
         readonly string _root;
+        readonly GameplayCities _prices;
         volatile Snapshot _data = Snapshot.Empty(CityRules.Disabled("not loaded"));
 
-        public CityCatalog(IGameData gameData, IZoneLogger logger)
-            : this((gameData ?? throw new ArgumentNullException(nameof(gameData))).RootPath)
+        public CityCatalog(IGameData gameData, GameplaySettings settings, IZoneLogger logger)
+            : this((gameData ?? throw new ArgumentNullException(nameof(gameData))).RootPath,
+                (settings ?? throw new ArgumentNullException(nameof(settings))).Cities)
         {
             ArgumentNullException.ThrowIfNull(logger);
             foreach (string problem in LoadProblems)
@@ -363,21 +380,33 @@ namespace ZoneEngine_New.Core.Cities
             logger.Info(Rules.Enabled
                 ? "Cities playfields=" + _data.Playfields.Count + " controllers=" + _data.Playfields.Values.Sum(p => p.Controllers.Count)
                     + " templates=" + _data.Templates.Count
+                    + string.Format(CultureInfo.InvariantCulture, " purchaseCostModifier={0} upkeepCostModifier={1}",
+                        _prices.PurchaseCostModifier, _prices.UpkeepCostModifier)
                 : "Cities disabled: " + Rules.DisabledReason);
         }
 
         public CityCatalog(string gameDataRoot)
+            : this(gameDataRoot, new GameplayCities())
+        {
+        }
+
+        /// <param name="prices">Gameplay.json's cities modifiers, applied to every load.</param>
+        public CityCatalog(string gameDataRoot, GameplayCities prices)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
+            ArgumentNullException.ThrowIfNull(prices);
             _root = gameDataRoot;
+            _prices = prices;
             LoadProblems = Reload().Problems;
         }
 
-        /// <summary>Data for tests: no files.</summary>
-        internal CityCatalog(CityRules rules, IEnumerable<CityPlayfieldDefinition> playfields, IEnumerable<HouseTemplateDefinition> templates)
+        /// <summary>Data for tests: no files. <paramref name="prices"/> scales the given definitions as a load would.</summary>
+        internal CityCatalog(CityRules rules, IEnumerable<CityPlayfieldDefinition> playfields, IEnumerable<HouseTemplateDefinition> templates,
+            GameplayCities? prices = null)
         {
             _root = string.Empty;
-            _data = new Snapshot(rules, playfields.ToDictionary(p => p.PlayfieldId), templates.ToDictionary(t => t.Id));
+            _prices = prices ?? new GameplayCities();
+            _data = new Snapshot(rules, playfields.ToDictionary(p => p.PlayfieldId), templates.ToDictionary(t => t.Id)).Priced(_prices);
             LoadProblems = [];
         }
 
@@ -414,7 +443,8 @@ namespace ZoneEngine_New.Core.Cities
             var problems = new List<string>();
             try
             {
-                Snapshot loaded = Load(_root, problems);
+                // Load reads the files' own prices each time, so the modifiers scale them exactly once.
+                Snapshot loaded = Load(_root, problems).Priced(_prices);
                 _data = loaded;
                 Reloaded?.Invoke();
                 return new GameDataReloadResult(ReloadName, true, loaded.Playfields.Count, problems);
@@ -591,6 +621,21 @@ namespace ZoneEngine_New.Core.Cities
         sealed record Snapshot(CityRules Rules, Dictionary<int, CityPlayfieldDefinition> Playfields, Dictionary<int, HouseTemplateDefinition> Templates)
         {
             public static Snapshot Empty(CityRules rules) => new(rules, new Dictionary<int, CityPlayfieldDefinition>(), new Dictionary<int, HouseTemplateDefinition>());
+
+            /// <summary>
+            /// The data at Gameplay.json's city prices: district purchase and upkeep, and house upkeep. Every reader (the
+            /// window's prices, the bank check, the claim, the bill) takes its credits from here, so they always agree.
+            /// </summary>
+            public Snapshot Priced(GameplayCities prices)
+            {
+                if (prices.IsIdentity)
+                    return this;
+                var playfields = Playfields.ToDictionary(p => p.Key, p => new CityPlayfieldDefinition(p.Value.PlayfieldId, p.Value.Name,
+                    p.Value.TileExtentX, p.Value.TileExtentZ,
+                    p.Value.Controllers.Select(c => c.WithCosts(prices.Purchase(c.PurchaseCost), prices.Upkeep(c.UpkeepCost))).ToList()));
+                var templates = Templates.ToDictionary(t => t.Key, t => t.Value.WithUpkeep(prices.Upkeep(t.Value.Upkeep)));
+                return this with { Playfields = playfields, Templates = templates };
+            }
         }
 
         // ---------------------------------------------------------------------------------------- file shapes

@@ -106,6 +106,9 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Player shops: the "Shop for Rent" terminals a player rents and stocks.</summary>
         public GameplayPlayerShops PlayerShops { get; init; } = new();
 
+        /// <summary>Org city prices: what a district costs to buy and what districts and houses cost in upkeep.</summary>
+        public GameplayCities Cities { get; init; } = new();
+
         /// <summary>Corpse loot rolls.</summary>
         public GameplayLoot Loot { get; init; } = new();
 
@@ -302,7 +305,48 @@ namespace ZoneEngine_New.Core.Configuration
             if (PlayerShops == null || !PlayerShops.IsValid)
                 throw new InvalidDataException(path + ": playerShops needs rentCost 0 or more, maxItems from 1 to "
                     + GameplayPlayerShops.MaxItemsLimit + " and maxNameLength from 1 to " + GameplayPlayerShops.MaxNameLengthLimit + ".");
+            if (Cities == null || !Cities.IsValid)
+                throw new InvalidDataException(path + ": cities.purchaseCostModifier and upkeepCostModifier must be finite multipliers from 0 to "
+                    + GameplayCities.MaxModifier + ".");
         }
+    }
+
+    /// <summary>
+    /// The cities section of Gameplay.json: multipliers on the org city prices in CityControllers.json and
+    /// HouseTemplates.json. They apply when the city data loads, so the price the window shows, the bank check, the
+    /// charge and the monthly bill all use the same scaled credits. 1 keeps the data's prices; 0 makes them free.
+    /// </summary>
+    public sealed class GameplayCities
+    {
+        public const double MaxModifier = 100;
+
+        /// <summary>Multiplies a district's purchase cost.</summary>
+        public double PurchaseCostModifier { get; init; } = 1;
+
+        /// <summary>Multiplies the monthly upkeep: a district's own and every standing house's.</summary>
+        public double UpkeepCostModifier { get; init; } = 1;
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool IsValid => IsModifier(PurchaseCostModifier) && IsModifier(UpkeepCostModifier);
+
+        /// <summary>Whether both modifiers leave the data's prices as they are.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool IsIdentity => PurchaseCostModifier == 1 && UpkeepCostModifier == 1;
+
+        public long Purchase(long cost) => Scale(cost, PurchaseCostModifier);
+
+        public long Upkeep(long cost) => Scale(cost, UpkeepCostModifier);
+
+        /// <summary>Whole credits, halves rounded up, never negative and never past <see cref="long.MaxValue"/>.</summary>
+        static long Scale(long cost, double modifier)
+        {
+            if (cost <= 0)
+                return 0;
+            double scaled = Math.Round(cost * modifier, MidpointRounding.AwayFromZero);
+            return scaled >= long.MaxValue ? long.MaxValue : (long)scaled;
+        }
+
+        static bool IsModifier(double value) => double.IsFinite(value) && value is >= 0 and <= MaxModifier;
     }
 
     /// <summary>

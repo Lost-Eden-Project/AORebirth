@@ -1,0 +1,1 @@
+- Fixed: Walking on dry shore beside a sloping Shadowlands sea no longer sends you out of the zone; only going under the water's actual surface does.

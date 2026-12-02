@@ -18,6 +18,7 @@
   "threat": { "healThreatPercent": 50, "bossLowHealthPercent": 15, "bossSittingAggroPercent": 25, "immobileFightsInReach": true },
   "shops": { "preferDatabaseStock": true },
   "playerShops": { "rentCost": 100000, "maxItems": 50, "maxNameLength": 40 },
+  "cities": { "purchaseCostModifier": 0.1, "upkeepCostModifier": 0.1 },
   "loot": { "qualityVariancePercent": 25, "needGreedRollSeconds": 45, "needGreedRange": 100 },
   "xp": {
     "globalModifier": 1.0,

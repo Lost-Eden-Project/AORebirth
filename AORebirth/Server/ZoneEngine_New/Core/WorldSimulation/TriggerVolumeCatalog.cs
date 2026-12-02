@@ -156,25 +156,40 @@ namespace ZoneEngine_New.Core.WorldSimulation
         public AODB.Common.RDBObjects.SurfaceTeleportal? Teleportal;
 
         /// <summary>
-        /// Surface of a <see cref="ZoneTriggerKind.WaterExit"/>: X/Z of each triangle's corners, six floats a triangle.
+        /// Surface of a <see cref="ZoneTriggerKind.WaterExit"/>: X/Y/Z of each triangle's corners, nine floats a triangle.
+        /// <see cref="ZoneTriggerVolume.MaxY"/> is only the highest corner (a quick reject); a sloped sea's surface is
+        /// lower than that over most of its area.
         /// </summary>
         public float[]? WaterTriangles;
 
-        /// <summary>True when (<paramref name="x"/>, <paramref name="z"/>) lies on one of <see cref="WaterTriangles"/>.</summary>
-        public bool WaterContains(float x, float z)
+        /// <summary>
+        /// True when (<paramref name="x"/>, <paramref name="z"/>) lies on one of <see cref="WaterTriangles"/> and
+        /// <paramref name="y"/> (feet) is at or below that triangle's surface there.
+        /// </summary>
+        public bool UnderWater(float x, float y, float z)
         {
             float[]? t = WaterTriangles;
             if (t == null)
                 return false;
 
-            for (int i = 0; i + 5 < t.Length; i += 6)
+            for (int i = 0; i + 8 < t.Length; i += 9)
             {
-                float d1 = Side(x, z, t[i], t[i + 1], t[i + 2], t[i + 3]);
-                float d2 = Side(x, z, t[i + 2], t[i + 3], t[i + 4], t[i + 5]);
-                float d3 = Side(x, z, t[i + 4], t[i + 5], t[i], t[i + 1]);
-                bool negative = d1 < 0 || d2 < 0 || d3 < 0;
-                bool positive = d1 > 0 || d2 > 0 || d3 > 0;
-                if (!(negative && positive))
+                float ax = t[i], ay = t[i + 1], az = t[i + 2];
+                float bx = t[i + 3], by = t[i + 4], bz = t[i + 5];
+                float cx = t[i + 6], cy = t[i + 7], cz = t[i + 8];
+                float area = Side(ax, az, bx, bz, cx, cz);
+                if (MathF.Abs(area) < 1e-6f)
+                    continue;
+
+                // Barycentric weights; inside (edges included) when none is negative.
+                float wa = Side(x, z, bx, bz, cx, cz) / area;
+                float wb = Side(ax, az, x, z, cx, cz) / area;
+                float wc = 1f - wa - wb;
+                const float Edge = -1e-5f;
+                if (wa < Edge || wb < Edge || wc < Edge)
+                    continue;
+
+                if (y <= (wa * ay) + (wb * by) + (wc * cy))
                     return true;
             }
 
@@ -182,7 +197,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
         }
 
         static float Side(float px, float pz, float ax, float az, float bx, float bz)
-            => ((px - bx) * (az - bz)) - ((ax - bx) * (pz - bz));
+            => ((ax - px) * (bz - pz)) - ((az - pz) * (bx - px));
     }
 
     public readonly struct ZoneTriggerHit
@@ -479,8 +494,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
             if (v.Kind == ZoneTriggerKind.WaterExit)
             {
-                // Under the surface (MaxY, checked above) and over the water at the end of the step.
-                if (!v.WaterContains(x, z))
+                // Over the water and under its surface at that spot at the end of the step.
+                if (!v.UnderWater(x, y, z))
                     return false;
 
                 if (!overlappingIds.Add(v.Id))
@@ -646,7 +661,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 return v.Teleportal != null && v.Teleportal.Contains(x, z);
 
             if (v.Kind == ZoneTriggerKind.WaterExit)
-                return y <= v.MaxY && v.WaterContains(x, z);
+                return y <= v.MaxY && v.UnderWater(x, y, z);
 
             float dx = x - v.CenterX;
             float dz = z - v.CenterZ;

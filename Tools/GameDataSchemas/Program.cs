@@ -109,6 +109,13 @@ JsonSchemaExporterOptions Exporter()
             if (context.PropertyInfo is { } cityProperty && cityProperty.DeclaringType.DeclaringType == typeof(ZoneEngine_New.Core.Cities.CityCatalog)
                 && node is JsonObject cityNode)
                 RefineCityProperty(cityProperty.Name, cityNode);
+            // Gameplay.json cities: multipliers GameplaySettings.Validate holds to 0..MaxModifier.
+            if (context.PropertyInfo is { } priceProperty && priceProperty.DeclaringType == typeof(GameplayCities)
+                && node is JsonObject priceNode)
+            {
+                priceNode["minimum"] = 0;
+                priceNode["maximum"] = GameplayCities.MaxModifier;
+            }
             // Quests.json reward items live in QuestRewards.json, keyed by Reward.Hash; Records is not read from it.
             if (context.TypeInfo.Type == typeof(QuestReward) && node is JsonObject rewardNode
                 && rewardNode["properties"] is JsonObject rewardProperties)

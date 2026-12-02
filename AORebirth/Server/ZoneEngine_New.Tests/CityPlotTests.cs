@@ -1201,8 +1201,9 @@ public sealed partial class CityPlotTests
         /// <param name="headquarters">The headquarters template to use instead of a bare 20x20 one.</param>
         /// <param name="geometry">The city playfield's geometry; with it the playfield gets a world simulation.</param>
         /// <param name="secondDistrict">A second district on the playfield, its controller at (100, 10, 200).</param>
+        /// <param name="prices">Gameplay.json's cities modifiers; the data's own prices when null.</param>
         internal Rig(HouseTemplateDefinition? headquarters = null, PlayfieldGeometryData? geometry = null, bool secondDistrict = false,
-            HouseTemplateDefinition? grid = null)
+            HouseTemplateDefinition? grid = null, ZoneEngine_New.Core.Configuration.GameplayCities? prices = null)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             OrganizationRules rules = OrganizationRules.Load(root, Log);
@@ -1215,7 +1216,7 @@ public sealed partial class CityPlotTests
             Controller(out CityPlayfieldDefinition playfieldDefinition, secondDistrict);
             var catalog = new CityCatalog(new CityRules(), [playfieldDefinition],
                 [headquarters ?? Template(HeadquartersTemplate, HouseType.Headquarters, 20, 20), grid ?? Template(GridTemplate, HouseType.Grid, 5, 5),
-                    Template(CafeTemplate, HouseType.Normal, 5, 5)]);
+                    Template(CafeTemplate, HouseType.Normal, 5, 5)], prices);
             Store = new MemoryCityStore(catalog, rules, Form);
             IGameData gameData = Fake<IGameData>((method, args) => method.Name switch
             {

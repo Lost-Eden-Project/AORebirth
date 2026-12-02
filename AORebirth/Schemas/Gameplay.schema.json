@@ -374,6 +374,22 @@
       },
       "additionalProperties": false
     },
+    "cities": {
+      "type": "object",
+      "properties": {
+        "purchaseCostModifier": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "upkeepCostModifier": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
     "loot": {
       "type": "object",
       "properties": {
