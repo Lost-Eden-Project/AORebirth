@@ -1,0 +1,1 @@
+- Added: Items can be dragged straight from an open backpack into a player trade or a shop's sell window.

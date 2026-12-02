@@ -1,0 +1,1 @@
+- Changed: Shops and trade windows now hold up to 50 items instead of 20, so you can sell 50 items to a shop in one go.

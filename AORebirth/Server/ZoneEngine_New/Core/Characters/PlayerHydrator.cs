@@ -131,6 +131,14 @@ namespace ZoneEngine_New.Core.Characters
                 player.Stats.Set(CharacterStat.LastXP, level > 1 ? GetNextXp(level - 1) : 0, StatDetail.Base);
             }
 
+            // The SK bar is drawn from these totals only while PlayerOptions carries the option; without it the client
+            // draws SK / NextXP, and every shadowlevel after 200 starts with the bar part full. Set for every character,
+            // as live sends PlayerOptions in FullCharacter, so it is in place before a character reaches 200.
+            int options = player.Stats.Get(CharacterStat.PlayerOptions, StatDetail.Base);
+            options = StatCollection.IsUnset(options) ? 0 : options;
+            if ((options & Character.CumulativeShadowKnowledgeOption) == 0)
+                player.Stats.Set(CharacterStat.PlayerOptions, options | Character.CumulativeShadowKnowledgeOption, StatDetail.Base);
+
             // AlienXP is progress inside the alien level; AlienNextXP is the AlienXp.json step out of it.
             // A character that never earned alien XP has neither stored, and Unset would reach the client.
             if (StatCollection.IsUnset(player.Stats.Get(CharacterStat.AlienLevel)))

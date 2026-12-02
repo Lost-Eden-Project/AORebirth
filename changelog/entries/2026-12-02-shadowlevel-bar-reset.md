@@ -1,0 +1,1 @@
+- Fixed: the Shadow Knowledge bar now starts empty at each new level past 200 and counts up to that level's own requirement, instead of carrying the previous level's amount.

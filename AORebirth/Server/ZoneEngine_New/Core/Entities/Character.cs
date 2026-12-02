@@ -84,6 +84,14 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>The first shadowlevel: from here XP stops and kills pay Shadow Knowledge (SK, stat 573) instead.</summary>
         internal const int ShadowLevelStart = 200;
 
+        /// <summary>
+        /// PlayerOptions (576) bit the client's level bar reads at a shadowlevel (GUI.dll 0x1006716e, 0x1008038f): set, the
+        /// bar is (SK - LastXP) / (NextXP - LastXP), the totals this server keeps (live: 14,935,041 / 18,002,049 at 220).
+        /// Clear, the client takes LastXP as 0 and draws SK / NextXP, so a new shadowlevel starts with the bar already
+        /// filled to where the last one ended (176,000 of 291,200 on reaching 202).
+        /// </summary>
+        internal const int CumulativeShadowKnowledgeOption = 0x1;
+
         /// <summary>NPCFamily of alien NPCs; only these grant alien XP.</summary>
         const int AlienNpcFamily = 220;
 

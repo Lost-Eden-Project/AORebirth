@@ -424,6 +424,33 @@ public sealed class ShadowKnowledgeTests
     }
 
     [TestMethod]
+    public void LoginSetsThePlayerOptionTheClientNeedsToDrawTheSkBarFromItsTotals()
+    {
+        // The client's bar at a shadowlevel is (SK - LastXP) / (NextXP - LastXP) only with PlayerOptions bit 1 set;
+        // without it LastXP counts as 0 and a fresh 202 shows 176,000 of 291,200 instead of 0 of 115,200 (live report).
+        using var rig = new Rig(level: 202, sk: Bar200 + Bar201, pool: 0);
+
+        rig.Login();
+
+        Assert.AreEqual(Character.CumulativeShadowKnowledgeOption, rig.Stat(CharacterStat.PlayerOptions) & Character.CumulativeShadowKnowledgeOption);
+        Assert.AreEqual(Bar200 + Bar201, rig.Stat(CharacterStat.LastXP));
+        Assert.AreEqual(Bar200 + Bar201 + 115_200, rig.Stat(CharacterStat.NextXP));
+        Assert.AreEqual(Bar200 + Bar201, rig.Stat(CharacterStat.SK));
+    }
+
+    [TestMethod]
+    public void TheSkBarOptionIsSetBelow200AndKeepsTheOtherPlayerOptionBits()
+    {
+        // Set before 200 is reached, and the other bits stay whatever the character stored.
+        using var rig = new Rig(level: 150, sk: 0, pool: 0, xp: 500);
+        rig.Player.Stats.Set(CharacterStat.PlayerOptions, 0x10, StatDetail.Base);
+
+        rig.Login();
+
+        Assert.AreEqual(0x10 | Character.CumulativeShadowKnowledgeOption, rig.Stat(CharacterStat.PlayerOptions));
+    }
+
+    [TestMethod]
     public void ItemSpellsCannotWriteLevelOrProgressPast220()
     {
         using var rig = new Rig(level: 220, sk: Sk220Start, pool: 0);

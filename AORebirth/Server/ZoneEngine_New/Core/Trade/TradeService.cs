@@ -348,7 +348,7 @@ namespace ZoneEngine_New.Core.Trade
             }
 
             // Ammo and other stackables: every pick of the same line lands in one stack, so the line is one item of the
-            // pane's twenty however many times it is picked (2,000 rounds was the most a 100-round line could reach).
+            // pane's TradeOffer.Capacity however many times it is picked (2,000 rounds was the most a 100-round line could reach).
             bool stackable = InventoryStacking.IsStackable(_minter.Create(picked.LowId, picked.HighId, picked.Quality, ItemSource.Vendor));
             if (session.AddShopPick(stockIndex, stackable) < 0)
             {
@@ -386,26 +386,32 @@ namespace ZoneEngine_New.Core.Trade
             if (message.Target.Instance != player.Identity.Instance)
                 return;
 
-            // Only loose carried items can be put on the table. Worn gear has to be unequipped first
-            // (that path has a timed move), the bank is not reachable from a trade window, and overflow items can
-            // only be deleted or moved into the inventory.
+            // Only loose carried items can be put on the table: a main-inventory slot or a slot of an open carried bag
+            // (the client names it by the handle it was given, as a Knubot add does). Worn gear has to be unequipped
+            // first (that path has a timed move), the bank is not reachable from a trade window, and overflow items can
+            // only be deleted or moved into the inventory. The client moves nothing until the add is echoed, so a
+            // refusal here leaves both sides as they were.
             Identity source = message.Container;
-            Container page = source.Type switch
+            if (!TryResolveOfferedSource(player, source, out Container page, out int slot, out Item item))
             {
-                IdentityType.Inventory => player.Inventory.Inventory,
-                _ => null!
-            };
-            if (page == null)
+                _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Trade add names nothing player={0} source={1}/{2}", player.Identity.Instance, source.Type, source.Instance));
+                return;
+            }
+
+            // Mid-transfer (a pending equip or a timed use), or the bag it sits in is: the lock's owner finishes first.
+            if (player.Inventory.IsLockedForTransfer(item) || page.LinkedItem is { Locked: true })
                 return;
 
-            if (!page.Content.TryGetValue(source.Instance, out Item? item) || player.Inventory.IsLockedForTransfer(item))
-                return;
-
+            bool fromBag = !ReferenceEquals(page, player.Inventory.Inventory);
             if (InventoryMoveService.IsBagItem(item))
             {
                 // A bag changes hands whole, and only between players: its contents' rows hang off the bag's own row, so
-                // they follow it. Like the client, a bag holding a NoDrop item stays.
-                Container? contents = session.Kind == TradeKind.Player ? LoadBagContents(player, item, source) : null;
+                // they follow it. Like the client, a bag holding a NoDrop item stays. A bag one of whose items is already
+                // on the table stays too: that item's row is still under the bag until the lane writes its parked row.
+                Container? contents = session.Kind == TradeKind.Player && !fromBag && !session.OfferFor(player).HoldsContentsOf(item.Identity)
+                    ? LoadBagContents(player, item, source)
+                    : null;
                 if (contents == null)
                 {
                     ClientFeedback.Send(player, "Feedback_ItemCantBeTraded");
@@ -435,14 +441,14 @@ namespace ZoneEngine_New.Core.Trade
                 return;
             }
 
-            if (page.Remove(source.Instance) == null)
+            if (page.Remove(slot) == null)
                 return;
 
             TradeOffer offer = session.OfferFor(player);
-            int tradeSlot = offer.Add(item);
+            int tradeSlot = offer.Add(item, fromBag ? page.Identity : null);
             if (tradeSlot < 0)
             {
-                page.Add(source.Instance, item);
+                page.Add(slot, item);
                 ClientFeedback.Send(player, "Feedback_CantTradeMoreItems");
                 return;
             }
@@ -451,13 +457,41 @@ namespace ZoneEngine_New.Core.Trade
             player.Inventory.ParkOffered(item, player.Identity.Instance);
             _flush.NotifyDirty(player);
             if (TablePlace(session, player) is ItemPlace table)
-                ModuleHooks.ItemMoved(player, item, ModuleHooks.Place(ItemPlaceKind.Inventory), table);
+                ModuleHooks.ItemMoved(player, item, PagePlace(player, page), table);
 
             Acknowledge(player, message);
 
             Player? other = session.Other(player);
             if (other?.Session != null)
                 SendItemRender(other, item, source);
+        }
+
+        /// <summary>
+        /// The page and slot a trade-window add names: a main-inventory slot, or a slot of a carried bag the client knows
+        /// by the handle the server gave it (high 16 bits), as <see cref="InventoryMoveService"/> reads them.
+        /// </summary>
+        static bool TryResolveOfferedSource(Player player, Identity source, out Container page, out int slot, out Item item)
+        {
+            page = null!;
+            slot = -1;
+            item = null!;
+            switch (source.Type)
+            {
+                case IdentityType.Inventory:
+                    page = player.Inventory.Inventory;
+                    slot = source.Instance;
+                    break;
+                case IdentityType.Backpack:
+                    int handle = InventoryMoveService.DecodeBackpackHandle(source);
+                    slot = InventoryMoveService.DecodeBackpackSlot(source);
+                    if (handle == 0 || !player.Inventory.TryGetOwnedBackpackPageByHandle(handle, out page) || !page.IsHydrated)
+                        return false;
+                    break;
+                default:
+                    return false;
+            }
+
+            return page.Content.TryGetValue(slot, out item!);
         }
 
         void HandleRemoveItem(Player player, TradeSession session, TradeMessage message)
@@ -1513,29 +1547,11 @@ namespace ZoneEngine_New.Core.Trade
         /// </summary>
         static bool TryResolveKnubotSource(Player player, Identity source, out Container page, out int slot, out Item item)
         {
-            page = null!;
-            slot = -1;
-            item = null!;
-            switch (source.Type)
-            {
-                case IdentityType.Inventory:
-                    page = player.Inventory.Inventory;
-                    slot = source.Instance;
-                    break;
-                case IdentityType.OverflowWindow:
-                    page = player.Inventory.Overflow;
-                    slot = source.Instance;
-                    break;
-                case IdentityType.Backpack:
-                    int handle = InventoryMoveService.DecodeBackpackHandle(source);
-                    slot = InventoryMoveService.DecodeBackpackSlot(source);
-                    if (handle == 0 || !player.Inventory.TryGetOwnedBackpackPageByHandle(handle, out page) || !page.IsHydrated)
-                        return false;
-                    break;
-                default:
-                    return false;
-            }
+            if (source.Type != IdentityType.OverflowWindow)
+                return TryResolveOfferedSource(player, source, out page, out slot, out item);
 
+            page = player.Inventory.Overflow;
+            slot = source.Instance;
             return page.Content.TryGetValue(slot, out item!);
         }
 

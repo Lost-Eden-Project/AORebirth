@@ -23,9 +23,10 @@ namespace ZoneEngine_New.Core.Trade
     /// <summary>One side of a trade: the items that character has put on the table plus their credits.</summary>
     public sealed class TradeOffer
     {
-        public const int Capacity = 20;
+        public const int Capacity = 50;
 
         readonly Dictionary<int, Item> _items = new();
+        readonly Dictionary<Item, Identity> _sourceBags = new(ReferenceEqualityComparer.Instance);
 
         /// <param name="slots">The window's slots, 0 to <see cref="Capacity"/>: a Knubot window has only as many as its
         /// largest trade needs (0 for a credits-only window).</param>
@@ -49,7 +50,9 @@ namespace ZoneEngine_New.Core.Trade
 
         public int Count => _items.Count;
 
-        public int Add(Item item)
+        /// <param name="sourceBag">The carried bag the item was taken out of, when it came from one rather than the main
+        /// inventory; see <see cref="HoldsContentsOf"/>.</param>
+        public int Add(Item item, Identity? sourceBag = null)
         {
             ArgumentNullException.ThrowIfNull(item);
 
@@ -60,10 +63,30 @@ namespace ZoneEngine_New.Core.Trade
 
                 _items[slot] = item;
                 item.Locked = true;
+                if (sourceBag is Identity bag)
+                    _sourceBags[item] = bag;
+                else
+                    _sourceBags.Remove(item);
                 return slot;
             }
 
             return -1;
+        }
+
+        /// <summary>
+        /// True while an item taken out of <paramref name="bag"/> is on the table. Its row still sits under the bag until
+        /// the lane writes its parked row, so the bag may not change hands whole meanwhile: the receiver's first open
+        /// would load that row and hold the item twice.
+        /// </summary>
+        public bool HoldsContentsOf(Identity bag)
+        {
+            foreach (Item item in _items.Values)
+            {
+                if (_sourceBags.TryGetValue(item, out Identity from) && from == bag)
+                    return true;
+            }
+
+            return false;
         }
 
         public bool TryRestore(int slot, Item item)
@@ -91,6 +114,7 @@ namespace ZoneEngine_New.Core.Trade
             var drained = new Item[_items.Count];
             _items.Values.CopyTo(drained, 0);
             _items.Clear();
+            _sourceBags.Clear();
             for (int i = 0; i < drained.Length; i++)
                 drained[i].Locked = false;
 

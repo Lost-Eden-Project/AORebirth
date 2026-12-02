@@ -137,6 +137,44 @@ public sealed class TradeQueuedInsertOrderTests
     }
 
     [TestMethod]
+    public void FiftyItemsSellToAShopInOneGoAndTheFiftyFirstStaysCarried()
+    {
+        using var rig = new Rig();
+        TradeSession shop = rig.OpenShop();
+        var stored = new List<Item>();
+        var looted = new List<Item>();
+        Assert.AreEqual(50, TradeOffer.Capacity);
+        for (int i = 0; i < TradeOffer.Capacity; i++)
+        {
+            // Stored and freshly looted alike; each offer frees its slot for the next item, as a bag refills it.
+            Item item = rig.Carried(51500000 + i, persisted: i % 2 == 0);
+            Assert.IsTrue(rig.TryOffer(rig.Player, shop, item), "item " + (i + 1) + " goes on the table");
+            (item.IsPersisted ? stored : looted).Add(item);
+        }
+
+        Item kept = rig.Carried(51500050, persisted: true);
+        Assert.IsFalse(rig.TryOffer(rig.Player, shop, kept), "the 51st item does not fit");
+        Assert.IsFalse(kept.Locked, "the 51st item stays usable");
+        Assert.AreEqual(TradeOffer.Capacity, shop.InitiatorOffer.Count);
+
+        rig.CommitShop(shop);
+        Assert.AreEqual(0, shop.InitiatorOffer.Count, "the sale went through");
+        Item reward = rig.QueueQuestReward();
+
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.AssertHealthy();
+        foreach (Item item in stored)
+            rig.Store.AssertRow(item, (int)shop.Machine!.Identity.Type, shop.Machine.Identity.Instance, item.InstanceId);
+        foreach (Item item in looted)
+            Assert.IsFalse(rig.Store.Has(item.InstanceId), "A sold item that was never stored gets no row.");
+        Assert.AreSame(rig.Player, rig.Holder(kept), "the player still holds the 51st item");
+        rig.AssertStoredWhereHeld(kept);
+        rig.AssertStoredWhereHeld(reward);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
     public void PlayerTradeAheadOfAQueuedQuestRewardStoresBoth()
     {
         using var rig = new Rig();
@@ -390,6 +428,125 @@ public sealed class TradeQueuedInsertOrderTests
         rig.AssertHealthy();
         rig.AssertStoredWhereHeld(bagged);
         rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>An item goes on a player trade's table straight out of an open bag; the partner ends up holding it, stored under them.</summary>
+    [TestMethod]
+    public void ItemOfferedFromABagReachesThePartner()
+    {
+        using var rig = new Rig();
+        Item bagged = rig.InBag(51222030);
+        TradeSession trade = rig.OpenPlayerTrade();
+
+        Assert.IsTrue(rig.TryOfferFromBag(trade, bagged), "the item is on the table");
+        Assert.AreEqual(0, rig.Bag.Content.Count, "the bag slot is empty, as it is on the client");
+        Item reward = rig.QueueQuestReward(rig.Player);
+
+        rig.CommitPlayerTrade(trade);
+        Assert.AreSame(rig.Partner, rig.Holder(bagged), "the partner holds it");
+        Assert.AreSame(rig.Player, rig.Holder(rig.BagItem), "the bag stays with the giver");
+        rig.Flush.HardFlush(rig.Player);
+        rig.Flush.HardFlush(rig.Partner);
+
+        rig.AssertHealthy();
+        rig.AssertStoredWhereHeld(rig.Partner, bagged);
+        rig.AssertStoredWhereHeld(rig.Player, reward);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>An item out of a bag sells to a shop like a carried one.</summary>
+    [TestMethod]
+    public void ItemOfferedFromABagSellsToAShop()
+    {
+        using var rig = new Rig();
+        Item bagged = rig.InBag(51222031);
+        TradeSession shop = rig.OpenShop();
+
+        Assert.IsTrue(rig.TryOfferFromBag(shop, bagged), "the item is on the table");
+        Assert.AreEqual(0, rig.Bag.Content.Count);
+
+        rig.CommitShop(shop);
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.AssertHealthy();
+        rig.Store.AssertRow(bagged, (int)shop.Machine!.Identity.Type, shop.Machine.Identity.Instance, bagged.InstanceId);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>The client takes an item back out of the window into its main inventory, wherever it came from; so does the server.</summary>
+    [TestMethod]
+    public void ItemFromABagTakenBackOutOfTheTradeWindowLandsInTheMainInventory()
+    {
+        using var rig = new Rig();
+        Item bagged = rig.InBag(51222032);
+        TradeSession trade = rig.OpenPlayerTrade();
+        Assert.IsTrue(rig.TryOfferFromBag(trade, bagged));
+
+        rig.TakeBack(trade, bagged);
+
+        Assert.AreEqual(0, trade.InitiatorOffer.Count);
+        Assert.AreEqual(rig.Player.Inventory.Inventory.FindFreeSlot() - 1, rig.SlotOf(bagged), "the first free main-inventory slot");
+        Assert.AreEqual(0, rig.Bag.Content.Count);
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.AssertHealthy();
+        rig.AssertStoredWhereHeld(bagged);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// A bag one of whose items is on the table does not go on the table whole: that item's row still sits under the bag
+    /// until the lane writes its parked row, and the receiver's first open of the bag would load it a second time. Once
+    /// the item is back in the main inventory the bag may go.
+    /// </summary>
+    [TestMethod]
+    public void ABagWhoseItemIsOnTheTableIsNotOfferedWhole()
+    {
+        using var rig = new Rig();
+        Item bagged = rig.InBag(51222033);
+        Item kept = rig.InBag(51222034);
+        Item bag = rig.BagItem;
+        int keptSlot = rig.Bag.Content.Single(pair => ReferenceEquals(pair.Value, kept)).Key;
+        TradeSession trade = rig.OpenPlayerTrade();
+        Assert.IsTrue(rig.TryOfferFromBag(trade, bagged));
+
+        Assert.IsFalse(rig.TryOffer(rig.Player, trade, bag), "the bag stays");
+        Assert.AreSame(rig.Player, rig.Holder(bag));
+        Assert.IsFalse(bag.Locked, "the bag stays usable");
+
+        rig.TakeBack(trade, bagged);
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, bag), "with its item back in the main inventory, the bag goes");
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, bagged), "and so does the item, now from the main inventory");
+
+        rig.CommitPlayerTrade(trade);
+        rig.Flush.HardFlush(rig.Player);
+        rig.Flush.HardFlush(rig.Partner);
+
+        rig.AssertHealthy();
+        Assert.AreSame(rig.Partner, rig.Holder(bagged));
+        Assert.AreSame(rig.Partner, rig.Holder(bag));
+        rig.AssertStoredWhereHeld(rig.Partner, bagged);
+        rig.AssertStoredWhereHeld(rig.Partner, bag);
+        rig.Store.AssertRow(kept, (int)IdentityType.Container, rig.Bag.Identity.Instance, keptSlot);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>A locked item in a bag (a pending equip, a timed use) is not put on the table; nothing is sent, the client never moved it.</summary>
+    [TestMethod]
+    public void ALockedItemInABagIsNotOffered()
+    {
+        using var rig = new Rig();
+        Item bagged = rig.InBag(51222035);
+        int bagSlot = rig.Bag.Content.Single(pair => ReferenceEquals(pair.Value, bagged)).Key;
+        bagged.Locked = true;
+        TradeSession trade = rig.OpenPlayerTrade();
+        rig.TakeSent();
+
+        Assert.IsFalse(rig.TryOfferFromBag(trade, bagged));
+
+        Assert.AreSame(bagged, rig.Bag.Content[bagSlot], "the server did not move it");
+        Assert.AreEqual(0, rig.TakeSent().Length, "no echo: the client keeps it in the bag");
+        rig.AssertNoFailure();
     }
 
     /// <summary>
@@ -1077,6 +1234,29 @@ public sealed class TradeQueuedInsertOrderTests
             int slot = Bag.Content.Single(pair => ReferenceEquals(pair.Value, item)).Key;
             Invoke("AddKnubotItem", Player, session, session.InitiatorOffer,
                 new Identity { Type = IdentityType.Backpack, Instance = (BagHandle << 16) | slot });
+        }
+
+        /// <summary>The trade-window add the client sends for a slot of the open bag; true when the server put the item on the table.</summary>
+        internal bool TryOfferFromBag(TradeSession session, Item item)
+        {
+            int slot = Bag.Content.Single(pair => ReferenceEquals(pair.Value, item)).Key;
+            Invoke("HandleAddItem", Player, session, new TradeMessage
+            {
+                Identity = Player.Identity, Action = TradeAction.AddItem, Target = Player.Identity,
+                Container = new Identity { Type = IdentityType.Backpack, Instance = (BagHandle << 16) | slot }
+            });
+            return session.OfferFor(Player).Items.Values.Any(offered => ReferenceEquals(offered, item));
+        }
+
+        /// <summary>The client's remove of an item from its side of the trade window.</summary>
+        internal void TakeBack(TradeSession session, Item item)
+        {
+            int tradeSlot = session.OfferFor(Player).Items.Single(pair => ReferenceEquals(pair.Value, item)).Key;
+            Invoke("HandleRemoveItem", Player, session, new TradeMessage
+            {
+                Identity = Player.Identity, Action = TradeAction.RemoveItem, Target = Player.Identity,
+                Container = new Identity { Type = IdentityType.TradeWindow, Instance = tradeSlot }
+            });
         }
 
         internal const int BagHandle = 3;
