@@ -66,9 +66,10 @@ namespace ZoneEngine_New.Core.Trade
         /// <summary>
         /// Upper bound on slots rolled from an items.dat ShopInventory list. The ShopUpdate packet carries 12 bytes per
         /// slot under a 16-bit packet size, so an uncapped category (Basic Augmentations' IMAN line has 5914 pre-built
-        /// implant children) overflows it and drops the client. Retail's largest observed shop is 213 slots.
+        /// implant children) overflows it and drops the client. The largest retail lists captured are 849 slots (Basic
+        /// ICC Weapon Supplies) and 851 slots, both in the 2026-11-18 ICC shop capture; the cap sits just above them.
         /// </summary>
-        public const int MaxShopInventorySlots = 256;
+        public const int MaxShopInventorySlots = 1024;
 
         readonly List<ShopStockSlot> _slots = new();
         bool _sorted;
@@ -191,9 +192,11 @@ namespace ZoneEngine_New.Core.Trade
         /// hash fans out one level (a leaf hash is its own single child), and each child is rolled
         /// <see cref="Inventory.ShopInventoryEntry.Amount"/> times. A roll is kept when random(0, 100) &lt;
         /// <see cref="Inventory.ShopInventoryEntry.Chance"/>, and picks a QL inside the child's own QL span intersected with the
-        /// line's band, then a leaf under the child made at it; a child whose span misses the band stocks at its nearest QL
-        /// instead (retail Neutral City Buildings, 2CS6 QL 300-300, sold the QL 1-200 Tax Refund Office at 200 and the QL 1
-        /// AO Logo Sculpture at 1). Retail Specialist Commerce (KWJH QL 1-200, Amount 1) lists 48 of KWJH's 49 children,
+        /// line's band, then a leaf under the child made at it. A child whose span meets none of its hash's bands stocks once
+        /// at its nearest QL (retail Neutral City Buildings, 2CS6 QL 300-300, sold the QL 1-200 Tax Refund Office at 200 and
+        /// the QL 1 AO Logo Sculpture at 1); a child that meets some bands is skipped by the lines whose band misses it
+        /// (retail Superior ICC Architecture Supplies, capture 2026-11-18: the QL 250-300 Conductor of Focus Program got
+        /// rows for 4XJ9's 250-269, 270-274 and 275 bands only). Retail Specialist Commerce (KWJH QL 1-200, Amount 1) lists 48 of KWJH's 49 children,
         /// every one of them inside the band, so its missing child is not a band drop. A roll identical to one
         /// already stocked adds no row. Items <paramref name="hasTemplate"/> rejects (no server template for the low/high
         /// ids) are skipped. Lines stay in list order (retail sent Tsunayoshi Smith's shop (164104) with 213 slots), up to
@@ -219,6 +222,18 @@ namespace ZoneEngine_New.Core.Trade
             List<HashInstance> usable = new();
             HashSet<(int LowId, int HighId, int Quality)> stocked = new();
             int[]? order = null;
+
+            // Every band each hash is listed with, so a child can tell whether any line of its hash reaches it.
+            var hashBands = new Dictionary<string, List<(int Min, int Max)>>(StringComparer.Ordinal);
+            foreach (Inventory.ShopInventoryEntry line in lines)
+            {
+                if (string.IsNullOrEmpty(line.Hash))
+                    continue;
+                if (!hashBands.TryGetValue(line.Hash, out List<(int Min, int Max)>? bands))
+                    hashBands[line.Hash] = bands = new List<(int Min, int Max)>();
+                bands.Add((Math.Max(1, Math.Min(line.MinQl, line.MaxQl)), Math.Max(1, Math.Max(line.MinQl, line.MaxQl))));
+            }
+
             foreach (Inventory.ShopInventoryEntry line in lines)
             {
                 if (_slots.Count >= MaxShopInventorySlots)
@@ -229,6 +244,7 @@ namespace ZoneEngine_New.Core.Trade
 
                 int minQuality = Math.Max(1, Math.Min(line.MinQl, line.MaxQl));
                 int maxQuality = Math.Max(1, Math.Max(line.MinQl, line.MaxQl));
+                List<(int Min, int Max)> ownBands = hashBands[line.Hash];
                 int chance = (int)Math.Min(line.Chance, 100u);
                 IReadOnlyList<string> groups = minter.TryGetChildHashes(line.Hash, out IReadOnlyList<string> children)
                     ? children
@@ -263,12 +279,13 @@ namespace ZoneEngine_New.Core.Trade
 
                         leaves.Clear();
                         minter.CollectLeafInstances(groups[g], leaves);
-                        if (!TryPickShopLeaf(minter, leaves, minQuality, maxQuality, random, usable, out HashInstance? leaf, out int quality))
+                        bool nearestIfMissed = !MeetsAnyBand(minter, leaves, ownBands);
+                        if (!TryPickShopLeaf(minter, leaves, minQuality, maxQuality, nearestIfMissed, random, usable, out HashInstance? leaf, out int quality))
                             continue;
 
                         // A roll matching one already stocked adds no row: retail Antonio Stacklund (GMUE, Count 5,
                         // fixed-QL items) lists each item once, while a QL band yields one row per distinct QL.
-                        if (minter.TryRollIdsFor(leaf, quality, out int lowId, out int highId, out int rolledQuality)
+                        if (minter.TryRollShopIds(leaf, quality, out int lowId, out int highId, out int rolledQuality)
                             && (hasTemplate == null || hasTemplate(lowId, highId))
                             && stocked.Add((lowId, highId, rolledQuality)))
                             _slots.Add(new ShopStockSlot(lowId, highId, rolledQuality));
@@ -284,15 +301,17 @@ namespace ZoneEngine_New.Core.Trade
         /// One ShopInventory roll for a child's leaf families: a QL inside the child's QL span (the union of its families'
         /// ranges) intersected with the line's band <paramref name="bandMin"/>..<paramref name="bandMax"/>, and a family made
         /// at it. A QL that falls between two families' ranges goes to the nearest one, clamped into its range. When no
-        /// family reaches the band, the family nearest the band stocks at its edge QL closest to the band (a 300-300 line
-        /// sells a QL 1-200 item at 200 and a QL 1 item at 1; a 0-0 line sells a QL 10 item at 10). False only when the
-        /// child has no usable family.
+        /// family reaches the band and <paramref name="nearestIfMissed"/> holds (no band of the child's hash reaches it), the
+        /// family nearest the band stocks at its edge QL closest to the band (a 300-300 line sells a QL 1-200 item at 200
+        /// and a QL 1 item at 1; a 0-0 line sells a QL 10 item at 10). False when the child has no usable family, or when
+        /// the band misses it and another band of its hash reaches it.
         /// </summary>
         static bool TryPickShopLeaf(
             HashItemMinter minter,
             List<HashInstance> leaves,
             int bandMin,
             int bandMax,
+            bool nearestIfMissed,
             Random random,
             List<HashInstance> usable,
             [NotNullWhen(true)] out HashInstance? leaf,
@@ -318,6 +337,9 @@ namespace ZoneEngine_New.Core.Trade
 
             if (low > high)
             {
+                if (!nearestIfMissed)
+                    return false;
+
                 // No family reaches the band: the child stocks at its nearest QL, as retail does (Neutral City Buildings
                 // 2CS6, band 300-300, sold the QL 1-200 Tax Refund Office at 200 and the QL 1 AO Logo Sculpture at 1;
                 // Social City Buildings 7UC2, band 300-300, sold its QL 1 statues and benches at 1). The families with the
@@ -378,6 +400,23 @@ namespace ZoneEngine_New.Core.Trade
             return true;
         }
 
+        /// <summary>Whether any of <paramref name="bands"/> overlaps the QL span of any usable family in <paramref name="leaves"/>.</summary>
+        static bool MeetsAnyBand(HashItemMinter minter, List<HashInstance> leaves, List<(int Min, int Max)> bands)
+        {
+            for (int i = 0; i < leaves.Count; i++)
+            {
+                if (!minter.TryGetLeafQualitySpan(leaves[i], out int min, out int max, out _))
+                    continue;
+                for (int b = 0; b < bands.Count; b++)
+                {
+                    if (Math.Max(bands[b].Min, min) <= Math.Min(bands[b].Max, max))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
         public bool IsIdleExpired()
         {
             if (_openTrades > 0)
@@ -409,7 +448,9 @@ namespace ZoneEngine_New.Core.Trade
         }
 
         /// <summary>
-        /// Orders the stock by item name, then QL (then template ids): Item 1 QL5, Item 1 QL10, Item 2 QL5.
+        /// Orders the stock by item name, then QL (then template ids): Item 1 QL5, Item 1 QL10, Item 2 QL5. The name
+        /// order is ordinal (case-sensitive), as retail lists it: capture 2026-11-18, 65 of 65 shops put
+        /// "Crystal Reflection Pattern - PSI" before "- Protection" and "MG / SMG Cluster" before "Martial Arts Cluster".
         /// Once per generated list, and never while a shopper holds the window open: their picks are indices into
         /// this list.
         /// </summary>
@@ -420,7 +461,7 @@ namespace ZoneEngine_New.Core.Trade
                 return;
 
             List<ShopStockSlot> ordered = _slots
-                .OrderBy(slot => nameOf(slot) ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(slot => nameOf(slot) ?? string.Empty, StringComparer.Ordinal)
                 .ThenBy(slot => slot.Quality)
                 .ThenBy(slot => slot.LowId)
                 .ThenBy(slot => slot.HighId)
@@ -528,7 +569,7 @@ namespace ZoneEngine_New.Core.Trade
 
         void AddLeafSlot(HashItemMinter minter, HashInstance leaf, int desiredQuality, int pricePercent, Func<int, int, bool>? hasTemplate)
         {
-            if (minter.TryRollIdsFor(leaf, desiredQuality, out int lowId, out int highId, out int quality)
+            if (minter.TryRollShopIds(leaf, desiredQuality, out int lowId, out int highId, out int quality)
                 && (hasTemplate == null || hasTemplate(lowId, highId)))
                 _slots.Add(new ShopStockSlot(lowId, highId, quality, pricePercent: pricePercent));
         }

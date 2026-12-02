@@ -230,6 +230,35 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
+        /// <see cref="TryRollIdsFor"/> as a shop lists the row: when the rolled QL is exactly one template's own QL, the
+        /// row names that template alone. Retail ShopUpdate (capture 2026-11-18, Basic ICC Chemical Supplies) listed
+        /// Receptive Bots as 154265/154265 at QL 1 but 154265/154266 at QL 22-98, and Superior ICC Chemical Supplies
+        /// listed every QL 1-200 family at QL 200 as its high template alone (Semi-Finished First-Aid Kit 206734/206734
+        /// at QL 250 beside 206733/206734 at 210 and 234). A loot spawn keeps the pair: retail SIFU rolls at QL 1 report
+        /// low/high, so this is for shop rows only.
+        /// </summary>
+        public bool TryRollShopIds(
+            HashInstance instance,
+            int desiredQuality,
+            out int lowId,
+            out int highId,
+            out int quality)
+        {
+            if (!TryRollIdsFor(instance, desiredQuality, out lowId, out highId, out quality))
+                return false;
+
+            if (lowId != highId)
+            {
+                if (CatalogQuality(highId) == quality)
+                    lowId = highId;
+                else if (CatalogQuality(lowId) == quality)
+                    highId = lowId;
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Mints every item one loot roll or world spawn of <paramref name="hash"/> should create.
         /// Appends to <paramref name="into"/>. A SpawnAll parent mints every branch; any other hash mints one.
         /// </summary>

@@ -1,0 +1,2 @@
+- Fixed: The ICC shops (chemical, smithing, office, engineering, architecture and weapon supplies, profession nano programs, special weapons, ammunition and martial arts attacks), the Miiir fashion terminals and the Basic Armor and Nanotechnician crystal shops now stock what the original game sold, with one row per quality band for ladder items.
+- Changed: Shop windows list their items in the same order as the original game.
