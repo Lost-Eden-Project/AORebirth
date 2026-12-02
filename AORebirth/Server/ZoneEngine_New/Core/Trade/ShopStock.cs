@@ -191,17 +191,14 @@ namespace ZoneEngine_New.Core.Trade
         /// Stock from the shop item's own list (items.dat ShopInventory), as the stock engine expands it: each line's
         /// hash fans out one level (a leaf hash is its own single child), and each child is rolled
         /// <see cref="Inventory.ShopInventoryEntry.Amount"/> times. A roll is kept when random(0, 100) &lt;
-        /// <see cref="Inventory.ShopInventoryEntry.Chance"/>, and picks a QL inside the child's own QL span intersected with the
-        /// line's band, then a leaf under the child made at it. A child whose span meets none of its hash's bands stocks once
-        /// at its nearest QL (retail Neutral City Buildings, 2CS6 QL 300-300, sold the QL 1-200 Tax Refund Office at 200 and
-        /// the QL 1 AO Logo Sculpture at 1); a child that meets some bands is skipped by the lines whose band misses it
-        /// (retail Superior ICC Architecture Supplies, capture 2026-11-18: the QL 250-300 Conductor of Focus Program got
-        /// rows for 4XJ9's 250-269, 270-274 and 275 bands only). Retail Specialist Commerce (KWJH QL 1-200, Amount 1) lists 48 of KWJH's 49 children,
-        /// every one of them inside the band, so its missing child is not a band drop. A roll identical to one
-        /// already stocked adds no row. Items <paramref name="hasTemplate"/> rejects (no server template for the low/high
-        /// ids) are skipped. Lines stay in list order (retail sent Tsunayoshi Smith's shop (164104) with 213 slots), up to
-        /// <see cref="MaxShopInventorySlots"/>: a round with more children than the remaining room visits them in a random
-        /// order, so an oversized category stocks a different random subset on each refresh.
+        /// <see cref="Inventory.ShopInventoryEntry.Chance"/> and adds the row <see cref="TryPickShopLeaf"/> picks. A child
+        /// that is itself a category yields one random item per roll: the ICC Special Weapons hash JJTQ (Amount 30) has one
+        /// pool child, and each retail terminal sent exactly 30 weapons (captures 2026-06-10 and 2026-06-11). Retail
+        /// Specialist Commerce (KWJH QL 1-200, Amount 1) lists 48 of KWJH's 49 children, every one of them inside the band,
+        /// so its missing child is not a band drop. A roll identical to one already stocked adds no row. Items
+        /// <paramref name="hasTemplate"/> rejects (no server template for the low/high ids) are skipped. Lines stay in list
+        /// order, up to <see cref="MaxShopInventorySlots"/>: a round with more children than the remaining room visits them
+        /// in a random order, so an oversized category stocks a different random subset on each refresh.
         /// </summary>
         public void EnsureFreshFromShopInventory(
             IReadOnlyList<Inventory.ShopInventoryEntry> lines,
@@ -222,18 +219,6 @@ namespace ZoneEngine_New.Core.Trade
             List<HashInstance> usable = new();
             HashSet<(int LowId, int HighId, int Quality)> stocked = new();
             int[]? order = null;
-
-            // Every band each hash is listed with, so a child can tell whether any line of its hash reaches it.
-            var hashBands = new Dictionary<string, List<(int Min, int Max)>>(StringComparer.Ordinal);
-            foreach (Inventory.ShopInventoryEntry line in lines)
-            {
-                if (string.IsNullOrEmpty(line.Hash))
-                    continue;
-                if (!hashBands.TryGetValue(line.Hash, out List<(int Min, int Max)>? bands))
-                    hashBands[line.Hash] = bands = new List<(int Min, int Max)>();
-                bands.Add((Math.Max(1, Math.Min(line.MinQl, line.MaxQl)), Math.Max(1, Math.Max(line.MinQl, line.MaxQl))));
-            }
-
             foreach (Inventory.ShopInventoryEntry line in lines)
             {
                 if (_slots.Count >= MaxShopInventorySlots)
@@ -244,7 +229,6 @@ namespace ZoneEngine_New.Core.Trade
 
                 int minQuality = Math.Max(1, Math.Min(line.MinQl, line.MaxQl));
                 int maxQuality = Math.Max(1, Math.Max(line.MinQl, line.MaxQl));
-                List<(int Min, int Max)> ownBands = hashBands[line.Hash];
                 int chance = (int)Math.Min(line.Chance, 100u);
                 IReadOnlyList<string> groups = minter.TryGetChildHashes(line.Hash, out IReadOnlyList<string> children)
                     ? children
@@ -279,8 +263,7 @@ namespace ZoneEngine_New.Core.Trade
 
                         leaves.Clear();
                         minter.CollectLeafInstances(groups[g], leaves);
-                        bool nearestIfMissed = !MeetsAnyBand(minter, leaves, ownBands);
-                        if (!TryPickShopLeaf(minter, leaves, minQuality, maxQuality, nearestIfMissed, random, usable, out HashInstance? leaf, out int quality))
+                        if (!TryPickShopLeaf(minter, leaves, minQuality, maxQuality, random, usable, out HashInstance? leaf, out int quality))
                             continue;
 
                         // A roll matching one already stocked adds no row: retail Antonio Stacklund (GMUE, Count 5,
@@ -298,20 +281,23 @@ namespace ZoneEngine_New.Core.Trade
         }
 
         /// <summary>
-        /// One ShopInventory roll for a child's leaf families: a QL inside the child's QL span (the union of its families'
-        /// ranges) intersected with the line's band <paramref name="bandMin"/>..<paramref name="bandMax"/>, and a family made
-        /// at it. A QL that falls between two families' ranges goes to the nearest one, clamped into its range. When no
-        /// family reaches the band and <paramref name="nearestIfMissed"/> holds (no band of the child's hash reaches it), the
-        /// family nearest the band stocks at its edge QL closest to the band (a 300-300 line sells a QL 1-200 item at 200
-        /// and a QL 1 item at 1; a 0-0 line sells a QL 10 item at 10). False when the child has no usable family, or when
-        /// the band misses it and another band of its hash reaches it.
+        /// One ShopInventory roll for a child's leaf families, from the line's band <paramref name="bandMin"/>..
+        /// <paramref name="bandMax"/>. One of the families the band reaches is picked at random, then a QL inside the band
+        /// intersected with its range; a child that is a category picks only among those families. A child
+        /// that is one family the band does not reach is sold at the band roll clamped into its own range: a band above it
+        /// sells it at its top QL, and a fixed-QL item sells at its own QL. Only a QL-ranged family the whole band lies below
+        /// is not sold. Retail evidence, capture 2026-11-18 and the June 2026 vendor captures: every ICC supply shop sold its
+        /// ranged children below the band at their top QL (300 of 300; Superior ICC Chemical sold QL 1-200 families at 200),
+        /// skipped ranged children above it (18 of 18; Basic ICC Engineering skipped the QL 160-200 Klang Orbiter), and sold
+        /// fixed-QL children above it at their own QL (12 of 13; Kenneth's Polishing Gel at 200 in Basic ICC Chemical). The
+        /// City Buildings capture agrees: the 300-300 line sold the QL 1-200 Tax Refund Office at 200 and the QL 1 AO Logo
+        /// Sculpture at 1. False when nothing under the child can be sold on this line.
         /// </summary>
         static bool TryPickShopLeaf(
             HashItemMinter minter,
             List<HashInstance> leaves,
             int bandMin,
             int bandMax,
-            bool nearestIfMissed,
             Random random,
             List<HashInstance> usable,
             [NotNullWhen(true)] out HashInstance? leaf,
@@ -321,100 +307,35 @@ namespace ZoneEngine_New.Core.Trade
             quality = 0;
             usable.Clear();
 
-            int low = int.MaxValue;
-            int high = int.MinValue;
             for (int i = 0; i < leaves.Count; i++)
             {
                 if (!minter.TryGetLeafQualitySpan(leaves[i], out int min, out int max, out _))
                     continue;
-                int lo = Math.Max(bandMin, min);
-                int hi = Math.Min(bandMax, max);
-                if (lo > hi)
-                    continue;
-                low = Math.Min(low, lo);
-                high = Math.Max(high, hi);
+                if (Math.Max(bandMin, min) <= Math.Min(bandMax, max))
+                    usable.Add(leaves[i]);
             }
 
-            if (low > high)
+            if (usable.Count == 0)
             {
-                if (!nearestIfMissed)
+                // The band reaches no family. Only a child that is a single family is sold, at the band clamped into its
+                // range; a category child has nothing for this band.
+                if (leaves.Count != 1 || !minter.TryGetLeafQualitySpan(leaves[0], out int familyMin, out int familyMax, out _))
+                    return false;
+                if (familyMin > bandMax && familyMin != familyMax)
                     return false;
 
-                // No family reaches the band: the child stocks at its nearest QL, as retail does (Neutral City Buildings
-                // 2CS6, band 300-300, sold the QL 1-200 Tax Refund Office at 200 and the QL 1 AO Logo Sculpture at 1;
-                // Social City Buildings 7UC2, band 300-300, sold its QL 1 statues and benches at 1). The families with the
-                // smallest gap to the band are the candidates; the roll is the band clamped into the chosen family.
-                int nearestGap = int.MaxValue;
-                for (int i = 0; i < leaves.Count; i++)
-                {
-                    if (!minter.TryGetLeafQualitySpan(leaves[i], out int min, out int max, out _))
-                        continue;
-
-                    int gap = min > bandMax ? min - bandMax : bandMin - max;
-                    if (gap > nearestGap)
-                        continue;
-                    if (gap < nearestGap)
-                    {
-                        nearestGap = gap;
-                        usable.Clear();
-                    }
-
-                    usable.Add(leaves[i]);
-                }
-
-                if (usable.Count == 0)
-                    return false;
-                leaf = usable[random.Next(usable.Count)];
-                quality = random.Next(bandMin, bandMax + 1);
-                if (minter.TryGetLeafQualitySpan(leaf, out int edgeMin, out int edgeMax, out _))
-                    quality = Math.Clamp(quality, edgeMin, edgeMax);
+                leaf = leaves[0];
+                quality = Math.Clamp(random.Next(bandMin, bandMax + 1), familyMin, familyMax);
                 return true;
             }
 
-            quality = random.Next(low, high + 1);
-            int nearest = int.MaxValue;
-            for (int i = 0; i < leaves.Count; i++)
-            {
-                if (!minter.TryGetLeafQualitySpan(leaves[i], out int min, out int max, out _))
-                    continue;
-                int lo = Math.Max(bandMin, min);
-                int hi = Math.Min(bandMax, max);
-                if (lo > hi)
-                    continue;
-
-                int distance = quality < lo ? lo - quality : quality > hi ? quality - hi : 0;
-                if (distance > nearest)
-                    continue;
-                if (distance < nearest)
-                {
-                    nearest = distance;
-                    usable.Clear();
-                }
-
-                usable.Add(leaves[i]);
-            }
-
+            // The item first, then its QL inside the band: retail Superior ICC Special Weapons (JJTQ pool, band 200-300)
+            // sold 40 different weapons in 52 rows, most of them single-QL weapons such as the QL 200 1st level Ninja
+            // Katana, which a QL-first roll would almost never land on.
             leaf = usable[random.Next(usable.Count)];
-            if (nearest > 0 && minter.TryGetLeafQualitySpan(leaf, out int leafMin, out int leafMax, out _))
-                quality = Math.Clamp(quality, Math.Max(bandMin, leafMin), Math.Min(bandMax, leafMax));
+            minter.TryGetLeafQualitySpan(leaf, out int leafMin, out int leafMax, out _);
+            quality = random.Next(Math.Max(bandMin, leafMin), Math.Min(bandMax, leafMax) + 1);
             return true;
-        }
-
-        /// <summary>Whether any of <paramref name="bands"/> overlaps the QL span of any usable family in <paramref name="leaves"/>.</summary>
-        static bool MeetsAnyBand(HashItemMinter minter, List<HashInstance> leaves, List<(int Min, int Max)> bands)
-        {
-            for (int i = 0; i < leaves.Count; i++)
-            {
-                if (!minter.TryGetLeafQualitySpan(leaves[i], out int min, out int max, out _))
-                    continue;
-                for (int b = 0; b < bands.Count; b++)
-                {
-                    if (Math.Max(bands[b].Min, min) <= Math.Min(bands[b].Max, max))
-                        return true;
-                }
-            }
-
-            return false;
         }
 
         public bool IsIdleExpired()

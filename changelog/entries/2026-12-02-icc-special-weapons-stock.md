@@ -1,0 +1,2 @@
+- Fixed: The ICC Special Weapons shops sell a rotating selection of weapons inside their own quality range again, instead of every weapon including ones meant for the higher tiers.
+- Fixed: Basic and Advanced ICC supply shops no longer list higher-quality items meant for the Superior shops.
