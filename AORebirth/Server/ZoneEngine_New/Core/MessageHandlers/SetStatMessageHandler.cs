@@ -11,8 +11,9 @@ namespace ZoneEngine_New.Core.MessageHandlers
     using ZoneEngine_New.Core.Network;
 
     /// <summary>
-    /// Client stat requests. Writes only <see cref="CharacterStat.AggDef"/> (the agg/def slider, clamped to
-    /// <see cref="NanoDelayCalculator.AggDefMin"/>..<see cref="NanoDelayCalculator.AggDefMax"/>) and the personal
+    /// Client stat requests. Writes only <see cref="CharacterStat.AggDef"/> (the agg/def slider, whose base value is
+    /// clamped to <see cref="NanoDelayCalculator.AggDefMin"/>..<see cref="NanoDelayCalculator.AggDefMax"/>; only item
+    /// bonuses take the full stat past that) and the personal
     /// research slider and goal (<see cref="CharacterStat.PersonalResearchLevel"/>, <see cref="CharacterStat.PersonalResearchGoal"/>),
     /// which the player validates.
     /// </summary>

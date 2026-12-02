@@ -513,6 +513,24 @@
         }
       },
       "additionalProperties": false
+    },
+    "monsterAggDef": {
+      "type": "object",
+      "properties": {
+        "perPlayer": {
+          "type": "integer"
+        },
+        "shadowlandsPerPlayer": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "integer"
+        },
+        "isValid": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

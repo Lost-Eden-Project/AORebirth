@@ -121,6 +121,9 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Shadowlands faction standing moved by kills.</summary>
         public GameplayFactions Factions { get; init; } = new();
 
+        /// <summary>How a monster's agg/def slider climbs with the players on its hate list.</summary>
+        public GameplayMonsterAggDef MonsterAggDef { get; init; } = new();
+
         public static string ResolvePath(string gameDataRoot)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
@@ -293,10 +296,45 @@ namespace ZoneEngine_New.Core.Configuration
             if (Factions == null)
                 throw new InvalidDataException(path + ": factions must be an object (or omitted).");
             Factions.Validate(path);
+            if (MonsterAggDef == null || !MonsterAggDef.IsValid)
+                throw new InvalidDataException(path + ": monsterAggDef needs perPlayer and shadowlandsPerPlayer of 0 or more, and max from "
+                    + GameplayMonsterAggDef.MinMax + " to " + GameplayMonsterAggDef.MaxMax + ".");
             if (PlayerShops == null || !PlayerShops.IsValid)
                 throw new InvalidDataException(path + ": playerShops needs rentCost 0 or more, maxItems from 1 to "
                     + GameplayPlayerShops.MaxItemsLimit + " and maxNameLength from 1 to " + GameplayPlayerShops.MaxNameLengthLimit + ".");
         }
+    }
+
+    /// <summary>
+    /// The monsterAggDef section of Gameplay.json: a monster moves its agg/def slider (AggDef, stat 51) to the right
+    /// for every player on its hate list beyond the first, swinging faster and hitting harder the more players fight
+    /// it, and moves it back as they drop off. Reimagine's live measurements (2026-11-30): Shadowlands mobs step
+    /// +20 per player from their template's own AggDef up to 150 (a Chaotic Heckler 50 -> 150 at six players, 63%
+    /// more swings; a Weaver of Shadow 20 -> 100 at five), Adonis Hecklers +10 per player, while Rubi-Ka mobs
+    /// (Ground Chief Aune, Cyborg General, dynas, LE mission aliens, Trash King) do not move at all. The template's
+    /// AggDef is the starting point; a mob already at or above <see cref="Max"/> never changes. Players' pets, other
+    /// NPCs and dead players on the list do not count. MonsterCombatRules.json "HateAggDef" overrides the step and the
+    /// cap for one mob hash; a step of 0 turns the rule off for it.
+    /// </summary>
+    public sealed class GameplayMonsterAggDef
+    {
+        public const int MinMax = -100;
+
+        public const int MaxMax = 1000;
+
+        /// <summary>AggDef added per player beyond the first on a Rubi-Ka (non-Shadowlands) playfield. 0: none.</summary>
+        public int PerPlayer { get; init; }
+
+        /// <summary>AggDef added per player beyond the first on a Shadowlands playfield (ExpansionPlayfield 1). 0: none.</summary>
+        public int ShadowlandsPerPlayer { get; init; } = 20;
+
+        /// <summary>The highest AggDef the climb reaches; a template already above it stays where it is.</summary>
+        public int Max { get; init; } = 150;
+
+        public bool IsValid => PerPlayer >= 0 && ShadowlandsPerPlayer >= 0 && Max >= MinMax && Max <= MaxMax;
+
+        /// <summary>The step for a playfield, by whether it is in the Shadowlands.</summary>
+        public int StepFor(bool shadowlands) => shadowlands ? ShadowlandsPerPlayer : PerPlayer;
     }
 
     /// <summary>

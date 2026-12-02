@@ -321,11 +321,13 @@ namespace ZoneEngine_New.Core.Helpers
         /// Hit chance = 50% + (AR - DR) / (DR + |AR - DR|) + (AggDef + 100) / 500, not held to 100%: what lies past
         /// 100% raises the crit chance (see <see cref="CalculateFromWeapon"/>). Never below 0. AR is the attack rating (attack
         /// skills + Add All Off.), DR the defense rating (defense skills + Add All Def.), AggDef the defender's
-        /// aggressive/defensive bar, -100 (fully defensive, harder to hit) to 100. The middle term is a soft S-curve of
-        /// (AR - DR) / DR: it depends only on the AR/DR ratio, runs from -0.5 at AR 0 to toward +1, and equal leads and
-        /// deficits move it equally. At AggDef 0, equal ratings hit 70% of the time, AR at 1.43 x DR or more always
-        /// hits, and AR near 0 still hits 20% (0% against a fully defensive bar). A negative AR counts as 0 and a DR
-        /// under 1 counts as 1, so the denominator is always at least 1.
+        /// aggressive/defensive bar, -100 (fully defensive, harder to hit) to 100 on the slider. The middle term is a
+        /// soft S-curve of (AR - DR) / DR: it depends only on the AR/DR ratio, runs from -0.5 at AR 0 to toward +1, and
+        /// equal leads and deficits move it equally. At AggDef 0, equal ratings hit 70% of the time, AR at 1.43 x DR or
+        /// more always hits, and AR near 0 still hits 20% (0% against a fully defensive bar). A negative AR counts as 0
+        /// and a DR under 1 counts as 1, so the denominator is always at least 1. The full AggDef is not clamped: an
+        /// item bonus or a Shadowlands mob's hate-list climb (<see cref="Ai.NpcBrain"/>) past 100 makes the defender
+        /// easier to hit by the same curve.
         /// </summary>
         static double HitChance(int attackRating, int defenseRating, int aggDef)
         {
@@ -333,7 +335,7 @@ namespace ZoneEngine_New.Core.Helpers
             double defense = Math.Max(1, defenseRating);
             double lead = attack - defense;
             double rating = lead / (defense + Math.Abs(lead));
-            double aggression = (Math.Clamp(aggDef, NanoDelayCalculator.AggDefMin, NanoDelayCalculator.AggDefMax) + 100) / 500.0;
+            double aggression = (aggDef + 100) / 500.0;
             return Math.Max(0, 0.5 + rating + aggression);
         }
 

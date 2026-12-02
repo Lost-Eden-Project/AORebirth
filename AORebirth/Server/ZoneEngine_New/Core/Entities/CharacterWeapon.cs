@@ -243,6 +243,10 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// Recompute effective cycle from base delays, the wielder's initiative skill and AggDef:
         /// attack = Base - Init/600 - skew, recharge = Base - Init/300 - skew, each floored at 1s.
+        /// The full AggDef is taken as it is, not held to the slider's -100..100: an item bonus takes a player past 100,
+        /// and a Shadowlands mob's slider climbs with the players on its hate list (<see cref="Ai.NpcBrain"/>, up to 150
+        /// by Reimagine's measurements), swinging faster each step. Only the player's own slider request is clamped
+        /// (<see cref="MessageHandlers.SetStatMessageHandler"/>).
         /// </summary>
         public void RefreshEffectiveSpeeds()
         {
@@ -252,10 +256,7 @@ namespace ZoneEngine_New.Core.Entities
             {
                 int aggDef = Wielder.Stats.Get(CharacterStat.AggDef);
                 if (!StatCollection.IsUnset(aggDef))
-                {
-                    aggDef = Math.Clamp(aggDef, -100, 100);
                     skewSeconds = (aggDef - 75) / 100.0;
-                }
 
                 // Full value: base + modifiers + attribute trickle.
                 initiative = Math.Max(0, Wielder.Stats.GetOrZero(InitiativeSkill()));

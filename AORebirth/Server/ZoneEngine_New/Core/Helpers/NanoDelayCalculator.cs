@@ -11,8 +11,15 @@ namespace ZoneEngine_New.Core.Helpers
     /// </summary>
     public static class NanoDelayCalculator
     {
+        /// <summary>
+        /// The agg/def slider's range: what a player's own request may set the base stat to
+        /// (<see cref="MessageHandlers.SetStatMessageHandler"/>). The full stat is not bound by it: item bonuses and a
+        /// Shadowlands mob's hate-list climb (<see cref="Ai.NpcBrain"/>) take it past 100, and every AggDef formula
+        /// (swing speed, hit chance, cast time) uses that full value as it is.
+        /// </summary>
         public const int AggDefMin = -100;
 
+        /// <inheritdoc cref="AggDefMin"/>
         public const int AggDefMax = 100;
 
         /// <summary>Initiative above this contributes at one sixth of the extra amount.</summary>
