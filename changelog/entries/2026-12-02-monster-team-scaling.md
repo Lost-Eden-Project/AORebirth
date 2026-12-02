@@ -1,0 +1,1 @@
+- Changed: Monsters outside the Shadowlands now get tougher for each extra player fighting them, the same way Shadowlands monsters already do.
