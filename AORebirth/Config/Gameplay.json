@@ -122,21 +122,30 @@
     "max": 150
   },
   "factions": {
-    "lerpPercent": 12,
+    "lerpPercent": 5,
     "minGainPercent": 1,
     "lossPercent": 100,
-    "minStanding": 0,
+    "minStanding": -50000,
     "maxStanding": 50000,
+    "hostileAt": -1001,
     "kills": [
       { "mobStat": 569, "gain": 572, "lose": 569 },
       { "mobStat": 572, "gain": 569, "lose": 572 },
       { "mobStat": 566, "gain": 566 }
     ],
     "ranks": [
-      { "min": 0, "raised": "neutral towards", "lowered": "stranger to" },
-      { "min": 10000, "raised": "friendly towards", "lowered": "friend of" },
-      { "min": 25000, "raised": "allied with", "lowered": "ally of" },
-      { "min": 40000, "raised": "devoted to", "lowered": "champion of" }
+      { "min": -50000, "raised": "dreaded by", "lowered": "dreaded and hated foe to" },
+      { "min": -30000, "raised": "a hated enemy to", "lowered": "hated enemy to" },
+      { "min": -18000, "raised": "an enemy to", "lowered": "enemy to" },
+      { "min": -10000, "raised": "wanted by", "lowered": "wanted outlaw to" },
+      { "min": -5000, "raised": "disliked by", "lowered": "disliked stranger to" },
+      { "min": -1000, "raised": "indifferent to", "lowered": "stranger to" },
+      { "min": 0, "raised": "neutral to", "lowered": "neutral party to" },
+      { "min": 1000, "raised": "liked by", "lowered": "acquaintance to" },
+      { "min": 5000, "raised": "an ally to", "lowered": "ally to" },
+      { "min": 10000, "raised": "a friend to", "lowered": "friend to" },
+      { "min": 18000, "raised": "a close friend to", "lowered": "close friend to" },
+      { "min": 30000, "raised": "like family to", "lowered": "member of the family to" }
     ]
   },
   "teamPlayfields": {

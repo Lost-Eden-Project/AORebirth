@@ -1,0 +1,1 @@
+- Fixed: Entering Camelot from Avalon now puts you on the entrance stairs instead of in the gap beneath them.

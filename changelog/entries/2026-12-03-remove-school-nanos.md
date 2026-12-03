@@ -1,0 +1,1 @@
+- Fixed: Nanos that wipe a school of nano programs from your NCU now work: the Fixer's NCU Crash, The Beast's NCU Overload and the Cyborg Techwrecker's Machine/ remove the most recently cast nanos of that school, up to their NCU limit and count.

@@ -4,7 +4,7 @@
   "cellHeight": 0.15,
   "agentRadius": 0.25,
   "agentHeight": 0.5,
-  "agentMaxClimb": 0.3,
+  "agentMaxClimb": 0.8,
   "agentMaxSlope": 60,
   "tileSizeVoxels": 48,
   "regionMinSize": 8,

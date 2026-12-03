@@ -21,6 +21,7 @@ namespace ZoneEngine_New.Core.Nanos
             : base(template)
         {
             NanoStrain = ReadStat(CharacterStat.MetaType);
+            NanoSchool = ReadStat(CharacterStat.School);
             _stackingLines = ReadStackingLines();
             StackingOrder = ReadStat(CharacterStat.StackingOrder);
             NcuCost = Math.Max(0, ReadStat(CharacterStat.Level));
@@ -151,6 +152,9 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary>Nano strain; nanos of one strain never stack. 0 means strainless.</summary>
         public int NanoStrain { get; }
+
+        /// <summary>Nano school (stat School): 1 Combat, 2 Healing, 3 Protection, 4 Psionic, 5 Space. 0 when none.</summary>
+        public int NanoSchool { get; }
 
         /// <summary>Every nano line this nano occupies: <see cref="NanoStrain"/> first, then StackingLine2-6. Empty when strainless.</summary>
         public IReadOnlyList<int> StackingLines => _stackingLines;

@@ -149,6 +149,8 @@ namespace ZoneEngine_New.Core.Inventory
                     return RemoveNano(target, spell);
                 case FunctionType.RemoveNanoStrain:
                     return RemoveNanoStrain(target, spell);
+                case FunctionType.RemoveNanoEffects:
+                    return RemoveNanoEffects(target, spell);
                 case FunctionType.ReduceNanoStrainDuration:
                     return ReduceNanoStrainDuration(target, spell);
                 case FunctionType.CharmNpc:
@@ -741,6 +743,19 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
 
             return NanoRuntime.TryStripStrain(target, strain);
+        }
+
+        /// <summary>
+        /// Catalog shape: NCU limit, nano school, count. Machine/ 273194's [65, 4, 3] removes the three most recently cast
+        /// Psionic nanos of 65 NCU or less from the target (<see cref="NanoRuntime.StripNanoSchool"/>).
+        /// </summary>
+        static bool RemoveNanoEffects(Character target, ItemSpell spell)
+        {
+            if (!spell.TryReadInt(0, out int maxNcu) || !spell.TryReadInt(1, out int school)
+                || !spell.TryReadInt(2, out int count))
+                return false;
+
+            return NanoRuntime.StripNanoSchool(target, school, maxNcu, count);
         }
 
         /// <summary>

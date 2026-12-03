@@ -1,0 +1,1 @@
+- Fixed: A control tower you plant no longer counts toward the number of towers you can settle at your level, and planting one is never refused for that limit.

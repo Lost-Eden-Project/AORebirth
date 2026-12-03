@@ -421,13 +421,13 @@ namespace ZoneEngine_New.Core.Configuration
     /// the gain standing <see cref="LerpPercent"/> of the way to the monster's value (at least <see cref="MinGainPercent"/>
     /// of the value, never past it) and takes <see cref="LossPercent"/> of that gain from the lose standing. A standing
     /// already at or above the value changes nothing.
-    /// NOTE: the defaults and Gameplay.json values are stand-ins (12% lerp reaches the value in 28 kills from 0), not
+    /// NOTE: the defaults and Gameplay.json values are stand-ins (5% lerp reaches the value in 52 kills from 0), not
     /// retail's numbers.
     /// </summary>
     public sealed class GameplayFactions
     {
         /// <summary>Percent of the distance to the monster's value one kill closes.</summary>
-        public double LerpPercent { get; init; } = 12;
+        public double LerpPercent { get; init; } = 5;
 
         /// <summary>Smallest gain per kill as a percent of the monster's value (never below 1 point), so the last stretch does not crawl.</summary>
         public double MinGainPercent { get; init; } = 1;
@@ -435,11 +435,18 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Lose-standing drop as a percent of the gain.</summary>
         public double LossPercent { get; init; } = 100;
 
-        /// <summary>Lowest standing a kill loss takes a character to.</summary>
-        public int MinStanding { get; init; } = 0;
+        /// <summary>Lowest standing a kill loss takes a character to (the client's scale runs -50,000 to 50,000).</summary>
+        public int MinStanding { get; init; } = -50000;
 
         /// <summary>Highest standing a kill gain takes a character to (the 50,000 cap).</summary>
         public int MaxStanding { get; init; } = 50000;
+
+        /// <summary>
+        /// A monster of a <see cref="Kills"/> rule's faction attacks on sight a player whose standing with that faction (the
+        /// rule's mob stat on the player) is at or below this, unless it is gray to the player. -1001 is the top of the
+        /// client's "Disliked by" range. A value below <see cref="MinStanding"/> turns it off.
+        /// </summary>
+        public int HostileAt { get; init; } = -1001;
 
         /// <summary>Which standing a monster of each faction raises and which it lowers. Empty turns kill faction off.</summary>
         public IReadOnlyList<GameplayFactionKillRule> Kills { get; init; } =
@@ -468,6 +475,8 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": factions.lossPercent must be 0 to 1000.");
             if (MinStanding > 0 || MaxStanding < 0 || MinStanding >= MaxStanding)
                 throw new InvalidDataException(path + ": factions.minStanding must be 0 or less and maxStanding 0 or more, min below max.");
+            if (HostileAt >= 0)
+                throw new InvalidDataException(path + ": factions.hostileAt must be below 0.");
             if (Kills == null)
                 throw new InvalidDataException(path + ": factions.kills must be a list (it may be empty).");
             var mobStats = new HashSet<int>();

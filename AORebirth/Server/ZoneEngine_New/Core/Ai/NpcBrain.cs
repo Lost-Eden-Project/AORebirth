@@ -1032,14 +1032,15 @@ namespace ZoneEngine_New.Core.Ai
             bool hostile = NpcAiRules.IsProximityHostile(Npc.Stats.GetOrZero(CharacterStat.BreedHostility));
             bool guard = Npc.MobTemplate?.Has(Mobs.NpcFeature.Guard) == true;
             IReadOnlySet<int>? hated = HatedFamilies();
-            if (!hostile && !guard && hated == null)
+            bool factionMember = KillFactionRules() != null;
+            if (!hostile && !guard && hated == null && !factionMember)
                 return;
 
             // Only this NPC's cell and the cells touching it (wider only for an aggro range longer than a cell). The same
             // range is how far it notices players, defends them as a guard, and spots NPCs it hates.
             var locality = Npc.Playfield.GetRequiredService<ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality>();
             float range = ProximityRange();
-            if ((hostile || guard) && !Npc.HasFeature(Mobs.NpcFeature.Passive))
+            if ((hostile || guard || factionMember) && !Npc.HasFeature(Mobs.NpcFeature.Passive))
             {
                 locality.CollectNearby(Npc, range, _nearbyPlayers);
                 for (int i = 0; i < _nearbyPlayers.Count; i++)
@@ -1171,13 +1172,16 @@ namespace ZoneEngine_New.Core.Ai
                 return;
             bool hostile = NpcAiRules.IsProximityHostile(Npc.Stats.GetOrZero(CharacterStat.BreedHostility));
             bool guard = Npc.MobTemplate?.Has(Mobs.NpcFeature.Guard) == true;
-            if (!hostile && !guard)
+            // Kill faction (Gameplay.json factions.hostileAt): a monster of a faction attacks a player that faction
+            // dislikes ("Disliked by" or worse), whatever its own hostility or Side. Gray still holds it back below.
+            bool factionHostile = !hostile && player is Player && FactionDislikes(player);
+            if (!hostile && !guard && !factionHostile)
                 return;
             if (Hate.Contains(player.Identity))
                 return;
             // AggroesAllSides (Rubi-Ka mission humanoids, through their population): a hostile NPC attacks every player,
             // whatever Side its template carries (a Clan or Omni soldier, a Neutral civilian).
-            bool sideBlind = hostile && Npc.HasFeature(Mobs.NpcFeature.AggroesAllSides);
+            bool sideBlind = (hostile && Npc.HasFeature(Mobs.NpcFeature.AggroesAllSides)) || factionHostile;
             if (!sideBlind)
             {
                 int npcSide = Npc.Stats.GetOrZero(CharacterStat.Side);
@@ -1219,6 +1223,20 @@ namespace ZoneEngine_New.Core.Ai
             AddHate(player.Identity, NpcAiRules.ProximityHate);
             RecordCall(player.Identity, ZoneEngine_New.Core.Configuration.SocialCall.Proximity);
             CallForHelp(player.Identity, ZoneEngine_New.Core.Configuration.SocialCall.Proximity);
+        }
+
+        /// <summary>Gameplay.json factions when this NPC belongs to a kill rule's faction; null otherwise.</summary>
+        ZoneEngine_New.Core.Configuration.GameplayFactions? KillFactionRules()
+        {
+            var rules = Npc.Playfield?.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.Factions;
+            return rules != null && ZoneEngine_New.Core.Factions.KillFaction.TryGetRule(rules, Npc, out _, out _) ? rules : null;
+        }
+
+        /// <summary>This NPC's faction dislikes <paramref name="player"/> enough to attack on sight (factions.hostileAt).</summary>
+        bool FactionDislikes(Character player)
+        {
+            var rules = Npc.Playfield?.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.Factions;
+            return rules != null && ZoneEngine_New.Core.Factions.KillFaction.IsHostileTo(rules, Npc, player);
         }
 
         /// <summary>

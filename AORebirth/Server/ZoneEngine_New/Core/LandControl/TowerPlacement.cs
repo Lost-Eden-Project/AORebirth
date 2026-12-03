@@ -130,7 +130,8 @@ namespace ZoneEngine_New.Core.LandControl
             if (request.Quality < definition.MinLevel || request.Quality > definition.MaxLevel)
                 refusals |= controller ? TowerBuildRefusal.ControllerLevel : TowerBuildRefusal.DistrictLevel;
 
-            if (planterTowers.Count >= rules.PersonalTowerLimitFor(request.CharacterLevel))
+            // A control tower is not one of the planter's permanent towers: it neither counts toward nor meets the limit.
+            if (!controller && planterTowers.Count(t => !t.IsController) >= rules.PersonalTowerLimitFor(request.CharacterLevel))
                 refusals |= TowerBuildRefusal.PersonalLimit;
             if (planterTowers.Any(t => string.Equals(familyOf(t.ItemLowId), request.Family, StringComparison.Ordinal)))
                 refusals |= TowerBuildRefusal.UniqueTower;

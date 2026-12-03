@@ -78,6 +78,15 @@ namespace ZoneEngine_New.Core.Factions
             return (int)Math.Clamp(standing * 100 / rules.MaxStanding, 0, 100);
         }
 
+        /// <summary>
+        /// <paramref name="monster"/>'s faction (its <see cref="GameplayFactions.Kills"/> rule) attacks <paramref name="player"/>
+        /// on sight: the player's standing with that faction, the rule's mob stat on the player, is at or below
+        /// <see cref="GameplayFactions.HostileAt"/> ("Disliked by" and worse on the client's scale). False for a monster of no faction.
+        /// </summary>
+        public static bool IsHostileTo(GameplayFactions rules, Character monster, Character player)
+            => TryGetRule(rules, monster, out GameplayFactionKillRule rule, out _)
+               && player.Stats.GetOrZero(rule.MobCharacterStat, StatDetail.Base) <= rules.HostileAt;
+
         /// <summary>Points the same kill takes from the lose standing: <see cref="GameplayFactions.LossPercent"/> of <paramref name="gain"/>.</summary>
         public static int Loss(GameplayFactions rules, int gain)
             => gain <= 0 ? 0 : (int)Math.Min(int.MaxValue, Math.Round(gain * rules.LossPercent / 100, MidpointRounding.AwayFromZero));

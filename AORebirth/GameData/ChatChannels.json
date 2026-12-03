@@ -41,12 +41,14 @@
       "Id": 0,
       "Color": "tower",
       "Name": "All Towers",
+      "Flags": [ "CantSend" ],
       "Conditions": []
     },
     {
       "Id": 2,
       "Color": "tower",
       "Name": "Tower Battle Outcome",
+      "Flags": [ "CantSend" ],
       "Conditions": []
     }
   ]

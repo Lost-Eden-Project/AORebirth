@@ -1,0 +1,3 @@
+- Fixed: Killing Redeemed or Unredeemed monsters now lowers your standing with their side below neutral, down to "Dreaded and hated by".
+- Added: Redeemed and Unredeemed monsters attack on sight anyone their side dislikes or worse, unless they are gray to you.
+- Changed: Faction rank messages follow the faction window's twelve ranks, from Dreaded to Like Family.

@@ -95,6 +95,13 @@ namespace ChatEngine.PacketHandlers
                     client.Character.CharacterGMLevel,
                     text) != true)
             {
+                // A CantSend channel (ChatChannels.json "Flags") carries only server lines, such as Notum Wars' "All
+                // Towers": nobody's line is relayed, even from a client that ignores the flag it was sent at join.
+                if ((channel.channelFlags & ChannelFlags.CantSend) != 0)
+                {
+                    return;
+                }
+
                 // A chat module's line filter may replace words or block the line before anyone receives it; the chat
                 // log keeps what was actually said.
                 ChatFilterOutcome filtered = modules == null

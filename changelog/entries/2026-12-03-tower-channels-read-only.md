@@ -1,0 +1,1 @@
+- Changed: The All Towers and Tower Battle Outcome chat channels are read-only; only tower announcements appear there.

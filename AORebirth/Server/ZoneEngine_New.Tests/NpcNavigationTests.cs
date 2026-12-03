@@ -14,9 +14,10 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Ai;
+    using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
     using ZoneEngine_New.Core.Inventory;
@@ -103,7 +104,9 @@ namespace ZoneEngine_New.Tests
             var catalog = new StubCatalog().AddWeapon(9001, 1);
             catalog.Require(9001).Stats[CharacterStat.AttackRange] = weaponRange;
             var items = new ItemBuilder(catalog, new StubLogger());
-            NpcCharacter npc = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 127001 }, items);
+            NpcCharacter npc = new(new Identity { Type = IdentityType.SimpleChar, Instance = 127001 }, items);
+            // A walking mob's MonsterData body can move (Features 0x4); without it the body never follows its path.
+            npc.Stats.Set(CharacterStat.Features, MonsterBodyFeatures.CanMove);
             Player player = TestWorld.CreatePlayer(127002);
             DynelRegistry registry = services.GetRequiredService<DynelRegistry>();
             foreach (Character character in new Character[] { npc, player })
@@ -173,6 +176,88 @@ namespace ZoneEngine_New.Tests
         }
 
         /// <summary>What the swing checks: any weapon in its own range with LOS, or the brain's range when unarmed.</summary>
+        // Alappaa (4336): the tunnel from the Frozen Prison climbs a staircase (x 241-256, z 485-487) from the deep
+        // tunnel's floor (Y 15) to its north end (Y 23). Sheila Marlene's escort runs it (live 2026-11-27 positions).
+        static readonly Vector3 AlappaaPrison = new(217, 31.1, 264);
+        static readonly Vector3 AlappaaSouthTunnel = new(285, 23.1, 309);
+        static readonly Vector3 AlappaaDeepTunnelFloor = new(254, 15.2, 390);
+        static readonly Vector3 AlappaaStaircaseFoot = new(241.3, 15.2, 465);
+        static readonly Vector3 AlappaaNorthEnd = new(259.3, 23.1, 487.4);
+        static readonly Vector3 AlappaaMolokh = new(265.3, 33.6, 420.6);
+
+        /// <summary>
+        /// The navmesh climbed 0.3 m while the body steps 0.8 m, so the staircase's 0.8 m top step cut the tunnel off
+        /// from its north end and the prison had no route to the rest of the valley.
+        /// </summary>
+        [TestMethod]
+        public void Pf4336_TheTunnelRouteRunsAlongTheTunnelFloorAndUpItsStaircase()
+        {
+            using LoadedPlayfield loaded = Load(4336);
+            var route = new List<NumVector3>();
+
+            Assert.IsTrue(loaded.Finder.TryFindPath(Num(AlappaaSouthTunnel), Num(AlappaaNorthEnd), route) && route.Count > 0,
+                "no route from the south tunnel to the tunnel's north end");
+            Assert.IsTrue(NumVector3.Distance(route[route.Count - 1], Num(AlappaaNorthEnd)) < 1f, "route stops short: " + Text(route));
+            foreach (NumVector3 point in route)
+                Assert.IsTrue(point.Y < 24f, "the route leaves the tunnel for the surface: " + Text(route));
+            Assert.IsTrue(XzDistanceToRoute(Num(AlappaaSouthTunnel), route, Num(AlappaaDeepTunnelFloor)) < 3f,
+                "the route does not pass the deep tunnel: " + Text(route));
+            Assert.IsTrue(ClimbsStaircase(route), "the route does not climb the staircase: " + Text(route));
+
+            Assert.IsTrue(loaded.Finder.TryFindPath(Num(AlappaaNorthEnd), Num(AlappaaSouthTunnel), route), "no route back down the staircase");
+            Assert.IsTrue(loaded.Finder.TryCanReach(Num(AlappaaPrison), Num(AlappaaNorthEnd)), "the prison has no route to the tunnel's north end");
+            Assert.IsTrue(loaded.Finder.TryCanReach(Num(AlappaaPrison), Num(AlappaaMolokh)), "the prison has no route to the Molokh");
+        }
+
+        /// <summary>Where the navmesh joins the deep tunnel to its north end, the body gets up the steps too.</summary>
+        [TestMethod]
+        public void Pf4336_NpcWalksUpTheTunnelStaircaseToAPlayerAtTheNorthEnd()
+        {
+            ChaseResult result = Chase(4336, AlappaaStaircaseFoot, AlappaaNorthEnd);
+
+            Assert.IsTrue(result.Reached, result.Report);
+        }
+
+        static bool ClimbsStaircase(List<NumVector3> route)
+        {
+            for (int i = 1; i < route.Count; i++)
+            {
+                NumVector3 a = route[i - 1], b = route[i];
+                if (a.Y < 16f && b.Y > 22f && a.Z > 480f && b.Z > 480f && a.Z < 492f && b.Z < 492f)
+                    return true;
+            }
+
+            return false;
+        }
+
+        static float XzDistanceToRoute(NumVector3 start, List<NumVector3> route, NumVector3 point)
+        {
+            float best = float.PositiveInfinity;
+            NumVector3 previous = start;
+            foreach (NumVector3 next in route)
+            {
+                var a = new System.Numerics.Vector2(previous.X, previous.Z);
+                var b = new System.Numerics.Vector2(next.X, next.Z);
+                var p = new System.Numerics.Vector2(point.X, point.Z);
+                System.Numerics.Vector2 ab = b - a;
+                float t = ab.LengthSquared() > 0f ? Math.Clamp(System.Numerics.Vector2.Dot(p - a, ab) / ab.LengthSquared(), 0f, 1f) : 0f;
+                best = MathF.Min(best, System.Numerics.Vector2.Distance(p, a + (ab * t)));
+                previous = next;
+            }
+
+            return best;
+        }
+
+        static string Text(List<NumVector3> route)
+        {
+            var text = new StringBuilder();
+            foreach (NumVector3 point in route)
+                text.Append(CultureInfo.InvariantCulture, $" ({point.X:F1},{point.Y:F1},{point.Z:F1})");
+            return text.ToString();
+        }
+
+        static NumVector3 Num(Vector3 v) => new((float)v.x, (float)v.y, (float)v.z);
+
         static bool CanSwing(NpcBrain brain, NpcCharacter npc, Player player)
         {
             bool armed = false;
@@ -277,6 +362,8 @@ namespace ZoneEngine_New.Tests
                 .AddSingleton<IGameData>(data)
                 .AddSingleton(new WorldSimulationAccess { Instance = world })
                 .AddSingleton(new DynelRegistry())
+                .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(playfieldId, null))
+                .AddSingleton(new ReachMaps())
                 .BuildServiceProvider();
             return new LoadedPlayfield(finder!, world, services, CreatePlayfield(playfieldId, services, finder!));
         }
@@ -299,7 +386,10 @@ namespace ZoneEngine_New.Tests
             var playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
             Set(playfield, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = id });
             Set(playfield, "_serviceProvider", services);
-            Set(playfield, "<Pathfinder>k__BackingField", finder);
+            Set(playfield, "_pathfinder", finder);
+            Set(playfield, "_pendingStatRebases", new System.Collections.Concurrent.ConcurrentDictionary<Character, byte>());
+            Set(playfield, "_lifecycleSync", new System.Threading.Lock());
+            Set(playfield, "<FightModes>k__BackingField", DistrictFightModes.None);
             return playfield;
         }
 

@@ -230,8 +230,9 @@ namespace ZoneEngine_New.Core.LandControl
                 DateTime? penalty = state.PenaltyUntil(Rules);
                 DateTime next = GasSchedule.NextChange(planted, site.Timing, penalty, now, Rules);
                 info.GasSeconds = (int)Math.Clamp(Math.Ceiling((next - now).TotalSeconds), 0, int.MaxValue);
-                // The client's gas states: 0 is 75%, 1 is 25%, 2 is 5% (LDB 1000 TimeUntilGasChanges).
-                info.Gas = state.GasAt(now, site.Timing, Rules) switch
+                // The gas the field changes TO at that time: the client prints 0 as 75%, 1 as 25%, 2 as 5% in
+                // "Time until suppression field changes to %u%%" (Gamecode FUN_100461ca, LDB 1000 TimeUntilGasChanges).
+                info.Gas = GasSchedule.Mode(planted, site.Timing, penalty, next, Rules) switch
                 {
                     FightMode.Side => 1,
                     FightMode.Organization => 2,

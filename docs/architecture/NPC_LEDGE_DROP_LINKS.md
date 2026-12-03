@@ -277,17 +277,21 @@ the sealed terraces fail fast and leash.
   Revisit only if live testing shows them stuck.
 - **Enclosed islands** (no valid drop anywhere): listed by the generator
   report; they are content questions (roofs, sealed plateaus), not navigation.
-- **Agent profile.** The live bake uses radius 0.25, height 0.5, climb 0.3,
-  which is why outdoor meshes have 8-11 thousand islands. Drop links also
-  stitch most 0.3-1.5 m step-downs, but retuning the agent is a separate
-  decision.
+- **Agent profile.** The live bake uses radius 0.25, height 0.5, climb 0.8.
+  The climb was 0.3 until 2026-12-03 (team request #79), which is why outdoor
+  meshes had 8-11 thousand islands. It now matches the movement body's step:
+  N3Lite's `VehicleSim` sweeps a 0.4 m probe from 0.4 m above the last
+  position, so the body steps up 0.8 m. Recast floors the climb to whole
+  voxels: 5 x 0.15 = 0.75 m. `NpcNavigationTests` walks an NPC up Alappaa's
+  tunnel staircase on the baked mesh.
 - **Perch links from spawn data.** Not needed: islands are found from the mesh,
   so every ledge gets links whether or not a spawn stands on it today.
 
 ## Alternatives rejected
 
-- Raising `agentMaxClimb` or `agentMaxSlope`: drops are 2.6-7.2 m; a slope
-  that connects them lets ground mobs climb cliffs.
+- Raising `agentMaxClimb` past the body's 0.8 m step, or `agentMaxSlope`:
+  drops are 2.6-7.2 m; a climb or slope that connects them lets ground mobs
+  climb cliffs.
 - Bidirectional connections: simpler for the reach flood, but ground mobs
   would climb to ledge campers. The flood direction problem is solved in the
   island layer instead.

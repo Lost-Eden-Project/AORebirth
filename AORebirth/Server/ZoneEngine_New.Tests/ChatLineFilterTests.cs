@@ -183,6 +183,42 @@ public sealed class ChatLineFilterTests
             Hex(MsgVicinity.Create(SpeakerId, "bitch", (byte)VicinityChatType.Say)));
     }
 
+    [TestMethod]
+    public void APlayerLineOnACantSendChannelReachesNobody()
+    {
+        var filter = new WordFilter("x", "y");
+        using var world = new FilterWorld(ChannelType.Towers, ChannelFlags.CantSend, filter);
+
+        world.Speaker.Feed(ChannelFrame(ChannelType.Towers, ChannelId, "anyone want my tower?", Block));
+
+        Assert.AreEqual(0, world.Listener.Sent.Count, "A player's line reached a read-only channel's members.");
+        Assert.AreEqual(0, world.Speaker.Sent.Count, "A player's line was echoed on a read-only channel.");
+        Assert.AreEqual(0, filter.Seen.Count, "A read-only channel's player line reached the modules.");
+    }
+
+    [TestMethod]
+    public void TheServerStillAnnouncesOnACantSendChannel()
+    {
+        using var world = new FilterWorld(ChannelType.Towers, ChannelFlags.CantSend);
+
+        world.Announce(ChannelType.Towers, ChannelId, "All Towers", "Omni-Tek attacked Clan Tower in Greater Tir County.");
+
+        Assert.AreEqual(1, world.Listener.Sent.Count, "The announcement did not reach the channel.");
+        Assert.AreEqual(1, world.Speaker.Sent.Count);
+    }
+
+    [TestMethod]
+    public void AShippedTowerChannelIsReadOnly()
+    {
+        IReadOnlyList<ChannelDefinition> channels = ChannelCatalog.LoadRuntime().Channels;
+        foreach (string name in new[] { "All Towers", "Tower Battle Outcome" })
+        {
+            ChannelDefinition channel = channels.Single(x => x.Name == name);
+            Assert.AreEqual(ChannelType.Towers, channel.Type, name);
+            Assert.IsTrue((channel.Flags & ChannelFlags.CantSend) != 0, name + " lets players post.");
+        }
+    }
+
     static string Hex(byte[] bytes) => Convert.ToHexString(bytes);
 
     /// <summary>The client's channel line: type, channel id, text, block.</summary>
@@ -225,14 +261,38 @@ public sealed class ChatLineFilterTests
         {
         }
 
-        FilterWorld(ChannelType type, IChatLineFilter[] filters)
+        /// <summary>A ChatChannels.json channel with <paramref name="flags"/>, joined the way a login joins it.</summary>
+        public FilterWorld(ChannelType type, ChannelFlags flags, params IChatLineFilter[] filters) : this(type, filters, flags)
+        {
+        }
+
+        FilterWorld(ChannelType type, IChatLineFilter[] filters, ChannelFlags? configuredFlags = null)
         {
             Speaker = Client(SpeakerId, "Speaker");
             Listener = Client(ListenerId, "Listener");
-            var channel = new ChannelBase(default, type, ChannelId, "Fixture");
-            server.Channels.Add(channel);
-            Speaker.Channels.Add(channel);
-            Listener.Channels.Add(channel);
+            if (configuredFlags is ChannelFlags flags)
+            {
+                var channel = new ConfiguredChannel(
+                    new ChannelDefinition(ChannelId, type, "Fixture", flags, Array.Empty<ChannelCondition>()));
+                server.Channels.Add(channel);
+                foreach (CapturingClient member in new[] { Speaker, Listener })
+                {
+                    Assert.IsTrue(channel.AddClient(member));
+                    byte[] join = member.SingleOfType(60);
+                    int flagsAt = 11 + BinaryPrimitives.ReadUInt16BigEndian(join.AsSpan(9, 2));
+                    Assert.AreEqual((uint)flags, BinaryPrimitives.ReadUInt32BigEndian(join.AsSpan(flagsAt, 4)),
+                        "The client was not told the channel's flags at join.");
+                    member.Sent.Clear();
+                }
+            }
+            else
+            {
+                var channel = new ChannelBase(default, type, ChannelId, "Fixture");
+                server.Channels.Add(channel);
+                Speaker.Channels.Add(channel);
+                Listener.Channels.Add(channel);
+            }
+
             Speaker.KnownClients.Add(ListenerId);
             Listener.KnownClients.Add(SpeakerId);
 
@@ -257,6 +317,11 @@ public sealed class ChatLineFilterTests
             typeof(ChatServer).GetMethod("OnWorldMessage", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(server, new object[] { new WorldToService { Chat = new ChatEvent { Vicinity = vicinity } } });
         }
+
+        /// <summary>A server line from the zone (Notum Wars), as World hands it to the chat server.</summary>
+        public void Announce(ChannelType type, uint channelId, string senderName, string text) =>
+            typeof(ChatServer).GetMethod("SendChannelMessage", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(server, new object[] { type, channelId, senderName, text });
 
         CapturingClient Client(uint id, string name)
         {

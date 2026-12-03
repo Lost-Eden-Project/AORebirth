@@ -1,0 +1,1 @@
+- Fixed: A control tower's inspect window now names the suppression gas the field is changing to (a freshly planted site shows the countdown to 75%), not the gas it is at now.

@@ -638,6 +638,39 @@ namespace ZoneEngine_New.Core.Nanos
         }
 
         /// <summary>
+        /// RemoveNanoEffects ("Remove Psionic nanos &lt;= 65 NCU 3 times": Machine/ 273194, NCU Crash 263261, NCU Overload
+        /// 245485): up to <paramref name="count"/> of <paramref name="owner"/>'s NCU entries in nano school
+        /// <paramref name="school"/> that cost <paramref name="maxNcu"/> or less, most recently cast first (the highest
+        /// <see cref="Buff.NanoInstance"/>, which a recast renews and a relog keeps). Costlier entries are skipped and do
+        /// not count; hostile and no-NCU entries take no NCU and stay. Each one goes as a strip does (OnTerminate runs).
+        /// </summary>
+        public static bool StripNanoSchool(Character owner, int school, int maxNcu, int count)
+        {
+            ArgumentNullException.ThrowIfNull(owner);
+            if (school <= 0 || maxNcu < 0 || count <= 0)
+                return false;
+
+            var matching = new List<Buff>();
+            foreach (Buff buff in owner.Buffs)
+            {
+                if (buff.ConsumesNcu && buff.NanoSchool == school && buff.NcuCost <= maxNcu)
+                    matching.Add(buff);
+            }
+
+            matching.Sort(static (a, b) => b.NanoInstance.CompareTo(a.NanoInstance));
+            int strip = Math.Min(count, matching.Count);
+            for (int i = 0; i < strip; i++)
+            {
+                // An earlier strip's OnTerminate can recast a nano; only the entry picked here goes.
+                Buff picked = matching[i];
+                if (owner.TryGetBuff(picked.Id, out Buff? current) && ReferenceEquals(current, picked))
+                    StripBuff(owner, picked.Id);
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// ReduceNanoStrainDuration: every NCU entry of <paramref name="strain"/> on <paramref name="owner"/> ends
         /// <paramref name="seconds"/> sooner. One that this runs out leaves NCU as a strip does (its OnTerminate runs);
         /// the rest keep running, and the client is told the time they have left.

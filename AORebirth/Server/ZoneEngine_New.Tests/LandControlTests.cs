@@ -143,8 +143,8 @@ public sealed partial class CityPlotTests
 
         Assert.AreEqual(TowerBuildRefusal.None, TowerPlacement.Check(Controller(), site, empty, [], [], Family, LcRules, now));
         Assert.IsTrue(TowerPlacement.Check(Controller(rank: false), site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.RankTooLow));
-        Assert.IsTrue(TowerPlacement.Check(Controller(level: 14), site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.PersonalLimit),
-            "below level 15 a character may own no tower");
+        Assert.IsFalse(TowerPlacement.Check(Controller(level: 14), site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.PersonalLimit),
+            "a control tower is not held to the personal tower limit");
         Assert.IsTrue(TowerPlacement.Check(Controller(ql: 5), site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.ControllerLevel));
 
         // Five sites held, or one of the same field type: refused.
@@ -172,6 +172,30 @@ public sealed partial class CityPlotTests
         Assert.IsTrue(TowerPlacement.Check(turret with { X = 105 }, site, owned, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.TooClose));
         LandControlTower mine = new(2, TowerTypes.Turret, TurretItem, TurretItem, 150, 160, 10, 100, LcMemberId, false, now);
         Assert.IsTrue(TowerPlacement.Check(turret, site, owned, [], [mine], Family, LcRules, now).HasFlag(TowerBuildRefusal.UniqueTower));
+    }
+
+    [TestMethod]
+    public void AControlTowerDoesNotCountTowardThePersonalTowerLimit()
+    {
+        LandControlSite site = TestSite();
+        DateTime now = Utc(5, 12, 0, 0);
+        string Family(int id) => id == ControllerItem ? "Control Tower - Neutral" : id == TurretItem ? "Simple Missile Turret" : "Other " + id;
+        LandControlTower controller = new(1, TowerTypes.Controller, ControllerItem, ControllerItem, 150, 100, 10, 100, LcMemberId, false, now.AddDays(-1));
+        LandControlSiteState owned = Planted(LcSite, 150, now.AddDays(-1), [controller]);
+
+        // Level 15 settles one permanent tower: the controller the planter already owns leaves that one free.
+        TowerPlacementRequest turret = new(LcMemberId, 15, 0, LcOrganization, false, TowerTypes.Turret, TurretItem, TurretItem, 150, Family(TurretItem), 130, 10, 100);
+        Assert.AreEqual(TowerBuildRefusal.None, TowerPlacement.Check(turret, site, owned, [], [controller], Family, LcRules, now));
+
+        // One permanent tower already owned: the next is refused, the controller beside it or not.
+        LandControlTower other = new(2, TowerTypes.Turret, 999001, 999001, 150, 160, 10, 100, LcMemberId, false, now);
+        Assert.IsTrue(TowerPlacement.Check(turret, site, owned, [], [controller, other], Family, LcRules, now).HasFlag(TowerBuildRefusal.PersonalLimit));
+        Assert.IsTrue(TowerPlacement.Check(turret, site, owned, [], [other], Family, LcRules, now).HasFlag(TowerBuildRefusal.PersonalLimit));
+
+        // Owning the limit in permanent towers does not keep a member from planting a controller.
+        TowerPlacementRequest planting = new(LcMemberId, 15, 0, LcOrganization, true, TowerTypes.Controller, ControllerItem, ControllerItem, 150, Family(ControllerItem), 100, 10, 100);
+        var empty = new LandControlSiteState(LcPlayfield, LcSite);
+        Assert.IsFalse(TowerPlacement.Check(planting, site, empty, [], [other], Family, LcRules, now).HasFlag(TowerBuildRefusal.PersonalLimit));
     }
 
     static LandControlSiteState Planted(int site, int quality, DateTime planted, IReadOnlyList<LandControlTower> towers, long version = 0)
@@ -474,6 +498,44 @@ public sealed partial class CityPlotTests
             TowerType = TowerTypes.Turret, Quality = 200, ItemLowId = TurretItem, ItemHighId = TurretItem, PlantedBy = LcMemberId,
         };
         StringAssert.EndsWith(turretNpc.BuildInfoPacket().Info.Info, "Personal benefits (to the planter):\n" + benefit, "a tower lists its own");
+    }
+
+    [TestMethod]
+    public void AControllersInspectNamesTheGasItChangesToAndWhen()
+    {
+        // The client prints the gas byte as the percent the field changes TO (0 75%, 1 25%, 2 5%), seconds as h:m:s.
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        LandControlTower standing = rig.LandControl.CachedSite(LcPlayfield, LcSite).Controller!;
+        var controllerNpc = new TowerNpc(new Identity(IdentityType.SimpleChar, 77004), rig.ItemBuilder)
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = standing.TowerId,
+            TowerType = TowerTypes.Controller, Quality = 150, ItemLowId = ControllerItem, ItemHighId = ControllerItem, PlantedBy = LcLeaderId,
+        };
+
+        // Freshly planted: 25% for its first hour, then 75%.
+        var fresh =controllerNpc.BuildInfoPacket().Info;
+        Assert.AreEqual(0, fresh.Gas, "a fresh plant's field changes to 75%");
+        Assert.IsTrue(fresh.GasSeconds is > 3590 and <= 3600, "the plant hour counts down from 1 h, got " + fresh.GasSeconds);
+
+        // 18 h 30 min into a Dynamic cycle: 25% now, 5% in 4 h 30 min.
+        DateTime now = DateTime.UtcNow;
+        rig.Store.Put(Planted(LcSite, 150, now.AddHours(-18.5), [], version: 50));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        var side = controllerNpc.BuildInfoPacket().Info;
+        Assert.AreEqual(2, side.Gas, "25% changes to 5%");
+        Assert.IsTrue(side.GasSeconds is > 4 * 3600 + 1790 and <= 4 * 3600 + 1800, "got " + side.GasSeconds);
+
+        // 23 h 30 min in: 5% now, 75% in 30 min.
+        rig.Store.Put(Planted(LcSite, 150, now.AddHours(-23.5), [], version: 51));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        var org =controllerNpc.BuildInfoPacket().Info;
+        Assert.AreEqual(0, org.Gas, "5% changes to 75%");
+        Assert.IsTrue(org.GasSeconds is > 1790 and <= 1800, "got " + org.GasSeconds);
     }
 
     // ------------------------------------------------------------------------------------------------ contracts out, new members

@@ -1,0 +1,2 @@
+- Fixed: Monsters and escorted NPCs now walk up stairs and knee-high ledges instead of treating them as walls, so they no longer take long detours or get stuck below a staircase.
+- Fixed: In Alappaa, the tunnel from the Frozen Prison connects up its staircase to the valley again.

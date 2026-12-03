@@ -491,6 +491,9 @@
         "maxStanding": {
           "type": "integer"
         },
+        "hostileAt": {
+          "type": "integer"
+        },
         "kills": {
           "type": "array",
           "items": {
