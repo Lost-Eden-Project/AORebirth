@@ -347,6 +347,100 @@ public sealed class AlappaaServerPiecesTests
         TeamPlayfieldCopies.Reset();
     }
 
+    /// <summary>
+    /// Leaving the team inside its copy puts the character out at the rule's exit, after the grace a login needs for its
+    /// team to arrive. Teammates who stay in the team stay in the copy.
+    /// </summary>
+    [TestMethod]
+    public void LeavingTheTeamInsideItsCopyPutsYouOut()
+    {
+        using var world = new PenumbraWorld(maxCopies: 32);
+        Player six = world.Player(1);
+        Player friend = world.Player(2);
+        Player third = world.Player(3);
+        world.Join(six, friend);
+        world.Join(six, third);
+        Assert.IsTrue(ItemUseFunctions.TryResolveTeamCopy(six, world.Penumbra, Alappaa, out int copyId));
+        Playfield copy = world.Copy(copyId);
+        foreach (Player member in new[] { six, friend, third })
+            member.Playfield = copy;
+        var ejected = new List<Player>();
+        DateTime now = new(2026, 12, 3, 15, 0, 0, DateTimeKind.Utc);
+
+        world.Guard(copy, now, TeamPlayfieldGuard.Grace + TimeSpan.FromSeconds(2), ejected);
+        Assert.AreEqual(0, ejected.Count, "The team stays in its copy.");
+        now += TeamPlayfieldGuard.Grace + TimeSpan.FromSeconds(2);
+
+        Team(world.Teams, friend, CharacterActionType.LeaveTeam, friend);
+        world.Guard(copy, now.AddSeconds(2), TeamPlayfieldGuard.Grace - TimeSpan.FromSeconds(2), ejected);
+        Assert.AreEqual(0, ejected.Count, "Not before the grace.");
+        world.Guard(copy, now.AddSeconds(2) + TeamPlayfieldGuard.Grace - TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), ejected);
+
+        CollectionAssert.AreEqual(new[] { friend }, ejected, "Only the one who left the team is put out.");
+    }
+
+    /// <summary>A copy is its team's: a character in another team, or in none, is put out; a GM and the dead are not.</summary>
+    [TestMethod]
+    public void OnlyTheCopysOwnTeamStays()
+    {
+        using var world = new PenumbraWorld(maxCopies: 32);
+        Player six = world.Player(1);
+        Player friend = world.Player(2);
+        Player stranger = world.Player(3);
+        Player strangerFriend = world.Player(4);
+        Player alone = world.Player(5);
+        Player gm = world.Player(6);
+        Player dead = world.Player(7);
+        world.Join(six, friend);
+        world.Join(stranger, strangerFriend);
+        gm.Stats.Set(CharacterStat.GmLevel, 1);
+        Assert.IsTrue(ItemUseFunctions.TryResolveTeamCopy(six, world.Penumbra, Alappaa, out int copyId));
+        Playfield copy = world.Copy(copyId);
+        foreach (Player player in new[] { six, friend, stranger, alone, gm, dead })
+            player.Playfield = copy;
+        typeof(Character).GetField("_deathNotified", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(dead, true);
+        var ejected = new List<Player>();
+        DateTime now = new(2026, 12, 3, 15, 0, 0, DateTimeKind.Utc);
+
+        world.Guard(copy, now, TeamPlayfieldGuard.Grace + TimeSpan.FromSeconds(2), ejected);
+
+        CollectionAssert.AreEquivalent(new[] { stranger, alone }, ejected);
+    }
+
+    /// <summary>
+    /// After a restart nobody here holds a copy a login builds again: the first teamed character's team takes it (if it
+    /// holds no other), so its teammates stay and everyone else is put out. The shared Alappaa itself is emptied.
+    /// </summary>
+    [TestMethod]
+    public void ALoginIntoAnUnheldCopyGivesItToTheTeamAndTheSharedPlayfieldIsEmptied()
+    {
+        using var world = new PenumbraWorld(maxCopies: 32);
+        Player six = world.Player(1);
+        Player friend = world.Player(2);
+        Player stranger = world.Player(3);
+        Player strangerFriend = world.Player(4);
+        world.Join(six, friend);
+        world.Join(stranger, strangerFriend);
+        Assert.IsTrue(TeamPlayfieldCopies.TryCreate(Alappaa, 9, out int copyId));
+        Playfield copy = world.Copy(copyId);
+        six.Playfield = copy;
+        friend.Playfield = copy;
+        stranger.Playfield = copy;
+        var ejected = new List<Player>();
+        DateTime now = new(2026, 12, 3, 15, 0, 0, DateTimeKind.Utc);
+
+        world.Guard(copy, now, TeamPlayfieldGuard.Grace + TimeSpan.FromSeconds(2), ejected);
+        CollectionAssert.AreEqual(new[] { stranger }, ejected, "The first team adopts the copy; the other is put out.");
+        Assert.IsTrue(world.Teams.TryGetTeamId(six, out int sixTeam, out _));
+        Assert.AreEqual(sixTeam, TeamPlayfieldCopies.HolderOf(copyId));
+
+        Playfield shared = world.Copy(Alappaa);
+        strangerFriend.Playfield = shared;
+        ejected.Clear();
+        world.Guard(shared, now, TeamPlayfieldGuard.Grace + TimeSpan.FromSeconds(2), ejected);
+        CollectionAssert.AreEqual(new[] { strangerFriend }, ejected, "Alappaa is only entered as a team's copy.");
+    }
+
     [TestMethod]
     public void ATeamCopyIsShownToTheClientAsAlappaa()
     {
@@ -369,12 +463,13 @@ public sealed class AlappaaServerPiecesTests
         string source = Path.Combine(FindRepositoryRoot(), "AORebirth", "Config", "Gameplay.json");
         GameplaySettings shipped = GameplaySettings.Load(source);
         Assert.IsTrue(shipped.TeamPlayfields.TryGetValue(Alappaa, out GameplayTeamPlayfield? alappaa), "Alappaa is a team playfield.");
-        Assert.AreEqual(32, alappaa!.MaxCopies);
+        Assert.AreEqual(GameplayTeamPlayfield.MaxCopiesLimit, alappaa!.MaxCopies, "Every slot a copy id has.");
+        Assert.AreEqual(4320, alappaa.Exit?.Playfield, "Put out in front of Penumbra's terminal.");
 
         string bad = Path.Combine(Path.GetTempPath(), "Gameplay-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
-            File.WriteAllText(bad, File.ReadAllText(source).Replace("\"maxCopies\": 32", "\"maxCopies\": 0", StringComparison.Ordinal));
+            File.WriteAllText(bad, File.ReadAllText(source).Replace("\"maxCopies\": 255", "\"maxCopies\": 0", StringComparison.Ordinal));
             Assert.ThrowsExactly<InvalidDataException>(() => GameplaySettings.Load(bad));
         }
         finally
@@ -414,13 +509,50 @@ public sealed class AlappaaServerPiecesTests
                 .SetValue(manager, new Dictionary<int, Playfield>());
             var settings = new GameplaySettings
             {
-                TeamPlayfields = new Dictionary<int, GameplayTeamPlayfield> { [Alappaa] = new() { MaxCopies = maxCopies } }
+                TeamPlayfields = new Dictionary<int, GameplayTeamPlayfield>
+                {
+                    [Alappaa] = new() { MaxCopies = maxCopies, Exit = new GameplayLocation { Playfield = 4320, X = 1191.467f, Y = 40.915f, Z = 499.728f } }
+                }
             };
             _services = new ServiceCollection().AddSingleton(_teams).AddSingleton(manager).AddSingleton(settings).BuildServiceProvider();
             Penumbra = BarePlayfield(_services, 4320);
+            TeamPlayfieldGuard.Reset();
         }
 
-        internal Player Player(int id) => TeamPlayer(_teams, Penumbra, id);
+        internal TeamService Teams => _teams;
+
+        internal Player Player(int id) => _players[id] = TeamPlayer(_teams, Penumbra, id);
+
+        /// <summary>A copy (or Alappaa itself) with this world's services.</summary>
+        internal Playfield Copy(int id)
+        {
+            Playfield copy = BarePlayfield(_services, id);
+            int resource = TeamPlayfieldCopies.TryDecode(id, out int copied, out _) ? copied : id;
+            typeof(Playfield).GetField("<ResourceId>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(copy, resource);
+            return copy;
+        }
+
+        /// <summary>
+        /// The copy's tick for <paramref name="duration"/> from <paramref name="from"/> (a tick every 100 ms), with whoever is
+        /// put out collected instead of teleported, and off the copy as a teleport leaves it.
+        /// </summary>
+        internal void Guard(Playfield copy, DateTime from, TimeSpan duration, List<Player> ejected)
+        {
+            for (DateTime now = from; now <= from + duration; now = now.AddMilliseconds(100))
+            {
+                var players = new List<Player>();
+                foreach (Player player in _players.Values)
+                    if (ReferenceEquals(player.Playfield, copy))
+                        players.Add(player);
+                TeamPlayfieldGuard.Tick(copy, players, now, (player, _) =>
+                {
+                    ejected.Add(player);
+                    player.Playfield = Penumbra;
+                });
+            }
+        }
+
+        readonly Dictionary<int, Player> _players = new();
 
         internal void Join(Player inviter, Player invitee)
         {
@@ -433,6 +565,7 @@ public sealed class AlappaaServerPiecesTests
         {
             _services.Dispose();
             TeamPlayfieldCopies.Reset();
+            TeamPlayfieldGuard.Reset();
         }
     }
 

@@ -1,0 +1,2 @@
+- Changed: Leaving your team while inside a team's copy of Alappaa puts you back in front of Penumbra's terminal after a few seconds; characters outside the copy's team are put out the same way.
+- Changed: Many more teams can now be in their own copy of Alappaa at the same time.

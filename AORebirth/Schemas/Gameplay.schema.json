@@ -557,6 +557,30 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 255
+          },
+          "exit": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "playfield": {
+                "type": "integer"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              },
+              "isValid": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

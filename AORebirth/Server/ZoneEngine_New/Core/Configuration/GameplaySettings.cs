@@ -321,7 +321,7 @@ namespace ZoneEngine_New.Core.Configuration
             {
                 if (playfield is <= 0 or > 0xFFFF || rule == null || !rule.IsValid)
                     throw new InvalidDataException(path + ": teamPlayfields maps playfield ids 1 to 65535 to { maxCopies } from 1 to "
-                        + GameplayTeamPlayfield.MaxCopiesLimit + ".");
+                        + GameplayTeamPlayfield.MaxCopiesLimit + " and an exit with a positive playfield and finite x, y, z.");
             }
         }
     }
@@ -332,10 +332,16 @@ namespace ZoneEngine_New.Core.Configuration
         public const int MaxCopiesLimit = ZoneEngine_New.Core.Playfield.TeamPlayfieldCopies.MaxSlot;
 
         /// <summary>How many team copies of the playfield may exist at once; the next team is refused until one frees up.</summary>
-        public int MaxCopies { get; init; } = 32;
+        public int MaxCopies { get; init; } = MaxCopiesLimit;
+
+        /// <summary>
+        /// Where a character is put who is in a copy without being in its team (left or was removed from the team, the team
+        /// broke up, a login without it), or in the shared playfield itself: Alappaa's is in front of Penumbra's terminal.
+        /// </summary>
+        public GameplayLocation? Exit { get; init; }
 
         [System.Text.Json.Serialization.JsonIgnore]
-        public bool IsValid => MaxCopies is >= 1 and <= MaxCopiesLimit;
+        public bool IsValid => MaxCopies is >= 1 and <= MaxCopiesLimit && Exit is { IsValid: true };
     }
 
     /// <summary>

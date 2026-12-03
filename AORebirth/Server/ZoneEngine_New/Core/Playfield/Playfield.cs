@@ -910,6 +910,9 @@ namespace ZoneEngine_New.Core.Playfield
                     _characterSnapshot.CheckpointIfDue(player, _inventoryFlush);
                 }
 
+                ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("teamplayfield");
+                TeamPlayfieldGuard.Tick(this, _tickPlayers, DateTime.UtcNow);
+
                 if (_playfieldManager.ModuleWorld is { } moduleWorld)
                 {
                     ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("modules.world");

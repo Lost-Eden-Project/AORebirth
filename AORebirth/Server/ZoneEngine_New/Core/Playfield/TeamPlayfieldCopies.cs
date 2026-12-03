@@ -113,6 +113,29 @@ namespace ZoneEngine_New.Core.Playfield
             }
         }
 
+        /// <summary>
+        /// A copy nobody here holds (built again by a login after a restart) goes to <paramref name="teamId"/> when that team
+        /// holds no other copy of the playfield. True when the team holds <paramref name="copyId"/> afterwards.
+        /// </summary>
+        public static bool TryAdopt(int teamId, int copyId, DateTime nowUtc)
+        {
+            if (teamId == 0 || !TryDecode(copyId, out int resource, out _))
+                return false;
+
+            lock (s_sync)
+            {
+                if (s_byCopy.TryGetValue(copyId, out Claim? holder))
+                    return holder.TeamId == teamId;
+                if (s_byTeam.ContainsKey((teamId, resource)))
+                    return false;
+
+                var entry = new Claim(teamId, resource, copyId) { LastEntryUtc = nowUtc };
+                s_byTeam[(teamId, resource)] = entry;
+                s_byCopy[copyId] = entry;
+                return true;
+            }
+        }
+
         /// <summary>The team holding <paramref name="copyId"/> in this process; 0 when none does.</summary>
         public static int HolderOf(int copyId)
         {
