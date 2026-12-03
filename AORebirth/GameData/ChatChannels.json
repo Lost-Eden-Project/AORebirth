@@ -17,7 +17,7 @@
       "Id": 6,
       "Color": "gm",
       "Name": "GMs",
-      "Conditions": [ { "Kind": "GmLevel", "Min": 1 } ]
+      "Conditions": [ { "Kind": "Permission", "Permission": "chat.channel.gm" } ]
     },
     {
       "Id": 1,

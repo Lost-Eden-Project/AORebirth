@@ -44,16 +44,17 @@ namespace ZoneEngine_New.Core.Commands
             return GetStatsAomlBuilder.BuildLink(BuildBody(command), "." + command.Name + " help");
         }
 
-        /// <summary>A chat line opening the list of commands the player's GM level can run.</summary>
-        public static string BuildIndexLink(IEnumerable<IGmCommand> commands, int gmLevel)
+        /// <summary>A chat line opening the list of commands the player's roles let it run.</summary>
+        public static string BuildIndexLink(IEnumerable<IGmCommand> commands, AORebirth.Core.Security.StaffAccess access)
         {
+            ArgumentNullException.ThrowIfNull(access);
             ArgumentNullException.ThrowIfNull(commands);
             var body = new StringBuilder(DiagAoml.Title("GM commands"));
             body.Append("<br>").Append(DiagAoml.Muted("Add -h to any command for its full help, e.g. .give -h"));
             var available = new List<IGmCommand>();
             foreach (IGmCommand command in commands)
             {
-                if (gmLevel >= command.RequiredGmLevel)
+                if (access.Has(GmCommandDispatcher.PermissionOf(command)))
                     available.Add(command);
             }
 
@@ -74,7 +75,7 @@ namespace ZoneEngine_New.Core.Commands
             body.Append(DiagAoml.Title("." + command.Name));
             body.Append("<br>").Append(DiagAoml.Name(Escape(help.Summary)));
             body.Append("<br>").Append(DiagAoml.Muted(string.Format(CultureInfo.InvariantCulture,
-                "Requires GM level {0}.", command.RequiredGmLevel)));
+                "Requires the {0} permission.", GmCommandDispatcher.PermissionOf(command))));
 
             body.Append("<br>").Append(DiagAoml.Section("Usage"));
             foreach (GmHelpForm form in help.Forms)

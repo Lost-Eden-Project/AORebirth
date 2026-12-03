@@ -112,6 +112,14 @@ namespace ChatEngine.CoreServer
         /// </summary>
         public ChatServer()
         {
+            // GM roles (Config/GmRoles.json) decide the GM channel, joining any raid or organization channel and what
+            // chat module commands may check; every character's account roles resolve against them.
+            string rolesPath = AORebirth.Core.Security.StaffRoleCatalog.ResolvePath(AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot());
+            Character.RoleCatalog = AORebirth.Core.Security.StaffRoleCatalog.Load(rolesPath);
+            Console.WriteLine(Character.RoleCatalog.Roles.Count == 0
+                ? "No GM roles: " + rolesPath + " is missing or empty, so no account has GM chat permissions."
+                : "GM roles " + string.Join(",", Character.RoleCatalog.Roles.Keys.OrderBy(x => x, StringComparer.Ordinal)) + " from " + rolesPath);
+
             // Static channels (Global, Shopping, sided, GM) and their join conditions come from GameData.
             IReadOnlyList<ChannelDefinition> definitions = ChannelCatalog.LoadRuntime().Channels;
             this.staticChannels = new ConfiguredChannel[definitions.Count];

@@ -92,7 +92,7 @@ namespace ZoneEngine_New.Core.Characters
                 || error.StartsWith("unset-sentinel:", StringComparison.Ordinal)))
                 return new CharacterHydrationValidationResult(errors);
 
-            // The account's GM level, not the stored stat: PlayerHydrator replaces the stat with it at every zone-in.
+            // The GM level the account's roles give, not the stored stat: PlayerHydrator replaces the stat with it at every zone-in.
             if (character.GmLevel <= 0)
             {
                 int flags = stats[CharacterStat.Flags];

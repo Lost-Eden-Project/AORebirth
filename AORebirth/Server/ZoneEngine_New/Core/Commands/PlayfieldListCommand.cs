@@ -22,11 +22,6 @@ namespace ZoneEngine_New.Core.Commands
         static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(5);
 
         readonly ConcurrentDictionary<int, DateTime> _lastUseUtc = new();
-        readonly int _teleportGmLevel;
-
-        public PlayfieldListCommand(Configuration.GmPermissions? permissions = null)
-            => _teleportGmLevel = permissions?.CommandLevel("tp", TeleportCommand.GmLevel) ?? TeleportCommand.GmLevel;
-
         public void Execute(Player caller, IZoneSession session)
         {
             ArgumentNullException.ThrowIfNull(caller);
@@ -45,7 +40,7 @@ namespace ZoneEngine_New.Core.Commands
                 return;
 
             _lastUseUtc[callerId] = nowUtc;
-            bool canTeleport = caller.Stats.GetOrZero(CharacterStat.GmLevel) >= _teleportGmLevel;
+            bool canTeleport = caller.Access.Has(TeleportCommand.Permission);
             var entries = registry.PlayerEntities()
                 .Where(player => !string.IsNullOrEmpty(player.Name))
                 .Where(player => player.Identity.Instance == callerId || !LocalityVisibility.IsHiddenFrom(caller, player))

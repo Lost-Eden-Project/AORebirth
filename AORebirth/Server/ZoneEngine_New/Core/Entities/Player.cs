@@ -2002,6 +2002,18 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>GmLevel above 0, as <see cref="Characters.CharacterHydrationValidator"/> judges it.</summary>
         public bool IsGm => Stats.GetOrZero(CharacterStat.GmLevel) > 0;
 
+        AORebirth.Core.Security.StaffAccess _access = AORebirth.Core.Security.StaffAccess.None;
+
+        /// <summary>
+        /// The account's GM roles resolved against Config/GmRoles.json: what GM commands and actions it may use. Set at
+        /// hydration and replaced whole when a role is granted or revoked; immutable, so readers see one or the other.
+        /// </summary>
+        public AORebirth.Core.Security.StaffAccess Access
+        {
+            get => System.Threading.Volatile.Read(ref _access);
+            set => System.Threading.Volatile.Write(ref _access, value ?? AORebirth.Core.Security.StaffAccess.None);
+        }
+
         /// <summary>Characters (by id) hidden with <c>.visibility off</c>; kept per character until the engine restarts.</summary>
         static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> HiddenCharacters = new();
 

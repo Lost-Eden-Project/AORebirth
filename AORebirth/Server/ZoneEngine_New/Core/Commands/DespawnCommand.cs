@@ -18,8 +18,6 @@ namespace ZoneEngine_New.Core.Commands
     {
         public string Name => "despawn";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".despawn (despawns the selected non-player target as if it died)";
 
         public GmCommandHelp Help { get; } = new(

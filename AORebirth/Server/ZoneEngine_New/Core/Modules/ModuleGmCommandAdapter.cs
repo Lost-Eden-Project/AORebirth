@@ -33,7 +33,6 @@ namespace ZoneEngine_New.Core.Modules
 
         public string Name => _command.Name;
 
-        public int RequiredGmLevel => _command.RequiredGmLevel;
 
         public string Usage => Help.Forms[0].Syntax;
 
@@ -59,6 +58,8 @@ namespace ZoneEngine_New.Core.Modules
             public override int PlayfieldId => context.Player.Playfield?.Identity.Instance ?? 0;
 
             public override int GmLevel => context.Player.Stats.GetOrZero(CharacterStat.GmLevel);
+
+            public override bool HasPermission(string permission) => !string.IsNullOrEmpty(permission) && context.Has(permission);
 
             public override IReadOnlyList<string> Args { get; } = Array.AsReadOnly(context.Args);
 

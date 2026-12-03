@@ -751,6 +751,7 @@ namespace ZoneEngine_New.Core.Playfield
 
             lock (_tickSync)
             {
+                RememberSpawnsForIdleUnload();
                 SpawnService spawn = _serviceProvider.GetRequiredService<SpawnService>();
                 foreach (PlayfieldTransfer transfer in _incomingTransfers.Keys) transfer.RequestReturn();
                 foreach (PlayfieldTransfer transfer in _outgoingTransfers.Keys) transfer.SourceShutdown();
@@ -789,6 +790,26 @@ namespace ZoneEngine_New.Core.Playfield
 
         protected virtual void OnDispose()
         {
+        }
+
+        /// <summary>
+        /// An idle unload (<see cref="TryBeginIdleRetirement"/>) leaves its spawn state with the zone, so loading the
+        /// playfield again does not bring back killed NPCs early or re-roll the ones it held. A reload in place or a
+        /// shutdown keeps nothing. Under the tick lock with the heartbeat stopped, before anything is cleared.
+        /// </summary>
+        internal void RememberSpawnsForIdleUnload()
+        {
+            if (!_retiring)
+                return;
+            try
+            {
+                _playfieldManager.UnloadedSpawns.Remember(Identity.Instance,
+                    _serviceProvider.GetService<HashSpawnSystem>()?.CaptureUnloadState());
+            }
+            catch (Exception exception)
+            {
+                _logger.Error(exception, "Spawn state not kept for unloaded playfield " + Identity.Instance.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         private readonly ConcurrentDictionary<Character, byte> _pendingStatRebases = new();

@@ -187,7 +187,7 @@ namespace AORebirth.Modules.Events
 
     /// <summary>
     /// A character ran a GM command (module API 1.16): typed in vicinity chat or relayed from a chat channel or tell.
-    /// Unknown command names, help requests, refusals for GM level and commands that threw raise nothing.
+    /// Unknown command names, help requests, refusals for a missing permission and commands that threw raise nothing.
     /// </summary>
     public sealed class GmCommandUsedEvent
     {
@@ -208,11 +208,17 @@ namespace AORebirth.Modules.Events
         /// <summary>The arguments as typed, split on whitespace.</summary>
         public IReadOnlyList<string> Args { get; init; } = Array.Empty<string>();
 
-        /// <summary>The issuer's GM level when it ran.</summary>
+        /// <summary>The issuer's GM level when it ran (the highest among its roles).</summary>
         public int GmLevel { get; init; }
 
-        /// <summary>The level the command needs.</summary>
+        /// <summary>0 since module API 1.22, when commands moved from GM levels to roles; see <see cref="Permission"/>.</summary>
         public int RequiredGmLevel { get; init; }
+
+        /// <summary>The permission that let it run, e.g. <c>command.give</c> (module API 1.22).</summary>
+        public string Permission { get; init; } = string.Empty;
+
+        /// <summary>The issuer's GM roles when it ran, sorted (module API 1.22).</summary>
+        public IReadOnlyList<string> Roles { get; init; } = Array.Empty<string>();
 
         /// <summary>
         /// What the issuer had selected, which most commands act on; empty when nothing or themselves. A command that

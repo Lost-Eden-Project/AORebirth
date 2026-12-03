@@ -43,8 +43,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "npc";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".npc source|template|loot [roll [count]]|equipment|nanos|position|respawn";
 
         public GmCommandHelp Help { get; } = new(

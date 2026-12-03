@@ -16,8 +16,14 @@ namespace AORebirth.ChatModules.Channels
 
         string SenderName { get; }
 
-        /// <summary>The issuing character's GM level when it typed the command; 0 for a player.</summary>
+        /// <summary>The issuing character's GM level when it typed the command (the highest among its GM roles); 0 for a player.</summary>
         int SenderGmLevel { get; }
+
+        /// <summary>
+        /// Whether the issuer's GM roles (Config/GmRoles.json) give <paramref name="permission"/> (chat module API 1.3),
+        /// e.g. <c>mymodule.reset</c>: lower-case words joined by dots. An engine older than 1.3 answers false.
+        /// </summary>
+        bool SenderHasPermission(string permission) => false;
 
         /// <summary>The command name as registered, for example <c>!level</c>.</summary>
         string Name { get; }

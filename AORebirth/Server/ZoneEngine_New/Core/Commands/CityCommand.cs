@@ -23,8 +23,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "city";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".city [info] | .city raid start|stop | .city cloak enable|disable";
 
         public GmCommandHelp Help { get; } = new(

@@ -44,8 +44,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "chest";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".chest loot [roll [count]] | presets | preset <name> [roll <ql> [count] [chest template]] | spawn <chest template> [<preset> <ql>]";
 
         public GmCommandHelp Help { get; } = new(

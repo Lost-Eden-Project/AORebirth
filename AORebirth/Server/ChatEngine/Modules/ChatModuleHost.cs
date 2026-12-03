@@ -145,7 +145,8 @@ namespace ChatEngine.Modules
         /// When <paramref name="text"/> starts with a module's registered command, queues it to that module and returns true:
         /// the caller then shows the line to nobody. Called on the client's network thread; runs no module code.
         /// </summary>
-        public bool TryConsumeCommand(ChannelBase channel, uint characterId, string characterName, int gmLevel, string text)
+        public bool TryConsumeCommand(ChannelBase channel, uint characterId, string characterName,
+            AORebirth.Core.Security.StaffAccess access, string text)
         {
             CommandTable table = Volatile.Read(ref this.commandTable);
             if (table.Commands.Count == 0 || channel == null || string.IsNullOrEmpty(text)
@@ -166,7 +167,8 @@ namespace ChatEngine.Modules
                 return false;
             }
 
-            var command = new ModuleCommand(this, Describe(channel), characterId, characterName, gmLevel, entry.Name,
+            var command = new ModuleCommand(this, Describe(channel), characterId, characterName,
+                access ?? AORebirth.Core.Security.StaffAccess.None, entry.Name,
                 text.Substring(end).Trim(), text, DateTime.UtcNow);
             if (!entry.Delivery.EnqueueCommand(
                     entry.Name,
@@ -844,14 +846,17 @@ namespace ChatEngine.Modules
         {
             private readonly ChatModuleHost host;
 
+            private readonly AORebirth.Core.Security.StaffAccess access;
+
             public ModuleCommand(ChatModuleHost host, ChatChannelInfo channel, uint senderId, string senderName,
-                int senderGmLevel, string name, string args, string text, DateTime timestamp)
+                AORebirth.Core.Security.StaffAccess access, string name, string args, string text, DateTime timestamp)
             {
                 this.host = host;
+                this.access = access;
                 this.Channel = channel;
                 this.SenderId = senderId;
                 this.SenderName = senderName ?? string.Empty;
-                this.SenderGmLevel = senderGmLevel;
+                this.SenderGmLevel = access.GmLevel;
                 this.Name = name;
                 this.Args = args;
                 this.Text = text;
@@ -865,6 +870,8 @@ namespace ChatEngine.Modules
             public string SenderName { get; }
 
             public int SenderGmLevel { get; }
+
+            public bool SenderHasPermission(string permission) => !string.IsNullOrEmpty(permission) && this.access.Has(permission);
 
             public string Name { get; }
 

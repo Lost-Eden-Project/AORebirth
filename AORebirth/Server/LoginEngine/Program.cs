@@ -179,7 +179,7 @@ namespace LoginEngine
                 temp.Add(((int)Expansions.All).ToString());
 
                 Console.WriteLine(
-                    "GM-Level: Anything above 0 is GM, but there are differences. Full Client GM = 1 (using keyboard shortcuts) but for some items you have to be GM Level 511");
+                    "GM-Level: stored in the legacy login.GM column only; GM access now comes from roles, so enter 0 and use grantrole <username> <role> afterwards.");
                 while (true)
                 {
                     Console.Write("GM-Level: ");
@@ -574,7 +574,9 @@ namespace LoginEngine
             consoleCommands.AddEntry("debug", SetDebug);
             consoleCommands.AddEntry("adduser", AddUser);
             consoleCommands.AddEntry("hash", SetHash);
-            consoleCommands.AddEntry("setgm", SetGMLevel);
+            consoleCommands.AddEntry("roles", ShowRoles);
+            consoleCommands.AddEntry("grantrole", GrantRole);
+            consoleCommands.AddEntry("revokerole", RevokeRole);
             consoleCommands.AddEntry("setexp", SetExpansions);
             consoleCommands.AddEntry("logoffchars", LogoffCharacters);
             consoleCommands.AddEntry("setpass", SetPassword);
@@ -779,30 +781,101 @@ namespace LoginEngine
         }
 
         /// <summary>
+        /// The GM roles of Config/GmRoles.json, read for each console command so an edit applies without a restart. GM
+        /// access is the account's roles (account_roles); login.GM is no longer read, so there is no setgm.
         /// </summary>
-        /// <param name="obj">
-        /// </param>
-        private static void SetGMLevel(string[] obj)
+        private static AORebirth.Core.Security.StaffRoleCatalog LoadRoleCatalog()
         {
-            int gmlevel = 0;
-            if ((obj.Length != 3) || (!int.TryParse(obj[2], out gmlevel)) || gmlevel < 0 || gmlevel > 511)
+            return AORebirth.Core.Security.StaffRoleCatalog.Load(
+                AORebirth.Core.Security.StaffRoleCatalog.ResolvePath(AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot()));
+        }
+
+        private static void WriteLine(ConsoleColor color, string text)
+        {
+            Colouring.Push(color);
+            Console.WriteLine(text);
+            Colouring.Pop();
+        }
+
+        /// <summary>roles [username]: every role, or the roles one account holds.</summary>
+        private static void ShowRoles(string[] obj)
+        {
+            try
             {
-                Colouring.Push(ConsoleColor.Red);
-                Console.WriteLine("Syntax: setgm <username> <gmlevel>");
-                Console.WriteLine("gmlevel range: 0 - 511");
-                Colouring.Pop();
+                AORebirth.Core.Security.StaffRoleCatalog catalog = LoadRoleCatalog();
+                if (obj.Length == 1)
+                {
+                    foreach (AORebirth.Core.Security.StaffRole role in catalog.Roles.Values.OrderBy(r => r.EffectiveGmLevel).ThenBy(r => r.Name, StringComparer.Ordinal))
+                    {
+                        Console.WriteLine("  " + role.Name + " (GM level " + role.EffectiveGmLevel + "): " + role.Description);
+                    }
+
+                    return;
+                }
+
+                if (obj.Length != 2)
+                {
+                    WriteLine(ConsoleColor.Red, "Syntax: roles [username]");
+                    return;
+                }
+
+                IReadOnlyList<string> held = LoginDataDao.GetRoles(obj[1]);
+                Console.WriteLine(obj[1] + " roles: " + (held.Count == 0 ? "(none)" : string.Join(", ", held))
+                    + " (GM level " + catalog.Resolve(held).GmLevel + ")");
             }
-            else if (LoginDataDao.SetGM(obj[1], gmlevel))
+            catch (Exception exception)
             {
-                Colouring.Push(ConsoleColor.Green);
-                Console.WriteLine("Successfully set GM Level " + gmlevel + " to account " + obj[1]);
-                Colouring.Pop();
+                WriteLine(ConsoleColor.Red, "roles failed: " + exception.Message);
             }
-            else
+        }
+
+        /// <summary>grantrole username role: gives an account a GM role (the way to make the first administrator).</summary>
+        private static void GrantRole(string[] obj)
+        {
+            ChangeRole(obj, "grantrole", true);
+        }
+
+        /// <summary>revokerole username role: takes a GM role from an account.</summary>
+        private static void RevokeRole(string[] obj)
+        {
+            ChangeRole(obj, "revokerole", false);
+        }
+
+        private static void ChangeRole(string[] obj, string command, bool grant)
+        {
+            if (obj.Length != 3)
             {
-                Colouring.Push(ConsoleColor.Red);
-                Console.WriteLine("GM level of account " + obj[1] + " was not changed: no such account, or the database refused the update (see the log).");
-                Colouring.Pop();
+                WriteLine(ConsoleColor.Red, "Syntax: " + command + " <username> <role>   (roles lists them)");
+                return;
+            }
+
+            try
+            {
+                string role = obj[2].Trim().ToLowerInvariant();
+                AORebirth.Core.Security.StaffRoleCatalog catalog = LoadRoleCatalog();
+                AORebirth.Core.Security.StaffRole found;
+                if (role == AORebirth.Core.Security.StaffRoleCatalog.EveryoneRole || !catalog.TryGet(role, out found))
+                {
+                    WriteLine(ConsoleColor.Red, "No grantable role named '" + role + "' in " + AORebirth.Core.Security.StaffRoleCatalog.ConfigFileName + ".");
+                    return;
+                }
+
+                bool changed = grant ? LoginDataDao.GrantRole(obj[1], role, "console:LoginEngine") : LoginDataDao.RevokeRole(obj[1], role);
+                IReadOnlyList<string> held = LoginDataDao.GetRoles(obj[1]);
+                if (changed)
+                {
+                    WriteLine(ConsoleColor.Green, (grant ? "Granted " : "Revoked ") + role + (grant ? " to " : " from ") + obj[1]
+                        + ". Roles: " + (held.Count == 0 ? "(none)" : string.Join(", ", held))
+                        + ". Characters in play get it at their next login, or at once with .role refresh in game.");
+                }
+                else
+                {
+                    WriteLine(ConsoleColor.Yellow, "Nothing changed: no account " + obj[1] + ", or it " + (grant ? "already has " : "does not have ") + role + ".");
+                }
+            }
+            catch (Exception exception)
+            {
+                WriteLine(ConsoleColor.Red, command + " failed: " + exception.Message);
             }
         }
 

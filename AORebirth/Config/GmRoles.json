@@ -1,0 +1,82 @@
+{
+  // Staff roles. Which account holds which role is the account_roles table: grant with ".role grant <account> <role>"
+  // in game or "grantrole <account> <role>" on the LoginEngine console.
+  //
+  // gmLevel: the GmLevel stat a holder gets (the client's GM flag; the highest of the account's roles wins).
+  // permissions: "command.<name>" runs .<name>; actions inside a command have their own (set.other, account.ban, ...);
+  //   "account.*" grants everything under account., "*" grants everything.
+  // inherits: other roles whose permissions and gmLevel this one includes.
+  // "everyone" applies to every account, with no account_roles row.
+  //
+  // A role is only granted or revoked by someone holding every permission it gives and at least its gmLevel.
+  // The 20261203_account_roles migration seeds gamemaster (login.GM 1-99), senior_gm (100-999) and admin (1000+).
+  "schemaVersion": 1,
+  "roles": {
+    "everyone": {
+      "description": "Every account.",
+      "permissions": [ "command.online", "command.bug" ]
+    },
+    "gamemaster": {
+      "description": "Game master: world, item, NPC and content commands.",
+      "gmLevel": 1,
+      "permissions": [
+        "command.announce", "command.chest", "command.city", "command.clearshopstock", "command.debug",
+        "command.despawn", "command.diag", "command.features", "command.gametime", "command.get", "command.give",
+        "command.npc", "command.playfield", "command.quests", "command.serverstats", "command.set", "command.spawn",
+        "command.staticdungeon", "command.tower", "command.tp", "command.weather",
+        "chat.channel.gm", "chat.channel.any"
+      ]
+    },
+    "senior_gm": {
+      "description": "Senior game master: everything a game master has, plus other characters' stats, suspensions, visibility and anti-cheat.",
+      "gmLevel": 100,
+      "inherits": [ "gamemaster" ],
+      "permissions": [
+        "set.other", "command.visibility",
+        "command.account", "account.info", "account.history", "account.suspend",
+        "command.ac", "command.gamedata", "command.role"
+      ]
+    },
+    "admin": {
+      "description": "Administrator: every permission.",
+      "gmLevel": 1000,
+      "permissions": [ "*" ]
+    },
+    "support": {
+      "description": "Player support: find and reach players, look up accounts and quests.",
+      "gmLevel": 1,
+      "permissions": [
+        "command.tp", "command.get", "command.quests",
+        "command.account", "account.info", "account.history",
+        "chat.channel.gm"
+      ]
+    },
+    "moderator": {
+      "description": "Moderator: suspensions, announcements and chat oversight; no bans.",
+      "gmLevel": 1,
+      "permissions": [
+        "command.tp", "command.announce", "command.visibility", "command.ac",
+        "command.account", "account.info", "account.history", "account.suspend",
+        "chat.channel.gm", "chat.channel.any"
+      ]
+    },
+    "event_host": {
+      "description": "Events: spawn and remove NPCs, weather and time, announcements.",
+      "gmLevel": 1,
+      "permissions": [
+        "command.tp", "command.announce", "command.spawn", "command.despawn", "command.npc",
+        "command.weather", "command.gametime",
+        "chat.channel.gm"
+      ]
+    },
+    "developer": {
+      "description": "Development diagnostics and GameData tools.",
+      "gmLevel": 1,
+      "permissions": [
+        "command.tp", "command.diag", "command.debug", "command.serverstats", "command.quests",
+        "command.staticdungeon", "command.features", "command.gamedata",
+        "chat.channel.gm"
+      ]
+    }
+  }
+}

@@ -25,8 +25,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "announce";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".announce [me|pf] <text>";
 
         public GmCommandHelp Help { get; } = new(

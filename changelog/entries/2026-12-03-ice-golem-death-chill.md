@@ -1,0 +1,1 @@
+- Fixed: The Great Ice Golem casts Chill of the Ice Golem on the players around it when it dies.

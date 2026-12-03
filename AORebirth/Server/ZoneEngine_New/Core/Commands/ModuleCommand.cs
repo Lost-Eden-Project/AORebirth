@@ -26,8 +26,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "module";
 
-        public int RequiredGmLevel => 1000;
-
         public string Usage => ".module list | .module reload <moduleId> [dryrun]";
 
         public GmCommandHelp Help { get; } = new(

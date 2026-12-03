@@ -54,6 +54,7 @@
   <ItemGroup>
     <Content Include="$(AORebirthRepositoryRoot)/AORebirth/Config/Config.xml" Link="Config.xml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(AORebirthRepositoryRoot)/AORebirth/Config/ChatEngine.Config.xml" Link="ChatEngine.Config.xml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(AORebirthRepositoryRoot)/AORebirth/Config/GmRoles.json" Link="Config/GmRoles.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(AORebirthRepositoryRoot)/AORebirth/GameData/Teams/LevelEligibility.json" Link="GameData/Teams/LevelEligibility.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(AORebirthRepositoryRoot)/AORebirth/GameData/ChatChannels.json" Link="GameData/ChatChannels.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

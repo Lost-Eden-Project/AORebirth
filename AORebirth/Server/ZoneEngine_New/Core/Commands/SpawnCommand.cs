@@ -22,8 +22,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "spawn";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".spawn <Hash> <Level>";
 
         public GmCommandHelp Help { get; } = new(

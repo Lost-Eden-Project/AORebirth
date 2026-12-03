@@ -127,11 +127,13 @@ spawn point, stable across respawns and restarts, or 0).
 
 ## GM commands
 
-During `Initialize`, a module calls `RegisterGmCommand(new ModuleGmCommand { Name, RequiredGmLevel, Usage, Summary, Execute })`.
+During `Initialize`, a module calls `RegisterGmCommand(new ModuleGmCommand { Name, Usage, Summary, Execute })`.
 
 - **How it runs:** the command runs exactly like a built-in one.
   - It can be typed in vicinity chat or relayed from the chat server.
-  - It gets the same GM level check (the default `RequiredGmLevel` is 1; 0 lets every player run it).
+  - It gets the same permission check (1.22): running `.name` needs `command.name` from one of the issuer's GM roles
+    (`Config/GmRoles.json`). List it on the roles that should have it, or on the `everyone` role for every player.
+    `RequiredGmLevel` is no longer used; it is kept so older modules load.
   - `-h` / `--help` opens its help popup.
 - **Names:** 1–32 letters, digits, `-` or `_`, without the dot, compared ignoring case.
 - **Clashes:**
@@ -140,7 +142,8 @@ During `Initialize`, a module calls `RegisterGmCommand(new ModuleGmCommand { Nam
     connections. That module is then shut down and unloaded with all its commands. If it is `Required`, zone
     startup fails.
 - **`Execute`:** receives a `GmCommandInvocation`, with `CharacterId`, `PlayfieldId`, `GmLevel`, `Args`, `Target`,
-  `Reply`, `ReplyError` and `ReplyUsage`.
+  `Reply`, `ReplyError` and `ReplyUsage`, and (1.22) `HasPermission(permission)` for the module's own actions, e.g.
+  `mymodule.reset`, granted by roles like any other permission.
   - It runs on the issuer's playfield tick, so it must be fast and never block. Hand slow work to another thread
     and answer with `Actions.SendSystemMessage`.
   - The invocation is valid only while the handler runs.
@@ -506,10 +509,10 @@ carries the GM's character in `Source.Entity` and joins `GmCommandUsed` without 
 
 `GmCommandUsed` is raised after every GM command a character runs, whether typed in vicinity chat or relayed from a chat
 channel or tell: `CharacterId` (the issuer), `PlayfieldId` (where it was issued), `Command` (without the '.'), `Args`
-(as typed, split on whitespace), `GmLevel` and `RequiredGmLevel`, `Target` (what the issuer had selected, which most
+(as typed, split on whitespace), `GmLevel`, `Permission` and `Roles` (1.22; `RequiredGmLevel` is 0 since), `Target` (what the issuer had selected, which most
 commands act on; empty for nothing or themselves), `Outcome`, `Timestamp` and `RequestTimestamp`. `Outcome` is
 always `Executed` (the command ran; it may still have answered with its usage). Unknown command names, help requests,
-refusals for GM level and commands that threw raise nothing.
+refusals for a missing permission and commands that threw raise nothing.
 What the command changed shows in the other events with reason `Gm` (`PlayerStatChanged`), so a module can tie a GM's
 `.set cash` to the credits it gave. The event needs no capability.
 

@@ -343,12 +343,14 @@ namespace ZoneEngine_New
             });
             services.AddSingleton(provider =>
             {
-                string path = ZoneEngine_New.Core.Configuration.GmPermissions.ResolvePath(
-                    provider.GetRequiredService<IGameData>().RootPath);
-                var permissions = ZoneEngine_New.Core.Configuration.GmPermissions.Load(path);
-                provider.GetRequiredService<IZoneLogger>().Info(
-                    $"GM permissions commands={permissions.Commands.Count} actions={permissions.Actions.Count} from {path}");
-                return permissions;
+                string path = AORebirth.Core.Security.StaffRoleCatalog.ResolvePath(provider.GetRequiredService<IGameData>().RootPath);
+                var roles = AORebirth.Core.Security.StaffRoleCatalog.Load(path);
+                IZoneLogger log = provider.GetRequiredService<IZoneLogger>();
+                if (roles.Roles.Count == 0)
+                    log.Warn($"No GM roles: {path} is missing or empty, so no account can run GM commands.");
+                else
+                    log.Info($"GM roles {string.Join(",", System.Linq.Enumerable.OrderBy(roles.Roles.Keys, x => x, StringComparer.Ordinal))} from {path}");
+                return roles;
             });
             services.AddSingleton(provider => ZoneEngine_New.Core.Modules.ZoneModuleHost.Load(
                 provider.GetRequiredService<IGameData>().RootPath, provider.GetRequiredService<IZoneLogger>(),
@@ -361,6 +363,8 @@ namespace ZoneEngine_New
                 MySqlConnectionSettings.GetRequiredConnectionString()));
             services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountSanctionRepository, ZoneEngine_New.Core.Accounts.MySqlAccountSanctionRepository>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.AccountSanctionService>();
+            services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountRoleRepository, ZoneEngine_New.Core.Accounts.MySqlAccountRoleRepository>();
+            services.AddSingleton<ZoneEngine_New.Core.Accounts.AccountRoleService>();
             services.AddSingleton<ZoneEngine_New.Core.Teams.SummonService>();
             services.AddSingleton<ZoneEngine_New.Core.Characters.StuckService>();
             services.AddSingleton<ZoneEngine_New.Core.Commands.PlayfieldListCommand>();
@@ -509,6 +513,7 @@ namespace ZoneEngine_New
                 provider.GetRequiredService<ZoneEngine_New.Core.Lifecycle.ShutdownScheduler>));
             services.AddSingleton<IGmCommand, ShutdownCommand>();
             services.AddSingleton<IGmCommand, AccountCommand>();
+            services.AddSingleton<IGmCommand, RoleCommand>();
             services.AddSingleton<GmCommandDispatcher>();
             services.AddSingleton(provider => new Lazy<GmCommandDispatcher>(provider.GetRequiredService<GmCommandDispatcher>));
             services.AddSingleton<ZoneLoginHandler>();

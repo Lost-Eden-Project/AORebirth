@@ -1,0 +1,1 @@
+- Fixed: A killed monster with a long respawn time no longer comes back early when everyone leaves its area for a while. It waits out its full respawn time, and a monster that was still standing comes back as the same one.

@@ -34,6 +34,7 @@ namespace AORebirth.Database.Dao
     #region Usings ...
 
     using System;
+    using System.Collections.Generic;
     using System.Data;
     using System.Linq;
     using AORebirth.Database.Entities;
@@ -112,9 +113,10 @@ namespace AORebirth.Database.Dao
         /// <param name="gmlevel">
         /// </param>
         /// <summary>
-        /// Sets one account's GM level. True when that account now holds the level; false when there is no such account
-        /// or the write failed (logged). The update is scoped to the account: an unscoped update once set every account's
-        /// level at once.
+        /// Sets one account's legacy login.GM column. True when that account now holds the level; false when there is no
+        /// such account or the write failed (logged). The update is scoped to the account: an unscoped update once set
+        /// every account's level at once. The engines no longer read login.GM: GM access and GmLevel come from the
+        /// account's roles (<see cref="GrantRole"/>).
         /// </summary>
         public static bool SetGM(string user, int gmlevel)
         {
@@ -137,6 +139,55 @@ namespace AORebirth.Database.Dao
             {
                 LogUtil.ErrorException(e);
                 return false;
+            }
+        }
+
+        /// <summary>The GM roles (account_roles) of the account owning <paramref name="characterId"/>, sorted; empty when none.</summary>
+        public IReadOnlyList<string> GetRolesByCharacterId(int characterId)
+        {
+            using (IDbConnection conn = Connector.GetConnection())
+            {
+                return conn.Query<string>(
+                    "SELECT r.Role FROM characters c INNER JOIN login l ON l.Username=c.Username "
+                    + "INNER JOIN account_roles r ON r.AccountId=l.Id WHERE c.Id=@characterId ORDER BY r.Role",
+                    new { characterId }).ToList();
+            }
+        }
+
+        /// <summary>The GM roles of account <paramref name="user"/>, sorted; empty when none or no such account.</summary>
+        public static IReadOnlyList<string> GetRoles(string user)
+        {
+            using (IDbConnection conn = Connector.GetConnection())
+            {
+                return conn.Query<string>(
+                    "SELECT r.Role FROM account_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@user ORDER BY r.Role",
+                    new { user }).ToList();
+            }
+        }
+
+        /// <summary>
+        /// Gives account <paramref name="user"/> the GM role <paramref name="role"/>. True when added; false when the account
+        /// already had it or does not exist. The caller checks the role exists in Config/GmRoles.json.
+        /// </summary>
+        public static bool GrantRole(string user, string role, string grantedBy)
+        {
+            using (IDbConnection conn = Connector.GetConnection())
+            {
+                return conn.Execute(
+                    "INSERT IGNORE INTO account_roles (AccountId, Role, GrantedAtUtc, GrantedBy) "
+                    + "SELECT Id, @role, UTC_TIMESTAMP(6), @grantedBy FROM login WHERE Username=@user LIMIT 1",
+                    new { user, role, grantedBy }) == 1;
+            }
+        }
+
+        /// <summary>Takes the GM role <paramref name="role"/> from account <paramref name="user"/>. False when it did not have it.</summary>
+        public static bool RevokeRole(string user, string role)
+        {
+            using (IDbConnection conn = Connector.GetConnection())
+            {
+                return conn.Execute(
+                    "DELETE r FROM account_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@user AND r.Role=@role",
+                    new { user, role }) > 0;
             }
         }
 

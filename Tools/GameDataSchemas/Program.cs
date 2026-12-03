@@ -56,6 +56,13 @@ Write("HouseTemplates", "Org city house templates: type, upkeep and footprint (H
 Write("LandControl", "Notum Wars land control: rules and tower sites (LandControl.json).",
     "LandControlCatalog.LandControlFile", typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog.LandControlFile),
     LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog)));
+// Config/GmRoles.json: the staff roles (permissions and GM level); account_roles holds which account has which. Written in
+// camelCase like Gameplay.json; the loader matches names case-insensitively. Read by ZoneEngine_New, ChatEngine, LoginEngine.
+Type gmRolesFile = typeof(AORebirth.Core.Security.StaffRoleCatalog).GetNestedType("FileModel", BindingFlags.NonPublic)
+    ?? throw new InvalidOperationException("StaffRoleCatalog.FileModel not found.");
+Emit("GmRoles", "GM roles: the permissions and GM level of each staff role (Config/GmRoles.json).", "StaffRoleCatalog.FileModel",
+    RefineGmRoles(LoaderOptions(typeof(AORebirth.Core.Security.StaffRoleCatalog), JsonNamingPolicy.CamelCase)
+        .GetJsonSchemaAsNode(gmRolesFile, Exporter())));
 // Xp.json: level rows keyed by level number, plus the NoKillXpFamilies list beside them.
 Type xpLevelRow = typeof(GameDataStore).GetNestedType("XpLevelRow", BindingFlags.NonPublic)
     ?? throw new InvalidOperationException("GameDataStore.XpLevelRow not found.");
@@ -84,6 +91,40 @@ static JsonNode Refine(JsonNode list)
     }
 
     return list;
+}
+
+// GmRoles.json: the rules StaffRoleCatalog.Parse holds the file to (role names, permission names, gmLevel 0 or more).
+static JsonNode RefineGmRoles(JsonNode schema)
+{
+    const string RoleName = "^[a-z0-9_-]{1,32}$";
+    if (schema is not JsonObject file || file["properties"] is not JsonObject fileProperties
+        || fileProperties["roles"] is not JsonObject roles || roles["additionalProperties"] is not JsonObject role
+        || role["properties"] is not JsonObject roleProperties)
+        throw new InvalidOperationException("GmRoles schema does not have the expected shape.");
+
+    file["required"] = new JsonArray("schemaVersion", "roles");
+    fileProperties["schemaVersion"] = new JsonObject { ["const"] = AORebirth.Core.Security.StaffRoleCatalog.CurrentVersion };
+    roles["propertyNames"] = new JsonObject { ["pattern"] = RoleName };
+    roles["description"] = "Role name to role. \"" + AORebirth.Core.Security.StaffRoleCatalog.EveryoneRole
+        + "\" applies to every account and cannot set a gmLevel or inherit.";
+    roleProperties["gmLevel"] = new JsonObject
+    {
+        ["type"] = "integer", ["minimum"] = 0,
+        ["description"] = "The GmLevel stat holders get (the client's GM flag); the highest of an account's roles wins.",
+    };
+    roleProperties["permissions"] = new JsonObject
+    {
+        ["type"] = "array",
+        ["description"] = "command.<name> runs .<name>; actions have their own (set.other, account.ban, ...); a.* grants everything under a., * everything.",
+        ["items"] = new JsonObject { ["type"] = "string", ["pattern"] = @"^(\*|[a-z0-9_-]+(\.[a-z0-9_-]+)*(\.\*)?)$" },
+    };
+    roleProperties["inherits"] = new JsonObject
+    {
+        ["type"] = "array",
+        ["description"] = "Roles whose permissions and gmLevel this one includes.",
+        ["items"] = new JsonObject { ["type"] = "string", ["pattern"] = RoleName },
+    };
+    return schema;
 }
 
 void Write(string name, string title, string source, Type type, JsonSerializerOptions options)

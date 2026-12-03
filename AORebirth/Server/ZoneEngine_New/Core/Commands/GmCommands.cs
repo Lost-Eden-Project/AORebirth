@@ -6,6 +6,8 @@ namespace ZoneEngine_New.Core.Commands
     using System.Linq;
     using System.Threading;
 
+    using AORebirth.Core.Security;
+
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
 
@@ -31,6 +33,21 @@ namespace ZoneEngine_New.Core.Commands
 
         /// <summary>The command being run; null when a context is built outside the dispatcher.</summary>
         public IGmCommand? Command { get; }
+
+        /// <summary>Whether the issuer's roles give <paramref name="permission"/> (an action inside a command).</summary>
+        public bool Has(string permission) => Player.Access.Has(permission);
+
+        /// <summary>
+        /// Checks an action permission inside a command: false, with a red line naming the permission, when the issuer
+        /// lacks it.
+        /// </summary>
+        public bool Require(string permission)
+        {
+            if (Has(permission))
+                return true;
+            GmCommandFeedback.SendError(Session, Player, "You do not have the " + permission + " permission.");
+            return false;
+        }
 
         /// <summary>
         /// A malformed call: <paramref name="problem"/> in red (default: invalid arguments), then a link to the
@@ -174,11 +191,13 @@ namespace ZoneEngine_New.Core.Commands
             => new Identity { Type = IdentityType.SimpleChar, Instance = instance };
     }
 
+    /// <summary>
+    /// A ".name args" command. Running it needs the permission <c>command.name</c> from one of the issuer's roles
+    /// (Config/GmRoles.json); actions inside it check their own permissions with <see cref="GmCommandContext.Require"/>.
+    /// </summary>
     public interface IGmCommand
     {
         string Name { get; }
-
-        int RequiredGmLevel { get; }
 
         string Usage { get; }
 
@@ -248,17 +267,17 @@ namespace ZoneEngine_New.Core.Commands
         private readonly Dictionary<string, string> _moduleOwners = new(StringComparer.OrdinalIgnoreCase);
         private readonly object _rebindSync = new();
         private readonly ZoneEngine_New.Core.Logging.IZoneLogger? _logger;
-        private readonly ZoneEngine_New.Core.Configuration.GmPermissions? _permissions;
+        private readonly StaffRoleCatalog? _roles;
 
         public GmCommandDispatcher(
             IEnumerable<IGmCommand> commands,
             ZoneEngine_New.Core.Modules.ZoneModuleHost? modules = null,
             ZoneEngine_New.Core.Logging.IZoneLogger? logger = null,
-            ZoneEngine_New.Core.Configuration.GmPermissions? permissions = null)
+            StaffRoleCatalog? roles = null)
         {
             ArgumentNullException.ThrowIfNull(commands);
             _logger = logger;
-            _permissions = permissions;
+            _roles = roles;
             var table = new Dictionary<string, IGmCommand>(StringComparer.OrdinalIgnoreCase);
             foreach (IGmCommand command in commands)
             {
@@ -278,39 +297,29 @@ namespace ZoneEngine_New.Core.Commands
                 modules.AttachGmCommandBinder(RebindModule);
             }
 
-            if (permissions != null)
-            {
-                ApplyPermissions(table, table.Keys.ToArray());
-                foreach (string name in permissions.Commands.Keys)
-                {
-                    if (!table.ContainsKey(name))
-                        logger?.Warn("GmPermissions.json lists ." + name + ", which is not a command; it is ignored.");
-                }
-            }
-
+            WarnUngranted(table.Keys);
             _commands = table;
         }
 
-        /// <summary>
-        /// Gives each command the level GmPermissions.json sets for it. The level travels with the command, so the
-        /// check, its help popup and the command index all show the same one.
-        /// </summary>
-        void ApplyPermissions(Dictionary<string, IGmCommand> table, IEnumerable<string> names)
+        /// <summary>The permission that runs <paramref name="command"/>: <c>command.name</c>.</summary>
+        public static string PermissionOf(IGmCommand command) => StaffPermission.ForCommand(command.Name);
+
+        /// <summary>A command no role grants cannot be run by anyone; say so at startup rather than leave it a mystery.</summary>
+        void WarnUngranted(IEnumerable<string> names)
         {
-            if (_permissions == null)
+            if (_roles == null || _logger == null)
                 return;
             foreach (string name in names)
             {
-                IGmCommand command = table[name];
-                int level = _permissions.CommandLevel(name, command.RequiredGmLevel);
-                if (level != command.RequiredGmLevel)
-                    table[name] = new ConfiguredLevelCommand(command, level);
+                string permission = StaffPermission.ForCommand(name);
+                if (!_roles.Roles.Values.Any(role => role.EffectivePermissions.Any(granted => StaffPermission.Covers(granted, permission))))
+                    _logger.Warn("No role in " + StaffRoleCatalog.ConfigFileName + " grants " + permission + "; nobody can run ." + name + ".");
             }
         }
 
         /// <summary>
-        /// Replaces the commands of one module (a hot reload): its old ones go, the new ones come in with their
-        /// GmPermissions.json levels. Null when done; otherwise why nothing changed (a name already taken).
+        /// Replaces the commands of one module (a hot reload): its old ones go, the new ones come in. Null when done;
+        /// otherwise why nothing changed (a name already taken).
         /// </summary>
         string? RebindModule(string moduleId, IReadOnlyList<AORebirth.Modules.Commands.ModuleGmCommand> commands)
         {
@@ -329,7 +338,7 @@ namespace ZoneEngine_New.Core.Commands
                     table[command.Name] = new ZoneEngine_New.Core.Modules.ModuleGmCommandAdapter(moduleId, command, _logger);
                 }
 
-                ApplyPermissions(table, commands.Select(c => c.Name));
+                WarnUngranted(commands.Select(c => c.Name));
                 foreach (string name in previous)
                     _moduleOwners.Remove(name);
                 foreach (AORebirth.Modules.Commands.ModuleGmCommand command in commands)
@@ -337,20 +346,6 @@ namespace ZoneEngine_New.Core.Commands
                 Volatile.Write(ref _commands, table);
                 return null;
             }
-        }
-
-        /// <summary>A command with the GM level the config gives it in place of its own.</summary>
-        sealed class ConfiguredLevelCommand(IGmCommand inner, int requiredGmLevel) : IGmCommand
-        {
-            public string Name => inner.Name;
-
-            public int RequiredGmLevel { get; } = requiredGmLevel;
-
-            public string Usage => inner.Usage;
-
-            public GmCommandHelp Help => inner.Help;
-
-            public void Execute(GmCommandContext context) => inner.Execute(context);
         }
 
         /// <summary>
@@ -378,19 +373,21 @@ namespace ZoneEngine_New.Core.Commands
             ArgumentNullException.ThrowIfNull(name);
             args ??= Array.Empty<string>();
 
-            // A player with no GmLevel stat is level 0, which still runs RequiredGmLevel 0 commands such as .online.
-            int gmLevel = player.Stats.GetOrZero(CharacterStat.GmLevel);
+            StaffAccess access = player.Access;
             Dictionary<string, IGmCommand> commands = Volatile.Read(ref _commands);
             if (!commands.TryGetValue(name, out IGmCommand? command))
             {
                 GmCommandFeedback.SendError(session, player, "Unknown command: ." + name);
-                GmCommandFeedback.Send(session, player, GmCommandHelpAoml.BuildIndexLink(commands.Values, gmLevel));
+                GmCommandFeedback.Send(session, player, GmCommandHelpAoml.BuildIndexLink(commands.Values, access));
                 return;
             }
 
-            if (gmLevel < command.RequiredGmLevel)
+            // A command the issuer's roles do not grant answers the same as an unknown one would not: it is named, so
+            // a GM can ask for the right role, but nothing about it runs or is shown.
+            string permission = PermissionOf(command);
+            if (!access.Has(permission))
             {
-                GmCommandFeedback.SendError(session, player, "Insufficient GM level.");
+                GmCommandFeedback.SendError(session, player, "You do not have the " + permission + " permission.");
                 return;
             }
 
@@ -401,6 +398,7 @@ namespace ZoneEngine_New.Core.Commands
                 return;
             }
 
+            int gmLevel = access.GmLevel;
             Playfield? issuedOn = player.Playfield;
             try
             {
@@ -414,8 +412,8 @@ namespace ZoneEngine_New.Core.Commands
                 return;
             }
 
-            // Only a command that ran is audited; a refusal for GM level or a throw raises nothing.
-            Modules.ModuleHooks.GmCommandUsed(issuedOn, player, command.Name, args, gmLevel, command.RequiredGmLevel,
+            // Only a command that ran is audited; a refusal for permission or a throw raises nothing.
+            Modules.ModuleHooks.GmCommandUsed(issuedOn, player, command.Name, args, gmLevel, permission, access.Roles,
                 AORebirth.Modules.Events.GmCommandOutcome.Executed);
         }
     }

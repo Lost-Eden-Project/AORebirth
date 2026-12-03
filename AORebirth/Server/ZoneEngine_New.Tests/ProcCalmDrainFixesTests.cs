@@ -216,6 +216,80 @@ public sealed class ProcCalmDrainFixesTests
         Assert.AreEqual(Identity.None, mob.FightingTarget);
     }
 
+    // Alien Napalm (Lost Eden 2026-12-03: Mongo pulled a napalm, whose tower gun then killed the Enforcer) ----------
+
+    /// <summary>MonsterData 259399's Features (Alien Napalm, Searing Flame): CanBeAttacked clear, as the client reads it.</summary>
+    const int NapalmBodyFeatures = 0x20008000;
+
+    const int AggressionEnhancerId = 32007;
+
+    static NpcCharacter Napalm(World world, int id)
+    {
+        NpcCharacter napalm = world.Npc(id);
+        napalm.Stats.Set(CharacterStat.Features, NapalmBodyFeatures);
+        return napalm;
+    }
+
+    [TestMethod]
+    public void MongoOnAnAlienNapalmIsRefusedAndTheNapalmNeverTurnsOnTheEnforcer()
+    {
+        using var world = new World(new StubItemBuilder().Add(Taunt()));
+        Player enforcer = world.Player(1);
+        NpcCharacter napalm = Napalm(world, 2);
+        NpcBrain brain = NpcBrain.Create(napalm);
+        World.SameCell(enforcer, napalm);
+
+        Assert.IsFalse(NanoRuntime.TryApplyImmediate(enforcer, napalm, TauntId, world.Items, world.Inventory, Start),
+            "the taunt is an attack on a body nobody may attack");
+        Assert.IsTrue(brain.Hate.IsEmpty, "the napalm keeps no hate for the enforcer");
+        Assert.AreEqual(Identity.None, napalm.FightingTarget, "so it never starts shooting");
+        Assert.IsFalse(NanoCastFunctions.IsCaughtByHostileArea(enforcer, napalm),
+            "and a hostile area (Mongo's spread, an area nuke) passes over it");
+    }
+
+    [TestMethod]
+    public void AnAggressionEnhancerUsedOnAnAlienNapalmGivesItNoHate()
+    {
+        using var world = new World(new StubItemBuilder());
+        Player enforcer = world.Player(1);
+        NpcCharacter napalm = Napalm(world, 2);
+        NpcBrain brain = NpcBrain.Create(napalm);
+        World.SameCell(enforcer, napalm);
+        var taunt = new ItemSpell
+        {
+            FunctionType = (int)FunctionType.TauntNpc,
+            Target = (int)ItemTarget.Target,
+            Arguments = [2000],
+            Requirements = []
+        };
+
+        Assert.IsFalse(ItemUseFunctions.TryExecute(AggressionEnhancerId, napalm, enforcer, taunt, world.Inventory, world.Items),
+            "an item's TauntNpc is refused on its own, not only behind the nano gate");
+        Assert.IsTrue(brain.Hate.IsEmpty);
+
+        NpcCharacter mob = world.Npc(3);
+        NpcBrain mobBrain = NpcBrain.Create(mob);
+        Assert.IsTrue(ItemUseFunctions.TryExecute(AggressionEnhancerId, mob, enforcer, taunt, world.Inventory, world.Items),
+            "the same item still taunts an ordinary monster");
+        Assert.IsTrue(mobBrain.Hate.ThreatOf(enforcer.Identity) >= 2000f);
+    }
+
+    [TestMethod]
+    public void NobodyMayAttackAnAlienNapalmButItsOwnFireStillBurnsPlayers()
+    {
+        using var world = new World(new StubItemBuilder().Add(HostileProc()));
+        Player player = world.Player(1);
+        NpcCharacter napalm = Napalm(world, 2);
+        NpcBrain.Create(napalm);
+        World.SameCell(player, napalm);
+
+        Assert.IsFalse(CombatRules.CanAttack(player, napalm), "the server refuses what the client refuses");
+        Assert.IsTrue(CombatRules.CanAttack(napalm, player), "the napalm itself is no NoCombat NPC");
+        Assert.IsTrue(NanoRuntime.TryApplyImmediate(napalm, player, ProcId, world.Items, world.Inventory, Start),
+            "its burn (a hostile nano it casts) still lands");
+        Assert.AreEqual(90, player.Stats.GetOrZero(CharacterStat.Health));
+    }
+
     // #522 -----------------------------------------------------------------------------------------------------------
 
     [TestMethod]

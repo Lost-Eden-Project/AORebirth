@@ -42,6 +42,11 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <Content Include="$(AORebirthRepositoryRoot)/AORebirth/Config/GmRoles.json">
+      <Link>Config/GmRoles.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 
   <Import Project="../source-inventory/ChatEngine.CompileItems.props" />

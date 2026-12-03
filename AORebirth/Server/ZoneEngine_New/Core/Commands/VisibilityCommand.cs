@@ -14,8 +14,6 @@ namespace ZoneEngine_New.Core.Commands
     {
         public string Name => "visibility";
 
-        public int RequiredGmLevel => 100;
-
         public string Usage => ".visibility [on|off]";
 
         public GmCommandHelp Help { get; } = new(

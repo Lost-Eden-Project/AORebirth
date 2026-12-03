@@ -495,8 +495,8 @@ namespace ZoneEngine_New.Core.Modules
             }
 
             foreach (ModuleGmCommand command in commands)
-                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Module {0} GM command .{1} gmLevel={2}",
-                    id, command.Name, command.RequiredGmLevel));
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Module {0} GM command .{1} permission={2}",
+                    id, command.Name, AORebirth.Core.Security.StaffPermission.ForCommand(command.Name)));
             lock (_sync)
                 _modules.Insert(Math.Clamp(index, 0, _modules.Count), loaded);
             return loaded;

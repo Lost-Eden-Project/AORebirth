@@ -77,6 +77,15 @@ namespace ZoneEngine_New.Core.Entities
                 || Stats.TryGetValue(CharacterStat.Features, out int features) && !StatCollection.IsUnset(features)
                 && GameData.MonsterBodyFeatures.IsImmobile(features);
 
+        /// <summary>
+        /// Its MonsterData Features (stat 224, copied on at spawn) carry
+        /// <see cref="GameData.MonsterBodyFeatures.CantBeAttacked"/>: an effect body such as Alien Napalm. Nobody may
+        /// attack it, but unlike a NoCombat NPC it keeps its brain and still casts its own nanos (the napalm's burn).
+        /// </summary>
+        public bool BodyCantBeAttacked
+            => Stats.TryGetValue(CharacterStat.Features, out int features) && !StatCollection.IsUnset(features)
+                && GameData.MonsterBodyFeatures.IsUnattackable(features);
+
         /// <inheritdoc/>
         public override bool KeepsHeading => MobTemplate?.Has(Mobs.NpcFeature.NoRotate) == true;
 
@@ -292,6 +301,13 @@ namespace ZoneEngine_New.Core.Entities
 
             // Stock monster spawns on its equipment (DelayedSpawnNpc OnTerminate: a cocoon's hatchling), from where it fell.
             Playfield?.GetService<SpawnService>()?.ScheduleEquipmentSpawns(this, EventType.OnTerminate, killer);
+
+            // Its equipment's death casts (The Great Ice Golem's Chill of the Ice Golem on the players around it) go off
+            // while it still stands; a pet's death, like its rewards, gives nobody anything.
+            if (Pet == null
+                && Playfield?.GetService<IItemBuilder>() is { } deathItems
+                && Playfield.GetService<Data.IInventoryRepository>() is { } deathInventory)
+                WearCastNano.ApplyDeath(this, deathItems, deathInventory);
 
             base.OnDeath(killer);
         }

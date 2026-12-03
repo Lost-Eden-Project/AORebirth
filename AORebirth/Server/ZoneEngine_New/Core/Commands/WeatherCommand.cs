@@ -49,8 +49,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "weather";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".weather <type|name> [intensity 0-100] [duration s] [radius m] [me] | .weather list";
 
         public GmCommandHelp Help { get; } = new(

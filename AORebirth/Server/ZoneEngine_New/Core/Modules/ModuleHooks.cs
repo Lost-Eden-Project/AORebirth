@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.Modules
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
 
@@ -437,8 +438,8 @@ namespace ZoneEngine_New.Core.Modules
         /// <paramref name="player"/> ran <paramref name="command"/>. Call after it ran without throwing, with
         /// the playfield it was issued on (a teleport or logout moves the player away).
         /// </summary>
-        public static void GmCommandUsed(Playfield? issuedOn, Player player, string command, string[] args, int gmLevel, int requiredGmLevel,
-            GmCommandOutcome outcome)
+        public static void GmCommandUsed(Playfield? issuedOn, Player player, string command, string[] args, int gmLevel, string permission,
+            IReadOnlyList<string> roles, GmCommandOutcome outcome)
         {
             if ((issuedOn ?? player.Playfield) is not Playfield playfield || Events(playfield) is not { GmCommandUsed.HasHandlers: true } events)
                 return;
@@ -453,7 +454,8 @@ namespace ZoneEngine_New.Core.Modules
                 // A copy: the dispatcher's array is the command's own.
                 Args = args.Length == 0 ? Array.Empty<string>() : (string[])args.Clone(),
                 GmLevel = gmLevel,
-                RequiredGmLevel = requiredGmLevel,
+                Permission = permission,
+                Roles = roles,
                 Target = target == player.Identity ? default : Entity(target),
                 Outcome = outcome
             });

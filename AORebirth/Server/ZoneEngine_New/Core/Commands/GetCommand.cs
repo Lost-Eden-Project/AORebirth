@@ -27,8 +27,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "get";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".get stat <statName|statId> | .get stats | .get buffs | .get quests | .get weapons";
 
         public GmCommandHelp Help { get; } = new(

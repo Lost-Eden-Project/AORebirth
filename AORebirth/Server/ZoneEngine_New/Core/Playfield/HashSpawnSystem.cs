@@ -300,7 +300,9 @@ namespace ZoneEngine_New.Core.Playfield
             LoadDistrictSpawns(locality.Grid, skips);
             _reportedSkips = new HashSet<string>(skips, StringComparer.Ordinal);
             AssignSpawnPointKeys();
-            // Before the cells attach (and anything spawns): a zone swap's carried-over kills and timers.
+            // Before the cells attach (and anything spawns): this zone's last idle unload of the playfield, then a zone
+            // swap's carried-over kills and timers.
+            TakeRememberedState();
             TakeInheritedState();
             AttachSpawnCells();
 
@@ -1238,6 +1240,118 @@ namespace ZoneEngine_New.Core.Playfield
                 : DateTimeOffset.FromUnixTimeMilliseconds(carried.NextSpawnUnixMs).UtcDateTime;
             if (carried.Retired)
                 point.Retired = true;
+            return true;
+        }
+
+        /// <summary>
+        /// What an idle unload keeps (<see cref="UnloadedSpawnMemory"/>): each loaded point that has spawned and is not in
+        /// its starting state, killed with its timer or alive with its roll. Placed and one-shot points belong to dungeons
+        /// and are left out. Null when there is nothing to keep. Playfield thread, or with its tick stopped.
+        /// </summary>
+        internal RememberedSpawns? CaptureUnloadState()
+        {
+            var spawns = new RememberedSpawns();
+            DateTime now = DateTime.UtcNow;
+            foreach (HashSpawnPoint point in _allPoints)
+            {
+                if (point.Key == null || !point.HasSpawned || point.Retired || !point.RespawnsAfterDeath
+                    || point.FrozenTemplates != null)
+                    continue;
+                RememberedSpawnPoint? remembered = RememberForUnload(point, now);
+                if (remembered == null)
+                    continue;
+                if (point.FromDistrictsFile)
+                    spawns.AddDistrict(DistrictGroup(point), remembered);
+                else
+                    spawns.Add(point.Key, remembered);
+            }
+
+            return spawns.Count == 0 ? null : spawns;
+        }
+
+        private static RememberedSpawnPoint? RememberForUnload(HashSpawnPoint point, DateTime now)
+        {
+            if (point.State == HashSpawnState.Dead)
+            {
+                // A sure respawn whose timer has run out spawns on load anyway. A chance roll is kept: a fresh load would
+                // spawn it without rolling.
+                return point.RespawnChance >= 100 && point.NextSpawnTime <= now
+                    ? null
+                    : new RememberedSpawnPoint(true, point.NextSpawnTime, null, null, null);
+            }
+
+            // Alive: the roll it holds, as a cell going to sleep keeps it, so an unload cannot re-roll it either.
+            if (point.IsStatic)
+            {
+                return point.RolledStatics == null
+                    ? null
+                    : new RememberedSpawnPoint(false, point.NextSpawnTime, point.RolledLevel, null, point.RolledStatics);
+            }
+
+            MobTemplate[]? templates = point.HoldsRoll
+                ? point.HeldTemplates
+                : point.MembersSnapshot().OfType<NpcCharacter>().Where(npc => !npc.IsDead).Select(npc => npc.MobTemplate)
+                    .OfType<MobTemplate>().ToArray();
+            return templates is not { Length: > 0 }
+                ? null
+                : new RememberedSpawnPoint(false, point.NextSpawnTime, point.RolledLevel, templates, null);
+        }
+
+        /// <summary>Districts.json points of one district and hash: interchangeable, wherever a load's shuffle put them.</summary>
+        private static string DistrictGroup(HashSpawnPoint point)
+            => point.Source.DistrictIndex.ToString(CultureInfo.InvariantCulture) + "|" + point.HashText;
+
+        /// <summary>
+        /// Takes what this playfield's last idle unload on this zone kept and applies it: killed points wait out the rest of
+        /// their timer (at most their current respawn time) and then roll their respawn chance; alive ones spawn their
+        /// held roll. Before the cells attach, so nothing has spawned yet.
+        /// </summary>
+        private void TakeRememberedState()
+        {
+            RememberedSpawns? spawns = _playfield.GetService<PlayfieldManager>()?.UnloadedSpawns
+                .Take(_playfield.Identity.Instance);
+            if (spawns == null)
+                return;
+
+            DateTime now = DateTime.UtcNow;
+            int applied = 0;
+            foreach (HashSpawnPoint point in _allPoints)
+            {
+                if (point.Key == null)
+                    continue;
+                RememberedSpawnPoint? remembered = point.FromDistrictsFile
+                    ? spawns.TakeDistrict(DistrictGroup(point))
+                    : spawns.Take(point.Key);
+                if (remembered == null || !RestoreRemembered(point, remembered, now))
+                    continue;
+                applied++;
+            }
+
+            _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                "Spawn state remembered playfield={0} points={1} applied={2} (idle unload)", _playfield.Identity.Instance,
+                spawns.Count, applied));
+        }
+
+        private static bool RestoreRemembered(HashSpawnPoint point, RememberedSpawnPoint remembered, DateTime now)
+        {
+            if (remembered.Dead)
+            {
+                DateTime latest = now.AddSeconds(point.RespawnTimeSeconds);
+                point.State = HashSpawnState.Dead;
+                point.HasSpawned = true;
+                point.NextSpawnTime = remembered.NextSpawnTime < latest ? remembered.NextSpawnTime : latest;
+                return true;
+            }
+
+            // A roll held for a point that is now static, or now a mob, does not fit it: the point rolls fresh.
+            if (point.IsStatic != (remembered.RolledStatics != null))
+                return false;
+            point.State = HashSpawnState.Alive;
+            point.HasSpawned = true;
+            point.RolledLevel = remembered.RolledLevel;
+            point.RolledStatics = remembered.RolledStatics;
+            point.HeldTemplates = remembered.HeldTemplates;
+            point.HoldsRoll = true;
             return true;
         }
 

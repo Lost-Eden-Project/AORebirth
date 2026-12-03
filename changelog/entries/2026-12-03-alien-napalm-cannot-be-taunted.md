@@ -1,0 +1,1 @@
+- Fixed: Mongo, Aggression Enhancers and other taunts no longer pull Alien Napalm and other fire and mist hazards that can't be attacked, so they don't turn and shoot whoever taunted them.

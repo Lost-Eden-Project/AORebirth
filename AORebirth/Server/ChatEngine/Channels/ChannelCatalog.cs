@@ -52,7 +52,8 @@ namespace ChatEngine.Channels
     /// <list type="bullet">
     /// <item><c>Stat</c>: <c>Stat</c> (a stat name, or its number as a string), optional inclusive <c>Min</c>/<c>Max</c>, optional <c>Values</c>.</item>
     /// <item><c>Side</c>: <c>Sides</c> (Neutral, Clan, Omni, Monster, Advisor, Guardian, Gm).</item>
-    /// <item><c>GmLevel</c>: account GM level, optional inclusive <c>Min</c>/<c>Max</c>.</item>
+    /// <item><c>GmLevel</c>: the GM level the account's roles give, optional inclusive <c>Min</c>/<c>Max</c>.</item>
+    /// <item><c>Permission</c>: the account's GM roles (Config/GmRoles.json) give <c>Permission</c>, e.g. chat.channel.gm.</item>
     /// <item><c>AnyOf</c>: at least one of the nested <c>Conditions</c> passes.</item>
     /// <item><c>Not</c>: none of the nested <c>Conditions</c> pass.</item>
     /// </list>
@@ -291,6 +292,15 @@ namespace ChatEngine.Channels
                     (int gmMin, int gmMax) = Range(model, where);
                     return new GmLevelChannelCondition(gmMin, gmMax);
 
+                case "permission":
+                    Only(model, where, permission: true);
+                    if (!AORebirth.Core.Security.StaffPermission.IsValid(model.Permission, allowPattern: false))
+                    {
+                        throw Invalid(where, "needs a Permission: lower-case words joined by dots, e.g. chat.channel.gm.");
+                    }
+
+                    return new PermissionChannelCondition(model.Permission);
+
                 case "anyof":
                 case "not":
                     Only(model, where, nested: true);
@@ -311,10 +321,12 @@ namespace ChatEngine.Channels
 
         /// <summary>Rejects fields that the condition's kind ignores, so a misplaced field is not silently dropped.</summary>
         private static void Only(
-            ConditionModel model, string where, bool stat = false, bool range = false, bool values = false, bool sides = false, bool nested = false)
+            ConditionModel model, string where, bool stat = false, bool range = false, bool values = false, bool sides = false, bool nested = false,
+            bool permission = false)
         {
             if ((!stat && model.Stat != null) || (!range && (model.Min != null || model.Max != null))
-                || (!values && model.Values != null) || (!sides && model.Sides != null) || (!nested && model.Conditions != null))
+                || (!values && model.Values != null) || (!sides && model.Sides != null) || (!nested && model.Conditions != null)
+                || (!permission && model.Permission != null))
             {
                 throw Invalid(where, "has fields that Kind " + model.Kind + " does not use.");
             }
@@ -403,6 +415,8 @@ namespace ChatEngine.Channels
             public List<int> Values { get; set; }
 
             public List<string> Sides { get; set; }
+
+            public string Permission { get; set; }
 
             public List<ConditionModel> Conditions { get; set; }
         }

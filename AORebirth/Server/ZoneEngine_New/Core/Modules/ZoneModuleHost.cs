@@ -223,8 +223,8 @@ namespace ZoneEngine_New.Core.Modules
             }
 
             foreach ((string moduleId, ModuleGmCommand command) in _gmCommands)
-                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Module {0} GM command .{1} gmLevel={2}",
-                    moduleId, command.Name, command.RequiredGmLevel));
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Module {0} GM command .{1} permission={2}",
+                    moduleId, command.Name, AORebirth.Core.Security.StaffPermission.ForCommand(command.Name)));
             return _gmCommands.ToArray();
         }
 

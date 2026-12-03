@@ -64,6 +64,10 @@ namespace ZoneEngine_New.Core.Helpers
             if ((target.ActionRestrictionFlags & ActionRestrictionFlags.CantBeAttacked) != 0)
                 return false;
 
+            // So does a body the client will not let anyone attack (Alien Napalm): no pet, nano, taunt or special either.
+            if (target is NpcCharacter { BodyCantBeAttacked: true })
+                return false;
+
             // A NoCombat NPC does not attack, and neither does anyone whose fighting a buff restricts.
             if (attacker is NpcCharacter { Attackable: false } || attacker.CombatRestricted)
                 return false;

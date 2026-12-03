@@ -509,9 +509,8 @@ public sealed class ChatNetworkTests
 
             // The fixture stands for a connection that already proved its character; Parser drops anything else.
             typeof(ChatClient).GetMethod("MarkChatReady", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(this, null);
-            // A plain player: the GM line flag otherwise reads the fixture character's login row from the database.
-            typeof(ChatEngine.CoreClient.Character).GetField("characterGMLevel", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(Character, 0);
+            // A plain player: the GM line flag otherwise reads the fixture character's roles from the database.
+            Character.Access = AORebirth.Core.Security.StaffAccess.None;
         }
 
         protected override bool OnReceive(BufferSegment buffer)

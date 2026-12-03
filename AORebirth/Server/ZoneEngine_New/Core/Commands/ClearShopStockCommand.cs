@@ -31,8 +31,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "clearshopstock";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".clearshopstock (TEMP: wipes the selected shop's SQL stock; it falls back to its template ShopInventory)";
 
         public GmCommandHelp Help { get; } = new(

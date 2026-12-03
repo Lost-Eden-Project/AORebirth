@@ -182,7 +182,8 @@ namespace AORebirth.Database.Domain.Characters
         {
             if (characterId <= 0) return null;
             var rows = Query("SELECT c.Id,c.Name,c.FirstName,c.LastName,c.Playfield,c.X,c.Y,c.Z,"
-                + "c.HeadingW,c.HeadingX,c.HeadingY,c.HeadingZ,COALESCE(l.AccountFlags,0),COALESCE(l.GM,0) "
+                + "c.HeadingW,c.HeadingX,c.HeadingY,c.HeadingZ,COALESCE(l.AccountFlags,0),"
+                + "(SELECT GROUP_CONCAT(r.Role ORDER BY r.Role SEPARATOR ',') FROM account_roles r WHERE r.AccountId=l.Id) "
                 + "FROM characters c LEFT JOIN login l ON l.Username=c.Username WHERE c.Id=@Id LIMIT 1",
                 r => new CharacterStateData
                 {
@@ -190,7 +191,7 @@ namespace AORebirth.Database.Domain.Characters
                     FirstName = r.IsDBNull(2) ? null : r.GetString(2), LastName = r.IsDBNull(3) ? null : r.GetString(3),
                     Playfield = r.GetInt32(4), X = r.GetFloat(5), Y = r.GetFloat(6), Z = r.GetFloat(7),
                     HeadingW = r.GetFloat(8), HeadingX = r.GetFloat(9), HeadingY = r.GetFloat(10), HeadingZ = r.GetFloat(11),
-                    AccountFlags = r.GetInt32(12), GmLevel = r.GetInt32(13)
+                    AccountFlags = r.GetInt32(12), Roles = r.IsDBNull(13) ? null : r.GetString(13)
                 }, "@Id", characterId);
             return rows.Count == 0 ? null : rows[0];
         }

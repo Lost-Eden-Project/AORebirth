@@ -175,7 +175,7 @@ namespace ZoneEngine_New.Tests
         {
             var loaded = new ZoneEngine_New.Core.Characters.CharacterHydrationResult
             {
-                Character = new CharacterRecord { Id = 21, Name = "Researcher", Playfield = 24000001, X = 1, Y = 2, Z = 3, HeadingW = 1, AccountFlags = 4, GmLevel = 2 },
+                Character = new CharacterRecord { Id = 21, Name = "Researcher", Playfield = 24000001, X = 1, Y = 2, Z = 3, HeadingW = 1, AccountFlags = 4, Roles = new[] { "gamemaster" } },
                 Stats = [new StatRecord { StatId = 54, StatValue = 37 }],
                 UploadedNanoIds = [5],
                 ActiveNanos = [new ActiveNanoRecord()],

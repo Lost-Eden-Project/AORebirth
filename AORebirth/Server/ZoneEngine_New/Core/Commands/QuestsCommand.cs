@@ -46,8 +46,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "quests";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".quests (selected player's active quests) | .quests info <questHash> | .quests info <questId> [characterId] | .quests tp <questId> | .quests done [characterId] | .quests wipe <questHash> [characterId] | .quests drop <questId> [characterId]";
 
         public GmCommandHelp Help { get; } = new(

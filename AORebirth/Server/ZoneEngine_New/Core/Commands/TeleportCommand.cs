@@ -109,10 +109,8 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "tp";
 
-        /// <summary>GM level that runs .tp; <see cref="OnlineCommand"/> offers [TP] links from it.</summary>
-        public const int GmLevel = 1;
-
-        public int RequiredGmLevel => GmLevel;
+        /// <summary>The permission that runs .tp; <see cref="OnlineCommand"/> and /list offer [TP] links to its holders.</summary>
+        public static readonly string Permission = AORebirth.Core.Security.StaffPermission.ForCommand("tp");
 
         public string Usage =>
             ".tp <x> <z> <playfieldId> or .tp <x> <y> <z> <playfieldId> (look-at player if selected) | .tp summon <character name> | .tp to <character name>";

@@ -219,6 +219,30 @@ public sealed class ChatLineFilterTests
         }
     }
 
+    [TestMethod]
+    public void TheShippedGmChannelIsJoinedByTheChatChannelGmPermissionNotByGmLevel()
+    {
+        using var world = new FilterWorld();
+        ChannelDefinition gm = ChannelCatalog.LoadRuntime().Channels.Single(x => x.Type == ChannelType.GM);
+        var roles = AORebirth.Core.Security.StaffRoleCatalog.Parse(
+            """{ "schemaVersion": 1, "roles": { "support": { "permissions": [ "chat.channel.gm" ] }, "builder": { "gmLevel": 1000, "permissions": [ "command.spawn" ] } } }""",
+            "test");
+
+        bool Joins(AORebirth.Core.Security.StaffAccess access)
+        {
+            world.Speaker.Character.Access = access;
+            var context = new ChannelJoinContext(world.Speaker);
+            return gm.Conditions.All(condition => condition.IsMet(context));
+        }
+
+        Assert.IsFalse(Joins(AORebirth.Core.Security.StaffAccess.None), "A player.");
+        Assert.IsFalse(Joins(roles.Resolve(["builder"])), "A high GM level without chat.channel.gm.");
+        Assert.IsTrue(Joins(roles.Resolve(["support"])), "chat.channel.gm with no GM level.");
+        Assert.AreEqual(1000, roles.Resolve(["builder"]).GmLevel);
+        world.Speaker.Character.Access = roles.Resolve(["builder"]);
+        Assert.AreEqual(1000, world.Speaker.Character.CharacterGMLevel, "The chat GM flag is the roles' GM level.");
+    }
+
     static string Hex(byte[] bytes) => Convert.ToHexString(bytes);
 
     /// <summary>The client's channel line: type, channel id, text, block.</summary>
@@ -328,9 +352,8 @@ public sealed class ChatLineFilterTests
             var client = new CapturingClient(server);
             client.Character.CharacterId = id;
             client.Character.characterName = name;
-            // A player, set here so no database is asked for the GM level.
-            client.Character.GetType().GetField("characterGMLevel", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(client.Character, 0);
+            // A player, set here so no database is asked for the GM roles.
+            client.Character.Access = AORebirth.Core.Security.StaffAccess.None;
             bool registered = (bool)typeof(ChatServer).GetMethod("RegisterClient", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(server, new object[] { client })!;
             Assert.IsTrue(registered);

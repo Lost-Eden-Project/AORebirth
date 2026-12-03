@@ -80,6 +80,9 @@ namespace ZoneEngine_New.Tests
             Player gm = world.Player(1, "Gm");
             Player target = world.Player(2, "Target");
             gm.SetTarget(target.Identity);
+            gm.Access = AORebirth.Core.Security.StaffRoleCatalog.Parse(
+                """{ "schemaVersion": 1, "roles": { "senior": { "gmLevel": 100, "permissions": [ "command.set", "set.other" ] } } }""",
+                "test").Resolve(["senior"]);
             var session = new RecordingZoneSession();
 
             new SetCommand().Execute(new GmCommandContext(session, gm, ["health", "250"]));
@@ -96,6 +99,9 @@ namespace ZoneEngine_New.Tests
             Player gm = world.Player(1, "Gm");
             NpcCharacter npc = world.Npc(9, "Leet");
             gm.SetTarget(npc.Identity);
+            gm.Access = AORebirth.Core.Security.StaffRoleCatalog.Parse(
+                """{ "schemaVersion": 1, "roles": { "senior": { "gmLevel": 100, "permissions": [ "command.set", "set.other" ] } } }""",
+                "test").Resolve(["senior"]);
 
             new SetCommand().Execute(new GmCommandContext(new RecordingZoneSession(), gm, ["level", "42"]));
 

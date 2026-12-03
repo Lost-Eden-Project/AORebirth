@@ -51,9 +51,8 @@ namespace ChatEngine.CoreClient
     {
         #region Fields
 
-        /// <summary>
-        /// </summary>
-        private int characterGMLevel = -1;
+        /// <summary>The account's GM roles, read once per chat login; null until first asked.</summary>
+        private AORebirth.Core.Security.StaffAccess access;
 
         /// <summary>
         /// </summary>
@@ -87,19 +86,36 @@ namespace ChatEngine.CoreClient
         #region Public Properties
 
         /// <summary>
+        /// The GM roles ChatServer loaded from Config/GmRoles.json, which every character's account roles resolve against.
         /// </summary>
-        public int CharacterGMLevel
+        public static AORebirth.Core.Security.StaffRoleCatalog RoleCatalog { get; set; } = AORebirth.Core.Security.StaffRoleCatalog.Empty;
+
+        /// <summary>
+        /// The account's GM roles (account_roles) resolved against <see cref="RoleCatalog"/>: read once per chat login,
+        /// so a role granted or revoked meanwhile applies to chat at the next login.
+        /// </summary>
+        public AORebirth.Core.Security.StaffAccess Access
         {
             get
             {
-                if (this.characterGMLevel == -1)
+                AORebirth.Core.Security.StaffAccess current = System.Threading.Volatile.Read(ref this.access);
+                if (current == null)
                 {
-                    this.characterGMLevel = LoginDataDao.Instance.GetByCharacterId((int)this.CharacterId).GM;
+                    current = RoleCatalog.Resolve(LoginDataDao.Instance.GetRolesByCharacterId((int)this.CharacterId));
+                    System.Threading.Volatile.Write(ref this.access, current);
                 }
 
-                return this.characterGMLevel;
+                return current;
+            }
+
+            set
+            {
+                System.Threading.Volatile.Write(ref this.access, value);
             }
         }
+
+        /// <summary>The highest GM level among the account's roles; above 0 marks the character a GM in chat.</summary>
+        public int CharacterGMLevel => this.Access.GmLevel;
 
         /// <summary>
         /// </summary>

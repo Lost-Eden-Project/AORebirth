@@ -24,8 +24,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "staticdungeon";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".staticdungeon list | enter <entrance instance> | reset <instance playfield>";
 
         public GmCommandHelp Help { get; } = new(

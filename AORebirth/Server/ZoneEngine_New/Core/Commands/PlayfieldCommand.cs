@@ -30,8 +30,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "playfield";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".playfield reload [playfieldId] | .playfield spawns reload [playfieldId]";
 
         public GmCommandHelp Help { get; } = new(

@@ -92,7 +92,7 @@ namespace ChatEngine.PacketHandlers
                     channel,
                     client.Character.CharacterId,
                     client.Character.characterName,
-                    client.Character.CharacterGMLevel,
+                    client.Character.Access,
                     text) != true)
             {
                 // A CantSend channel (ChatChannels.json "Flags") carries only server lines, such as Notum Wars' "All

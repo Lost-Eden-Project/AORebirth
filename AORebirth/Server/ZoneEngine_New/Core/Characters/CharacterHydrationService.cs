@@ -24,6 +24,7 @@ namespace ZoneEngine_New.Core.Characters
         private readonly IPetNameRepository? _petNames;
         private readonly IBagNameRepository? _bagNames;
         private readonly ZoneEngine_New.Core.Organizations.IOrganizationStore? _organizations;
+        private readonly AORebirth.Core.Security.StaffRoleCatalog _roles;
         private readonly IZoneLogger _logger;
 
         public CharacterHydrationService(
@@ -40,9 +41,11 @@ namespace ZoneEngine_New.Core.Characters
             INanoLineLockRepository? nanoLineLocks = null,
             IPetNameRepository? petNames = null,
             ZoneEngine_New.Core.Organizations.IOrganizationStore? organizations = null,
-            IBagNameRepository? bagNames = null)
+            IBagNameRepository? bagNames = null,
+            AORebirth.Core.Security.StaffRoleCatalog? roles = null)
         {
             _bagNames = bagNames;
+            _roles = roles ?? AORebirth.Core.Security.StaffRoleCatalog.Empty;
             ArgumentNullException.ThrowIfNull(skillLocks);
             ArgumentNullException.ThrowIfNull(characters);
             ArgumentNullException.ThrowIfNull(stats);
@@ -74,6 +77,10 @@ namespace ZoneEngine_New.Core.Characters
             CharacterRecord? character = _characters.GetById(characterId);
             if (character == null || character.Playfield <= 0)
                 return null;
+
+            // GM roles are resolved here, at every zone-in, so a role granted or revoked meanwhile (or a role changed in
+            // GmRoles.json) applies at the next login even when no refresh reached this zone.
+            character = character with { Access = _roles.Resolve(character.Roles) };
 
             var stats = RestoreLegacyDefaults(_stats.GetForCharacter(characterId));
 

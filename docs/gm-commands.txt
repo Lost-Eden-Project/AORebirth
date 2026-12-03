@@ -124,16 +124,23 @@ The target is an account or character name; use `account:NAME` or `char:NAME` wh
 - `.shutdown abort` — Cancel a scheduled shutdown.
 - Countdown lines go to chat and to the announcement window.
 
-## Required GM levels
+## Roles
 
-- Most commands require **GM level 1**.
-- `.online` is available to everyone (**GM level 0**).
-- `.set` on another character requires **GM level 100**.
-- `.set` cannot change `GmLevel`.
-- `.visibility` and `.account` (`info`, `suspend`, `history`) require **GM level 100**.
-- `.account ban` and `.account unban` require **GM level 1000**.
-- `.shutdown` requires **GM level 1000**.
-- These are the built-in levels. `Config/GmPermissions.json` (beside the GameData tree, else beside the process; loaded at startup) can override the level of any command by name, and of actions such as setting another character's stats.
+- `.role list` — The GM roles and their GM levels.
+- `.role info <role>` — Every permission a role gives.
+- `.role show <target>` — The roles an account holds.
+- `.role grant <target> <role>` / `.role revoke <target> <role>` — Give or take a role (needs `role.grant`, and every permission and the GM level of that role).
+- LoginEngine console: `roles [username]`, `grantrole <username> <role>`, `revokerole <username> <role>` (the way to make the first administrator).
+
+## Permissions
+
+- GM commands are authorized by **roles**, not GM levels. Roles are defined in `Config/GmRoles.json` (beside the GameData tree, else beside the process); which account holds which role is the `account_roles` table.
+- `.name` needs the permission `command.name`. Actions inside commands have their own: `set.other` (`.set` on another character), `account.info`, `account.suspend`, `account.history`, `account.ban`, `account.unban`, `role.grant`.
+- Chat: `chat.channel.gm` joins the GM channel, `chat.channel.any` joins any raid or organization channel.
+- The `everyone` role applies to every account (`.online`, `.bug`).
+- A character's GmLevel (the client's GM flag) is the highest GM level among its account's roles. `.set` cannot change it.
+- Shipped roles: `gamemaster` (old GM level 1), `senior_gm` (old 100), `admin` (old 1000, every permission), plus `support`, `moderator`, `event_host` and `developer`.
+- A role change applies at once to the account's characters in play on every zone, and to chat at the next login.
 
 Source-verified against the command groups registered in
 [ZoneEngine_New/Program.cs](AORebirth/Server/ZoneEngine_New/Program.cs)

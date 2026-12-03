@@ -18,6 +18,17 @@ namespace ZoneEngine_New.Core.GameData
         public const int CanMove = 0x4;
 
         public static bool IsImmobile(int features) => (features & CanMove) == 0;
+
+        /// <summary>
+        /// Set on bodies nobody may attack: 9 of the client's 1470 MonsterData records, the invisible effect bodies such
+        /// as 259399 (Alien Napalm, Searing Flame, Strange Mist, Unicorn Energy Accumulator) and the ice obelisks. It is
+        /// the bit the client reads from stat 224 to refuse its own attack ("You cannot attack this target.",
+        /// Gamecode.dll 0x100699ed); <see cref="Helpers.CombatRules.CanAttack"/> refuses pets, nanos, taunts and
+        /// specials on it the same way.
+        /// </summary>
+        public const int CantBeAttacked = 0x20000000;
+
+        public static bool IsUnattackable(int features) => (features & CantBeAttacked) != 0;
     }
 
     /// <summary>

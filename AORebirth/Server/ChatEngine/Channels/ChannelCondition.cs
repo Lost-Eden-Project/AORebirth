@@ -28,6 +28,9 @@ namespace ChatEngine.Channels
 
         public int GmLevel => this.Client.Character.CharacterGMLevel;
 
+        /// <summary>Whether the account's GM roles give <paramref name="permission"/>.</summary>
+        public bool Has(string permission) => this.Client.Character.Access.Has(permission);
+
         public int Stat(int statId)
         {
             if (!this.stats.TryGetValue(statId, out int value))
@@ -112,6 +115,19 @@ namespace ChatEngine.Channels
             int level = context.GmLevel;
             return level >= this.min && level <= this.max;
         }
+    }
+
+    /// <summary>The account's GM roles give a permission.</summary>
+    internal sealed class PermissionChannelCondition : ChannelCondition
+    {
+        private readonly string permission;
+
+        public PermissionChannelCondition(string permission)
+        {
+            this.permission = permission;
+        }
+
+        public override bool IsMet(ChannelJoinContext context) => context.Has(this.permission);
     }
 
     /// <summary>At least one nested condition passes.</summary>

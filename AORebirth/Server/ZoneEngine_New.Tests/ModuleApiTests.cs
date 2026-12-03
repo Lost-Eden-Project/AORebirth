@@ -231,27 +231,37 @@ public sealed class ModuleApiTests
     }
 
     [TestMethod]
-    public void ModuleGmCommandRunsThroughTheDispatcherWithItsGmLevel()
+    public void ModuleGmCommandRunsThroughTheDispatcherWithItsPermission()
     {
         using var rig = new Rig();
         Player player = rig.AddPlayer(905, new Vector3(10, 0, 10));
         ZoneModuleHost host = rig.ModuleHost();
         IReadOnlyList<string>? seen = null;
+        bool? mayReset = null;
         Register(host, "Example", new AORebirth.Modules.Commands.ModuleGmCommand
         {
             Name = "hello", RequiredGmLevel = 2, Summary = "Says hello.",
-            Execute = run => { seen = run.Args; run.Reply("hi " + run.CharacterId); }
+            Execute = run => { seen = run.Args; mayReset = run.HasPermission("example.reset"); run.Reply("hi " + run.CharacterId); }
         });
         var dispatcher = new ZoneEngine_New.Core.Commands.GmCommandDispatcher([new BuiltIn("spawn")], host, new StubLogger());
+        AORebirth.Core.Security.StaffRoleCatalog roles = AORebirth.Core.Security.StaffRoleCatalog.Parse(
+            """{ "schemaVersion": 1, "roles": { "other": { "gmLevel": 2, "permissions": [ "command.spawn" ] }, "greeter": { "gmLevel": 1, "permissions": [ "command.hello" ] }, "resetter": { "permissions": [ "example.*" ] } } }""",
+            "test");
 
-        player.Stats.Set(CharacterStat.GmLevel, 1);
+        // Its old RequiredGmLevel no longer decides: a GM level 2 role without command.hello is refused.
+        player.Access = roles.Resolve(["other"]);
         dispatcher.TryExecute(rig.Session(905), player, "HELLO", ["a"]);
-        Assert.IsNull(seen, "Below the command's GM level.");
+        Assert.IsNull(seen, "No role gives command.hello.");
 
-        player.Stats.Set(CharacterStat.GmLevel, 2);
+        player.Access = roles.Resolve(["greeter"]);
         dispatcher.TryExecute(rig.Session(905), player, "hello", ["a", "b"]);
         CollectionAssert.AreEqual(new[] { "a", "b" }, seen!.ToArray());
         Assert.IsTrue(rig.Session(905).Bodies.OfType<ChatTextMessage>().Any(m => m.Text == "hi 905"));
+        Assert.IsFalse(mayReset, "The module asks for its own action permissions.");
+
+        player.Access = roles.Resolve(["greeter", "resetter"]);
+        dispatcher.TryExecute(rig.Session(905), player, "hello", []);
+        Assert.IsTrue(mayReset);
     }
 
     [TestMethod]
@@ -300,7 +310,6 @@ public sealed class ModuleApiTests
     sealed class BuiltIn(string name) : ZoneEngine_New.Core.Commands.IGmCommand
     {
         public string Name => name;
-        public int RequiredGmLevel => 1;
         public string Usage => "." + name;
         public ZoneEngine_New.Core.Commands.GmCommandHelp Help { get; } = new("Built-in.", [], []);
         public void Execute(ZoneEngine_New.Core.Commands.GmCommandContext context) { }

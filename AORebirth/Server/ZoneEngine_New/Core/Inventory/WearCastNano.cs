@@ -47,6 +47,23 @@ namespace ZoneEngine_New.Core.Inventory
                 ApplyEvent(wearer, item, EventType.OnWield, items, inventory);
         }
 
+        /// <summary>
+        /// An NPC's death runs its equipment's OnTerminate cast functions as the NPC, still standing where it fell: The
+        /// Great Ice Golem's wearable 296315 area-casts Chill of the Ice Golem 296314 (radius 40) on the players around it.
+        /// </summary>
+        public static void ApplyDeath(
+            NpcCharacter npc,
+            IItemBuilder items,
+            IInventoryRepository inventory)
+        {
+            ArgumentNullException.ThrowIfNull(npc);
+            ArgumentNullException.ThrowIfNull(items);
+            ArgumentNullException.ThrowIfNull(inventory);
+
+            foreach (KeyValuePair<int, Item> slot in npc.Equipment.EnumerateSlots())
+                ApplyEvent(npc, slot.Value, EventType.OnTerminate, items, inventory);
+        }
+
         static void ApplyEvent(
             Character wearer,
             Item item,

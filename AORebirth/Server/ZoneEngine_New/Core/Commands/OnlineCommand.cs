@@ -24,23 +24,16 @@ namespace ZoneEngine_New.Core.Commands
         readonly ZoneEngine_New.Core.World.WorldLink? _world;
         readonly ConcurrentDictionary<int, DateTime> _lastUseUtc = new();
 
-        /// <summary>The GM level that runs .tp, so the list offers teleport links only to those who can use them.</summary>
-        readonly int _teleportGmLevel;
-
-        public OnlineCommand(Lazy<PlayfieldManager> playfields, ZoneEngine_New.Core.World.WorldLink? world = null,
-            Configuration.GmPermissions? permissions = null)
+        public OnlineCommand(Lazy<PlayfieldManager> playfields, ZoneEngine_New.Core.World.WorldLink? world = null)
         {
             ArgumentNullException.ThrowIfNull(playfields);
             _playfields = playfields;
             _world = world;
-            _teleportGmLevel = permissions?.CommandLevel("tp", TeleportCommand.GmLevel) ?? TeleportCommand.GmLevel;
         }
 
         internal sealed record Entry(string Name, bool Teleportable, int Level, int Profession);
 
         public string Name => "online";
-
-        public int RequiredGmLevel => 0;
 
         public string Usage => ".online";
 
@@ -67,7 +60,8 @@ namespace ZoneEngine_New.Core.Commands
             }
 
             _lastUseUtc[callerId] = nowUtc;
-            bool canTeleport = context.Player.Stats.GetOrZero(CharacterStat.GmLevel) >= _teleportGmLevel;
+            // Teleport links only for those who can use them.
+            bool canTeleport = context.Has(TeleportCommand.Permission);
 
             // Characters hidden with .visibility off are left off the list for players; GMs still see them.
             bool showHidden = context.Player.IsGm;

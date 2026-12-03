@@ -19,7 +19,6 @@ namespace ZoneEngine_New.Core.Commands
         public string Name => "shutdown";
 
         /// <summary>Stopping the whole engine is reserved for top-level GMs.</summary>
-        public int RequiredGmLevel => 1000;
 
         public string Usage => ".shutdown <seconds> | .shutdown abort";
 

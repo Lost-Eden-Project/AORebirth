@@ -991,6 +991,10 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
             if (!source.IsPlayer && source is not NpcCharacter { PetOwner: Player })
                 return false;
+            // A taunt is an attack: an NPC its source may not attack (an Alien Napalm, a gas-shielded or Immortal one)
+            // takes no hate from it, whatever item or nano carried it (an Aggression Enhancer used on it directly).
+            if (!CombatRules.CanAttack(source, npc))
+                return false;
             if (!spell.TryReadInt(0, out int amount) || amount <= 0)
                 return false;
 

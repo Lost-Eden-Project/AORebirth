@@ -48,7 +48,7 @@ namespace ZoneEngine_New.Core.Accounts
         string Account,
         DateTime Created,
         string Email,
-        int GmLevel,
+        IReadOnlyList<string> Roles,
         int Expansions,
         int AllowedCharacters,
         int Flags,
@@ -181,7 +181,7 @@ namespace ZoneEngine_New.Core.Accounts
         {
             using MySqlConnection connection = Open();
             LoginRow? login = connection.QuerySingleOrDefault<LoginRow>(
-                "SELECT Id, Username, CreationDate, Email, GM, Expansions, AllowedCharacters, Flags FROM login WHERE Username=@Account LIMIT 1",
+                "SELECT Id, Username, CreationDate, Email, Expansions, AllowedCharacters, Flags FROM login WHERE Username=@Account LIMIT 1",
                 new { Account = account });
             if (login == null)
                 return null;
@@ -202,7 +202,9 @@ namespace ZoneEngine_New.Core.Accounts
                     })
                 .Select(row => new AccountCharacter(row.Id, row.Name, row.Level, row.Profession, row.PlayfieldId, row.Online != 0))
                 .ToArray();
-            return new AccountDetails(login.Id, login.Username, login.CreationDate, login.Email, login.GM, login.Expansions,
+            string[] roles = connection.Query<string>("SELECT Role FROM account_roles WHERE AccountId=@Id ORDER BY Role",
+                new { login.Id }).ToArray();
+            return new AccountDetails(login.Id, login.Username, login.CreationDate, login.Email, roles, login.Expansions,
                 login.AllowedCharacters, login.Flags, characters);
         }
 
@@ -263,8 +265,6 @@ namespace ZoneEngine_New.Core.Accounts
             public DateTime CreationDate { get; set; }
 
             public string Email { get; set; } = string.Empty;
-
-            public int GM { get; set; }
 
             public int Expansions { get; set; }
 

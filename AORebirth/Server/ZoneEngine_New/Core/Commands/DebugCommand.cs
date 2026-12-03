@@ -23,8 +23,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "debug";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".debug [watchdog|tick] [on|off]";
 
         public GmCommandHelp Help { get; } = new(

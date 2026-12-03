@@ -8,6 +8,8 @@ namespace ZoneEngine_New.Core.Commands
 
     using LostEden.Protocol.GameData;
 
+    using AORebirth.Core.Security;
+
     using ZoneEngine_New.Core.Accounts;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Network;
@@ -15,19 +17,15 @@ namespace ZoneEngine_New.Core.Commands
     /// <summary>
     /// <c>.account suspend|ban|unban|history</c>: account suspensions and bans. The target is an account or character name
     /// (<c>account:NAME</c> / <c>char:NAME</c> when a name is both). Database work runs on a worker thread and the answer
-    /// comes back on the GM's own tick. Banning and unbanning need <see cref="BanGmLevel"/>; the command itself
-    /// (suspend, history) needs <see cref="RequiredGmLevel"/>.
+    /// comes back on the GM's own tick. Besides command.account, each action needs its own permission: account.info,
+    /// account.suspend, account.ban, account.unban, account.history.
     /// </summary>
     public sealed class AccountCommand(AccountSanctionService sanctions) : IGmCommand
     {
-        /// <summary>The GM level <c>ban</c> and <c>unban</c> need, above the command's own.</summary>
-        public const int BanGmLevel = 1000;
 
         const int HistoryShown = 15;
 
         public string Name => "account";
-
-        public int RequiredGmLevel => 100;
 
         public string Usage => ".account info <target> | suspend <target> <duration> [reason] | ban <target> [reason] | unban <target> [reason] | history <target>";
 
@@ -36,8 +34,8 @@ namespace ZoneEngine_New.Core.Commands
             [
                 new(".account info <target>", "The account, its status and its characters."),
                 new(".account suspend <target> <duration> [reason]", "Suspends the account for a time and removes its characters in play."),
-                new(".account ban <target> [reason]", "Bans the account permanently (GM level 1000)."),
-                new(".account unban <target> [reason]", "Lifts every active suspension and ban (GM level 1000)."),
+                new(".account ban <target> [reason]", "Bans the account permanently (account.ban)."),
+                new(".account unban <target> [reason]", "Lifts every active suspension and ban (account.unban)."),
                 new(".account history <target>", "Whether the account can log in, and its sanctions, newest first."),
             ],
             [
@@ -50,7 +48,8 @@ namespace ZoneEngine_New.Core.Commands
             ],
             "The target is an account or character name. Use account:NAME or char:NAME when a name is both. "
             + "Durations: s, m, h, d, w, combined like 1d12h (60 seconds to ten years). "
-            + "Sanctions block login on every zone; characters in play are removed at once here and within a minute elsewhere.");
+            + "Sanctions block login on every zone; characters in play are removed at once here and within a minute elsewhere. "
+            + "Each action needs its own permission: account.info, account.suspend, account.ban, account.unban, account.history.");
 
         public void Execute(GmCommandContext context)
         {
@@ -60,15 +59,14 @@ namespace ZoneEngine_New.Core.Commands
             switch (action)
             {
                 case "suspend":
+                    if (!context.Require(StaffPermission.AccountSuspend))
+                        return;
                     Suspend(context, args);
                     return;
                 case "ban":
                 case "unban":
-                    if (context.Player.Stats.GetOrZero(CharacterStat.GmLevel) < BanGmLevel)
-                    {
-                        GmCommandFeedback.SendError(context.Session, context.Player, ".account " + action + " needs GM level " + BanGmLevel + ".");
+                    if (!context.Require(action == "ban" ? StaffPermission.AccountBan : StaffPermission.AccountUnban))
                         return;
-                    }
 
                     if (args.Length < 2)
                         break;
@@ -78,11 +76,15 @@ namespace ZoneEngine_New.Core.Commands
                         Unban(context, args);
                     return;
                 case "history":
+                    if (!context.Require(StaffPermission.AccountHistory))
+                        return;
                     if (args.Length != 2)
                         break;
                     History(context, args[1]);
                     return;
                 case "info":
+                    if (!context.Require(StaffPermission.AccountInfo))
+                        return;
                     if (args.Length != 2)
                         break;
                     Info(context, args[1]);
@@ -180,7 +182,8 @@ namespace ZoneEngine_New.Core.Commands
                     string.Format(CultureInfo.InvariantCulture, "Account {0} (id {1}), created {2}", details.Account, details.Id,
                         details.Created.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
                     "Email: " + MaskEmail(details.Email),
-                    string.Format(CultureInfo.InvariantCulture, "GM level {0}, expansions {1}, character slots {2}", details.GmLevel,
+                    "Roles: " + (details.Roles.Count == 0 ? "(none)" : string.Join(", ", details.Roles)),
+                    string.Format(CultureInfo.InvariantCulture, "Expansions {0}, character slots {1}",
                         details.Expansions, details.AllowedCharacters),
                     "Status: " + (block == null
                         ? "can log in"

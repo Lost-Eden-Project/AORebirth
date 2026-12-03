@@ -51,8 +51,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "give";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".give item <low> <high> <ql> | .give item <hash> <ql> | .give buff <nanoId> | .give quest <hash> | .give setup <aosetups url>";
 
         public GmCommandHelp Help { get; } = new(

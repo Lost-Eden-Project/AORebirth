@@ -28,8 +28,6 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "gametime";
 
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".gametime [set <hh:mm[:ss]> | set <day> <hh:mm[:ss]> | inc <n>[h|m|d] | dec <n>[h|m|d] | reset]";
 
         public GmCommandHelp Help { get; } = new(

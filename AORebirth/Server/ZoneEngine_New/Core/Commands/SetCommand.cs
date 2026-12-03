@@ -11,22 +11,6 @@ namespace ZoneEngine_New.Core.Commands
     {
         public string Name => "set";
 
-        /// <summary>
-        /// Below this GM level, .set only changes the caller's own stats (built-in; GmPermissions.json actions
-        /// setOtherCharacter overrides it).
-        /// </summary>
-        public const int OtherCharacterGmLevel = 100;
-
-        readonly int _otherCharacterGmLevel;
-
-        public SetCommand(Configuration.GmPermissions? permissions = null)
-        {
-            _otherCharacterGmLevel = permissions?.ActionLevel(Configuration.GmPermissions.SetOtherCharacterAction, OtherCharacterGmLevel)
-                ?? OtherCharacterGmLevel;
-        }
-
-        public int RequiredGmLevel => 1;
-
         public string Usage => ".set <statName|statId> <value>";
 
         public GmCommandHelp Help { get; } = new(
@@ -39,7 +23,7 @@ namespace ZoneEngine_New.Core.Commands
                 new(".set Health 1", "Health to 1."),
                 new(".set 589 4329", "A stat by id."),
             ],
-            "Another character's stats need the GmPermissions.json setOtherCharacter level (100 by default). GmLevel cannot be set this way.");
+            "Another character's stats need the set.other permission. GmLevel cannot be set this way; it comes from GM roles.");
 
         public void Execute(GmCommandContext context)
         {
@@ -62,15 +46,8 @@ namespace ZoneEngine_New.Core.Commands
             if (!context.TryResolveCharacter(out Character subject))
                 return;
 
-            if (!ReferenceEquals(subject, context.Player)
-                && context.Player.Stats.GetOrZero(CharacterStat.GmLevel) < _otherCharacterGmLevel)
-            {
-                GmCommandFeedback.Send(
-                    context.Session,
-                    context.Player,
-                    "Setting another character's stats requires GM level " + _otherCharacterGmLevel + ".");
+            if (!ReferenceEquals(subject, context.Player) && !context.Require(AORebirth.Core.Security.StaffPermission.SetOther))
                 return;
-            }
 
             if (stat == CharacterStat.Level && subject.IsPlayer)
             {

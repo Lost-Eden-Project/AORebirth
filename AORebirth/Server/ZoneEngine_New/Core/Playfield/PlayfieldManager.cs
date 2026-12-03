@@ -158,6 +158,9 @@ namespace ZoneEngine_New.Core.Playfield
 
         public TeamService Teams { get; }
 
+        /// <summary>The spawn state of playfields unloaded for being empty, until they load again.</summary>
+        internal UnloadedSpawnMemory UnloadedSpawns { get; } = new();
+
         /// <summary>This instance's World link; null in tools and tests that run one isolated engine.</summary>
         public ZoneEngine_New.Core.World.WorldLink? World { get; }
 
