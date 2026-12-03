@@ -38,7 +38,14 @@ public enum NpcScriptTrigger
     /// <summary>
     /// Another NPC's <see cref="ScriptOpCode.Signal"/> named this NPC. Filter = event N, or 0 for any.
     /// </summary>
-    Signal = 13
+    Signal = 13,
+
+    /// <summary>
+    /// An item's NpcSayRobotSpeech function (53104) reached this NPC: a player used the item on it. Filter = the
+    /// function's Value, or 0 for any. Alappaa's Bane of Ice 269992 says Value 1 to the Pulsating Ice Obelisk (PSIE),
+    /// which dies of it on live.
+    /// </summary>
+    NpcSay = 14
 }
 
 /// <summary>One compiled verb. Operand meanings per code are documented on <see cref="ScriptOp"/>.</summary>
@@ -246,6 +253,8 @@ public enum NpcScriptTarget
 /// <param name="LevelPerMember">LevelFromGroup's <c>"Use": "Member"</c>: each spawn takes one raid group member's level
 /// plus <paramref name="LevelOffset"/>, the members taken in turn across every such spawn of the runner (ordered by
 /// character id), so a wave's support aliens match the levels of the players they came for.</param>
+/// <param name="AttackOwner">The spawn goes for the NPC that spawned it: that NPC is its first hate and target (in place
+/// of <paramref name="JoinFight"/>), as Alappaa's ambush waves go straight for Sheila Marlene, who fights back.</param>
 public readonly record struct SpawnNpcSpec(
     bool Absolute,
     int Count,
@@ -263,7 +272,8 @@ public readonly record struct SpawnNpcSpec(
     int LevelMax = 300,
     float GroupRange = 150f,
     bool ServerOnly = false,
-    bool LevelPerMember = false);
+    bool LevelPerMember = false,
+    bool AttackOwner = false);
 
 /// <summary>
 /// What a SpawnNpc add remembers of the runner that spawned it, so its kill reaches that runner as AddDied. Only

@@ -547,6 +547,20 @@
         }
       },
       "additionalProperties": false
+    },
+    "teamPlayfields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "maxCopies": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false

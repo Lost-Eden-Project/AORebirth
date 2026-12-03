@@ -88,8 +88,36 @@ namespace ZoneEngine_New.Core.Quests
 
         public int? MissionBit { get; set; }
 
-        /// <summary>Single follow-up quest hash, assigned when this one completes.</summary>
+        /// <summary>Follow-up quest hash, assigned when this one completes.</summary>
         public string? NextStep { get; set; }
+
+        /// <summary>
+        /// Further follow-up quest hashes, each assigned together with <see cref="NextStep"/> when this one completes: live
+        /// hands two steps at once from Alappaa's Kill Three Predator Rogues (J8XK gives SRCQ and J7X8, each with its own
+        /// return). Null or empty: only NextStep.
+        /// </summary>
+        public List<string>? NextSteps { get; set; }
+
+        /// <summary>
+        /// Every follow-up step this quest gives on completion: <see cref="NextStep"/>, then <see cref="NextSteps"/> in
+        /// order, blanks dropped and each hash once.
+        /// </summary>
+        public IReadOnlyList<string> FollowUpSteps()
+        {
+            if (NextSteps is not { Count: > 0 })
+                return string.IsNullOrWhiteSpace(NextStep) ? Array.Empty<string>() : new[] { NextStep };
+
+            var steps = new List<string>(NextSteps.Count + 1);
+            if (!string.IsNullOrWhiteSpace(NextStep))
+                steps.Add(NextStep);
+            foreach (string step in NextSteps)
+            {
+                if (!string.IsNullOrWhiteSpace(step) && !steps.Contains(step))
+                    steps.Add(step);
+            }
+
+            return steps;
+        }
 
         /// <summary>
         /// Hours a template quest stays active after it is assigned, then it expires like a generated one, with the journal

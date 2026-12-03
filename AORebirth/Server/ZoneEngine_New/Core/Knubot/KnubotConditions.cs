@@ -54,7 +54,8 @@ public sealed class KnubotLoadContext(QuestCatalog quests, IGameData gameData, I
 /// <c>quest HASH none|active|done|failed|expired|abandoned</c> (<c>done</c> is the quest's mission bit when it has one,
 /// else a completed journal entry), <c>HasQuest HASH</c> (in the journal now),
 /// <c>HasAnyQuest HASH,HASH,...</c> (any of them in the journal now),
-/// <c>HasCompletedQuest HASH</c> (the quest's mission bit), <c>has ITEMHASH [count]</c>, <c>met</c>.
+/// <c>HasCompletedQuest HASH</c> (the quest's mission bit), <c>has ITEMHASH [count]</c>, <c>met</c>,
+/// <c>InTeam</c> (the player is in a team or raid).
 /// Stat checks are <c>Requirements</c> rows, compiled by <see cref="TryParseRequirements"/>.
 /// </summary>
 public abstract record KnubotCondition(bool Negated)
@@ -174,6 +175,16 @@ public abstract record KnubotCondition(bool Negated)
                 }
 
                 condition = new KnubotMetCondition(negated);
+                return true;
+
+            case "inteam":
+                if (words.Length != 1)
+                {
+                    error = "'InTeam' takes no arguments";
+                    return false;
+                }
+
+                condition = new KnubotInTeamCondition(negated);
                 return true;
 
             default:
@@ -334,4 +345,14 @@ public sealed record KnubotRequirementCondition(ItemRequirement[] Requirements) 
 public sealed record KnubotMetCondition(bool Negated) : KnubotCondition(Negated)
 {
     protected override bool Test(KnubotContext context) => context.Met;
+}
+
+/// <summary>
+/// The player is in a team or raid: Penumbra's Anticipating Six sends nobody into Alappaa alone ("The portal will open for
+/// you as soon as you find yourself in a team with your friends.").
+/// </summary>
+public sealed record KnubotInTeamCondition(bool Negated) : KnubotCondition(Negated)
+{
+    protected override bool Test(KnubotContext context)
+        => context.Player.Playfield?.GetService<Teams.TeamService>()?.TryGetTeamId(context.Player, out _, out _) == true;
 }

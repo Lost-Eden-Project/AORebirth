@@ -74,7 +74,9 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         : player.Motor.CorrectionRefusal switch
                         {
                             Movement.ClientMoveRefusal.Hop => AORebirth.Modules.Events.MovementCorrection.Jump,
-                            Movement.ClientMoveRefusal.Height => AORebirth.Modules.Events.MovementCorrection.Height,
+                            // A floor crossing is a vertical refusal too; modules keep their existing reasons.
+                            Movement.ClientMoveRefusal.Height or Movement.ClientMoveRefusal.Floor
+                                => AORebirth.Modules.Events.MovementCorrection.Height,
                             _ => AORebirth.Modules.Events.MovementCorrection.Speed
                         };
                     Modules.ModuleHooks.MovementCorrected(player,

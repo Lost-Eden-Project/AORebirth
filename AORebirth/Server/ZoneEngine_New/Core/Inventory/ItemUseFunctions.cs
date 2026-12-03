@@ -165,6 +165,8 @@ namespace ZoneEngine_New.Core.Inventory
                         && questUser.Playfield?.GetService<Quests.QuestService>()?.TryGiveSpawnQuest(questUser, spawnQuest) == true;
                 case FunctionType.NpcSocialAnim:
                     return NpcSocialAnim(target, spell);
+                case FunctionType.NpcSayRobotSpeech:
+                    return NpcSay(target, spell);
                 case FunctionType.NpcWipeHateList:
                     return NpcWipeHateList(target);
                 case FunctionType.TauntNpc:
@@ -933,6 +935,23 @@ namespace ZoneEngine_New.Core.Inventory
             return true;
         }
 
+        /// <summary>
+        /// NpcSayRobotSpeech (Text, Value): the text is said to the NPC the function lands on, and its NPC scripts hear
+        /// the Value as <see cref="NpcScripts.NpcScriptTrigger.NpcSay"/>. Alappaa's Bane of Ice 269992 says
+        /// "{stock_pet_attack_accept}", Value 1, to the Pulsating Ice Obelisk; its script decides what that does (live:
+        /// the obelisk dies). Nothing is sent to clients: live shows no chat from the obelisk. False on anyone but an NPC.
+        /// </summary>
+        static bool NpcSay(Character target, ItemSpell spell)
+        {
+            if (target is not NpcCharacter npc || npc.IsDead)
+                return false;
+
+            if (!spell.TryReadInt(1, out int value))
+                value = 0;
+            npc.Scripts?.Raise(NpcScripts.NpcScriptTrigger.NpcSay, value);
+            return true;
+        }
+
         static bool NpcWipeHateList(Character target)
         {
             if (target is not NpcCharacter npc || npc.Brain == null)
@@ -1393,6 +1412,11 @@ namespace ZoneEngine_New.Core.Inventory
             if (destination.PlayfieldId == source.Identity.Instance)
                 return false;
 
+            // A team playfield (Gameplay.json teamPlayfields) takes the team to its own copy and nobody in no team.
+            if (!TryResolveTeamCopy(player, source, destination.PlayfieldId, out int targetPlayfield)
+                || targetPlayfield == source.Identity.Instance)
+                return false;
+
             Vector3 landing;
             Quaternion heading;
             if (destination.Kind == PortalLandingKind.DestinationMidpoint)
@@ -1419,12 +1443,47 @@ namespace ZoneEngine_New.Core.Inventory
             player.Stats.Set(CharacterStat.ExternalDoorInstance, 0, StatDetail.Base, dirty: true);
             player.Rotation = heading;
 
-            return source.GetRequiredService<PlayfieldManager>().WithPlayfield(destination.PlayfieldId, player, destPlayfield =>
+            return source.GetRequiredService<PlayfieldManager>().WithPlayfield(targetPlayfield, player, destPlayfield =>
             {
                 if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
                     return;
                 session.TransferToPlayfield(destPlayfield, landing, heading);
             }, new ZoneEngine_New.Core.World.RemoteArrival(landing, heading, AORebirth.World.Contracts.V1.ArrivalKind.ArrivalTeleport));
+        }
+
+        /// <summary>
+        /// Where a one-way terminal into <paramref name="destinationPlayfield"/> takes <paramref name="player"/>: the
+        /// playfield itself, or, for a Gameplay.json teamPlayfields entry, the player's team's copy
+        /// (<see cref="TeamPlayfieldCopies"/>), which every member of the team reaches and no other team does. False when
+        /// the playfield is a team playfield and the player is in no team, or every copy it may have is taken.
+        /// </summary>
+        internal static bool TryResolveTeamCopy(Player player, Playfield source, int destinationPlayfield, out int target)
+        {
+            target = destinationPlayfield;
+            if (source.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.TeamPlayfields is not { Count: > 0 } rules
+                || !rules.TryGetValue(destinationPlayfield, out ZoneEngine_New.Core.Configuration.GameplayTeamPlayfield? rule))
+                return true;
+
+            if (source.GetService<ZoneEngine_New.Core.Teams.TeamService>() is not { } teams
+                || !teams.TryGetTeamId(player, out int teamId, out _))
+            {
+                LogUtil.Debug(DebugInfoDetail.Network, string.Format(CultureInfo.InvariantCulture,
+                    "Team playfield {0} refused character={1}: not in a team", destinationPlayfield, player.Identity.Instance));
+                return false;
+            }
+
+            PlayfieldManager playfields = source.GetRequiredService<PlayfieldManager>();
+            if (!TeamPlayfieldCopies.TryEnter(teamId, destinationPlayfield, rule.MaxCopies, id => playfields.TryGet(id, out _),
+                    DateTime.UtcNow, out target))
+            {
+                LogUtil.Debug(DebugInfoDetail.Network, string.Format(CultureInfo.InvariantCulture,
+                    "Team playfield {0} refused character={1} team={2}: all {3} copies are taken", destinationPlayfield,
+                    player.Identity.Instance, teamId, rule.MaxCopies));
+                target = destinationPlayfield;
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>

@@ -1,0 +1,2 @@
+- Fixed: Joining a raid into a group other than the first keeps you in that group, and your team window shows later joins and leaves.
+- Changed: Each team entering Alappaa through Penumbra's terminal gets its own copy of Alappaa.

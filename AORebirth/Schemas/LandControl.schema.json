@@ -107,6 +107,9 @@
         "ControllerRegenPercentPerStandingTower": {
           "type": "number"
         },
+        "ControllerHealthPercentPerStandingTower": {
+          "type": "integer"
+        },
         "SideXpBonusMaxPercent": {
           "type": "number"
         },

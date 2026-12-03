@@ -131,6 +131,17 @@
         ],
         "pattern": "^[0-9A-Z_]{4}$"
       },
+      "NextSteps": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string",
+          "pattern": "^[0-9A-Z_]{4}$"
+        },
+        "uniqueItems": true
+      },
       "ExpiresAfterHours": {
         "type": [
           "integer",

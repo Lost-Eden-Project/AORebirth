@@ -140,12 +140,31 @@ namespace ZoneEngine_New.Core.Entities
         public override bool? ResolveRequirement(ItemRequirement requirement)
         {
             ArgumentNullException.ThrowIfNull(requirement);
+            if (requirement.Operator == NpcHashOperator)
+                return HasNpcHash(requirement.Value);
             return (Operator)requirement.Operator switch
             {
                 Operator.MustNotAlliedCombat => !IsAlliedInCombat(),
                 Operator.MustAlliedCombat => IsAlliedInCombat(),
                 _ => base.ResolveRequirement(requirement)
             };
+        }
+
+        /// <summary>
+        /// Requirement operator 104 (no name in the enum): the NPC's template hash, its four characters packed big-endian
+        /// in the value. Bane of Ice 269992 is used only on 1347635525 = 0x50534945 = "PSIE", the Pulsating Ice Obelisk
+        /// (ToUse and its NpcSayRobotSpeech criterion). Only an NPC answers it; every other character fails it.
+        /// </summary>
+        internal const int NpcHashOperator = 104;
+
+        /// <summary>True when the spawn hash or the resolved template's hash is <paramref name="packedHash"/>.</summary>
+        internal bool HasNpcHash(int packedHash)
+        {
+            Span<char> hash = stackalloc char[4];
+            for (int i = 0; i < 4; i++)
+                hash[i] = (char)((packedHash >> (24 - (8 * i))) & 0xFF);
+            return MemoryExtensions.Equals(SpawnHash, hash, StringComparison.Ordinal)
+                || MemoryExtensions.Equals(MobTemplate?.Hash, hash, StringComparison.Ordinal);
         }
 
         bool IsAlliedInCombat() => PetOwner is Player owner ? owner.IsAlliedInCombat() : IsInCombat;

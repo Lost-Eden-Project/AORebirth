@@ -1,0 +1,1 @@
+- Fixed: Monsters in Foreman's attack players of any level on sight; only a worn security clearance card for their area keeps them calm.

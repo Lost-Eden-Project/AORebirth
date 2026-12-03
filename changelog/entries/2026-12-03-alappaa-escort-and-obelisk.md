@@ -1,0 +1,3 @@
+- Fixed: Bane of Ice can be used on the Pulsating Ice Obelisk in Alappaa.
+- Changed: A quest step can now hand out several next steps at once, as in Alappaa where both groups of Spinetooths are given together.
+- Changed: Ambushes during escorts can go straight for the escorted character, who fights back.

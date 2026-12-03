@@ -1,0 +1,1 @@
+- Fixed: In Rubi-Ka missions, skeletons, barrels, bags, crates and other containers always open; only Treasure chests can be locked.

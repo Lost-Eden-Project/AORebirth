@@ -143,7 +143,8 @@ public sealed class MissionChestPopulation
         var registry = world.GetRequiredService<DynelRegistry>();
         var locality = world.GetRequiredService<PlayfieldLocality>();
         var heading = new Random(unchecked(world.Layout.Seed * 31 + 7));
-        // Which chests are locked comes from the seed too (the chest block's LockedChancePercent), at the mission quality.
+        // Which chests are locked comes from the seed too (the chest block's LockedChancePercent), at the mission quality;
+        // only a kind the block's LockableTemplates lists (all kinds when left out) can be locked.
         var locks = new Random(unchecked(world.Layout.Seed * 7349 + 3));
         // A pool-rolled chest kind is drawn as its own template, with its own collision sphere when GameData has one
         // (DynelCollision.json). Without one the radius is 0: those meshes (Barrel 8262, Box 44461, the skeletons and
@@ -160,7 +161,7 @@ public sealed class MissionChestPopulation
                     : (drawn, 0f);
                 kinds[kind] = look;
             }
-            int lockDifficulty = locks.Next(100) < (_chests.LockedChancePercent ?? 0) ? Math.Max(1, _parameters.Quality) : 0;
+            int lockDifficulty = _chests.RollLock(sites[index].Template ?? _chests.ChestTemplate, _parameters.Quality, locks);
             var chest = new Chest(new Identity { Type = IdentityType.Container, Instance = stored[index] }, Chest.LootCapacity, lockDifficulty)
             {
                 Playfield = world,

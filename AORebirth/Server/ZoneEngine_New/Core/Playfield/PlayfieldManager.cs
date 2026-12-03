@@ -504,6 +504,12 @@ namespace ZoneEngine_New.Core.Playfield
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,
                     "Proxy playfield {0} is interior {1} behind door 0x{2:X8} on playfield {3}", playfieldId, resourceId, sourceDoor, sourcePlayfield));
             }
+            else if (TeamPlayfieldCopies.TryDecode(playfieldId, out int copied, out int slot))
+            {
+                resourceId = copied;
+                _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Team copy {0} is playfield {1} slot {2} (team {3})", playfieldId, resourceId, slot, TeamPlayfieldCopies.HolderOf(playfieldId)));
+            }
             else if (ZoneEngine_New.Core.Cities.CityInsides.IsCityInside(playfieldId))
             {
                 if (!ZoneEngine_New.Core.Cities.CityInsides.TryDescribe(playfieldId, out ZoneEngine_New.Core.Cities.CityInsides.Target inside))

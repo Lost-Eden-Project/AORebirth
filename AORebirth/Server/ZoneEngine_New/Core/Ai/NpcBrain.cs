@@ -1194,8 +1194,9 @@ namespace ZoneEngine_New.Core.Ai
             if (player.Motor.State == Movement.MovementState.Sneak && !ZoneEngine_New.Core.Helpers.SpecialAttacks.CanSee(Npc, player))
                 return;
             // A "gray" NPC (below the player's LevelEligibility.json range, the same rule that makes its kill worth
-            // 1 XP) never starts a fight. It still fights back when attacked.
-            if (Teams.TeamLevelEligibility.Current.IsTooLowForMember(
+            // 1 XP) never starts a fight. It still fights back when attacked. An Aggressive NPC starts it anyway.
+            if (!Npc.HasFeature(Mobs.NpcFeature.Aggressive)
+                && Teams.TeamLevelEligibility.Current.IsTooLowForMember(
                     player.Stats.GetOrOne(CharacterStat.Level),
                     Npc.Stats.GetOrOne(CharacterStat.Level)))
                 return;

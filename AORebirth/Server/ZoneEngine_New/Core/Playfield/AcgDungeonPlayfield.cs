@@ -78,6 +78,12 @@ public abstract class AcgDungeonPlayfield : Playfield
     protected AORebirth.World.Collision.DungeonWorldLayout? Dungeon => _dungeon;
 
     /// <summary>
+    /// Each floor's height band when this dungeon's floors stack (<see cref="BuildWorld"/>); null with one floor, floors
+    /// laid side by side, or no rooms. A client move may not leave the floor the server has the character on.
+    /// </summary>
+    public DungeonFloorBands? FloorBands { get; internal set; }
+
+    /// <summary>
     /// Builds the room geometry from the layout's generator, lays its rooms over the locality cells, starts the world
     /// simulation on its collision and takes the baked navmesh. Returns the placed layout, or null when the style's
     /// geometry could not be built (logged by the binder); the dungeon then has no rooms to furnish.
@@ -89,7 +95,10 @@ public abstract class AcgDungeonPlayfield : Playfield
             GameData.RootPath, Identity.Instance, Layout.Generator, Logger);
         _dungeon = dungeon;
         if (dungeon != null)
+        {
             locality.ApplyDungeonRooms(dungeon);
+            FloorBands = DungeonFloorBands.TryCreate(dungeon, Layout.Generator);
+        }
 
         var geometry = DungeonPlayfieldBinder.WithDungeonCollision(Identity.Instance, Geometry, dungeon);
         if (geometry.Collision?.HasCollision == true)

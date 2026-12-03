@@ -113,26 +113,35 @@ public sealed class LandControlTowerTemplateTests
             return template.Stats.GetValueOrDefault((int)stat);
         }
 
-        // The retail capture of 2026-12-03 (InfoPacket MaxHealth, SimpleCharFullUpdate, PlayfieldAllTowers), within rounding.
+        // The retail capture of 2026-12-03 (InfoPacket MaxHealth, SimpleCharFullUpdate, PlayfieldAllTowers), at the
+        // standard template bands plus 250, where the health curve bends (1, 10, 20, 30, 50, 90, 130, 150, 195, 220, 250,
+        // 300), within rounding.
+        Assert.IsTrue(catalog.TryGetLeaf("ELCO", out NpcLeaf leaf));
+        CollectionAssert.AreEqual(new[] { 1, 10, 20, 30, 50, 90, 130, 150, 195, 220, 250, 300 }, leaf.Bands.Select(b => b.Level).ToArray(),
+            "a tower template has the standard bands");
         void Health(string hash, int quality, int retail)
             => Assert.AreEqual(retail, Stat(hash, quality, CharacterStat.MaxHealth), 5.0, hash + " QL" + quality + " health");
         Health("ELCO", 10, 34050);        // Control Tower - Clan, alone on its site
         Health("ELCO", 150, 2005281);
-        Health("SMMS", 125, 205674);      // Simple Missile Turret
-        Health("SMMS", 172, 349613);
-        Health("GUCO", 124, 193508);      // Guardian Conductor of Life
-        Health("GNCA", 266, 5706667);     // Guardian Conductor of Transfer
-        Health("SUTE", 250, 4200000);     // Solar Turret
+        Health("SOTE", 150, 280740);      // Solar Turret
+        Health("GFCS", 150, 267371);      // Guardian Conductor of Transfer
+        Health("GFCS", 195, 401540);      // the conductors' knee: 2,981 a QL below it, 65,426 above
+        Health("SUTE", 250, 4200000);     // Solar Turret at the second knee (106,667 a QL above it)
+        Health("GNCA", 266, 5706667);     // Guardian Conductor of Transfer, between the 250 and 300 bands
 
         Assert.AreEqual(201635, Stat("ELCO", 150, CharacterStat.MonsterData), "a controller below QL 201");
-        Assert.AreEqual(201636, Stat("HBCO", 223, CharacterStat.MonsterData), "and from QL 201");
-        Assert.AreEqual(201342, Stat("HBCO", 223, CharacterStat.Mesh), "the tower mesh goes with the body");
+        Assert.AreEqual(201636, Stat("HBCO", 220, CharacterStat.MonsterData), "and from QL 201");
+        Assert.AreEqual(201342, Stat("HBCO", 220, CharacterStat.Mesh), "the tower mesh goes with the body");
         Assert.AreEqual(201634, Stat("MSCN", 129, CharacterStat.MonsterData), "Massive Cannon Turret");
         Assert.AreEqual(201634, Stat("MICN", 250, CharacterStat.MonsterData), "a turret keeps its body past QL 200");
         Assert.AreEqual(201637, Stat("GTCA", 150, CharacterStat.MonsterData), "Guardian Conductor of Ransacking");
         Assert.AreEqual(117, Stat("GFCS", 150, CharacterStat.Scale), "MonsterScale 117 at QL 150");
         Assert.AreEqual(1497, Stat("ELCO", 150, CharacterStat.MeleeInit), "SpecialAttackWeapon initiative");
         Assert.AreEqual(1148, Stat("GFCS", 150, CharacterStat.MeleeInit), "a conductor's is lower");
+        Assert.AreEqual(1472, Stat("ELCO", 150, CharacterStat.NanoCInit), "and its nano initiative");
+        // Martial Arts, the tower weapons' attack skill: 80% of the most the capture's hits allow (655 at QL 150).
+        Assert.AreEqual(524, Stat("ELCO", 150, CharacterStat.MartialArts));
+        Assert.AreEqual(524, Stat("GFCS", 150, CharacterStat.MartialArts), "alike for every tower kind");
     }
 
     static bool IsTestItem(string name)

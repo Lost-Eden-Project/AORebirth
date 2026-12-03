@@ -103,6 +103,9 @@ namespace ZoneEngine_New.Core.Movement
         Hop,
 
         /// <summary>Higher above the floor than a jump, a fall or a slope explains.</summary>
-        Height
+        Height,
+
+        /// <summary>On another floor of a stacked dungeon than the server put the character on: only a lift changes floor.</summary>
+        Floor
     }
 }

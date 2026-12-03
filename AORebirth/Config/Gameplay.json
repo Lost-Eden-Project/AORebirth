@@ -138,5 +138,8 @@
       { "min": 25000, "raised": "allied with", "lowered": "ally of" },
       { "min": 40000, "raised": "devoted to", "lowered": "champion of" }
     ]
+  },
+  "teamPlayfields": {
+    "4336": { "maxCopies": 32 }
   }
 }

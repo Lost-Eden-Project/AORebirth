@@ -234,8 +234,9 @@ namespace ZoneEngine_New.Core.Commands
                 rows.Add(Row("Template", Safe(template.Hash) + (template.QasInstance != 0 ? ", QAS " + template.QasInstance.ToString(CultureInfo.InvariantCulture) : string.Empty)));
             if (template.MissionBit is int bit)
                 rows.Add(Row("Mission bit", bit.ToString(CultureInfo.InvariantCulture)));
-            if (!string.IsNullOrWhiteSpace(template.NextStep))
-                rows.Add(Row("Next step", Safe(template.NextStep)));
+            IReadOnlyList<string> followUps = template.FollowUpSteps();
+            if (followUps.Count > 0)
+                rows.Add(Row(followUps.Count == 1 ? "Next step" : "Next steps", Safe(string.Join(", ", followUps))));
             if (!string.IsNullOrWhiteSpace(template.Summary))
                 rows.Add(Row("Summary", Safe(template.Summary)));
 
@@ -403,17 +404,24 @@ namespace ZoneEngine_New.Core.Commands
             var previous = new List<string>();
             foreach (QuestTemplate other in _catalog.Templates)
             {
-                if (string.Equals(other.NextStep, template.Hash, StringComparison.Ordinal))
-                    previous.Add(QuestLink(other));
+                foreach (string step in other.FollowUpSteps())
+                {
+                    if (string.Equals(step, template.Hash, StringComparison.Ordinal))
+                    {
+                        previous.Add(QuestLink(other));
+                        break;
+                    }
+                }
             }
 
             rows.Add(DiagAoml.Section("Chain"));
             rows.Add(DiagAoml.Indent + DiagAoml.Field("From", previous.Count == 0 ? none : string.Join(", ", previous)));
-            string next = none;
-            if (!string.IsNullOrWhiteSpace(template.NextStep))
-                next = TryGetTemplate(template.NextStep, out QuestTemplate nextTemplate)
+            var nextSteps = new List<string>();
+            foreach (string step in template.FollowUpSteps())
+                nextSteps.Add(TryGetTemplate(step, out QuestTemplate nextTemplate)
                     ? QuestLink(nextTemplate)
-                    : DiagAoml.Color(DiagAoml.Red, Safe(template.NextStep) + " (not in Quests.json)");
+                    : DiagAoml.Color(DiagAoml.Red, Safe(step) + " (not in Quests.json)"));
+            string next = nextSteps.Count == 0 ? none : string.Join(", ", nextSteps);
             rows.Add(DiagAoml.Indent + DiagAoml.Field("Next", next));
 
             string who = WhoOf(subject);

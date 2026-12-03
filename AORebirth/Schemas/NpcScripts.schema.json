@@ -49,7 +49,7 @@
   "$defs": {
     "trigger": {
       "type": "string",
-      "enum": ["Spawned", "Arrived", "Stuck", "HealthBelow", "Death", "Reset", "CombatStart", "CombatEnd", "NanoEnded", "Timer", "Used", "AddDied", "Dialog", "Signal"]
+      "enum": ["Spawned", "Arrived", "Stuck", "HealthBelow", "Death", "Reset", "CombatStart", "CombatEnd", "NanoEnded", "Timer", "Used", "AddDied", "Dialog", "Signal", "NpcSay"]
     },
     "vector3": {
       "type": "array",
@@ -234,6 +234,7 @@
             "Level": { "type": "integer", "minimum": 1, "description": "Spawn level; omit for the template's own. Not with LevelPercent." },
             "LevelPercent": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Spawn level as a percent of the owner's level, rounded, at least 1. Not with Level." },
             "JoinFight": { "type": "boolean", "default": true, "description": "The spawn takes the owner's current target as its first hate." },
+            "AttackOwner": { "type": "boolean", "default": false, "description": "The spawn goes for the NPC that spawned it: that NPC is its first hate and target (in place of JoinFight), as Alappaa's ambush waves go for Sheila Marlene. The owner fights back and can be killed." },
             "Tag": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Names the spawns for the owner's AddDied handlers (case-sensitive, program-local); several SpawnNpc may share one." }
           }
         },
@@ -462,7 +463,7 @@
         "EveryMs": { "$ref": "#/$defs/range", "description": "Timer: period in ms (at least 100), re-armed after each run." },
         "Tag": { "type": "string", "minLength": 1, "maxLength": 32, "description": "AddDied: only adds whose SpawnNpc carried this Tag; omit for any add. Must match a SpawnNpc Tag in the same program." },
         "DelayMs": { "type": "integer", "minimum": 0, "maximum": 3600000, "default": 0, "description": "AddDied: the handler starts this long after the kill, without holding the NPC's other handlers meanwhile." },
-        "Event": { "type": "integer", "minimum": 1, "description": "Dialog: only the Knubot {npcevent N} with this N; Signal: only a Signal verb with this Event. Omit for any event." },
+        "Event": { "type": "integer", "minimum": 1, "description": "Dialog: only the Knubot {npcevent N} with this N; Signal: only a Signal verb with this Event; NpcSay: only an item NpcSayRobotSpeech function with this Value. Omit for any event." },
         "Once": { "type": "boolean", "default": false },
         "CooldownMs": { "type": "integer", "minimum": 0, "default": 0 },
         "ChancePercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 100 },

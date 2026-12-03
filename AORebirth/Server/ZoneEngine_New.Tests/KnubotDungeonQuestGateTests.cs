@@ -298,7 +298,7 @@ public sealed class KnubotDungeonQuestGateTests
             "Every dungeon quest is given once the gate is released.");
     }
 
-    sealed class Rig : IDisposable
+    internal sealed class Rig : IDisposable
     {
         internal readonly Player Player;
         internal readonly QuestCatalog Catalog;
@@ -311,14 +311,16 @@ public sealed class KnubotDungeonQuestGateTests
         readonly Playfield _world = Blank<Playfield>();
         readonly PlayfieldManager _manager = Blank<PlayfieldManager>();
         readonly InventoryFlushService _flush;
-        readonly QuestDungeonService _dungeons;
+        readonly QuestDungeonService? _dungeons;
         readonly ServiceProvider _services;
         readonly string _cacheRoot = Path.Combine(Path.GetTempPath(), "aorebirth-knubot-dungeon-" + Guid.NewGuid().ToString("N"));
         long _clock = 1_000_000;
 
         /// <param name="completion">Wires quest completion: a mission DAO that stores every earn and reward, and a
         /// snapshot service with no repository behind it (the quests completed here change no stats).</param>
-        internal Rig(bool completion = false)
+        /// <param name="dungeons">Builds the dungeon service (Inconclusive without dungeon quest 829N and a working
+        /// dungeon generator); false for tests of plain quests only.</param>
+        internal Rig(bool completion = false, bool dungeons = true)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             var data = new GameDataStore(Log, null, root);
@@ -326,7 +328,7 @@ public sealed class KnubotDungeonQuestGateTests
             var templates = new Templates();
             var ids = new Ids();
             var catalog = Catalog = new QuestCatalog(data, Log);
-            if (!catalog.TryGet(QuestHash, out QuestTemplate template) || template.Dungeon == null)
+            if (dungeons && (!catalog.TryGet(QuestHash, out QuestTemplate template) || template.Dungeon == null))
                 Assert.Inconclusive("The runtime GameData at " + root + " has no dungeon quest " + QuestHash + ".");
 
             Player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = CharacterId }, Log, items) { FirstName = "Gate" };
@@ -374,9 +376,9 @@ public sealed class KnubotDungeonQuestGateTests
                 : new QuestService(catalog, Store, items, _flush, Log);
             var minter = new HashItemMinter(data, templates, items);
             var layouts = new DungeonLayoutGenerator(data, Log);
-            if (!layouts.IsAvailable)
+            if (dungeons && !layouts.IsAvailable)
                 Assert.Inconclusive("The runtime GameData at " + root + " cannot generate mission dungeons.");
-            _dungeons = new QuestDungeonService(Store, Quests, MissionDestinationCatalog.Load(root), layouts,
+            _dungeons = !dungeons ? null : new QuestDungeonService(Store, Quests, MissionDestinationCatalog.Load(root), layouts,
                 items, ids, _flush, actions, new Lazy<PlayfieldManager>(() => _manager), data, Log, minter);
 
             string? overrideRoot = Environment.GetEnvironmentVariable(KnubotCatalog.OverrideVariable);
@@ -502,7 +504,7 @@ public sealed class KnubotDungeonQuestGateTests
 
         public void Dispose()
         {
-            _dungeons.Dispose();
+            _dungeons?.Dispose();
             _flush.Dispose();
             _services.Dispose();
             try
@@ -516,7 +518,7 @@ public sealed class KnubotDungeonQuestGateTests
         }
     }
 
-    sealed class Store : ICharacterQuestStore
+    internal sealed class Store : ICharacterQuestStore
     {
         internal int Assigned;
         internal GeneratedQuestRow? Generated;
@@ -548,7 +550,7 @@ public sealed class KnubotDungeonQuestGateTests
         public void CloseCharacterQuests(string questId, int state, long nowUtcTicks) { }
     }
 
-    sealed class Logger : IZoneLogger
+    internal sealed class Logger : IZoneLogger
     {
         readonly object _sync = new();
         internal readonly List<string> Information = [];
@@ -573,7 +575,7 @@ public sealed class KnubotDungeonQuestGateTests
         public IZoneLogger CreateForPlayfield(int playfieldId) => this;
     }
 
-    sealed class Session : IZoneSession
+    internal sealed class Session : IZoneSession
     {
         internal readonly List<MessageBody> Sent = [];
         public SessionState State { get; set; } = SessionState.InPlay;

@@ -124,5 +124,14 @@ namespace ZoneEngine_New.Core.Mobs
         /// so it cannot be farmed from safety. For bosses whose fight runs round cover.
         /// </summary>
         StickyAggro,
+
+        /// <summary>
+        /// Attacks players on sight whatever their level: a "gray" NPC (below the player's LevelEligibility.json range)
+        /// otherwise never starts a fight, and with this one it does. Every other proximity rule still applies: it needs
+        /// aggressiveness of its own (BreedHostility above 0) or the guard rule, <see cref="Passive"/> wins over it, and
+        /// a player wearing one of its MonsterCombatRules.json "IgnoresWearers" items (a clearance card) is still let be.
+        /// For dungeons whose monsters guard the place from everyone (Foreman's).
+        /// </summary>
+        Aggressive,
     }
 }

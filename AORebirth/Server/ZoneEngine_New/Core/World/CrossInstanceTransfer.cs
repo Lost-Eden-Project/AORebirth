@@ -153,6 +153,8 @@ namespace ZoneEngine_New.Core.World
                         clientPlayfieldId = destinationPlayfield;
                     if (ZoneEngine_New.Core.Cities.CityInsides.TryDescribe(destinationPlayfield, out ZoneEngine_New.Core.Cities.CityInsides.Target inside))
                         clientPlayfieldId = inside.ResourceId;
+                    if (ZoneEngine_New.Core.Playfield.TeamPlayfieldCopies.TryDecode(destinationPlayfield, out int copied, out _))
+                        clientPlayfieldId = copied;
 
                     foreach (byte[] packet in session.PrepareRemoteTransferPackets(player, landing, heading, clientPlayfieldId,
                         address, (ushort)reply.Target.Port))

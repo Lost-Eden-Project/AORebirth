@@ -37,6 +37,7 @@ namespace ZoneEngine_New.Tests
         const int Alpha = 258739;
         const int Beta = 258784;
         const int Gamma = 258785;
+        const string AggressiveHash = "CLRX";
 
         [TestMethod]
         public void MonsterLetsAPlayerWearingItsCardPassAndStillPullsOneWithout()
@@ -108,6 +109,40 @@ namespace ZoneEngine_New.Tests
             Assert.IsTrue(next.Brain.Hate.Contains(wearer.Identity), "a player who took the card off still passed");
         }
 
+        /// <summary>
+        /// Team request 69: a Foreman's monster gray to a higher-level player still pulls them when its rules list
+        /// "Aggressive"; only the clearance card lets them pass. Without the feature a gray monster leaves them alone.
+        /// </summary>
+        [TestMethod]
+        public void AnAggressiveGrayMonsterPullsAHigherLevelPlayerUnlessTheyWearItsCard()
+        {
+            using var world = new World();
+            NpcCharacter plain = world.Npc(LowerAreaHash, 1001);
+            NpcCharacter aggressive = world.Npc(LowerAreaHash, 1002, aggressive: true);
+            Player bare = world.Player(51, level: 220);
+            Player wearer = world.Player(52, level: 220);
+            Assert.IsTrue(wearer.Inventory.Equipment.Add(1, Card(Alpha)));
+            Assert.IsTrue(ZoneEngine_New.Core.Teams.TeamLevelEligibility.Current.IsTooLowForMember(220, 60),
+                "a level 60 monster is not gray to a level 220 player, so this test proves nothing");
+
+            plain.Brain!.TryProximityAggro(bare);
+            Assert.IsFalse(plain.Brain.Hate.Contains(bare.Identity), "a gray monster without Aggressive started a fight");
+
+            aggressive.Brain!.TryProximityAggro(bare);
+            aggressive.Brain.TryProximityAggro(wearer);
+
+            Assert.IsTrue(aggressive.Brain.Hate.Contains(bare.Identity), "an Aggressive gray monster let a player without a card pass");
+            Assert.IsFalse(aggressive.Brain.Hate.Contains(wearer.Identity), "an Aggressive monster attacked a clearance card wearer");
+        }
+
+        [TestMethod]
+        public void AggressiveLoadsFromMonsterCombatRulesFeatures()
+        {
+            using var world = new World();
+            Assert.IsTrue(MonsterCombatRulesCatalog.For(world.Root).TryGet(AggressiveHash, out MonsterCombatRules rules));
+            CollectionAssert.Contains(rules.Features!, NpcFeature.Aggressive);
+        }
+
         static Item Card(int id) => TestWorld.CreateItem(lowId: id, highId: id, name: "Security Clearance ID Card");
 
         sealed class World : IDisposable
@@ -125,7 +160,8 @@ namespace ZoneEngine_New.Tests
                 Directory.CreateDirectory(_root);
                 File.WriteAllText(Path.Combine(_root, MonsterCombatRulesCatalog.FileName),
                     "{\"" + LowerAreaHash + "\":{\"IgnoresWearers\":[" + Alpha + "," + Beta + "," + Gamma + "]},"
-                    + "\"" + UpperAreaHash + "\":{\"IgnoresWearers\":[" + Gamma + "]}}");
+                    + "\"" + UpperAreaHash + "\":{\"IgnoresWearers\":[" + Gamma + "]},"
+                    + "\"" + AggressiveHash + "\":{\"Features\":[\"Aggressive\"]}}");
                 _services = new ServiceCollection()
                     .AddSingleton(_registry)
                     .AddSingleton(_locality)
@@ -148,11 +184,13 @@ namespace ZoneEngine_New.Tests
                 Set("<FightModes>k__BackingField", DistrictFightModes.None);
             }
 
+            internal string Root => _root;
+
             void Set(string field, object value)
                 => typeof(Playfield).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_playfield, value);
 
             /// <summary>A hostile level 60 Foreman's monster of <paramref name="hash"/>, with its brain.</summary>
-            internal NpcCharacter Npc(string hash, int instance, Vector3? position = null)
+            internal NpcCharacter Npc(string hash, int instance, Vector3? position = null, bool aggressive = false)
             {
                 Vector3 at = position ?? new Vector3(0, 0, 0);
                 var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = instance }, new StubItemBuilder())
@@ -163,6 +201,8 @@ namespace ZoneEngine_New.Tests
                     SpawnHash = hash,
                     MobTemplate = new MobTemplate { Hash = hash }
                 };
+                if (aggressive)
+                    npc.MobTemplate.Features.Add(NpcFeature.Aggressive);
                 npc.Stats.Set(CharacterStat.Level, 60);
                 npc.Stats.Set(CharacterStat.MaxHealth, 1000);
                 npc.Stats.Set(CharacterStat.Health, 1000);
@@ -175,12 +215,12 @@ namespace ZoneEngine_New.Tests
                 return npc;
             }
 
-            internal Player Player(int instance)
+            internal Player Player(int instance, int level = 60)
             {
                 Player player = TestWorld.CreatePlayer(instance);
                 player.Playfield = _playfield;
                 player.Position = new Vector3(4, 0, 0);
-                player.Stats.Set(CharacterStat.Level, 60);
+                player.Stats.Set(CharacterStat.Level, level);
                 player.Stats.Set(CharacterStat.MaxHealth, 1000);
                 player.Stats.Set(CharacterStat.Health, 1000);
                 _registry.Register(player);

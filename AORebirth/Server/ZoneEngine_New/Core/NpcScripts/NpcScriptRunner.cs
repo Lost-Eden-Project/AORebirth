@@ -316,6 +316,7 @@ public sealed class NpcScriptRunner
             case NpcScriptTrigger.NanoEnded:
             case NpcScriptTrigger.Dialog:
             case NpcScriptTrigger.Signal:
+            case NpcScriptTrigger.NpcSay:
                 return handler.Filter == 0 || handler.Filter == arg;
             default:
                 return true;
@@ -1395,9 +1396,26 @@ public sealed class NpcScriptRunner
             if (!ownerDead && _program.Subscribes(NpcScriptTrigger.AddDied))
                 add.ScriptLink = new NpcScriptAddLink(this, spec.Tag, _ownerEpoch);
 
-            if (enemy != null)
+            if (spec.AttackOwner)
+                GoFor(add, _npc);
+            else if (enemy != null)
                 add.Brain?.AddThreat(enemy.Identity, NpcAiRules.ProximityHate);
         }
+    }
+
+    /// <summary>
+    /// SpawnNpc AttackOwner: the add takes <paramref name="owner"/> as its first hate and target, as an NPC told to fight
+    /// one (NpcFightSelected) does. The owner fights back as against any attacker (NpcCharacter.OnDamaged). Nothing when
+    /// the owner is dead or the add may not attack it (an unattackable owner, a pet).
+    /// </summary>
+    static void GoFor(NpcCharacter add, NpcCharacter owner)
+    {
+        if (owner.IsDead || add.Brain is not { } brain || !ReferenceEquals(add.Playfield, owner.Playfield)
+            || !ZoneEngine_New.Core.Helpers.CombatRules.CanAttack(add, owner))
+            return;
+
+        brain.AddThreatFrom(owner, NpcAiRules.ProximityHate);
+        add.StartFighting(owner.Identity, 0);
     }
 
     /// <summary>Drops owned NPCs that have died or left the world.</summary>

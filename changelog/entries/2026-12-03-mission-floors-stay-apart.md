@@ -1,0 +1,1 @@
+- Fixed: In multi-floor missions, including the Alien Mothership, you can no longer end up fighting from a floor the lift did not take you to, so the boss can no longer be killed from the floor below.

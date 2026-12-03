@@ -248,6 +248,35 @@ public sealed class ChestNeedGreedTests
         Assert.AreEqual(SpawnFlags(unlocked), SpawnFlags(rig.Chest), "only the Locked bit differs from the appearance");
     }
 
+    /// <summary>
+    /// Bug 837 (team request 70): an RK mission skeleton came out locked and only opened after a lock pick. A chest block
+    /// listing its lockable kinds (RK: the Treasure chests) gives every other kind no lock, even when every roll locks,
+    /// so the skeleton opens on use and is looted as any chest; a Treasure chest still comes out locked.
+    /// </summary>
+    [TestMethod]
+    public void AChestKindTheBlockCannotLockOpensOnUseWhenEveryRollLocks()
+    {
+        const int Skeleton = 213433, Treasure = 162447;
+        var rk = new Core.Quests.Dungeons.DungeonChestBlock { LockedChancePercent = 100, LockableTemplates = [Treasure, 162448] };
+        var locks = new Random(1520976367);
+        int skeletonLock = rk.RollLock(Skeleton, 100, locks);
+        Assert.AreEqual(0, skeletonLock, "a skeleton is never locked");
+        Assert.AreEqual(100, rk.RollLock(Treasure, 100, locks), "a Treasure chest still locks at the mission quality");
+
+        using var rig = new Rig(skeletonLock);
+        Item sword = rig.Stock(0, 51500091);
+        Assert.IsFalse(rig.Chest.IsLocked);
+        Assert.IsTrue(rig.Chest.TryUse(rig.Leader), "the skeleton opens without a lock pick");
+        Assert.IsTrue(rig.TryTake(rig.Leader, 0));
+        rig.Flush.HardFlush(rig.Leader);
+        rig.AssertStorageMatchesMemory(sword);
+        rig.AssertNoFailure();
+
+        using var treasure = new Rig(rk.RollLock(Treasure, 100, locks));
+        Assert.IsTrue(treasure.Chest.IsLocked);
+        Assert.IsFalse(treasure.Chest.TryUse(treasure.Leader), "a locked Treasure chest still needs a pick");
+    }
+
     static uint SpawnFlags(Chest chest)
         => unchecked((uint)((ChestFullUpdateMessage)chest.BuildSpawnMessage()).Stats
             .Single(stat => stat.Value1 == (Stat)(int)CharacterStat.Flags).Value2);

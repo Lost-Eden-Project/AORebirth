@@ -113,6 +113,14 @@ JsonSchemaExporterOptions Exporter()
             if (context.PropertyInfo is { } cityProperty && cityProperty.DeclaringType.DeclaringType == typeof(ZoneEngine_New.Core.Cities.CityCatalog)
                 && node is JsonObject cityNode)
                 RefineCityProperty(cityProperty.Name, cityNode);
+            // Gameplay.json teamPlayfields: maxCopies GameplaySettings.Validate holds to 1..MaxCopiesLimit.
+            if (context.PropertyInfo is { } copiesProperty && copiesProperty.DeclaringType == typeof(GameplayTeamPlayfield)
+                && string.Equals(copiesProperty.Name, nameof(GameplayTeamPlayfield.MaxCopies), StringComparison.OrdinalIgnoreCase)
+                && node is JsonObject copiesNode)
+            {
+                copiesNode["minimum"] = 1;
+                copiesNode["maximum"] = GameplayTeamPlayfield.MaxCopiesLimit;
+            }
             // Gameplay.json cities: multipliers GameplaySettings.Validate holds to 0..MaxModifier.
             if (context.PropertyInfo is { } priceProperty && priceProperty.DeclaringType == typeof(GameplayCities)
                 && node is JsonObject priceNode)
@@ -167,6 +175,11 @@ static void RefineQuestProperty(string name, JsonObject node)
         case nameof(QuestTemplate.Hash):
         case nameof(QuestTemplate.NextStep):
             node["pattern"] = hashPattern;
+            break;
+        case nameof(QuestTemplate.NextSteps):
+            if (node["items"] is JsonObject nextStep)
+                nextStep["pattern"] = hashPattern;
+            node["uniqueItems"] = true;
             break;
         case nameof(QuestTemplate.Scope):
             node["enum"] = new JsonArray("Solo", "Team");

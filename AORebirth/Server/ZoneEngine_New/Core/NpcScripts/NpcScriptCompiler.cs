@@ -323,6 +323,15 @@ public sealed class NpcScriptCompiler
                 }
 
                 break;
+            case NpcScriptTrigger.NpcSay:
+                if (element.TryGetProperty("Event", out JsonElement sayElement)
+                    && (sayElement.ValueKind != JsonValueKind.Number || !sayElement.TryGetInt32(out filter) || filter < 1))
+                {
+                    ctx.Error("NpcSay: Event must be a whole number >= 1, the item function's Value (omit it for any)");
+                    filter = 0;
+                }
+
+                break;
             case NpcScriptTrigger.AddDied:
                 filter = -1;
                 if (element.TryGetProperty("Tag", out JsonElement tagElement))
@@ -985,7 +994,7 @@ public sealed class NpcScriptCompiler
     }
 
     /// <summary>
-    /// <c>{ "Hash", "At" | "Offset"?, "Count"?, "Radius"?, "LifetimeSeconds"?, "DespawnWithOwner"?, "Level" | "LevelPercent"?, "JoinFight"? }</c>.
+    /// <c>{ "Hash", "At" | "Offset"?, "Count"?, "Radius"?, "LifetimeSeconds"?, "DespawnWithOwner"?, "Level" | "LevelPercent"?, "JoinFight"?, "AttackOwner"? }</c>.
     /// The hash is a constant or a $NpcHash param. DespawnWithOwner is true (at once), false (independent) or the
     /// seconds the spawn outlives its owner's death, reset or despawn; default true. Tag names the spawns for the
     /// owner's AddDied handlers; several SpawnNpc may share one.
@@ -994,7 +1003,7 @@ public sealed class NpcScriptCompiler
     {
         if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Hash", out JsonElement hash) || hash.ValueKind != JsonValueKind.String)
         {
-            ctx.Error("SpawnNpc: needs { Hash, At? | Offset?, Count?, Radius?, LifetimeSeconds?, DespawnWithOwner?, Level?, JoinFight?, Tag? }");
+            ctx.Error("SpawnNpc: needs { Hash, At? | Offset?, Count?, Radius?, LifetimeSeconds?, DespawnWithOwner?, Level?, JoinFight?, AttackOwner?, Tag? }");
             return;
         }
 
@@ -1154,7 +1163,8 @@ public sealed class NpcScriptCompiler
         }
 
         var spec = new SpawnNpcSpec(at, count, radius, lifetime, ownerDelay, level, GetBool(value, "JoinFight", true), levelPercent, tag,
-            perMember, levelFromGroup, levelOffset, levelMin, levelMax, groupRange, GetBool(value, "ServerOnly", false), levelPerMember);
+            perMember, levelFromGroup, levelOffset, levelMin, levelMax, groupRange, GetBool(value, "ServerOnly", false), levelPerMember,
+            GetBool(value, "AttackOwner", false));
         ctx.Spawns.Add(spec);
         ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnNpc, hashRef, centreRef, ctx.Spawns.Count - 1));
     }

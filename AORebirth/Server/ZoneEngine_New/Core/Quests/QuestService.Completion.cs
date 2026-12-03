@@ -600,8 +600,7 @@ public sealed partial class QuestService
                 QuestJournal.SendEnded(player, quest, CharacterActionType.MissionAccomplished);
                 QuestJournal.Delete(player, quest);
                 _logger.Info("Quest completed, rewards queued for commit char=" + player.Identity.Instance + " quest=" + quest.QuestId);
-                if (!string.IsNullOrEmpty(quest.Template.NextStep) && _catalog.TryGet(quest.Template.NextStep, out _))
-                    TryAssignTemplate(player, quest.Template.NextStep, out _);
+                GiveFollowUpSteps(player, quest.Template);
             }
             catch (Exception exception)
             {
@@ -872,8 +871,7 @@ public sealed partial class QuestService
             // Modules hear of it once the reward is decided (module API 1.12): what is paid is settled, what they add is theirs.
             if (player.Playfield is ZoneEngine_New.Core.Playfield.Playfield completedOn)
                 ModuleHooks.MissionCompleted(completedOn, player, quest, rewardTemplate, share, credits, xpReward, tokenReward?.Won);
-            if (!string.IsNullOrEmpty(rewardTemplate.NextStep) && _catalog.TryGet(rewardTemplate.NextStep, out _))
-                TryAssignTemplate(player, rewardTemplate.NextStep, out _);
+            GiveFollowUpSteps(player, rewardTemplate);
         }
         catch (Exception exception)
         {
@@ -1051,6 +1049,19 @@ public sealed partial class QuestService
         ContainerPlacement = row.ContainerPlacement, ItemType = row.ItemType, LowId = row.LowId, HighId = row.HighId,
         Quality = row.Quality, StackCount = row.StackCount, Source = (byte)row.Source
     };
+
+    /// <summary>
+    /// Gives every follow-up step of a completed quest (<see cref="QuestTemplate.FollowUpSteps"/>), each under the same
+    /// rules as a single NextStep: an unknown hash is skipped, one held active is not given again, a done one starts over.
+    /// </summary>
+    void GiveFollowUpSteps(Player player, QuestTemplate completed)
+    {
+        foreach (string step in completed.FollowUpSteps())
+        {
+            if (_catalog.TryGet(step, out _))
+                TryAssignTemplate(player, step, out _);
+        }
+    }
 
     void CompletionFailure(Player player, Exception exception, bool committed)
     {

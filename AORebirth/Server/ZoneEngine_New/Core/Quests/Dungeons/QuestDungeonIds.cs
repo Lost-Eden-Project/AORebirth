@@ -16,12 +16,12 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         public const string QuestIdPrefix = "D";
 
         /// <summary>
-        /// Dungeon ids run from <see cref="FirstPlayfield"/> up to the proxy playfield block (<see cref="ZoneEngine_New.Core.Playfield.ProxyPlayfieldIds.First"/>):
+        /// Dungeon ids run from <see cref="FirstPlayfield"/> up to the team copy block (<see cref="ZoneEngine_New.Core.Playfield.TeamPlayfieldCopies.First"/>):
         /// quest dungeons below <see cref="Static.StaticDungeonIds.FirstPlayfield"/>, static dungeon instances from it up.
         /// Neither is ever built as an ordinary playfield.
         /// </summary>
         public static bool IsDungeonPlayfield(int playfieldId)
-            => playfieldId >= FirstPlayfield && playfieldId < ZoneEngine_New.Core.Cities.CityInsides.FirstPlayfield;
+            => playfieldId >= FirstPlayfield && playfieldId < ZoneEngine_New.Core.Playfield.TeamPlayfieldCopies.First;
 
         /// <summary>A quest dungeon's id: in the dungeon range and below the static instance range.</summary>
         public static bool IsQuestDungeonPlayfield(int playfieldId)

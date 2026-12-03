@@ -515,6 +515,13 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
     public int? LockedChancePercent { get; set; }
 
     /// <summary>
+    /// The chest kinds that can be locked, by the item template the chest is drawn as (RK: only Treasure 162447 and
+    /// 162448; a skeleton, barrel or bag always opens). Only these roll <see cref="LockedChancePercent"/>; every other
+    /// kind is unlocked. Left out: every kind can be locked.
+    /// </summary>
+    public int[]? LockableTemplates { get; set; }
+
+    /// <summary>
     /// The item template every chest is drawn as (the Mothership's alien cocoon, 10000022); null: the mission chest
     /// 162447. Appearance only: the loot, lock, Need or Greed and persistence are any mission chest's.
     /// </summary>
@@ -538,6 +545,7 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
         Template = Template ?? under.Template,
         SitePool = SitePool ?? under.SitePool,
         LockedChancePercent = LockedChancePercent ?? under.LockedChancePercent,
+        LockableTemplates = LockableTemplates ?? under.LockableTemplates,
         Enabled = Enabled ?? under.Enabled,
         RoomDensity = RoomDensity ?? under.RoomDensity,
         CountVariation = CountVariation ?? under.CountVariation,
@@ -559,6 +567,21 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
         => template is int kind && LootByTemplate != null && LootByTemplate.TryGetValue(kind, out List<Mobs.MobItemTableEntry>? rows)
             ? rows ?? []
             : LootTable ?? [];
+
+    /// <summary>True when a chest drawn as <paramref name="template"/> can be locked: <see cref="LockableTemplates"/> lists it, or is left out.</summary>
+    public bool CanLock(int template) => LockableTemplates == null || Array.IndexOf(LockableTemplates, template) >= 0;
+
+    /// <summary>
+    /// The lock on a chest drawn as <paramref name="template"/>: a Break and Enter lock at <paramref name="quality"/>
+    /// when its kind can be locked and the roll falls under <see cref="LockedChancePercent"/>, else 0. The roll is taken
+    /// for every chest, lockable or not, so each chest's roll stays the one its place in the seed gives it.
+    /// </summary>
+    public int RollLock(int template, int quality, Random locks)
+    {
+        ArgumentNullException.ThrowIfNull(locks);
+        bool rolled = locks.Next(100) < (LockedChancePercent ?? 0);
+        return rolled && CanLock(template) ? Math.Max(1, quality) : 0;
+    }
 
     /// <summary>The chest count over <paramref name="roomCount"/> eligible rooms; at least one when any room is eligible.</summary>
     public int RollCount(int roomCount, Random random)
@@ -597,6 +620,8 @@ public sealed class DungeonChestBlock : IDungeonBlock<DungeonChestBlock>
         }
         if (Template is <= 0)
             return "Chests.Template must be an item template id or left out";
+        if (LockableTemplates != null && Array.Exists(LockableTemplates, kind => kind <= 0))
+            return "Chests.LockableTemplates must list item template ids or be left out";
         return null;
     }
 }

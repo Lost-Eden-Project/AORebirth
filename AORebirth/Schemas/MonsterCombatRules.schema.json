@@ -48,7 +48,8 @@
             "Persistent",
             "Combat",
             "NoRotate",
-            "StickyAggro"
+            "StickyAggro",
+            "Aggressive"
           ]
         }
       },

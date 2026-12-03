@@ -735,6 +735,8 @@ namespace ZoneEngine_New.Core.Movement
             _character.Position = position;
             _sim.Position = ToVec3(position);
             _holdingOverVoid = false;
+            // The server may put the body on another floor (a lift): the floor is read again from where it now stands.
+            _floorPlayfield = null;
             // The server placed the body: the client's next move is measured from here and from now, as if standing here.
             ResetMoveBudget(position, DateTime.UtcNow);
             NoteSupport(position.yf);
@@ -1034,6 +1036,73 @@ namespace ZoneEngine_New.Core.Movement
             return false;
         }
 
+        // The floor of a stacked dungeon (AcgDungeonPlayfield.FloorBands) the server last held this character on, and the
+        // playfield it holds for; null playfield: none known. A server placement (Warp) forgets it.
+        Playfield? _floorPlayfield;
+        int _floor;
+
+        /// <summary>
+        /// The floor the server has this character on in <paramref name="playfield"/>'s stacked floors: the storey its
+        /// position's height lies in, or, should it stand outside every storey, the last one it stood in there.
+        /// </summary>
+        bool TryGetServerFloor(Playfield playfield, DungeonFloorBands bands, out int floor)
+        {
+            if (bands.TryGetFloor(_character.Position.yf, out floor))
+            {
+                _floorPlayfield = playfield;
+                _floor = floor;
+                return true;
+            }
+
+            floor = _floor;
+            return ReferenceEquals(_floorPlayfield, playfield);
+        }
+
+        /// <summary>
+        /// The floor a reported height <paramref name="y"/> would put this character on is the one the server has it on,
+        /// or nothing is known to say otherwise (no stacked floors, no floor known yet, a GM).
+        /// </summary>
+        bool StaysOnServerFloor(Playfield? playfield, float y)
+        {
+            if (playfield is not AcgDungeonPlayfield { FloorBands: { } bands }
+                || (_character is Player gm && gm.Stats.GetOrZero(CharacterStat.GmLevel) > 0))
+                return true;
+
+            return !TryGetServerFloor(playfield, bands, out int floor) || bands.Holds(floor, y);
+        }
+
+        /// <summary>
+        /// EXPLOIT guard against crossing floors (bug #865). A stacked dungeon's floors are joined only by lifts, which move
+        /// their rider on the server (<see cref="Warp"/>); no move the client makes takes it to another floor. A reported
+        /// position on another floor, or between floors, is refused and the client pulled back, whatever the travel budget
+        /// and the floor under it would allow: those measure only the horizontal distance and the floor at the new height,
+        /// and the floors of a lift stand straight above each other. A position from before a ride, arriving after the
+        /// server moved the rider, is refused the same way.
+        /// </summary>
+        bool IsOnServerFloor(Player player, Playfield? playfield, float x, float y, float z, DateTime now)
+        {
+            if (StaysOnServerFloor(playfield, y))
+                return true;
+
+            _refusedMoves++;
+            if ((now - _lastJumpCorrectionUtc).TotalSeconds >= RootCorrectionSeconds)
+            {
+                double sinceAccepted = _lastAcceptedMoveUtc == default ? 0.0 : Math.Max(0.0, (now - _lastAcceptedMoveUtc).TotalSeconds);
+                LastMoveCheck = new ClientMoveCheck(MathF.Abs(y - _character.Position.yf), 0f, MoveCheckTopSpeed(), (float)sinceAccepted);
+                JumpCorrectionDue = true;
+                CorrectionRefusal = ClientMoveRefusal.Floor;
+                _lastJumpCorrectionUtc = now;
+                player.Logger.Warn(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Rejected CharDCMove floor character={0} pos=({1:F1},{2:F1},{3:F1}) server=({4:F1},{5:F1},{6:F1}) refused={7}",
+                    player.Identity.Instance, x, y, z, _character.Position.x, _character.Position.y, _character.Position.z,
+                    _refusedMoves));
+                RebaseMove(_character.Position, charge: true);
+            }
+
+            return false;
+        }
+
         void NoteSupport(float y)
         {
             _hasSupport = true;
@@ -1106,7 +1175,8 @@ namespace ZoneEngine_New.Core.Movement
                         && playfield.TrySnapFeetToFloor(new Vector3(held.x, reportedY, held.z), out Vector3 floor)
                         && y < (float)floor.y)
                         y = (float)floor.y;
-                    if (y < held.yf)
+                    // Coming down never takes a held body through a floor of a stacked dungeon onto the one below.
+                    if (y < held.yf && StaysOnServerFloor(playfield, y))
                     {
                         held = new Vector3(held.x, y, held.z);
                         _character.Position = held;
@@ -1182,9 +1252,11 @@ namespace ZoneEngine_New.Core.Movement
             }
 
             DateTime now = DateTime.UtcNow;
-            // Height first: a refused height spends no travel.
+            // Floor and height first: a refused one spends no travel.
             if (_character is Player mover
-                && (!IsPlausibleClientHeight(mover, playfield, x, y, z, now) || !IsPlausibleClientMove(mover, x, z, now)))
+                && (!IsOnServerFloor(mover, playfield, x, y, z, now)
+                    || !IsPlausibleClientHeight(mover, playfield, x, y, z, now)
+                    || !IsPlausibleClientMove(mover, x, z, now)))
                 return false;
 
             var requested = new Vector3(x, y, z);

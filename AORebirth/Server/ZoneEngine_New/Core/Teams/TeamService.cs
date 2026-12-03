@@ -1147,6 +1147,9 @@ namespace ZoneEngine_New.Core.Teams
                 // Original RaidView ignores joins until the viewer's own row restores raid membership.
                 if (!AnnounceNow(viewer, viewerId, team)) return;
             }
+            // A player joining an existing raid enters raid mode before its own row: original RaidIIR command 0 sets the
+            // client's raid group to 0 unconditionally, so after the own row it would undo a placement in group 1+.
+            bool raidEnteredBeforeOwnRow = false;
             if (initialRoster)
             {
                 // Preserve the captured initial handshake; existing viewers receive only row deltas.
@@ -1157,6 +1160,11 @@ namespace ZoneEngine_New.Core.Teams
                 {
                     if (!SendNow(viewer, Action(viewer, CharacterActionType.TeamEvent, Identity.None, 0, 17))) return;
                     SetStatNow(viewer, CharacterStat.SocialStatus, social, true);
+                }
+                if (team.IsRaid && published == null)
+                {
+                    if (!SendNow(viewer, new RaidMessage { Identity = viewer.Identity, Unknown = 0, Command = 0 })) return;
+                    raidEnteredBeforeOwnRow = true;
                 }
                 if (TryLevel(viewer, out _) && !AnnounceNow(viewer, viewerId, team)) return;
                 _publishedRosters.TryGetValue(viewerId, out published);
@@ -1233,8 +1241,8 @@ namespace ZoneEngine_New.Core.Teams
                 ChatCommand(viewerId, "#aorebirth-team-join " + chatChannel);
                 published.ChatChannel = chatChannel;
             }
-            if (team.IsRaid && !published.IsRaid
-                && SendNow(viewer, new RaidMessage { Identity = viewer.Identity, Unknown = 0, Command = 0 }))
+            if (team.IsRaid && !published.IsRaid && (raidEnteredBeforeOwnRow
+                || SendNow(viewer, new RaidMessage { Identity = viewer.Identity, Unknown = 0, Command = 0 })))
             {
                 published.IsRaid = true;
             }
