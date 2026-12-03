@@ -278,6 +278,57 @@ public sealed class WorldOpenTeamTests
         Assert.AreEqual(0, w.Board(2).Listings.Count);
     }
 
+    [TestMethod]
+    public void AnInvitedSoloListerLeavesTheBoardAndIsInOneTeam()
+    {
+        var w = new World(this);
+        w.Open(1);
+        w.Team(2, 1);
+
+        Assert.AreEqual(0, w.Board(3).Listings.Count, "the invitee's solo listing ended when it joined a team");
+        Assert.AreEqual(Gone, w.Join(3, 1, 0, confirmed: true).OpenResult, "its old listing makes no second team");
+        Assert.AreEqual(1, w.TeamsHolding(1));
+        Assert.IsFalse(w.InTeam(3));
+
+        // A kick takes the member out of the one team it is in.
+        Assert.IsTrue(w.Command(2, TeamOp.TeamKick, target: 1).Ok);
+        Assert.AreEqual(0, w.TeamsHolding(1));
+    }
+
+    [TestMethod]
+    public void ASoloListerWhoInvitesTakesTheListingIntoTheTeam()
+    {
+        var w = new World(this);
+        w.Open(1, note: "inferno");
+        w.Team(1, 2);
+
+        OpenListing listing = w.Board(3).Listings.Single();
+        Assert.AreEqual(1, listing.Leader);
+        Assert.AreEqual(2, listing.MemberCount, "the listing is the team's, not a second solo one");
+        CollectionAssert.AreEqual(new[] { 60, 60 }, listing.Levels.ToArray(), "a joiner is held to every member's range");
+        Assert.AreEqual(Done, w.JoinConfirmed(3, listing).OpenResult);
+
+        Assert.AreEqual(1, w.TeamsHolding(1), "the lister leads one team");
+        Assert.AreEqual(1, w.TeamsHolding(3));
+        Assert.AreEqual(3, w.LastTeamUpdate()!.Team.Members.Count);
+    }
+
+    [TestMethod]
+    public void AnAskRequestToASoloListerWhoJoinedATeamMakesNoSecondTeam()
+    {
+        var w = new World(this);
+        w.Open(1, mode: 1);
+        OpenListing listing = w.Board(3).Listings.Single();
+        Assert.AreEqual(Requested, w.JoinConfirmed(3, listing).OpenResult);
+        w.Team(2, 1);
+
+        TeamCommandReply accept = w.Answer(1, 3, accept: true, confirmed: true, version: listing.Version);
+
+        Assert.AreNotEqual(Done, accept.OpenResult);
+        Assert.AreEqual(1, w.TeamsHolding(1));
+        Assert.IsFalse(w.InTeam(3));
+    }
+
     sealed class World
     {
         readonly WorldOpenTeamTests _clock;
@@ -339,6 +390,18 @@ public sealed class WorldOpenTeamTests
                 CharacterId = id, Token = claimed.Token, Name = "Member" + id, PlayfieldId = 4582, Level = level, Profession = 3
             });
             Assert.IsTrue(presence.Ok, presence.Reason);
+        }
+
+        /// <summary>How many of World's teams list <paramref name="id"/> as a member (its snapshot).</summary>
+        public int TeamsHolding(int id)
+        {
+            object snapshot = _teams.Snapshot();
+            var teams = (System.Collections.IEnumerable)snapshot.GetType().GetProperty("teams")!.GetValue(snapshot)!;
+            int holding = 0;
+            foreach (object team in teams)
+                if (((List<int>)team.GetType().GetProperty("members")!.GetValue(team)!).Contains(id))
+                    holding++;
+            return holding;
         }
 
         public TeamCommandReply Command(int actor, TeamOp op, int target = 0)

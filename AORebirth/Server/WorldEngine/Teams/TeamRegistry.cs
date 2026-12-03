@@ -179,7 +179,11 @@ namespace WorldEngine.Teams
                         if (members.Contains(member.CharacterId) && member.RaidTeam >= 0)
                             team.RaidTeamIndex[member.CharacterId] = member.RaidTeam;
                     _teams[team.Id] = team;
-                    foreach (int id in members) _membership[id] = team;
+                    foreach (int id in members)
+                    {
+                        _membership[id] = team;
+                        OnJoinedTeam(id);
+                    }
                     _nextTeamId = Math.Max(_nextTeamId, team.Id <= int.MaxValue - (RaidTeamIdentityCount - 1)
                         ? team.Id + RaidTeamIdentityCount - 1 : int.MaxValue);
                     Publish(team, new TeamUpdate { Sync = true });
@@ -308,6 +312,7 @@ namespace WorldEngine.Teams
             }
             team.Members.Add(inviteeId);
             _membership[inviteeId] = team;
+            OnJoinedTeam(inviteeId);
             // Any outstanding invite sent/received under pre-join ownership is now stale.
             CancelInvitations(inviteeId);
             _invitations.Remove(invitation.Inviter);
@@ -330,6 +335,7 @@ namespace WorldEngine.Teams
             _membership[leader] = team;
             foreach (int id in _invitations.Where(p => p.Value.Inviter == leader && p.Value.TeamId == 0).Select(p => p.Key).ToArray())
                 _invitations[id] = _invitations[id] with { TeamId = team.Id };
+            OnLeadsNewTeam(leader, team);
             return team;
         }
 

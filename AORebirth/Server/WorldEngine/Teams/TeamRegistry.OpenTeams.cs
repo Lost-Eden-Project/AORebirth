@@ -308,6 +308,30 @@ namespace WorldEngine.Teams
             return StateOf(listing);
         }
 
+        /// <summary>
+        /// <paramref name="leader"/>, who was in no team, now leads <paramref name="team"/> (an invite accepted, or the
+        /// first joiner of its listing): a solo listing it had becomes the team's, and its own join request ends.
+        /// Caller holds the lock.
+        /// </summary>
+        void OnLeadsNewTeam(int leader, Team team)
+        {
+            _joinRequests.Remove(leader);
+            if (!_soloListings.Remove(leader, out Listing? listing)) return;
+            listing.Solo = 0;
+            listing.Team = team;
+            team.Listing = listing;
+        }
+
+        /// <summary>
+        /// The character joined a team it does not lead (an invite, a board join, a team adopted after a restart): its
+        /// solo listing and its join request end, so no listing of its own can put it in a second team. Caller holds the lock.
+        /// </summary>
+        void OnJoinedTeam(int id)
+        {
+            if (_soloListings.TryGetValue(id, out Listing? own)) DropListing(own);
+            _joinRequests.Remove(id);
+        }
+
         /// <summary>The character is gone for good (logout, lease end): its solo listing and its requests go. Caller holds the lock.</summary>
         void OnOpenGone(int id)
         {
@@ -362,13 +386,18 @@ namespace WorldEngine.Teams
             Team? team = listing.Team;
             if (team == null)
             {
+                // A solo listing makes a team only while it is its owner's and the owner is in none: never a second team.
                 int owner = listing.Solo;
+                if (_membership.ContainsKey(owner) || !_soloListings.TryGetValue(owner, out Listing? current)
+                    || !ReferenceEquals(current, listing))
+                {
+                    DropListing(listing);
+                    return false;
+                }
+
+                // The owner's solo listing becomes the new team's (OnLeadsNewTeam).
                 team = NewTeam(owner);
                 if (team == null) return false;
-                _soloListings.Remove(owner);
-                listing.Solo = 0;
-                listing.Team = team;
-                team.Listing = listing;
             }
 
             if (team.IsRaid) team.RaidTeamIndex[joiner] = FirstRaidGroupWithRoom(team);
@@ -376,8 +405,7 @@ namespace WorldEngine.Teams
             _membership[joiner] = team;
             CancelInvitations(joiner);
             // The joiner's own listing and requests end: it is in a team it does not lead.
-            if (_soloListings.TryGetValue(joiner, out Listing? own)) DropListing(own);
-            _joinRequests.Remove(joiner);
+            OnJoinedTeam(joiner);
             _boardJoins[joiner] = (team.Id, Now);
             Publish(team, new TeamUpdate { Joined = joiner });
             _log.LogInformation("Team {Team} joined by {Character} through Open Teams", team.Id, joiner);
@@ -386,7 +414,8 @@ namespace WorldEngine.Teams
 
         /// <summary>A listing shows on the board while its leader is in play, not link-dead, and the team has room.</summary>
         bool IsJoinable(Listing listing)
-            => _state.View(LeaderOf(listing)) is { LinkDead: false } && HasRoom(listing);
+            => _state.View(LeaderOf(listing)) is { LinkDead: false } && HasRoom(listing)
+                && (listing.Team != null || !_membership.ContainsKey(listing.Solo));
 
         static bool HasRoom(Listing listing)
             => listing.Team is not Team team || (team.IsRaid ? FirstRaidGroupWithRoom(team) >= 0 : !IsFullTeam(team));
