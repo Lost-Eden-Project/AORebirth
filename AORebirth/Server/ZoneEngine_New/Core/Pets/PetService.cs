@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Core.Pets
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Linq;
 
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
@@ -10,6 +11,7 @@ namespace ZoneEngine_New.Core.Pets
     using ZoneEngine_New.Core.Ai;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
+    using ZoneEngine_New.Core.Helpers;
     using ZoneEngine_New.Core.Inventory;
     using ZoneEngine_New.Core.Logging;
     using ZoneEngine_New.Core.Mobs;
@@ -560,16 +562,28 @@ namespace ZoneEngine_New.Core.Pets
 
         /// <summary>
         /// A PetCommand from the owner's client. Only the owner's own pets on this playfield obey; an attack order
-        /// goes at the owner's current target.
+        /// goes at the owner's current target. <paramref name="towers"/> is the message's tower flag: /tower (1) commands
+        /// the owner's service towers (<see cref="PetTypes.TowerSlot"/>) and nothing else, /pet (0) every other pet
+        /// (Gamecode.dll's text command sends the same PetCommandIIR_c for both, its last field telling them apart). A
+        /// /tower command with no tower to obey is answered "You have no service tower."; null commands every pet.
         /// </summary>
-        public void Command(Player owner, PetCommandCode command, IReadOnlyList<Identity> petIdentities, string? name = null)
+        public void Command(Player owner, PetCommandCode command, IReadOnlyList<Identity> petIdentities, string? name = null, bool? towers = null)
         {
             ArgumentNullException.ThrowIfNull(owner);
             ArgumentNullException.ThrowIfNull(petIdentities);
             if (owner.IsDead || !ReferenceEquals(owner.Playfield, _playfield))
                 return;
 
-            foreach (NpcCharacter pet in ResolveOwned(owner, petIdentities))
+            NpcCharacter[] obeying = ResolveOwned(owner, petIdentities)
+                .Where(pet => towers == null || (PetTypes.Slot(pet.Pet!.Type) == PetTypes.TowerSlot) == towers.Value)
+                .ToArray();
+            if (towers == true && obeying.Length == 0)
+            {
+                ClientFeedback.Send(owner, ClientFeedback.NoServiceTower);
+                return;
+            }
+
+            foreach (NpcCharacter pet in obeying)
             {
                 PetController controller = pet.Pet!;
                 // An over-equipped pet ignores every command; its owner can still dismiss it or ask for a report.

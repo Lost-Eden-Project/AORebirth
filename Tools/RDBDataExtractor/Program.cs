@@ -177,6 +177,7 @@ namespace AORebirth.Tools.RDBDataExtractor
                     {
                         var tilemaps = new TilemapExporter(controller, resolved.OutputDirectory);
                         var districts = new DistrictExporter(controller, resolved.OutputDirectory);
+                        var landControlMaps = new LandControlMapExporter(controller, resolved.OutputDirectory);
                         var playfieldDats = new PlayfieldDatExporter(
                             controller,
                             resolved.OutputDirectory);
@@ -294,6 +295,28 @@ namespace AORebirth.Tools.RDBDataExtractor
                                     + exception.Message);
                                 if (resolved.TilemapId.HasValue)
                                     return 1;
+                            }
+                        }
+
+                        // Where land control towers may stand (Notum Wars playfields only).
+                        if (landControlMaps.TryHasRecord(playfieldId))
+                        {
+                            try
+                            {
+                                ExportFileCounts counts = landControlMaps.Export(playfieldId, resolved.Overwrite);
+                                if (counts.Written > 0)
+                                    Console.WriteLine("exported land control map " + playfieldId);
+                            }
+                            catch (Exception exception)
+                            {
+                                failed++;
+                                Console.Error.WriteLine(
+                                    "FAIL land control map "
+                                    + playfieldId
+                                    + " "
+                                    + exception.GetType().Name
+                                    + ": "
+                                    + exception.Message);
                             }
                         }
 

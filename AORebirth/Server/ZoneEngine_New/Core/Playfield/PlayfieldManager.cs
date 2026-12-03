@@ -96,10 +96,12 @@ namespace ZoneEngine_New.Core.Playfield
             ZoneEngine_New.Core.Quests.Dungeons.Static.StaticDungeonService? staticDungeons = null,
             ZoneEngine_New.Core.Teams.SummonService? summons = null,
             ZoneEngine_New.Core.Cities.CityService? cities = null,
-            ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null)
+            ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null,
+            ZoneEngine_New.Core.LandControl.LandControlService? landControl = null)
         {
             World = world;
             Cities = cities;
+            LandControl = landControl;
             PlayerShops = playerShops;
             Summons = summons;
             StaticDungeons = staticDungeons;
@@ -187,6 +189,9 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>Org cities (city controllers, houses), forwarded into every playfield container.</summary>
         public ZoneEngine_New.Core.Cities.CityService? Cities { get; }
+
+        /// <summary>Notum Wars land control (tower planting, sites, gas), forwarded into every playfield container.</summary>
+        public ZoneEngine_New.Core.LandControl.LandControlService? LandControl { get; }
 
         /// <summary>Rented player shop terminals; settled on each playfield's tick.</summary>
         public ZoneEngine_New.Core.PlayerShops.PlayerShopService? PlayerShops { get; }

@@ -77,7 +77,7 @@ namespace ZoneEngine_New.Core.World
             bool hasVitals = player.Stats.TryGetValue(CharacterStat.MaxHealth, out int health) && health > 0;
             hasVitals &= player.Stats.TryGetValue(CharacterStat.MaxNanoEnergy, out int nano)
                 && nano >= 0 && !StatCollection.IsUnset(nano);
-            double sideXp = player.Playfield?.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.Xp.SideBonusPercent ?? 0;
+            double sideXp = player.SideXpBonusPercent;
             return new PlayerCard
             {
                 CharacterId = player.Identity.Instance,

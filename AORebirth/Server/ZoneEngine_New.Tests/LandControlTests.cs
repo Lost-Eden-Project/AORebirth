@@ -1,0 +1,1167 @@
+namespace ZoneEngine_New.Tests;
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+
+using AORebirth.Core.GameData;
+using AORebirth.Enums;
+
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Chat;
+using ZoneEngine_New.Core.Data;
+using ZoneEngine_New.Core.Entities;
+using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Inventory;
+using ZoneEngine_New.Core.LandControl;
+using ZoneEngine_New.Core.Organizations;
+using ZoneEngine_New.Core.Playfield;
+using ZoneEngine_New.Core.Trade;
+
+using Vector3 = AORebirth.Core.Vector.Vector3;
+
+/// <summary>
+/// Notum Wars land control on the player's path: the retail gas cycle and attack penalty, the tower build rules, and
+/// planting a tower or installing a contract through <see cref="LandControlService"/> exactly as the engine runs it (the
+/// tick, the site's queue, the planter's write-behind lane) against an in-memory store with the MySQL store's rules. They
+/// fail if a tower item or an advantage could be spent twice, lost, or taken for a refused request.
+/// </summary>
+public sealed partial class CityPlotTests
+{
+    const int LcPlayfield = 505;
+    const int LcSite = 1;
+    const int LcOrganization = 5151;
+    const int LcLeaderId = 62001;
+    const int LcMemberId = 62002;
+    const int ControllerItem = 202929;
+    const int TurretItem = 203044;
+    const int ContractItem = 201766;
+
+    static readonly LandControlRules LcRules = new();
+
+    static LandControlSite TestSite(SiteTiming timing = SiteTiming.StaticEurope) => new()
+    {
+        PlayfieldId = LcPlayfield, Site = LcSite, Name = "Test Field", District = "Test Field", MinLevel = 10, MaxLevel = 300,
+        CentreX = 100, CentreZ = 100, Timing = timing, Enabled = true,
+    };
+
+    static DateTime Utc(int day, int hour, int minute, int second) => new(2026, 12, day, hour, minute, second, DateTimeKind.Utc);
+
+    // ------------------------------------------------------------------------------------------------ gas
+
+    [TestMethod]
+    public void AnEuropeSiteIs75PercentFromTwentyHundredOnItsPlantMinuteThen25Then5()
+    {
+        DateTime planted = Utc(1, 13, 27, 45);
+        // The cycle starts at 20:27:45 UTC every day: 18 hours at 75%, 5 at 25%, 1 at 5%.
+        Assert.AreEqual(FightMode.Organization, GasSchedule.RegularMode(planted, SiteTiming.StaticEurope, Utc(2, 20, 0, 0), LcRules));
+        Assert.AreEqual(FightMode.Normal, GasSchedule.RegularMode(planted, SiteTiming.StaticEurope, Utc(2, 20, 27, 45), LcRules));
+        Assert.AreEqual(FightMode.Normal, GasSchedule.RegularMode(planted, SiteTiming.StaticEurope, Utc(3, 14, 27, 44), LcRules));
+        Assert.AreEqual(FightMode.Side, GasSchedule.RegularMode(planted, SiteTiming.StaticEurope, Utc(3, 14, 27, 45), LcRules));
+        Assert.AreEqual(FightMode.Side, GasSchedule.RegularMode(planted, SiteTiming.StaticEurope, Utc(3, 19, 27, 44), LcRules));
+        Assert.AreEqual(FightMode.Organization, GasSchedule.RegularMode(planted, SiteTiming.StaticEurope, Utc(3, 19, 27, 45), LcRules));
+        Assert.AreEqual(Utc(3, 14, 27, 45), GasSchedule.NextRegularChange(planted, SiteTiming.StaticEurope, Utc(3, 9, 0, 0), LcRules));
+    }
+
+    [TestMethod]
+    public void AnUsSiteStartsAtFourAndADynamicSiteAtItsPlantTime()
+    {
+        DateTime planted = Utc(1, 13, 27, 45);
+        Assert.AreEqual(4 * 3600 + 27 * 60 + 45, GasSchedule.CycleStartSecondOfDay(planted, SiteTiming.StaticUS, LcRules));
+        Assert.AreEqual(13 * 3600 + 27 * 60 + 45, GasSchedule.CycleStartSecondOfDay(planted, SiteTiming.Dynamic, LcRules));
+        // A dynamic site is at 75% the moment it is planted, and for 18 hours.
+        Assert.AreEqual(FightMode.Normal, GasSchedule.RegularMode(planted, SiteTiming.Dynamic, planted, LcRules));
+        Assert.AreEqual(FightMode.Side, GasSchedule.RegularMode(planted, SiteTiming.Dynamic, planted.AddHours(18), LcRules));
+    }
+
+    [TestMethod]
+    public void TheAttackPenaltyEndsOnTheSitesPlantMinuteOneToTwoHoursAfterTheAttack()
+    {
+        // The tower bots' worked example: an attack at 20:20:20 keeps a site planted at 18:15:25 hot until 22:15:25 and one
+        // planted at 07:52:11 until 21:52:11.
+        DateTime attack = Utc(5, 20, 20, 20);
+        Assert.AreEqual(Utc(5, 22, 15, 25), GasSchedule.PenaltyEnd(Utc(1, 18, 15, 25), attack, LcRules));
+        Assert.AreEqual(Utc(5, 21, 52, 11), GasSchedule.PenaltyEnd(Utc(1, 7, 52, 11), attack, LcRules));
+        // While it runs, a site at 75% shows 25%; one already lower keeps its own gas.
+        DateTime planted = Utc(1, 7, 52, 11);
+        DateTime during = Utc(5, 21, 0, 0);
+        Assert.AreEqual(FightMode.Normal, GasSchedule.RegularMode(planted, SiteTiming.Dynamic, during, LcRules));
+        Assert.AreEqual(FightMode.Side, GasSchedule.Mode(planted, SiteTiming.Dynamic, GasSchedule.PenaltyEnd(planted, attack, LcRules), during, LcRules));
+    }
+
+    [TestMethod]
+    public void ANewlyPlantedSiteIs25PercentForItsFirstHourWhateverItsCycleSays()
+    {
+        // Dynamic: the cycle's 75% starts at the plant time, but the first hour shows 25%; the 75% follows to the second.
+        DateTime planted = new(2026, 12, 3, 2, 35, 32, 999, DateTimeKind.Utc);
+        Assert.AreEqual(FightMode.Side, GasSchedule.Mode(planted, SiteTiming.Dynamic, null, planted, LcRules));
+        Assert.AreEqual(FightMode.Side, GasSchedule.Mode(planted, SiteTiming.Dynamic, null, Utc(3, 3, 35, 31), LcRules));
+        Assert.AreEqual(FightMode.Normal, GasSchedule.Mode(planted, SiteTiming.Dynamic, null, Utc(3, 3, 35, 32), LcRules));
+        Assert.AreEqual(Utc(3, 3, 35, 32), GasSchedule.NextChange(planted, SiteTiming.Dynamic, null, Utc(3, 3, 0, 0), LcRules));
+        // And the regular cycle after it: 75% until 18 hours after the plant time.
+        Assert.AreEqual(Utc(3, 20, 35, 32), GasSchedule.NextChange(planted, SiteTiming.Dynamic, null, Utc(3, 3, 35, 32), LcRules));
+
+        // Europe, planted at 19:50 inside its 5% hour (its 75% starts 20:50:00): 25% for the hour, not 5%.
+        DateTime europe = Utc(1, 19, 50, 0);
+        Assert.AreEqual(FightMode.Organization, GasSchedule.RegularMode(europe, SiteTiming.StaticEurope, europe, LcRules));
+        Assert.AreEqual(FightMode.Side, GasSchedule.Mode(europe, SiteTiming.StaticEurope, null, europe, LcRules));
+        Assert.AreEqual(FightMode.Side, GasSchedule.Mode(europe, SiteTiming.StaticEurope, null, Utc(1, 20, 30, 0), LcRules));
+        Assert.AreEqual(FightMode.Normal, GasSchedule.Mode(europe, SiteTiming.StaticEurope, null, Utc(1, 20, 50, 0), LcRules));
+        Assert.AreEqual(Utc(1, 20, 50, 0), GasSchedule.NextChange(europe, SiteTiming.StaticEurope, null, Utc(1, 20, 0, 0), LcRules));
+
+        // Planted at 15:00 inside its own 25% (from 14:00): the hour ends at 25% still, so the next change is the cycle's 5%.
+        DateTime side = Utc(1, 15, 0, 0);
+        Assert.AreEqual(Utc(1, 19, 0, 0), GasSchedule.NextChange(side, SiteTiming.StaticEurope, null, Utc(1, 15, 30, 0), LcRules));
+
+        // An attack during the plant hour keeps it at 25% to the penalty's end.
+        DateTime penaltyEnd = GasSchedule.PenaltyEnd(planted, Utc(3, 3, 0, 0), LcRules);
+        Assert.AreEqual(Utc(3, 4, 35, 32), penaltyEnd);
+        Assert.AreEqual(FightMode.Side, GasSchedule.Mode(planted, SiteTiming.Dynamic, penaltyEnd, Utc(3, 4, 0, 0), LcRules));
+        Assert.AreEqual(penaltyEnd, GasSchedule.NextChange(planted, SiteTiming.Dynamic, penaltyEnd, Utc(3, 3, 10, 0), LcRules));
+    }
+
+    // ------------------------------------------------------------------------------------------------ build rules
+
+    [TestMethod]
+    public void TheBuildRulesHoldTheRetailLimits()
+    {
+        LandControlSite site = TestSite();
+        DateTime now = Utc(5, 12, 0, 0);
+        string Family(int id) => id == ControllerItem ? "Control Tower - Neutral" : id == TurretItem ? "Simple Missile Turret" : "Other " + id;
+        TowerPlacementRequest Controller(int level = 200, bool rank = true, int ql = 150)
+            => new(LcLeaderId, level, 0, LcOrganization, rank, TowerTypes.Controller, ControllerItem, ControllerItem, ql, Family(ControllerItem), 100, 10, 100);
+        var empty = new LandControlSiteState(LcPlayfield, LcSite);
+
+        Assert.AreEqual(TowerBuildRefusal.None, TowerPlacement.Check(Controller(), site, empty, [], [], Family, LcRules, now));
+        Assert.IsTrue(TowerPlacement.Check(Controller(rank: false), site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.RankTooLow));
+        Assert.IsTrue(TowerPlacement.Check(Controller(level: 14), site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.PersonalLimit),
+            "below level 15 a character may own no tower");
+        Assert.IsTrue(TowerPlacement.Check(Controller(ql: 5), site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.ControllerLevel));
+
+        // Five sites held, or one of the same field type: refused.
+        var held = Enumerable.Range(2, 5).Select(i => Planted(i, 150, DateTime.UtcNow.AddDays(-1), [])).ToArray();
+        Assert.IsTrue(TowerPlacement.Check(Controller(), site, empty, held, [], Family, LcRules, now).HasFlag(TowerBuildRefusal.ControllerLimit));
+        Assert.IsTrue(TowerPlacement.Check(Controller(ql: 140), site, empty, [Planted(9, 150, now.AddDays(-1), [])], [], Family, LcRules, now)
+            .HasFlag(TowerBuildRefusal.ControllerTypeLimit), "QL 140 and 150 are both type IV");
+
+        // Lost 30 minutes ago: anyone may plant again (20 minutes), its loser not yet (1 hour).
+        var lost = new LandControlSiteState(LcPlayfield, LcSite) { LostAtUtc = now.AddMinutes(-30), LoserOrganizationId = LcOrganization };
+        Assert.IsTrue(TowerPlacement.Check(Controller(), site, lost, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.ReplantDelay));
+        TowerPlacementRequest other = Controller() with { OrganizationId = LcOrganization + 1 };
+        Assert.AreEqual(TowerBuildRefusal.None, TowerPlacement.Check(other, site, lost, [], [], Family, LcRules, now));
+        var justLost = new LandControlSiteState(LcPlayfield, LcSite) { LostAtUtc = now.AddMinutes(-10), LoserOrganizationId = LcOrganization };
+        Assert.IsTrue(TowerPlacement.Check(other, site, justLost, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.ReplantDelay));
+
+        // Towers: the organization's controller must stand; one of each kind per character; not on top of another tower.
+        LandControlTower controller = new(1, TowerTypes.Controller, ControllerItem, ControllerItem, 150, 100, 10, 100, LcLeaderId, false, now.AddDays(-1));
+        LandControlSiteState owned = Planted(LcSite, 150, now.AddDays(-1), [controller]);
+        TowerPlacementRequest turret = new(LcMemberId, 200, 0, LcOrganization, false, TowerTypes.Turret, TurretItem, TurretItem, 150, Family(TurretItem), 130, 10, 100);
+        Assert.AreEqual(TowerBuildRefusal.None, TowerPlacement.Check(turret, site, owned, [], [], Family, LcRules, now), "any member plants a turret");
+        Assert.IsTrue(TowerPlacement.Check(turret, site, empty, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.NoController));
+        Assert.IsTrue(TowerPlacement.Check(turret with { OrganizationId = 9 }, site, owned, [], [], Family, LcRules, now)
+            .HasFlag(TowerBuildRefusal.OtherOrganization));
+        Assert.IsTrue(TowerPlacement.Check(turret with { X = 105 }, site, owned, [], [], Family, LcRules, now).HasFlag(TowerBuildRefusal.TooClose));
+        LandControlTower mine = new(2, TowerTypes.Turret, TurretItem, TurretItem, 150, 160, 10, 100, LcMemberId, false, now);
+        Assert.IsTrue(TowerPlacement.Check(turret, site, owned, [], [mine], Family, LcRules, now).HasFlag(TowerBuildRefusal.UniqueTower));
+    }
+
+    static LandControlSiteState Planted(int site, int quality, DateTime planted, IReadOnlyList<LandControlTower> towers, long version = 0)
+        => new(LcPlayfield, site)
+    {
+        Version = version,
+        OrganizationId = LcOrganization, OrganizationName = "Notum Holders", ControllerQuality = quality, PlantedAtUtc = planted,
+        Towers = towers.Count > 0 ? towers
+            : [new(site * 100, TowerTypes.Controller, ControllerItem, ControllerItem, quality, 100, 10, 100, LcLeaderId, false, planted)],
+    };
+
+    // ------------------------------------------------------------------------------------------------ planting
+
+    [TestMethod]
+    public void PlantingAControllerTakesItsItemOnceAndClaimsTheSite()
+    {
+        using var rig = new LandRig();
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        Identity slot = rig.SlotOf(rig.Leader, controller);
+        // The same item used twice, as a replayed or doubled request.
+        rig.OnTick(() =>
+        {
+            Assert.IsTrue(rig.LandControl.Plant(rig.Leader, controller, slot));
+            rig.LandControl.Plant(rig.Leader, controller, slot);
+        });
+        rig.Settle();
+
+        LandControlSiteState site = rig.Store.Load(LcPlayfield, LcSite);
+        Assert.AreEqual(LcOrganization, site.OrganizationId);
+        Assert.IsTrue(site.IsPlanted, "the controller stands once its item is taken");
+        Assert.AreEqual(1, site.Towers.Count, "one controller from one item");
+        Assert.AreEqual(150, site.ControllerQuality);
+        Assert.IsFalse(rig.Leader.Inventory.Inventory.Content.Values.Any(i => i.InstanceId == controller.InstanceId), "the item is gone from memory");
+        Assert.AreEqual(1, rig.Persistence.Retired(controller.InstanceId), "and retired in storage once");
+        Assert.AreEqual(0, rig.LandControl.RequestsInFlight(rig.Leader));
+        Assert.AreEqual(0, rig.LandControl.TickStepsWaiting);
+        Assert.AreEqual(LcOrganization, rig.LandControl.CachedSite(LcPlayfield, LcSite).OrganizationId, "the cache follows the store");
+    }
+
+    [TestMethod]
+    public void UsingAControllerItemOnAnEnginePlayfieldPlantsIt()
+    {
+        // Live: "Control Tower - Clan" refused every use with "check the requirements" because the playfield's own
+        // services lacked the land control service, so its OnUse LandControlCreate never reached Plant.
+        using var rig = new LandRig(engineServices: true);
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        Identity slot = rig.SlotOf(rig.Leader, controller);
+        rig.OnTick(() => Assert.IsTrue(
+            controller.ExecuteUse(rig.Leader, slot, Fake<IInventoryRepository>(), new Items()),
+            "the tower item's use reaches land control"));
+        rig.Settle();
+
+        LandControlSiteState site = rig.Store.Load(LcPlayfield, LcSite);
+        Assert.AreEqual(LcOrganization, site.OrganizationId);
+        Assert.IsTrue(site.IsPlanted);
+        Assert.AreEqual(1, site.Towers.Count, "one controller from one item");
+        Assert.IsFalse(rig.Leader.Inventory.Inventory.Content.Values.Any(i => i.InstanceId == controller.InstanceId), "the item is gone from memory");
+        Assert.AreEqual(1, rig.Persistence.Retired(controller.InstanceId), "and retired in storage once");
+    }
+
+    [TestMethod]
+    public void AControllerItemMovedBeforeItIsTakenGivesTheSiteUpAndIsKept()
+    {
+        using var rig = new LandRig();
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        Identity slot = rig.SlotOf(rig.Leader, controller);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, slot));
+        rig.LandControl.WhenIdle().Wait();
+        // Reserved; before the planter's tick takes it, the item is locked (in a trade, a bag move).
+        rig.OnTick(() => controller.Locked = true);
+        rig.Settle();
+        Assert.IsTrue(rig.Leader.Inventory.Inventory.Content.Values.Contains(controller), "the item is kept");
+        Assert.AreEqual(0, rig.Persistence.Retired(controller.InstanceId));
+        Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned, "the pending controller frees the site");
+    }
+
+    [TestMethod]
+    public void OnlyTheTopRanksPlantAControllerAndAnyMemberPlantsATowerOnIt()
+    {
+        using var rig = new LandRig();
+        Item memberController = rig.GiveTower(rig.Member, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => Assert.IsFalse(rig.LandControl.Plant(rig.Member, memberController, rig.SlotOf(rig.Member, memberController))));
+        rig.Settle();
+        Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned, "the lowest rank plants no controller");
+        Assert.AreEqual(0, rig.Persistence.Retired(memberController.InstanceId), "and keeps the item");
+
+        Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 150);
+        rig.OnTick(() => Assert.IsFalse(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret)), "no controller here yet"));
+
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        rig.Member.Position = new Vector3(140, 10, 100);
+        rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret))));
+        rig.Settle();
+        LandControlSiteState site = rig.Store.Load(LcPlayfield, LcSite);
+        Assert.AreEqual(2, site.StandingTowers.Count(), "the controller and the member's turret");
+        Assert.AreEqual(1, rig.Persistence.Retired(turret.InstanceId));
+        Assert.AreEqual(1, rig.LandControl.TowersOf(LcMemberId).Count);
+    }
+
+    [TestMethod]
+    public void LosingTheControllerTakesEveryTowerAndTimesTheLoserOut()
+    {
+        using var rig = new LandRig();
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 150);
+        rig.Member.Position = new Vector3(140, 10, 100);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret)));
+        rig.Settle();
+
+        LandControlSiteState before = rig.Store.Load(LcPlayfield, LcSite);
+        long controllerId = before.Controller!.TowerId;
+        TowerDestroyResult result = rig.Store.DestroyTower(LcPlayfield, LcSite, controllerId);
+        Assert.IsTrue(result.Destroyed && result.SiteLost);
+        Assert.AreEqual(LcOrganization, result.LostOrganizationId);
+        Assert.AreEqual(0, result.State.Towers.Count, "every tower falls with the controller");
+        Assert.IsFalse(result.State.IsOwned);
+        Assert.IsFalse(rig.Store.DestroyTower(LcPlayfield, LcSite, controllerId).Destroyed, "a second kill of the same tower destroys nothing");
+
+        // The loser may not plant again within the hour.
+        Item again = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        rig.OnTick(() => Assert.IsFalse(rig.LandControl.Plant(rig.Leader, again, rig.SlotOf(rig.Leader, again))));
+        rig.Settle();
+        Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned);
+        Assert.AreEqual(0, rig.Persistence.Retired(again.InstanceId));
+    }
+
+    [TestMethod]
+    public void TowersAreAttackedOnlyBelow75GasByOutsidersInRangeAndPastTheShield()
+    {
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        DateTime now = DateTime.UtcNow;
+        // Planted so that now is in its 5% hour (Dynamic: 75% from the plant time for 18 hours, 25% for 5, then 5%).
+        rig.Store.Put(Planted(LcSite, 200, now.AddHours(-23.5), [], version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        var tower = new TowerNpc(new Identity(IdentityType.SimpleChar, 77001), new Items())
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = LcSite * 100, TowerType = TowerTypes.Controller, Quality = 200,
+        };
+
+        Assert.AreEqual(TowerAttackRefusal.SameSide, rig.LandControl.CanAttackTower(rig.Member, tower), "the owners never attack their towers");
+        rig.Member.Organization = null;
+        Assert.AreEqual(TowerAttackRefusal.DefenseShield, rig.LandControl.CanAttackTower(rig.Member, tower),
+            "without an organization holding a site, the shield must come down first");
+        rig.Store.DisableShield(LcPlayfield, LcSite, LcMemberId);
+        rig.LandControl.SyncNow();
+        Assert.AreEqual(TowerAttackRefusal.None, rig.LandControl.CanAttackTower(rig.Member, tower));
+        rig.Member.Stats.Set(CharacterStat.Level, 60);
+        Assert.AreEqual(TowerAttackRefusal.LevelRange, rig.LandControl.CanAttackTower(rig.Member, tower), "a QL 200 controller is out of a level 60's range");
+
+        // The same site at 75%: nobody attacks it.
+        rig.Member.Stats.Set(CharacterStat.Level, 200);
+        rig.Store.Put(Planted(LcSite, 200, now.AddHours(-2), [], version: 10));
+        rig.LandControl.SyncNow();
+        Assert.AreEqual(TowerAttackRefusal.Gas75, rig.LandControl.CanAttackTower(rig.Member, tower));
+
+        // Planted half an hour ago: its cycle says 75%, but its first hour is 25%, so the other sides may attack.
+        rig.Store.Put(Planted(LcSite, 200, now.AddMinutes(-30), [], version: 20));
+        rig.LandControl.SyncNow();
+        Assert.AreEqual(TowerAttackRefusal.SameSide, rig.LandControl.CanAttackTower(rig.Member, tower), "at 25% the owners' side does not attack");
+        rig.Member.Stats.Set(CharacterStat.Side, 1);
+        rig.Store.DisableShield(LcPlayfield, LcSite, LcMemberId);
+        rig.LandControl.SyncNow();
+        Assert.AreEqual(TowerAttackRefusal.None, rig.LandControl.CanAttackTower(rig.Member, tower), "another side attacks in the plant hour");
+    }
+
+    // ------------------------------------------------------------------------------------------------ terminate
+
+    [TestMethod]
+    public void TheOwnersTerminateOnlyInTheFirstHourAfter5PercentAndAreTimedOutWithTheirSide()
+    {
+        DateTime now = DateTime.UtcNow;
+        // Dynamic: the 75% starts at the plant time of day. Half an hour into a cycle that follows a 5%: the window is open.
+        Assert.IsTrue(Planted(LcSite, 150, now.AddHours(-24.5), []).InTerminateWindow(now, SiteTiming.Dynamic, LcRules));
+        Assert.IsFalse(Planted(LcSite, 150, now.AddHours(-25.5), []).InTerminateWindow(now, SiteTiming.Dynamic, LcRules), "past the first hour");
+        Assert.IsFalse(Planted(LcSite, 150, now.AddMinutes(-30), []).InTerminateWindow(now, SiteTiming.Dynamic, LcRules),
+            "a controller planted half an hour ago has had no 5% to end");
+
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        rig.Store.Put(Planted(LcSite, 150, now.AddHours(-24.5), [], version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        rig.OnTick(() => rig.LandControl.Terminate(rig.Member));
+        rig.Settle();
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted, "the lowest rank may not terminate");
+
+        rig.OnTick(() => rig.LandControl.Terminate(rig.Leader));
+        rig.Settle();
+        LandControlSiteState freed = rig.Store.Load(LcPlayfield, LcSite);
+        Assert.IsFalse(freed.IsOwned);
+        Assert.IsTrue(freed.LostTerminated);
+        Assert.AreEqual(0, freed.Towers.Count);
+        Assert.IsTrue(rig.ChannelLines.Any(l => l.Type == 10 && l.Id == 2 && l.Text.Contains("lost their base", StringComparison.Ordinal)),
+            "the loss is told on the Tower Battle Outcome channel");
+
+        // The terminator waits 2 hours, its side 1, the other sides nothing.
+        Assert.AreEqual(freed.LostAtUtc!.Value.AddHours(2), TowerPlacement.ReplantBlockedUntil(freed, LcOrganization, 0, LcRules));
+        Assert.AreEqual(freed.LostAtUtc!.Value.AddHours(1), TowerPlacement.ReplantBlockedUntil(freed, LcOrganization + 1, 0, LcRules));
+        Assert.IsNull(TowerPlacement.ReplantBlockedUntil(freed, LcOrganization + 2, 1, LcRules));
+        Item again = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => Assert.IsFalse(rig.LandControl.Plant(rig.Leader, again, rig.SlotOf(rig.Leader, again))));
+        rig.Settle();
+        Assert.AreEqual(0, rig.Persistence.Retired(again.InstanceId), "a refused plant keeps its item");
+    }
+
+    // ------------------------------------------------------------------------------------------------ contracts
+
+    [TestMethod]
+    public void InstallingAContractTakesItsItemOnceAndItActivatesAfterTheDelayWithinTheControllersCaps()
+    {
+        using var rig = new LandRig();
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 100);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+
+        Item advantage = rig.GiveContract(rig.Leader, ContractItem, 300);
+        Identity slot = rig.SlotOf(rig.Leader, advantage);
+        var container = new Identity(IdentityType.Organization, LcOrganization);
+        rig.OnTick(() =>
+        {
+            Assert.IsTrue(rig.LandControl.InstallContract(rig.Leader, container, slot));
+            rig.LandControl.InstallContract(rig.Leader, container, slot);
+        });
+        rig.Settle();
+
+        IReadOnlyList<LandControlContract> contracts = rig.Store.LoadContracts();
+        Assert.AreEqual(1, contracts.Count, "one contract from one item");
+        Assert.IsFalse(contracts[0].Pending);
+        Assert.AreEqual(1, rig.Persistence.Retired(advantage.InstanceId), "the item is retired once");
+        Assert.AreEqual(0, rig.LandControl.ActiveContracts(LcOrganization, DateTime.UtcNow).Count, "not active before the delay");
+        Assert.AreEqual(0, rig.LandControl.ActiveContracts(LcOrganization, DateTime.UtcNow.AddHours(3)).Count,
+            "a QL 300 advantage is over a QL 100 controller's cap of 200");
+        rig.Store.SetContractQuality(contracts[0].Slot, 150);
+        rig.LandControl.SyncNow();
+        Assert.AreEqual(1, rig.LandControl.ActiveContracts(LcOrganization, DateTime.UtcNow.AddHours(3)).Count, "after 2 hours, within the cap");
+
+        // A member may not install one.
+        Item memberAdvantage = rig.GiveContract(rig.Member, ContractItem + 1, 100);
+        rig.OnTick(() => rig.LandControl.InstallContract(rig.Member, container, rig.SlotOf(rig.Member, memberAdvantage)));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Store.LoadContracts().Count);
+        Assert.AreEqual(0, rig.Persistence.Retired(memberAdvantage.InstanceId));
+    }
+
+    // ------------------------------------------------------------------------------------------------ inspect
+
+    [TestMethod]
+    public void AControllersInspectListsThePersonalBenefitsOfItsSitesTowers()
+    {
+        using var rig = new LandRig();
+        // As items.dat has Guardian Conductor of Life 202945 (QL 200): PersonalModifier Modify MaxHealth 750, for its planter.
+        var turretTemplate = new ItemTemplate
+        {
+            Id = TurretItem, Name = "Guardian Conductor of Life", Quality = 200,
+            // GUCO, the conductor's NPC hash: a tower plants only from an item whose hash has an NPC template.
+            Stats = { [CharacterStat.TowerType] = TowerTypes.Turret, [CharacterStat.NpcHash] = 1196770127 },
+        };
+        turretTemplate.SpellList[EventType.PersonalModifier] =
+        [
+            new ItemSpell { FunctionType = (int)FunctionType.Modify, Arguments = { (int)CharacterStat.MaxHealth, 750 } },
+            new ItemSpell { FunctionType = (int)FunctionType.Modify, Arguments = { (int)CharacterStat.MaxNanoEnergy, 750 } },
+        ];
+        rig.ItemBuilder.Defined[TurretItem] = turretTemplate;
+        rig.Templates.Known[TurretItem] = turretTemplate;
+
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 200);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        LandControlTower standingController = rig.LandControl.CachedSite(LcPlayfield, LcSite).Controller!;
+        var controllerNpc = new TowerNpc(new Identity(IdentityType.SimpleChar, 77002), rig.ItemBuilder)
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = standingController.TowerId,
+            TowerType = TowerTypes.Controller, Quality = 200, ItemLowId = ControllerItem, ItemHighId = ControllerItem, PlantedBy = LcLeaderId,
+        };
+        StringAssert.DoesNotMatch(controllerNpc.BuildInfoPacket().Info.Info, new System.Text.RegularExpressions.Regex("Personal benefits"),
+            "a controller alone gives no personal benefit");
+
+        Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 200);
+        rig.Member.Position = new Vector3(140, 10, 100);
+        rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret))));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Member.LandControlPersonal.Count, "the planter carries the tower's personal modifier");
+
+        var names = ZoneEngine_New.Core.Helpers.ClientStatNames.Load(GameDataPaths.ResolveRuntimeRoot());
+        string benefit = names.Name((int)CharacterStat.MaxHealth) + " +750, " + names.Name((int)CharacterStat.MaxNanoEnergy) + " +750";
+        string controllerInfo = controllerNpc.BuildInfoPacket().Info.Info;
+        StringAssert.Contains(controllerInfo, "Personal benefits (to the planter):\nGuardian Conductor of Life (QL 200): " + benefit,
+            "the controller lists the site's towers' personal benefits");
+
+        LandControlTower standingTurret = rig.LandControl.CachedSite(LcPlayfield, LcSite).StandingTowers.Single(t => t.TowerType == TowerTypes.Turret);
+        var turretNpc = new TowerNpc(new Identity(IdentityType.SimpleChar, 77003), rig.ItemBuilder)
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = standingTurret.TowerId,
+            TowerType = TowerTypes.Turret, Quality = 200, ItemLowId = TurretItem, ItemHighId = TurretItem, PlantedBy = LcMemberId,
+        };
+        StringAssert.EndsWith(turretNpc.BuildInfoPacket().Info.Info, "Personal benefits (to the planter):\n" + benefit, "a tower lists its own");
+    }
+
+    // ------------------------------------------------------------------------------------------------ contracts out, new members
+
+    [TestMethod]
+    public void ALeaderTakesAContractBackOnceAndAMemberCannot()
+    {
+        using var rig = new LandRig();
+        Item advantage = rig.GiveContract(rig.Leader, ContractItem, 100);
+        var container = new Identity(IdentityType.Organization, LcOrganization);
+        rig.OnTick(() => rig.LandControl.InstallContract(rig.Leader, container, rig.SlotOf(rig.Leader, advantage)));
+        rig.Settle();
+        int slot = rig.Store.LoadContracts().Single().Slot;
+
+        rig.OnTick(() => Assert.IsTrue(rig.LandControl.RemoveContract(rig.Member, new Identity(IdentityType.Contract, slot), 0)));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Store.LoadContracts().Count, "a member takes nothing out");
+
+        // The same slot asked for twice, as a doubled drag.
+        rig.OnTick(() =>
+        {
+            rig.LandControl.RemoveContract(rig.Leader, new Identity(IdentityType.Contract, slot), 0);
+            rig.LandControl.RemoveContract(rig.Leader, new Identity(IdentityType.Contract, slot), 0);
+        });
+        rig.Settle();
+        Assert.AreEqual(0, rig.Store.LoadContracts().Count, "the contract is out");
+        Assert.AreEqual(1, rig.Leader.Inventory.Inventory.Content.Values.Count(i => i.LowId == ContractItem),
+            "one advantage item back from one contract");
+        Assert.AreEqual(0, rig.LandControl.RequestsInFlight(rig.Leader));
+        Assert.AreEqual(0, rig.LandControl.TickStepsWaiting);
+    }
+
+    [TestMethod]
+    public void ANewMemberGetsTheContractsOnlyOnceTheActivationDelayHasPassed()
+    {
+        using var rig = new LandRig();
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        Item advantage = rig.GiveContract(rig.Leader, ContractItem, 100);
+        rig.OnTick(() => rig.LandControl.InstallContract(rig.Leader, new Identity(IdentityType.Organization, LcOrganization),
+            rig.SlotOf(rig.Leader, advantage)));
+        rig.Settle();
+        rig.Store.AgeContracts(TimeSpan.FromHours(3));
+        rig.LandControl.SyncNow();
+        rig.OnTick(() =>
+        {
+            rig.LandControl.ClientEntered(rig.Leader);
+            rig.LandControl.ClientEntered(rig.Member);
+        });
+        rig.Settle();
+        Assert.AreEqual(1, rig.Leader.LandControlContracts.Count, "a member of three days has the contract");
+        Assert.AreEqual(0, rig.Member.LandControlContracts.Count, "a member who joined just now waits out the delay");
+    }
+
+    [TestMethod]
+    public void ATowerOffTheClientsPlacementMapIsRefusedAndKeepsItsItem()
+    {
+        // 50 x 50 tiles of 4 m; only tile (25, 25), under (100, 100), is placeable.
+        var bits = new byte[((50 + 7) >> 3) * 50];
+        var map = new LandControlMapData { TilesX = 50, TilesZ = 50, Bits = bits };
+        using (var rig = new LandRig(map: map))
+        {
+            rig.Leader.Position = new Vector3(60, 10, 60);
+            Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+            rig.OnTick(() => Assert.IsFalse(rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller))));
+            rig.Settle();
+            Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned);
+            Assert.AreEqual(0, rig.Persistence.Retired(controller.InstanceId));
+        }
+
+        bits[25 * ((50 + 7) >> 3) + (25 >> 3)] |= (byte)(1 << (25 & 7));
+        Assert.IsTrue(map.CanPlaceAt(100, 100));
+        Assert.IsFalse(map.CanPlaceAt(96, 100));
+        using (var rig = new LandRig(map: map))
+        {
+            Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+            rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller))));
+            rig.Settle();
+            Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted, "a controller on a placeable tile stands");
+        }
+    }
+
+    [TestMethod]
+    public void PulseTurretsDenyWhatTheirItemsSay()
+    {
+        Assert.AreEqual(TowerPulse.AntiAircraft, TowerPulses.ForTowerType(5), "Anti-Aircraft Pulse Turret");
+        Assert.AreEqual(TowerPulse.Uncloak, TowerPulses.ForTowerType(6), "Uncloak Pulse Turret");
+        Assert.AreEqual(TowerPulse.Treatment, TowerPulses.ForTowerType(3), "DNA-Stunning Pulse Turret");
+        Assert.AreEqual(TowerPulse.None, TowerPulses.ForTowerType(TowerTypes.Controller));
+        var kit = new ItemTemplate { Id = 1 };
+        kit.Actions.Add(new ItemAction { ActionType = (int)ActionType.ToUse, Requirements = { new ItemRequirement { StatNumber = (int)CharacterStat.Treatment } } });
+        Assert.IsTrue(TowerPulses.NeedsTreatment(kit), "a health kit needs Treatment");
+        Assert.IsFalse(TowerPulses.NeedsTreatment(new ItemTemplate { Id = 2 }));
+    }
+
+    // ------------------------------------------------------------------------------------------------ rig
+
+    sealed class LandRig : IDisposable
+    {
+        internal readonly Player Leader;
+        internal readonly Player Member;
+        internal readonly Logger Log = new();
+        internal readonly MemoryLandControlStore Store;
+        internal readonly Persistence Persistence = new();
+        internal readonly LandControlService LandControl;
+        internal readonly Templates Templates = new();
+        internal readonly Items ItemBuilder = new();
+        readonly ZoneEngine_New.Core.Playfield.Playfield _world = Blank<ZoneEngine_New.Core.Playfield.Playfield>();
+        readonly PlayfieldManager _manager = Blank<PlayfieldManager>();
+        readonly InventoryFlushService _flush;
+        readonly ServiceProvider _services;
+        readonly OrganizationService _organizations;
+        readonly string _root;
+        int _nextInstance = 910000;
+
+        /// <summary>Every line the service posted on a chat channel: (type, id, text).</summary>
+        internal readonly List<(int Type, uint Id, string Text)> ChannelLines = [];
+
+        internal LandRig(SiteTiming timing = SiteTiming.StaticEurope, bool engineServices = false, LandControlMapData? map = null)
+        {
+            string gameData = GameDataPaths.ResolveRuntimeRoot();
+            OrganizationRules rules = OrganizationRules.Load(gameData, Log);
+            if (!rules.Enabled)
+                Assert.Inconclusive("Organizations are disabled in the runtime GameData at " + gameData + ": " + rules.DisabledReason);
+            GoverningForm? form = rules.Forms.Values.FirstOrDefault(f => !f.SingleRank && f.LowestRank >= 3);
+            if (form == null)
+                Assert.Inconclusive("No governing form with four or more ranks in " + gameData);
+            Log.Reset();
+
+            // One land control district (index 1) covering the playfield's zone 0.
+            _root = Path.Combine(Path.GetTempPath(), "lc-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(_root, "Playfields", LcPlayfield.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            File.WriteAllText(Path.Combine(_root, GameDataPaths.PlayfieldDistrictsRelativePath(LcPlayfield)),
+                "{\"zoneToDistrictMap\":\"AQ==\",\"districts\":[{\"districtIndex\":0,\"name\":\"Outside\",\"fightMode\":1},"
+                + "{\"districtIndex\":1,\"name\":\"Test Field\",\"landControlMinLevel\":10,\"landControlMaxLevel\":300,\"fightMode\":1}]}");
+
+            Items items = ItemBuilder;
+            var catalog = new LandControlCatalog(new LandControlRules(), [TestSite(timing)],
+                map == null ? null : new Dictionary<int, LandControlMapData> { [LcPlayfield] = map });
+            Store = new MemoryLandControlStore((org, character) => org == LcOrganization && character == LcLeaderId ? (form.Id, 0, true)
+                : org == LcOrganization && character == LcMemberId ? (form.Id, form.LowestRank, false) : null);
+            IGameData gameDataFake = Fake<IGameData>((method, args) => method.Name switch
+            {
+                "get_Organizations" => rules,
+                "get_RootPath" => gameData,
+                // Every tower item's NPC hash has a template (the private NpcTemplates.json's tower hashes).
+                nameof(IGameData.HasMobTemplate) => true,
+                nameof(IGameData.TryResolveMobTemplate) => ResolveTowerTemplate(args!),
+                "CanResolveMobHash" => true,
+                "TryGetMobTemplate" => ResolveTowerTemplate([args![0], 1, null]) is true && (args[1] = new ZoneEngine_New.Core.Mobs.MobTemplate
+                {
+                    Hash = (string)args[0]!, Name = "Tower", MinLevel = 1, MaxLevel = 1,
+                    Stats = new Dictionary<int, int> { [(int)CharacterStat.Level] = 1, [(int)CharacterStat.MaxHealth] = 1000 },
+                }) != null,
+                _ => throw new AssertFailedException("Unexpected game data call " + method.Name)
+            });
+
+            Leader = Online(LcLeaderId, "Leader", items);
+            Member = Online(LcMemberId, "Member", items);
+            foreach (Player player in new[] { Leader, Member })
+                player.Organization = new PlayerOrganization(LcOrganization, "Notum Holders", "Member");
+
+            var registry = new DynelRegistry();
+            Set(_manager, "_sync", new Lock());
+            Set(_manager, "_playersByCharacterId", new Dictionary<int, Player> { [LcLeaderId] = Leader, [LcMemberId] = Member });
+            Set(_manager, "_playfields", new Dictionary<int, ZoneEngine_New.Core.Playfield.Playfield> { [LcPlayfield] = _world });
+            Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = LcPlayfield });
+            Set(_world, "<ResourceId>k__BackingField", LcPlayfield);
+            Set(_world, "_tickSync", new Lock());
+            Set(_world, "_lifecycleSync", new Lock());
+            Set(_world, "_inbound", new PlayfieldInboundQueue());
+            Set(_world, "_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
+            Set(_world, "_dynelRegistry", registry);
+            Set(_world, "_logger", Log);
+            Set(_world, "_playfieldManager", _manager);
+            Set(_world, "<Geometry>k__BackingField", new PlayfieldGeometryData());
+            Set(_world, "<FightModes>k__BackingField", DistrictFightModes.Load(_root, LcPlayfield, Log));
+
+            _flush = new InventoryFlushService(id => id == LcLeaderId ? Leader : id == LcMemberId ? Member : null, () => [Leader, Member], Persistence, Log);
+            var ids = new Ids();
+            var actions = new InventoryActionService(Persistence, _flush, ids, Log);
+            var trades = new TradeService(Log, gameDataFake, Templates, new HashItemMinter(gameDataFake, Templates, items), ids, _flush, Persistence);
+            IOrganizationStore organizationStore = Fake<IOrganizationStore>((method, _) => throw new AssertFailedException("Unexpected organization store call " + method.Name));
+            _organizations = new OrganizationService(organizationStore, gameDataFake, new Lazy<PlayfieldManager>(() => _manager), Fake<IChatEngineLink>(), Log);
+            var row = new OrgRow(LcOrganization, "Notum Holders", form.Id, LcLeaderId, string.Empty, string.Empty, string.Empty, 0, 0);
+            // The leader has been a member for days; the member joined just now (contracts reach it after the delay).
+            ((ConcurrentDictionary<int, OrgState>)Get(_organizations, "_cache"))[LcOrganization] = OrgState.From(row,
+                [new(LcLeaderId, "Leader", 0, DateTime.UtcNow.AddDays(-3)), new(LcMemberId, "Member", form.LowestRank, DateTime.UtcNow)], rules);
+
+            IChatEngineLink chat = Fake<IChatEngineLink>((method, args) =>
+            {
+                if (method.Name == nameof(IChatEngineLink.SendOrganizationMessage))
+                    return true;
+                if (method.Name == nameof(IChatEngineLink.SendChannelMessage))
+                {
+                    lock (ChannelLines)
+                        ChannelLines.Add(((int)args![0]!, (uint)args[1]!, (string)args[3]!));
+                    return true;
+                }
+
+                throw new AssertFailedException("Unexpected chat call " + method.Name);
+            });
+            LandControl = new LandControlService(Store, catalog, gameDataFake, items, Templates, actions, _flush, trades, _organizations,
+                new Lazy<PlayfieldManager>(() => _manager), Log, chat) { SpawnsTowers = false };
+            if (engineServices)
+            {
+                // The playfield's own service graph, as the engine builds it: the root land control service reaches it only
+                // through PlayfieldManager (a hand-built graph hid a playfield without it, so every tower item failed to use).
+                Set(_manager, "<Teams>k__BackingField", new ZoneEngine_New.Core.Teams.TeamService(null, () => DateTime.UtcNow, (_, action) => action()));
+                Set(_manager, "<ItemTemplates>k__BackingField", Templates);
+                Set(_manager, "<LandControl>k__BackingField", LandControl);
+                Set(_world, "_playerHydrator", Blank<PlayerHydrator>());
+                Set(_world, "_gameData", gameDataFake);
+                Set(_world, "_items", items);
+                Set(_world, "_hashItems", Blank<HashItemMinter>());
+                Set(_world, "_inventoryRepository", Fake<IInventoryRepository>());
+                Set(_world, "_instanceIds", ids);
+                Set(_world, "_inventoryMoves", new InventoryMoveService(Log, _flush, actions));
+                Set(_world, "_inventoryFlush", _flush);
+                Set(_world, "_trades", trades);
+                Set(_world, "_characterSnapshot", Blank<CharacterSnapshotService>());
+                Set(_world, "_shopDao", Fake<AORebirth.Interfaces.Persistence.Shops.IShopDao>());
+                var build = (IServiceCollection)typeof(ZoneEngine_New.Core.Playfield.Playfield)
+                    .GetMethod("BuildServices", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(_world, null)!;
+                _services = build.BuildServiceProvider();
+                registry = _services.GetRequiredService<DynelRegistry>();
+                Set(_world, "_dynelRegistry", registry);
+            }
+            else
+            {
+                var locality = new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(LcPlayfield, null);
+                _services = new ServiceCollection().AddSingleton(registry).AddSingleton(locality).AddSingleton(LandControl).AddSingleton(actions)
+                    .AddSingleton(Blank<SpawnService>()).BuildServiceProvider();
+            }
+
+            Set(_world, "_serviceProvider", _services);
+            foreach (Player player in new[] { Leader, Member })
+            {
+                player.Playfield = _world;
+                player.Position = new Vector3(100, 10, 100);
+                registry.Register(player);
+            }
+
+            // The tower items' NPC hashes as RDB has them (SMNE, SMMS).
+            Templates.Known[ControllerItem] = new ItemTemplate { Id = ControllerItem, Name = "Control Tower - Neutral", Stats = { [CharacterStat.NpcHash] = 1397575237 } };
+            Templates.Known[TurretItem] = new ItemTemplate { Id = TurretItem, Name = "Simple Missile Turret", Stats = { [CharacterStat.NpcHash] = 1397574995 } };
+            Templates.Known[ContractItem] = new ItemTemplate { Id = ContractItem, Name = "Universal Advantage - Arcane Aim" };
+            Templates.Known[ContractItem + 1] = new ItemTemplate { Id = ContractItem + 1, Name = "Universal Advantage - Other" };
+            LandControl.Start(timers: false);
+            Log.Reset();
+        }
+
+        /// <summary>TryResolveMobTemplate(hash, level, out template): a bare template of the hash at the level.</summary>
+        static object ResolveTowerTemplate(object?[] args)
+        {
+            int level = args[1] is int requested ? requested : 1;
+            args[2] = new ZoneEngine_New.Core.Mobs.MobTemplate
+            {
+                Hash = (string)args[0]!, Name = "Tower", MinLevel = level, MaxLevel = level,
+                Stats = new Dictionary<int, int> { [(int)CharacterStat.Level] = level, [(int)CharacterStat.MaxHealth] = 1000 },
+            };
+            return true;
+        }
+
+        Player Online(int id, string name, Items items)
+        {
+            var player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = id }, Log, items) { FirstName = name, Name = name };
+            player.Inventory.Apply(new CharacterHydrationResult(), id, items);
+            player.Stats.Set(CharacterStat.Level, 200);
+            player.Stats.Set(CharacterStat.Health, 100);
+            player.Stats.Set(CharacterStat.MaxHealth, 100);
+            var session = new Session();
+            player.EnterOnline(session);
+            session.BindPlayer(player);
+            return player;
+        }
+
+        internal Item GiveTower(Player player, int itemId, int towerType, int quality)
+        {
+            // As items.dat has it (Control Tower - Clan 202920): one OnUse LandControlCreate on the user.
+            var template = new ItemTemplate { Id = itemId, Quality = quality, Stats = { [CharacterStat.TowerType] = towerType } };
+            template.SpellList[EventType.OnUse] = [new ItemSpell { FunctionType = (int)FunctionType.LandControlCreate }];
+            return Give(player, itemId, quality, template);
+        }
+
+        internal Item GiveContract(Player player, int itemId, int quality)
+        {
+            var template = new ItemTemplate { Id = itemId, Quality = quality };
+            template.SpellList[EventType.OnUse] = [new ItemSpell { FunctionType = (int)FunctionType.ScalingModify, Arguments = { 111, 36 } }];
+            return Give(player, itemId, quality, template);
+        }
+
+        Item Give(Player player, int itemId, int quality, ItemTemplate template)
+        {
+            var item = new Item { LowId = itemId, HighId = itemId, Quality = quality, StackCount = 1, Identity = Identity.None, Definition = template };
+            item.AssignInstanceId(Interlocked.Increment(ref _nextInstance));
+            item.IsPersisted = true;
+            Container page = player.Inventory.Inventory;
+            Assert.IsTrue(page.Add(page.FindFreeSlot(), item));
+            return item;
+        }
+
+        internal Identity SlotOf(Player player, Item item)
+            => new(IdentityType.Inventory, player.Inventory.Inventory.Content.Single(entry => ReferenceEquals(entry.Value, item)).Key);
+
+        internal void OnTick(Action work)
+        {
+            lock ((Lock)Get(_world, "_tickSync"))
+                work();
+        }
+
+        void Drain() => OnTick(() => ((PlayfieldInboundQueue)Get(_world, "_inbound")).Drain(null!, null!, _world));
+
+        /// <summary>Runs the site queues, the ticks and both lanes until nothing more happens.</summary>
+        internal void Settle()
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                Assert.IsTrue(LandControl.WhenIdle().Wait(TimeSpan.FromSeconds(10)), "site queues finish");
+                Drain();
+                _flush.HardFlush(Leader);
+                _flush.HardFlush(Member);
+                Assert.IsTrue(LandControl.WhenIdle().Wait(TimeSpan.FromSeconds(10)), "site queues finish");
+                Drain();
+            }
+        }
+
+        public void Dispose()
+        {
+            LandControl.Dispose();
+            _organizations.Dispose();
+            _flush.Dispose();
+            _services.Dispose();
+            try
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    /// <summary>
+    /// The MySQL store's rules in memory: one lock stands for the row locks, a version per site, pending towers and
+    /// contracts that only a confirmation makes count.
+    /// </summary>
+    sealed class MemoryLandControlStore(Func<int, int, (int Form, int Rank, bool Leader)?> membership) : ILandControlStore
+    {
+        readonly object _lock = new();
+        readonly Dictionary<(int, int), LandControlSiteState> _sites = new();
+        readonly List<LandControlContract> _contracts = [];
+        long _nextTower = 1;
+
+        static DateTime Now => DateTime.UtcNow;
+
+        /// <summary>Puts a site as stored (tests set up a held site directly).</summary>
+        internal void Put(LandControlSiteState state)
+        {
+            lock (_lock)
+                _sites[state.Key] = state;
+        }
+
+        /// <summary>Makes every installed contract this much older (its activation delay passes).</summary>
+        internal void AgeContracts(TimeSpan by)
+        {
+            lock (_lock)
+                for (int i = 0; i < _contracts.Count; i++)
+                    _contracts[i] = _contracts[i] with { InstalledAtUtc = _contracts[i].InstalledAtUtc - by };
+        }
+
+        internal void SetContractQuality(int slot, int quality)
+        {
+            lock (_lock)
+            {
+                int at = _contracts.FindIndex(c => c.Slot == slot);
+                _contracts[at] = _contracts[at] with { Quality = quality };
+            }
+        }
+
+        LandControlSiteState Get(int playfieldId, int site)
+            => _sites.TryGetValue((playfieldId, site), out LandControlSiteState? state) ? state : new LandControlSiteState(playfieldId, site);
+
+        LandControlSiteState Save(LandControlSiteState state)
+        {
+            LandControlSiteState previous = Get(state.PlayfieldId, state.Site);
+            LandControlSiteState next = Copy(state, previous.Version + 1);
+            _sites[next.Key] = next;
+            return next;
+        }
+
+        static LandControlSiteState Copy(LandControlSiteState s, long version) => new(s.PlayfieldId, s.Site)
+        {
+            OrganizationId = s.OrganizationId, OrganizationName = s.OrganizationName, Side = s.Side, ControllerQuality = s.ControllerQuality,
+            PlantedAtUtc = s.PlantedAtUtc, PlantedBy = s.PlantedBy, LastOrgAttackUtc = s.LastOrgAttackUtc, ShieldDisabledAtUtc = s.ShieldDisabledAtUtc,
+            ShieldDisabledBy = s.ShieldDisabledBy, LostAtUtc = s.LostAtUtc, LoserOrganizationId = s.LoserOrganizationId,
+            LostTerminated = s.LostTerminated, LoserSide = s.LoserSide, Version = version, Towers = s.Towers.ToArray(),
+        };
+
+        static LandControlSiteState Released(LandControlSiteState s, int? loser, DateTime? lost) => new(s.PlayfieldId, s.Site)
+        {
+            LostAtUtc = lost ?? s.LostAtUtc, LoserOrganizationId = lost == null ? s.LoserOrganizationId : loser, Version = s.Version,
+        };
+
+        public IReadOnlyList<LandControlSiteState> LoadAll()
+        {
+            lock (_lock)
+                return _sites.Values.ToArray();
+        }
+
+        public LandControlSiteState Load(int playfieldId, int site)
+        {
+            lock (_lock)
+                return Get(playfieldId, site);
+        }
+
+        public IReadOnlyDictionary<(int PlayfieldId, int Site), long> Versions()
+        {
+            lock (_lock)
+                return _sites.ToDictionary(p => p.Key, p => p.Value.Version);
+        }
+
+        public TowerReserveResult ReserveTower(LandControlSite definition, TowerPlacementRequest request, Func<int, string> familyOf,
+            LandControlRules rules, ControllerPermission permission)
+        {
+            lock (_lock)
+            {
+                if (membership(request.OrganizationId, request.CharacterId) is not { } member)
+                    return new TowerReserveResult(TowerBuildRefusal.NotMember, 0, null);
+                LandControlSiteState site = Get(definition.PlayfieldId, definition.Site);
+                var organizationSites = _sites.Values.Where(s => s.OrganizationId == request.OrganizationId && s.Key != site.Key).ToArray();
+                var planterTowers = _sites.Values.SelectMany(s => s.Towers).Where(t => t.PlantedBy == request.CharacterId).ToArray();
+                TowerPlacementRequest checkedRequest = request with { MayPlantController = permission(member.Form, member.Rank, member.Leader) };
+                TowerBuildRefusal refusals = TowerPlacement.Check(checkedRequest, definition, site, organizationSites, planterTowers, familyOf, rules, Now);
+                if (refusals != TowerBuildRefusal.None)
+                    return new TowerReserveResult(refusals, 0, null);
+                var tower = new LandControlTower(_nextTower++, request.TowerType, request.ItemLowId, request.ItemHighId, request.Quality,
+                    request.X, request.Y, request.Z, request.CharacterId, true, Now);
+                LandControlSiteState next = request.TowerType == TowerTypes.Controller
+                    ? new LandControlSiteState(site.PlayfieldId, site.Site)
+                    {
+                        OrganizationId = request.OrganizationId, OrganizationName = "Notum Holders", Side = request.Side, ControllerQuality = request.Quality,
+                        PlantedBy = request.CharacterId, LostAtUtc = site.LostAtUtc, LoserOrganizationId = site.LoserOrganizationId,
+                        Version = site.Version, Towers = [tower],
+                    }
+                    : Copy(site, site.Version) is var copy ? new LandControlSiteState(site.PlayfieldId, site.Site)
+                    {
+                        OrganizationId = copy.OrganizationId, OrganizationName = copy.OrganizationName, Side = copy.Side,
+                        ControllerQuality = copy.ControllerQuality, PlantedAtUtc = copy.PlantedAtUtc, PlantedBy = copy.PlantedBy,
+                        LastOrgAttackUtc = copy.LastOrgAttackUtc, ShieldDisabledAtUtc = copy.ShieldDisabledAtUtc, ShieldDisabledBy = copy.ShieldDisabledBy,
+                        LostAtUtc = copy.LostAtUtc, LoserOrganizationId = copy.LoserOrganizationId, Version = copy.Version,
+                        Towers = copy.Towers.Append(tower).ToArray(),
+                    } : null!;
+                return new TowerReserveResult(TowerBuildRefusal.None, tower.TowerId, Save(next));
+            }
+        }
+
+        public bool ConfirmTower(int playfieldId, int site, long towerId)
+        {
+            lock (_lock)
+            {
+                LandControlSiteState state = Get(playfieldId, site);
+                LandControlTower? tower = state.Towers.FirstOrDefault(t => t.TowerId == towerId);
+                if (tower == null)
+                    return false;
+                if (!tower.Pending)
+                    return true;
+                LandControlSiteState next = Copy(state, state.Version);
+                Save(new LandControlSiteState(playfieldId, site)
+                {
+                    OrganizationId = next.OrganizationId, OrganizationName = next.OrganizationName, Side = next.Side, ControllerQuality = next.ControllerQuality,
+                    PlantedAtUtc = tower.IsController ? Now : next.PlantedAtUtc, PlantedBy = next.PlantedBy, LastOrgAttackUtc = next.LastOrgAttackUtc,
+                    ShieldDisabledAtUtc = next.ShieldDisabledAtUtc, ShieldDisabledBy = next.ShieldDisabledBy, LostAtUtc = next.LostAtUtc,
+                    LoserOrganizationId = next.LoserOrganizationId, Version = next.Version,
+                    Towers = next.Towers.Select(t => t.TowerId == towerId ? t with { Pending = false } : t).ToArray(),
+                });
+                return true;
+            }
+        }
+
+        public LandControlSiteState AbandonTower(int playfieldId, int site, long towerId)
+        {
+            lock (_lock)
+            {
+                LandControlSiteState state = Get(playfieldId, site);
+                LandControlTower? tower = state.Towers.FirstOrDefault(t => t.TowerId == towerId && t.Pending);
+                if (tower == null)
+                    return state;
+                if (tower.IsController)
+                    return Save(Released(state, null, null));
+                LandControlSiteState copy = Copy(state, state.Version);
+                return Save(new LandControlSiteState(playfieldId, site)
+                {
+                    OrganizationId = copy.OrganizationId, OrganizationName = copy.OrganizationName, Side = copy.Side, ControllerQuality = copy.ControllerQuality,
+                    PlantedAtUtc = copy.PlantedAtUtc, PlantedBy = copy.PlantedBy, Version = copy.Version,
+                    Towers = copy.Towers.Where(t => t.TowerId != towerId).ToArray(),
+                });
+            }
+        }
+
+        public TowerDestroyResult DestroyTower(int playfieldId, int site, long towerId)
+        {
+            lock (_lock)
+            {
+                LandControlSiteState state = Get(playfieldId, site);
+                LandControlTower? tower = state.Towers.FirstOrDefault(t => t.TowerId == towerId);
+                if (tower == null)
+                    return new TowerDestroyResult(false, false, null, state);
+                if (tower.IsController)
+                    return new TowerDestroyResult(true, true, state.OrganizationId, Save(Released(state, state.OrganizationId, Now)));
+                LandControlSiteState copy = Copy(state, state.Version);
+                LandControlSiteState next = Save(new LandControlSiteState(playfieldId, site)
+                {
+                    OrganizationId = copy.OrganizationId, OrganizationName = copy.OrganizationName, Side = copy.Side, ControllerQuality = copy.ControllerQuality,
+                    PlantedAtUtc = copy.PlantedAtUtc, PlantedBy = copy.PlantedBy, Version = copy.Version,
+                    Towers = copy.Towers.Where(t => t.TowerId != towerId).ToArray(),
+                });
+                return new TowerDestroyResult(true, false, null, next);
+            }
+        }
+
+        public IReadOnlyList<(int PlayfieldId, int Site)> RecordAttack(int organizationId)
+        {
+            lock (_lock)
+            {
+                var keys = _sites.Values.Where(s => s.OrganizationId == organizationId).Select(s => s.Key).ToArray();
+                foreach ((int, int) key in keys)
+                {
+                    LandControlSiteState state = _sites[key];
+                    LandControlSiteState copy = Copy(state, state.Version);
+                    Save(new LandControlSiteState(key.Item1, key.Item2)
+                    {
+                        OrganizationId = copy.OrganizationId, OrganizationName = copy.OrganizationName, Side = copy.Side,
+                        ControllerQuality = copy.ControllerQuality, PlantedAtUtc = copy.PlantedAtUtc, PlantedBy = copy.PlantedBy,
+                        LastOrgAttackUtc = Now, Version = copy.Version, Towers = copy.Towers,
+                    });
+                }
+
+                return keys;
+            }
+        }
+
+        public LandControlSiteState? DisableShield(int playfieldId, int site, int characterId)
+        {
+            lock (_lock)
+            {
+                LandControlSiteState state = Get(playfieldId, site);
+                if (!state.IsPlanted)
+                    return null;
+                LandControlSiteState copy = Copy(state, state.Version);
+                return Save(new LandControlSiteState(playfieldId, site)
+                {
+                    OrganizationId = copy.OrganizationId, OrganizationName = copy.OrganizationName, Side = copy.Side, ControllerQuality = copy.ControllerQuality,
+                    PlantedAtUtc = copy.PlantedAtUtc, PlantedBy = copy.PlantedBy, LastOrgAttackUtc = copy.LastOrgAttackUtc,
+                    ShieldDisabledAtUtc = Now, ShieldDisabledBy = characterId, Version = copy.Version, Towers = copy.Towers,
+                });
+            }
+        }
+
+        public IReadOnlyList<LandControlSiteState> RemoveTowersOf(int characterId)
+        {
+            lock (_lock)
+            {
+                var changed = new List<LandControlSiteState>();
+                foreach (LandControlSiteState state in _sites.Values.Where(s => s.Towers.Any(t => t.PlantedBy == characterId)).ToArray())
+                {
+                    if (state.Towers.Any(t => t.PlantedBy == characterId && t.IsController))
+                    {
+                        changed.Add(Save(Released(state, state.OrganizationId, Now)));
+                        continue;
+                    }
+
+                    LandControlSiteState copy = Copy(state, state.Version);
+                    changed.Add(Save(new LandControlSiteState(state.PlayfieldId, state.Site)
+                    {
+                        OrganizationId = copy.OrganizationId, OrganizationName = copy.OrganizationName, Side = copy.Side,
+                        ControllerQuality = copy.ControllerQuality, PlantedAtUtc = copy.PlantedAtUtc, PlantedBy = copy.PlantedBy, Version = copy.Version,
+                        Towers = copy.Towers.Where(t => t.PlantedBy != characterId).ToArray(),
+                    }));
+                }
+
+                return changed;
+            }
+        }
+
+        public LandControlSiteState? Release(int playfieldId, int site)
+        {
+            lock (_lock)
+            {
+                LandControlSiteState state = Get(playfieldId, site);
+                return state.IsOwned ? Save(Released(state, state.OrganizationId, Now)) : null;
+            }
+        }
+
+        public TowerTerminateResult Terminate(LandControlSite definition, int organizationId, int characterId, LandControlRules rules,
+            ControllerPermission permission)
+        {
+            lock (_lock)
+            {
+                if (membership(organizationId, characterId) is not { } member)
+                    return new TowerTerminateResult(TowerTerminateStatus.NotMember, null);
+                if (!permission(member.Form, member.Rank, member.Leader))
+                    return new TowerTerminateResult(TowerTerminateStatus.RankTooLow, null);
+                LandControlSiteState state = Get(definition.PlayfieldId, definition.Site);
+                if (!state.IsPlanted || state.OrganizationId != organizationId)
+                    return new TowerTerminateResult(TowerTerminateStatus.NotOwner, state);
+                if (!state.InTerminateWindow(Now, definition.Timing, rules))
+                    return new TowerTerminateResult(TowerTerminateStatus.OutsideWindow, state);
+                LandControlSiteState released = new(state.PlayfieldId, state.Site)
+                {
+                    LostAtUtc = Now, LoserOrganizationId = organizationId, LostTerminated = true, LoserSide = state.Side, Version = state.Version,
+                };
+                return new TowerTerminateResult(TowerTerminateStatus.Terminated, Save(released));
+            }
+        }
+
+        public IReadOnlyList<(int PlayfieldId, int Site, long TowerId)> StalePending(TimeSpan olderThan) => [];
+
+        public IReadOnlyList<LandControlContract> LoadContracts()
+        {
+            lock (_lock)
+                return _contracts.ToArray();
+        }
+
+        public ContractReserveResult ReserveContract(int organizationId, int characterId, int itemLowId, int itemHighId, int quality, string family,
+            Func<int, string> familyOf)
+        {
+            lock (_lock)
+            {
+                if (membership(organizationId, characterId) is not { Leader: true })
+                    return new ContractReserveResult(ContractReserveStatus.NotLeader, -1);
+                var mine = _contracts.Where(c => c.OrganizationId == organizationId).ToArray();
+                if (mine.Any(c => familyOf(c.ItemLowId) == family))
+                    return new ContractReserveResult(ContractReserveStatus.AlreadyInstalled, -1);
+                int slot = Enumerable.Range(0, LandControlLimits.ContractSlots).Where(s => mine.All(c => c.Slot != s)).DefaultIfEmpty(-1).First();
+                if (slot < 0)
+                    return new ContractReserveResult(ContractReserveStatus.Full, -1);
+                _contracts.Add(new LandControlContract(organizationId, slot, itemLowId, itemHighId, quality, characterId, Now, true));
+                return new ContractReserveResult(ContractReserveStatus.Reserved, slot);
+            }
+        }
+
+        public bool ConfirmContract(int organizationId, int slot)
+        {
+            lock (_lock)
+            {
+                int at = _contracts.FindIndex(c => c.OrganizationId == organizationId && c.Slot == slot);
+                if (at < 0)
+                    return false;
+                _contracts[at] = _contracts[at] with { Pending = false, InstalledAtUtc = Now };
+                return true;
+            }
+        }
+
+        public void AbandonContract(int organizationId, int slot)
+        {
+            lock (_lock)
+                _contracts.RemoveAll(c => c.OrganizationId == organizationId && c.Slot == slot && c.Pending);
+        }
+
+        public int AbandonStaleContracts(TimeSpan olderThan) => 0;
+
+        public LandControlContract? RemoveContract(int organizationId, int slot, int characterId)
+        {
+            lock (_lock)
+            {
+                if (membership(organizationId, characterId) is not { Leader: true })
+                    return null;
+                int at = _contracts.FindIndex(c => c.OrganizationId == organizationId && c.Slot == slot && !c.Pending);
+                if (at < 0)
+                    return null;
+                LandControlContract removed = _contracts[at];
+                _contracts.RemoveAt(at);
+                return removed;
+            }
+        }
+
+        public void RestoreContract(LandControlContract contract)
+        {
+            lock (_lock)
+            {
+                var taken = _contracts.Where(c => c.OrganizationId == contract.OrganizationId).Select(c => c.Slot).ToHashSet();
+                int slot = !taken.Contains(contract.Slot) ? contract.Slot
+                    : Enumerable.Range(0, LandControlLimits.ContractSlots).First(s => !taken.Contains(s));
+                _contracts.Add(contract with { Slot = slot, Pending = false });
+            }
+        }
+    }
+}

@@ -919,6 +919,10 @@ public sealed class TradeQueuedInsertOrderTests
             ["Core/Cities/CityService.cs"] = (1, false),                   // A house's confirmation behind the house item's
                                                                            // retire (TryCommit, already queued). A district is
                                                                            // paid from the org bank in its claim transaction.
+            ["Core/LandControl/LandControlService.Plant.cs"] = (1, false), // A tower's confirmation behind the tower item's
+                                                                           // retire (TryCommit, already queued).
+            ["Core/LandControl/LandControlService.Contracts.cs"] = (1, false), // A contract's confirmation behind the
+                                                                               // advantage item's retire (TryCommit, already queued).
         };
 
         var problems = new List<string>();

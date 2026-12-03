@@ -151,7 +151,8 @@ namespace ZoneEngine_New.Core.Playfield
             Action<NpcCharacter>? configure = null,
             bool attachDefaultBrain = true,
             Identity? fixedIdentity = null,
-            string? spawnPointKey = null)
+            string? spawnPointKey = null,
+            Func<Identity, IItemBuilder, NpcCharacter>? create = null)
         {
             ArgumentNullException.ThrowIfNull(template);
             ArgumentNullException.ThrowIfNull(position);
@@ -170,18 +171,17 @@ namespace ZoneEngine_New.Core.Playfield
             Metrics.TickStallWatch.Stage("spawn.snap", identity.Instance);
             Vector3 at = _playfield.SnapNpcSpawn(position);
             Metrics.TickStallWatch.Stage("spawn.build", identity.Instance);
-            NpcCharacter npc = new NpcCharacter(identity, _items)
-            {
-                Playfield = _playfield,
-                Name = template.Name,
-                MobTemplate = template,
-                SpawnHash = spawnHash ?? template.Hash,
-                SpawnPointKey = spawnPointKey,
-                Attackable = !template.Has(NpcFeature.NoCombat),
-                Position = at,
-                Rotation = heading ?? new Quaternion(),
-                SpawnSource = spawnSource
-            };
+            // A caller's own NPC kind (a land control tower) is built the same way from here on.
+            NpcCharacter npc = create?.Invoke(identity, _items) ?? new NpcCharacter(identity, _items);
+            npc.Playfield = _playfield;
+            npc.Name = template.Name;
+            npc.MobTemplate = template;
+            npc.SpawnHash = spawnHash ?? template.Hash;
+            npc.SpawnPointKey = spawnPointKey;
+            npc.Attackable = !template.Has(NpcFeature.NoCombat);
+            npc.Position = at;
+            npc.Rotation = heading ?? new Quaternion();
+            npc.SpawnSource = spawnSource;
 
             // The playfield-entry stats were set when the NPC entered this playfield (Character.OnEnteredPlayfield);
             // a template's captured values (PlayfieldProxy 800 on Senior Subjugator) must not replace them, or
@@ -1248,6 +1248,17 @@ namespace ZoneEngine_New.Core.Playfield
             {
                 _logger.Error(ex, "City advantages push failed character=" + player.Identity.Instance.ToString(CultureInfo.InvariantCulture));
             }
+
+            try
+            {
+                // Land control: the planter's personal tower modifiers and the organization's contracts, sent again (the
+                // client keeps no contract advantages across a playfield load).
+                _playfield.GetService<LandControl.LandControlService>()?.ClientEntered(player);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error(ex, "Land control push failed character=" + player.Identity.Instance.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         /// <summary>
@@ -1346,12 +1357,18 @@ namespace ZoneEngine_New.Core.Playfield
                 Instance = _playfield.ClientPlayfieldId
             };
 
+            // Every standing Notum Wars tower of the playfield (the client draws each as a proxy mesh and beam), then the
+            // planted sites' gas (the client starts the playfield with its districts' own modes).
+            LandControl.LandControlService? landControl = _playfield.GetService<LandControl.LandControlService>();
             session.Send(
                 new PlayfieldAllTowersMessage
                 {
                     Identity = playfieldIdentity,
-                    TowerInfo = []
+                    TowerInfo = landControl?.TowersFor(_playfield).ToArray() ?? []
                 });
+            if (landControl != null)
+                foreach (MessageBody gas in landControl.GasFor(_playfield))
+                    session.Send(gas);
             // Every built house of the playfield's city districts (none outside city playfields). The client clears its
             // houses on PlayfieldAnarchyF, so this comes after it.
             session.Send(

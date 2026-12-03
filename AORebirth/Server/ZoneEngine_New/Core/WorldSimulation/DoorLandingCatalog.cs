@@ -15,7 +15,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
     /// reads it through <see cref="PortalDoorLandingResolver"/>; the arrival keeps the door's heading.
     /// <code>
     /// { "SchemaVersion": 1, "PlayfieldId": 120,
-    ///   "Doors": [ { "Instance": "C01F0078", "X": 218.0, "Y": 23.4, "Z": 187.5 } ] }
+    ///   "Doors": [ { "Instance": "C01F0078", "X": 218.0, "Y": 24.6, "Z": 187.5 } ] }
     /// </code>
     /// A missing file overrides nothing. A malformed one fails the playfield load, since dropping it silently would put
     /// players back inside the geometry it exists to avoid.

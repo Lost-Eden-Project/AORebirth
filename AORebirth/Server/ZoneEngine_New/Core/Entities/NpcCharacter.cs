@@ -172,7 +172,7 @@ namespace ZoneEngine_New.Core.Entities
         /// The hash this NPC was spawned from (a family/META hash from Spawns.json or a command). The resolved
         /// <see cref="MobTemplate"/> carries the child leaf hash instead. Quests name NPCs by this one.
         /// </summary>
-        public string? SpawnHash { get; init; }
+        public string? SpawnHash { get; set; }
 
         /// <summary>
         /// Lives on the server only: never spawned on, or announced to, any client (GMs' included). A raid director, the
@@ -181,7 +181,7 @@ namespace ZoneEngine_New.Core.Entities
         public bool ServerOnly { get; set; }
 
         /// <summary>The hash spawn point's key (hash, position, stack ordinal), or null when no spawn point owns it.</summary>
-        public string? SpawnPointKey { get; init; }
+        public string? SpawnPointKey { get; set; }
 
         /// <summary>When it spawned, on the module clock (<see cref="System.Diagnostics.Stopwatch.GetTimestamp"/>).</summary>
         public long SpawnedAt { get; init; } = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -402,6 +402,12 @@ namespace ZoneEngine_New.Core.Entities
         {
             return BuildCharacterInfoPacket(1, InfoPacketType.Monster, string.Empty, string.Empty);
         }
+
+        /// <summary>
+        /// SimpleCharFullUpdate's byte after the NPC's TowerType (Gamecode.dll 0x10078f4b): non-zero makes the client play
+        /// the tower's build effect. Only a land control tower that was just planted sends 1.
+        /// </summary>
+        internal virtual byte TowerBuildEffect => 0;
 
         public override void Tick(double deltaTime)
         {

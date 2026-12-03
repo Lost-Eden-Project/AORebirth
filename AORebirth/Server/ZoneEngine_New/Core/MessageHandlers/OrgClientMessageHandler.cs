@@ -14,11 +14,14 @@ namespace ZoneEngine_New.Core.MessageHandlers
     {
         readonly OrganizationService _organizations;
         readonly Cities.CityService? _cities;
+        readonly LandControl.LandControlService? _landControl;
 
-        public OrgClientMessageHandler(OrganizationService organizations, Cities.CityService? cities = null)
+        public OrgClientMessageHandler(OrganizationService organizations, Cities.CityService? cities = null,
+            LandControl.LandControlService? landControl = null)
         {
             _organizations = organizations ?? throw new ArgumentNullException(nameof(organizations));
             _cities = cities;
+            _landControl = landControl;
         }
 
         public Type MessageBodyType => typeof(OrgClientMessage);
@@ -36,6 +39,13 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (message.Command == OrgClientCommand.Benefits && _cities != null)
             {
                 _cities.SendAdvantages(player);
+                return;
+            }
+
+            // "/org contract" (Gamecode.dll 0x10040f47 sends OrgClient 3): the organization's contract container.
+            if (message.Command == OrgClientCommand.Contract && _landControl != null)
+            {
+                _landControl.OpenContracts(player);
                 return;
             }
 

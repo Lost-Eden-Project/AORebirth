@@ -46,6 +46,21 @@ namespace ZoneEngine_New.Core.Helpers
         /// <summary>"Your attack shield blocked the attack! (%d) left." (category 110): to the shielded character, with the charges left.</summary>
         public const int AttackShieldBlocked = 236786603;
 
+        /// <summary>"You have no service tower." (Feedback_YouHaveNoServiceTower, 100/106): /tower with no service tower to obey.</summary>
+        public const int NoServiceTower = 129216898;
+
+        /// <summary>"Towers can only be attacked when the gaslevel is below 75%" (Feedback_TowersCanOnlyBeAttackedWhenGaslevelBelow75; CharacterAction 118 code 13).</summary>
+        public const int TowersOnlyBelow75Gas = 241691685;
+
+        /// <summary>"You cannot attack the tower -- the defense shield is enabled. ..." (Feedback_DefenseShieldEnabled; CharacterAction 118 code 10).</summary>
+        public const int TowerDefenseShieldEnabled = 39240084;
+
+        /// <summary>"You cannot attack this tower since you are too far away in level to the tower." (Feedback_YouCannotAttackThisTowerTooFarAwayInLevel; code 11).</summary>
+        public const int TowerTooFarInLevel = 40747948;
+
+        /// <summary>Feedback_AttackNotAllowedSinceYouAreOnSameSide (CharacterAction 118 code 2): a tower of your own side or organization.</summary>
+        public const int AttackSameSide = 195042293;
+
         /// <summary>"A too high level player in your team prevents you from receiving any experience." (category 110).</summary>
         public const int TeammateTooHighForXp = 121950320;
 

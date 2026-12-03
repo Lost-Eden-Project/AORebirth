@@ -45,16 +45,15 @@ namespace ZoneEngine_New.Core.Ai
         }
 
         /// <summary>
-        /// Where this NPC walks to fight <paramref name="target"/>: <paramref name="reach"/> meters from it, on the
-        /// <paramref name="baseAngle"/> bearing turned by the NPC's stable share of <see cref="ArcDegrees"/>.
+        /// Where this NPC walks to fight a target standing at <paramref name="at"/>: <paramref name="reach"/> meters from
+        /// it, on the <paramref name="baseAngle"/> bearing turned by the NPC's stable share of <see cref="ArcDegrees"/>.
         /// </summary>
-        public static Vector3 ApproachPoint(NpcCharacter npc, Character target, double baseAngle, double reach)
+        public static Vector3 ApproachPoint(NpcCharacter npc, Vector3 at, double baseAngle, double reach)
         {
             ArgumentNullException.ThrowIfNull(npc);
-            ArgumentNullException.ThrowIfNull(target);
+            ArgumentNullException.ThrowIfNull(at);
             (double a, _) = Fractions(npc.Identity.Instance);
             double angle = baseAngle + ((a - 0.5) * ArcDegrees * Math.PI / 180.0);
-            Vector3 at = target.Position;
             return new Vector3(at.x + (Math.Sin(angle) * reach), at.y, at.z + (Math.Cos(angle) * reach));
         }
 

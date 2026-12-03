@@ -38,6 +38,28 @@ namespace ZoneEngine_New.Tests
     {
         const string EngineerPet = "PRM0";
         const string MezzPet = "DEMD";
+        const string ServiceTower = "PWZQ";
+
+        [TestMethod]
+        public void TowerCommandsReachOnlyServiceTowersAndPetCommandsNeverThem()
+        {
+            using var world = new PetWorld();
+            PetController pet = world.Pet(EngineerPet);
+            PetController tower = world.Pet(ServiceTower, 5001);
+            world.Pets.Command(world.Owner, PetCommandCode.Follow, []);
+            Assert.AreEqual(PetMode.Follow, pet.Mode);
+
+            // "/tower wait": the client sends the pet command with no pets named and its tower flag set.
+            PetMode petBefore = pet.Mode;
+            world.Pets.Command(world.Owner, PetCommandCode.Wait, [], towers: true);
+            Assert.AreEqual(PetMode.Wait, tower.Mode, "the service tower obeys /tower");
+            Assert.AreEqual(petBefore, pet.Mode, "the attack pet ignores /tower");
+
+            // "/pet follow": every pet but the tower.
+            world.Pets.Command(world.Owner, PetCommandCode.Follow, [], towers: false);
+            Assert.AreEqual(PetMode.Follow, pet.Mode);
+            Assert.AreEqual(PetMode.Wait, tower.Mode, "/pet never moves a service tower");
+        }
 
         [TestMethod]
         public void EngineerSupportPetGuardsWhenToldToGuard()
@@ -95,7 +117,7 @@ namespace ZoneEngine_New.Tests
                 Directory.CreateDirectory(_root);
                 File.WriteAllText(Path.Combine(_root, PetTypeCatalog.FileName),
                     "{\"DefaultType\":1,\"MezzPets\":[\"" + MezzPet + "\"],\"Types\":{\"" + EngineerPet + "\":2001,\""
-                    + MezzPet + "\":2001}}");
+                    + MezzPet + "\":2001,\"" + ServiceTower + "\":5001}}");
 
                 IGameData data = RootOnlyGameData.For(_root);
                 _services = new ServiceCollection()
@@ -126,7 +148,10 @@ namespace ZoneEngine_New.Tests
             public Player Owner { get; }
 
             /// <summary>A summoned pet of <paramref name="hash"/>, typed by the catalog as SummonPet types it.</summary>
-            public PetController Pet(string hash)
+            public PetController Pet(string hash) => Pet(hash, null);
+
+            /// <summary>A summoned pet of <paramref name="hash"/>; <paramref name="expectedType"/> the type its catalog entry must give (Support when null).</summary>
+            public PetController Pet(string hash, int? expectedType)
             {
                 var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = ++_nextNpc }, new Items())
                 {
@@ -140,7 +165,7 @@ namespace ZoneEngine_New.Tests
                 _registry.Register(npc);
 
                 int type = PetTypeCatalog.For(_root).TypeOf(hash);
-                Assert.AreEqual(PetTypes.Support, type, "fixture: the pet is in the Support slot");
+                Assert.AreEqual(expectedType ?? PetTypes.Support, type, "fixture: the pet is in its slot");
                 var controller = new PetController(Owner, type, hash, 100, expiresUtc: null);
                 npc.BindPet(controller);
                 Owner.OwnedPets.Add(npc);

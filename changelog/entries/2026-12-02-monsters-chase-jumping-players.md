@@ -1,0 +1,1 @@
+- Fixed: Monsters chasing you no longer stop and wait every time you jump; they keep running toward the spot where you will land.

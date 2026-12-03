@@ -437,9 +437,25 @@ namespace ZoneEngine_New.Core.Organizations
         internal event Action<Player>? MembershipReconciled;
 
         /// <summary>
+        /// An organization's held tower sites for its info window (LandControl.LandControlService sets it when land control
+        /// runs); null leaves the list empty.
+        /// </summary>
+        internal Func<int, LostEden.Protocol.Messages.N3Messages.ControlledArea[]>? ControlledAreas { get; set; }
+
+        /// <summary>
         /// The member's governing form, effective rank and leadership in the cached organization, for checks on the tick
         /// that a transaction makes again. False when the organization or the member is not cached here.
         /// </summary>
+        /// <summary>When the member joined the cached organization; false when the organization or the member is not cached here.</summary>
+        internal bool TryGetJoinedAt(int organizationId, int characterId, out DateTime joinedAtUtc)
+        {
+            joinedAtUtc = default;
+            if (!Rules.Enabled || Cached(organizationId) is not { } state || state.Member(characterId) is not { } member)
+                return false;
+            joinedAtUtc = DateTime.SpecifyKind(member.JoinedAtUtc, DateTimeKind.Utc);
+            return true;
+        }
+
         internal bool TryGetStanding(int organizationId, int characterId, out GoverningForm form, out int rank, out bool isLeader)
         {
             form = null!;
@@ -698,7 +714,7 @@ namespace ZoneEngine_New.Core.Organizations
         {
             GoverningForm form = Rules.FormOf(state.GoverningForm);
             string rank = showRank && state.Member(subjectId) is { } member ? form.RankName(member.Rank) : string.Empty;
-            return OrgWire.Info(recipient, state, rank, form.Name);
+            return OrgWire.Info(recipient, state, rank, form.Name, ControlledAreas?.Invoke(state.Id) ?? []);
         }
     }
 }

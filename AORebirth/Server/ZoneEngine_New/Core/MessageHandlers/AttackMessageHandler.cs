@@ -70,7 +70,9 @@ namespace ZoneEngine_New.Core.MessageHandlers
             // StartingAttackFailed 2, once per request. Without the second the client keeps its attack pending. A
             // target that is not there gets only the StartingAttackFailed, whose own "starting attack failed" the
             // client shows.
-            if (target != null)
+            if (target is LandControl.TowerNpc tower && tower.Service != null)
+                tower.Service.SendAttackRefusal(player, tower);
+            else if (target != null)
                 ClientFeedback.Send(player, CombatRules.IsPvpAttackBlocked(player, target)
                     ? "Feedback_PvpNotAllowedInThisDistrict"
                     : "Feedback_CantbeAttacked");

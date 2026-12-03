@@ -1,0 +1,14 @@
+- Added: Notum Wars land control. Organizations plant a Control Tower on one of 263 tower sites across Rubi-Ka, then turrets and guardian conductors around it.
+- Added: Planted sites run a daily suppression gas cycle: 75% for 18 hours, 25% for 5 hours (other sides may attack), 5% for 1 hour (anyone outside the owning organization may attack).
+- Added: Attacking a tower site puts your own organization's sites at 25% gas for one to two hours.
+- Added: Destroying a Control Tower destroys every tower on its site. The site can be planted again after 20 minutes, and after an hour by the organization that lost it.
+- Added: Emergency Defense Shield Neutralizers take down a site's defense shield so players without a tower site of their own can attack it.
+- Added: Towers give their planter their personal bonuses everywhere, and friendly players near a tower its area bonuses.
+- Added: Inspecting a tower lists the personal bonuses it gives its planter; inspecting a Control Tower lists those of every tower on its site.
+- Added: Each Control Tower your side holds raises your side XP bonus by 0.07%, up to 10%.
+- Added: Organization leaders install universal advantages with /org contract and can take them back out. They take effect 2 hours after they are installed, up to 3 per Control Tower within the towers' combined quality; a new member gets them after 2 hours in the organization.
+- Added: Towers can only be planted where the Notum Wars land control map allows.
+- Added: Pulse turrets: Anti-Aircraft grounds flying enemies nearby, Uncloak keeps them out of stealth, DNA-Stunning blocks their treatment kits and Depredating drains their NCU.
+- Added: Tower attacks are announced on the All Towers channel and won or lost bases on the Tower Battle Outcome channel.
+- Fixed: /tower commands now reach only your service towers, and /pet commands no longer reach them.
+- Added: /org info lists your organization's tower sites.

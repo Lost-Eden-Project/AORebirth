@@ -42,7 +42,9 @@ public static class SchemaContract
         "20261118_player_bag_names.sql",
         "20261122_static_dungeon_instances.sql",
         "20261124_city_plots.sql",
-        "20261125_player_shops.sql"
+        "20261125_player_shops.sql",
+        "20261202_land_control.sql",
+        "20261202_land_control_terminate.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -67,7 +69,8 @@ public static class SchemaContract
         "org_organizations", "org_members", "org_votes", "org_vote_ballots",
         "module_schema_migrations", "staticdungeoninstances",
         "city_plots", "city_houses",
-        "player_shops", "player_shop_items"
+        "player_shops", "player_shop_items",
+        "lc_sites", "lc_towers", "lc_contracts"
     });
 
     public static readonly IReadOnlyList<(string Table, string Columns)> UniqueKeys = Array.AsReadOnly(new[]
@@ -100,7 +103,8 @@ public static class SchemaContract
         ("city_plots", "PlayfieldId,ControllerIndex"), ("city_plots", "OrganizationId"),
         ("city_houses", "HouseId"), ("city_houses", "PlayfieldId,ControllerIndex,TileX,TileZ"),
         ("player_shops", "ShopId"), ("player_shops", "PlayfieldId,TerminalInstance"), ("player_shops", "OwnerId"),
-        ("player_shop_items", "ItemInstanceId")
+        ("player_shop_items", "ItemInstanceId"),
+        ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot")
     });
 
     private static IReadOnlyList<ColumnRequirement> BuildColumns()
@@ -234,6 +238,18 @@ public static class SchemaContract
         Add("player_shops", "bigint", "Balance", false);
         Add("player_shops", "datetime", "RentedAtUtc");
         Add("player_shop_items", "int", "ItemInstanceId ShopId Price", false);
+        Add("lc_sites", "int", "PlayfieldId Site OrganizationId Side ControllerQuality PlantedBy ShieldDisabledBy LoserOrganizationId LoserSide", false);
+        Add("lc_sites", "tinyint", "LostTerminated", false);
+        Add("lc_sites", "bigint", "Version", false);
+        Add("lc_sites", "datetime", "PlantedAtUtc LastOrgAttackUtc ShieldDisabledAtUtc LostAtUtc");
+        Add("lc_towers", "bigint", "TowerId", false);
+        Add("lc_towers", "int", "PlayfieldId Site TowerType ItemLowId ItemHighId ItemQuality PlantedBy", false);
+        Add("lc_towers", "float", "PosX PosY PosZ");
+        Add("lc_towers", "tinyint", "Pending", false);
+        Add("lc_towers", "datetime", "CreatedAtUtc");
+        Add("lc_contracts", "int", "OrganizationId Slot ItemLowId ItemHighId ItemQuality InstalledBy", false);
+        Add("lc_contracts", "tinyint", "Pending", false);
+        Add("lc_contracts", "datetime", "InstalledAtUtc");
         Add("login", "int", "Id Flags");
         Add("login", "varchar", "Username");
         return result.AsReadOnly();

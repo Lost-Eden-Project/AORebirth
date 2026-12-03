@@ -1593,18 +1593,21 @@ namespace ZoneEngine_New.Core.Ai
         public Vector3 ApproachPoint(Character target)
         {
             ArgumentNullException.ThrowIfNull(target);
+            // Where the target stands, or comes down from a jump: an approach point at the top of a hop is off the
+            // mesh and would send the whole pack straight at the target for the rest of the fight.
+            Vector3 feet = target.Motor.ChaseFeet();
             if (Pet != null)
-                return target.Position;
+                return feet;
 
             if (_approachTarget != target.Identity)
             {
                 _approachTarget = target.Identity;
-                _approachAngle = NpcSpread.Bearing(target.Position, Npc.Position);
+                _approachAngle = NpcSpread.Bearing(feet, Npc.Position);
                 _approachDirect = false;
             }
 
             if (_approachDirect)
-                return target.Position;
+                return feet;
 
             double shortest = double.MaxValue;
             foreach (CharacterWeapon? weapon in Npc.Weapons.Values)
@@ -1617,7 +1620,7 @@ namespace ZoneEngine_New.Core.Ai
                 shortest = CharacterWeapon.DefaultMeleeAttackRange;
             double reach = Npc.GetCollisionRadius() + target.GetCollisionRadius()
                 + (Math.Min(shortest, NpcSpread.ApproachReachCap) * NpcSpread.ApproachReachFactor);
-            Vector3 point = NpcSpread.ApproachPoint(Npc, target, _approachAngle, reach);
+            Vector3 point = NpcSpread.ApproachPoint(Npc, feet, _approachAngle, reach);
 
             // The spread point beside a target in a corner or at a ledge can fall in the wall or off the edge. No route
             // ends there (EndOffMesh), and the route's straight-line fallback ran the NPC into the wall and off the
@@ -1627,7 +1630,7 @@ namespace ZoneEngine_New.Core.Ai
                 && !finder.IsDestinationOnMesh(new System.Numerics.Vector3((float)point.x, (float)point.y, (float)point.z)))
             {
                 _approachDirect = true;
-                return target.Position;
+                return feet;
             }
 
             // Only called while out of reach. A spread point this close to the NPC is a step the planner treats as
@@ -1638,12 +1641,12 @@ namespace ZoneEngine_New.Core.Ai
             double minStep = NpcAiRules.PathEndGiveUpMeters * 2.0;
             // Close to the spread point, or already inside the ring it sits on: walking to it would only step
             // sideways or back out. Close in on the target itself from here on.
-            double tx = target.Position.x - Npc.Position.x;
-            double tz = target.Position.z - Npc.Position.z;
+            double tx = feet.x - Npc.Position.x;
+            double tz = feet.z - Npc.Position.z;
             if ((dx * dx) + (dz * dz) < minStep * minStep || (tx * tx) + (tz * tz) <= reach * reach)
             {
                 _approachDirect = true;
-                return target.Position;
+                return feet;
             }
 
             return point;
@@ -1750,7 +1753,10 @@ namespace ZoneEngine_New.Core.Ai
                 return true;
 
             DateTime now = DateTime.UtcNow;
-            Vector3 cachedEnd = HeightfieldOrSelf(target.Position);
+            // A jumping target is judged where it comes down: the top of each hop is off the mesh, and a whole train
+            // found its kiter unreachable at every jump and stalled together.
+            Vector3 targetFeet = target.Motor.ChaseFeet();
+            Vector3 cachedEnd = HeightfieldOrSelf(targetFeet);
             bool attempting = _dropTarget == target.Identity;
             if (!attempting
                 && _reachCacheId == target.Identity
@@ -1777,7 +1783,7 @@ namespace ZoneEngine_New.Core.Ai
             // Walking there is not enough: from the closest point the route gets to, some weapon must reach the
             // target. A guard posted on a deck 3 m above the plaza is "reachable" to the foot of the deck, where a
             // 2 m weapon never connects, and the NPC would run about beneath it for ever.
-            if (answer == ReachAnswer.Reachable && map.Kind == ReachMapKind.Flooded && !CanHitFrom(map.EndPoint, target))
+            if (answer == ReachAnswer.Reachable && map.Kind == ReachMapKind.Flooded && !CanHitFrom(map.EndPoint, target, targetFeet))
                 answer = ReachAnswer.Unreachable;
             if (answer == ReachAnswer.TooLarge && (Hate.Contains(target.Identity) || Npc.FightingTarget == target.Identity))
                 _resetForUnreachable = true;
@@ -1880,7 +1886,8 @@ namespace ZoneEngine_New.Core.Ai
             _dropTarget = Identity.None;
         }
 
-        bool CanHitFrom(System.Numerics.Vector3 at, Character target)
+        /// <summary>Standing at <paramref name="at"/>, some weapon would reach <paramref name="target"/> once it stands at <paramref name="targetFeet"/>.</summary>
+        bool CanHitFrom(System.Numerics.Vector3 at, Character target, Vector3 targetFeet)
         {
             double longest = 0;
             foreach (CharacterWeapon? weapon in Npc.Weapons.Values)
@@ -1892,9 +1899,9 @@ namespace ZoneEngine_New.Core.Ai
             if (longest <= 0)
                 longest = CharacterWeapon.DefaultMeleeAttackRange;
 
-            double dx = target.Position.x - at.X;
-            double dy = target.Position.y - at.Y;
-            double dz = target.Position.z - at.Z;
+            double dx = targetFeet.x - at.X;
+            double dy = targetFeet.y - at.Y;
+            double dz = targetFeet.z - at.Z;
             double edge = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)) - Npc.GetCollisionRadius() - target.GetCollisionRadius();
             if (edge > longest)
                 return false;
@@ -1907,7 +1914,7 @@ namespace ZoneEngine_New.Core.Ai
                 return true;
             const float eye = Movement.MovementConfig.LineOfSightEyeHeight;
             return world.HasLineOfSight(at.X, at.Y + eye, at.Z,
-                (float)target.Position.x, (float)target.Position.y + eye, (float)target.Position.z);
+                (float)targetFeet.x, (float)targetFeet.y + eye, (float)targetFeet.z);
         }
 
         public bool IsInAttackRange(Character target)

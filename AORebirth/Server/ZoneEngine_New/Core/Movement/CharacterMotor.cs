@@ -270,6 +270,47 @@ namespace ZoneEngine_New.Core.Movement
         /// <summary>In the air (falling or jumping) and not flying.</summary>
         public bool IsFalling => _sim.Airborne && _move.State != (int)MovementState.Fly;
 
+        /// <summary>
+        /// Where this body stands for anyone chasing it: its feet, or, while a jump or fall carries it off the floor, the
+        /// floor straight beneath it, where it comes down. The top of a hop is not a place to walk to: no route ends in the
+        /// air, so a pack chasing a player who kept jumping found them unreachable at every hop and stalled together
+        /// (Lost Eden 2026-12-02, a train of hecklers). Only a ground mode is lifted off the floor by jumping or falling
+        /// alone (sky-walking is refused, <see cref="IsPlausibleClientHeight"/>); a flyer or a swimmer keeps its own height.
+        /// A body standing on a ledge or rock top is on that floor and stays there.
+        /// </summary>
+        public Vector3 ChaseFeet()
+        {
+            Vector3 feet = _character.Position;
+            if (_move.State == (int)MovementState.Fly || _move.State == (int)MovementState.Swim)
+                return feet;
+
+            // A pack asks once per NPC per think; one probe per position answers them all.
+            if (_chaseFeetFor is Vector3 asked && asked.x == feet.x && asked.y == feet.y && asked.z == feet.z
+                && ReferenceEquals(_chaseFeetPlayfield, _character.Playfield))
+                return _chaseFeet;
+
+            Vector3 ground = feet;
+            Playfield? playfield = _character.Playfield;
+            if (playfield != null && !playfield.TrySnapFeetToFloor(feet, out _))
+            {
+                PlayfieldWorldSimulation? world = playfield.WorldAccess.Instance;
+                if (world != null
+                    && world.TryRaycastDown(new Vector3(feet.x, feet.y + MovementConfig.GroundProbeLift, feet.z),
+                        MovementConfig.VoidProbeDepth, out Vector3 below)
+                    && below.y < feet.y)
+                    ground = new Vector3(feet.x, below.y, feet.z);
+            }
+
+            _chaseFeetFor = new Vector3(feet.x, feet.y, feet.z);
+            _chaseFeetPlayfield = playfield;
+            _chaseFeet = ground;
+            return ground;
+        }
+
+        Vector3? _chaseFeetFor;
+        Playfield? _chaseFeetPlayfield;
+        Vector3 _chaseFeet = new(0, 0, 0);
+
         public event Action? PathCompleted;
 
         /// <summary>Raised when a jump actually starts (not a failed sit/unarmed attempt).</summary>
@@ -1810,6 +1851,8 @@ namespace ZoneEngine_New.Core.Movement
         // clear). A client mode request cannot grant this authority. Checked every tick and on each movement
         // action, not on each transient Bonus clear during equipment/nano rebasing.
         bool HasFlightAuthority() => _character.Stats.GetOrZero(CharacterStat.IsVehicle) == 1
+            // A hostile Anti-Aircraft Pulse Turret nearby grounds the player (LandControlService).
+            && !(_character is Entities.Player { TowerPulses: var pulses } && (pulses & LandControl.TowerPulse.AntiAircraft) != 0)
             && (_character.Playfield != null
                 ? PlayfieldEntryFlags.IsFlyingAllowed(_character.Playfield.MetaData)
                 : _character.Stats.GetOrZero(CharacterStat.ExpansionPlayfield) == 0);

@@ -761,7 +761,17 @@ message ChatEvent {
     OrganizationMessage organization = 5;
     OrganizationMembership organization_membership = 6;
     OrganizationRenamed organization_renamed = 7;
+    ChannelMessage channel = 8;
   }
+}
+
+// A server line on a static chat channel (ChatChannels.json), e.g. Notum Wars' "All Towers" (Towers, 0) and
+// "Tower Battle Outcome" (Towers, 2). ChatEngine posts it as a bot line to every member of the channel.
+message ChannelMessage {
+  int32 channel_type = 1;
+  uint32 channel_id = 2;
+  string sender_name = 3;
+  string text = 4;
 }
 
 message VicinityMessage {

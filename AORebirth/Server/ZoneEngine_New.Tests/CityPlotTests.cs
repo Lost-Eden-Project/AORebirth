@@ -1842,7 +1842,11 @@ public sealed partial class CityPlotTests
             return item;
         }
 
-        public ItemTemplate CreateTemplate(int lowId, int highId, int quality) => new() { Id = lowId, Quality = quality };
+        /// <summary>Templates a test gives real events (a tower's PersonalModifier); any other id builds a blank one.</summary>
+        internal readonly ConcurrentDictionary<int, ItemTemplate> Defined = new();
+
+        public ItemTemplate CreateTemplate(int lowId, int highId, int quality)
+            => Defined.TryGetValue(lowId, out ItemTemplate? defined) ? defined : new() { Id = lowId, Quality = quality };
 
         public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item) => throw new NotSupportedException();
     }

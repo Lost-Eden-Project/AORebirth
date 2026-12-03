@@ -315,6 +315,13 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     break;
                 }
 
+                case LandControl.LandControlService.ChecklistAction:
+                    // The Tower Build Menu's item slot (GUI.dll 0x1005aece -> N3Msg_RequestChecklist): the build checks for
+                    // the tower item where the player stands.
+                    if (message.Identity == player.Identity)
+                        player.Playfield?.GetService<LandControl.LandControlService>()?.CheckBuild(player, message.Target);
+                    break;
+
                 case OverflowGrants.OpenWindowAction:
                     // Lost Eden client's /overflow: reopen the overflow window the client closed on zoning.
                     if (message.Identity == player.Identity)

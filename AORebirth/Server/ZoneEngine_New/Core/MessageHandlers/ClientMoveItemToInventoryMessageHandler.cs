@@ -12,11 +12,13 @@ namespace ZoneEngine_New.Core.MessageHandlers
     public sealed class ClientMoveItemToInventoryMessageHandler : IMessageHandler<ClientMoveItemToInventory>
     {
         private readonly InventoryMoveService _moves;
+        private readonly LandControl.LandControlService? _landControl;
 
-        public ClientMoveItemToInventoryMessageHandler(InventoryMoveService moves)
+        public ClientMoveItemToInventoryMessageHandler(InventoryMoveService moves, LandControl.LandControlService? landControl = null)
         {
             ArgumentNullException.ThrowIfNull(moves);
             _moves = moves;
+            _landControl = landControl;
         }
 
         public Type MessageBodyType => typeof(ClientMoveItemToInventory);
@@ -36,6 +38,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
             Player? player = session.Player;
             if (player == null || player.IsDead)
+                return;
+
+            // An advantage dragged out of the organization's contract container (Gamecode.dll lists it as Identity(Contract, slot)).
+            if (_landControl != null && _landControl.RemoveContract(player, message.SourceContainer, message.Slot))
                 return;
 
             _moves.Handle(player, message);

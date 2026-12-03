@@ -174,6 +174,14 @@ namespace ZoneEngine_New.Core.Inventory
                     new CooldownKey(CooldownKind.SkillLock, lockedStat), lockedFor);
             }
 
+            // A hostile DNA-Stunning Pulse Turret nearby disables treatment kits (items whose use needs Treatment).
+            if ((player.TowerPulses & LandControl.TowerPulse.Treatment) != 0 && LandControl.TowerPulses.NeedsTreatment(item.Definition))
+            {
+                LandControl.TowerPulses.Tell(player, "A pulse turret nearby disables the use of treatment kits.");
+                return Refused(player, kind, item.LowId, item, ActionRefusal.Requirements, "treatment kits disabled by a pulse turret",
+                    useTarget.Identity);
+            }
+
             if (!item.CanBeginUse(player, useTarget))
             {
                 bool noFightingTarget = item.UsesFightingTarget && player.TryResolveFightingTarget() == null;

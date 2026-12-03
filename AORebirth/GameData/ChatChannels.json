@@ -36,6 +36,18 @@
       "Color": "newbie",
       "Name": "Neutral",
       "Conditions": [ { "Kind": "Side", "Sides": [ "Neutral" ] } ]
+    },
+    {
+      "Id": 0,
+      "Color": "tower",
+      "Name": "All Towers",
+      "Conditions": []
+    },
+    {
+      "Id": 2,
+      "Color": "tower",
+      "Name": "Tower Battle Outcome",
+      "Conditions": []
     }
   ]
 }

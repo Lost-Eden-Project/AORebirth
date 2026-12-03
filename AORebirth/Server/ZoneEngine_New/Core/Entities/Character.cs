@@ -1651,7 +1651,13 @@ namespace ZoneEngine_New.Core.Entities
             }
         }
 
-        double SideXpBonusPercent => Playfield?.GetService<GameplaySettings>()?.Xp.SideBonusPercent ?? 0;
+        /// <summary>
+        /// Gameplay.json xp.sideBonusPercent plus the side's land control bonus (LandControl.json: per controller the
+        /// side holds, capped).
+        /// </summary>
+        internal double SideXpBonusPercent
+            => (Playfield?.GetService<GameplaySettings>()?.Xp.SideBonusPercent ?? 0)
+                + (Playfield?.GetService<LandControl.LandControlService>()?.SideXpBonusPercent(Stats.GetOrZero(CharacterStat.Side, StatDetail.Base)) ?? 0);
 
         /// <summary>
         /// Regular XP times Gameplay.json xp.globalModifier, and xp.shadowlandsModifier on a Shadowlands playfield.
@@ -3552,8 +3558,12 @@ namespace ZoneEngine_New.Core.Entities
                 }
             }
 
+            total += ExtraStrainResistPercent(strain);
             return Math.Clamp(total, 0, 100);
         }
+
+        /// <summary>Strain resistance from sources other than buffs and worn items (a player near a friendly control tower).</summary>
+        protected virtual int ExtraStrainResistPercent(int strain) => 0;
 
         /// <summary>Rolls <see cref="NanoStrainResistPercent"/>: true when a hostile nano of <paramref name="strain"/> is resisted.</summary>
         public bool ResistsNanoStrain(int strain)
@@ -3562,7 +3572,7 @@ namespace ZoneEngine_New.Core.Entities
             return percent > 0 && Random.Shared.Next(100) < percent;
         }
 
-        static int StrainResist(IReadOnlyList<ItemSpell> spells, int strain)
+        protected static int StrainResist(IReadOnlyList<ItemSpell> spells, int strain)
         {
             int total = 0;
             for (int s = 0; s < spells.Count; s++)
@@ -5417,11 +5427,17 @@ namespace ZoneEngine_New.Core.Entities
 
             if (isNpc)
             {
+                // A land control tower sends its TowerType (stat 388) after the NPC info, then its build-effect byte
+                // (Gamecode.dll 0x10078f4b: TowerType > 0 makes it a tower, N3Msg_IsTower).
+                int towerType = Stats.GetOrZero(CharacterStat.TowerType);
                 scfu.CharacterInfo = new SimpleCharInfo.NPCInfo
                 {
                     Family = (short)npcFamily,
-                    LosHeight = (short)losHeight
+                    LosHeight = (short)losHeight,
+                    Unknown2 = (short)Math.Clamp(towerType, 0, short.MaxValue)
                 };
+                if (towerType > 0 && this is NpcCharacter tower)
+                    scfu.ScfuTowerUnk = tower.TowerBuildEffect;
 
                 additional |= SimpleCharFullUpdateFlags.UnknownDataFlag;
                 suppressed |= SimpleCharFullUpdateFlags.UnknownFlag2;

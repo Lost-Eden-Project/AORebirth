@@ -21,6 +21,12 @@ namespace ZoneEngine_New.Core.Entities
         CharacterOrgSiteTower = CharacterOrgSite | InfoPacket.ItemsFlag,
 
         /// <summary>An NPC: the info without the PvP block.</summary>
-        Monster = InfoPacket.Unknown1Flag | InfoPacket.NoPvpFlag
+        Monster = InfoPacket.Unknown1Flag | InfoPacket.NoPvpFlag,
+
+        /// <summary>A land control tower: an NPC with its tower item (Low, High, QL) listed (Gamecode.dll reader 0x10045f12).</summary>
+        Tower = Monster | InfoPacket.ItemsFlag,
+
+        /// <summary>A control tower: a tower with its site's gas timer; the client appends "TimeUntilGasChanges" to the info text.</summary>
+        ControlTower = Tower | InfoPacket.GasFlag
     }
 }

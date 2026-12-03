@@ -19,13 +19,45 @@ namespace ZoneEngine_New.Tests
     /// <summary>
     /// Camelot (120) door C01F0078 put arrivals 2.5-5 m in front of its frame, inside the staircase there, and the
     /// player was stuck. PlayfieldContent\120\DoorLandings.json names a clear spot; every way onto that door lands on it.
+    /// The spot stands above the stairs, not on them: the collision is a smooth ramp, but the client's steps rise above
+    /// it, and a spot 5 cm over the ramp (y 23.4) put players inside a step and down into the closed gap under the
+    /// staircase (Lost Eden 2026-12-02, found at 217.2, 22.4, 196.8).
     /// </summary>
     [TestClass]
     public sealed class DoorLandingOverrideTests
     {
         const int Camelot = 120;
         const int StairDoor = unchecked((int)0xC01F0078);
-        static readonly (float X, float Y, float Z) ClearSpot = (218.0f, 23.4f, 187.5f);
+        static readonly (float X, float Y, float Z) ClearSpot = (218.0f, 24.6f, 187.5f);
+
+        /// <summary>How far above the collision ramp a landing must stand to clear the client's steps.</summary>
+        const float StepClearance = 1.0f;
+
+        /// <summary>How far a fall onto the stairs may be before it stops being a landing.</summary>
+        const float MaxDrop = 2.0f;
+
+        [TestMethod]
+        public void The_camelot_stair_landing_stands_above_the_steps_with_nothing_overhead_so_the_player_drops_onto_the_stairs()
+        {
+            PlayfieldGeometryData camelot = CamelotGeometry();
+            Assert.IsTrue(PortalDoorLandingResolver.TryResolveDoorLanding(
+                camelot, StairDoor, PortalDoorLandingResolver.ProxyEntryDoorClearance, out Vector3 landing, out _));
+
+            PlayfieldWorldSimulation world = PlayfieldWorldSimulation.Create(
+                Camelot, camelot, null, DestinationsCatalog.Instance, new GameDataStore(new DoorLandingTestLogger()),
+                new DoorLandingTestLogger());
+
+            // The first surface under the landing is the stairs, close enough to fall onto and far enough to clear a step.
+            Assert.IsTrue(world.TryRaycastDown(landing, 10f, out Vector3 stairs), "No surface under the Camelot landing.");
+            double drop = landing.y - stairs.y;
+            Assert.IsTrue(drop >= StepClearance, $"Landing is {drop:F2} m over the stairs; a client step can swallow it.");
+            Assert.IsTrue(drop <= MaxDrop, $"Landing is {drop:F2} m over the stairs; too far to drop.");
+
+            // Nothing above the landing: dropping from well overhead hits the same stairs first.
+            var overhead = new Vector3(landing.x, landing.y + 20, landing.z);
+            Assert.IsTrue(world.TryRaycastDown(overhead, 30f, out Vector3 firstFromAbove));
+            Assert.AreEqual(stairs.y, firstFromAbove.y, 0.01, "Something stands over the Camelot landing.");
+        }
 
         [TestMethod]
         [DataRow(PortalDoorLandingResolver.ProxyEntryDoorClearance)]

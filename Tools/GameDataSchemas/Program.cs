@@ -52,6 +52,10 @@ Write("CityControllers", "Org city districts per playfield: costs and buildable 
 Write("HouseTemplates", "Org city house templates: type, upkeep and footprint (HouseTemplates.json, RDB 1000040).",
     "CityCatalog.TemplatesFile", typeof(ZoneEngine_New.Core.Cities.CityCatalog.TemplatesFile),
     LoaderOptions(typeof(ZoneEngine_New.Core.Cities.CityCatalog)));
+// Notum Wars land control: LandControl.json (rules, tower sites). Tower bodies and stats are NpcTemplates.json entries.
+Write("LandControl", "Notum Wars land control: rules and tower sites (LandControl.json).",
+    "LandControlCatalog.LandControlFile", typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog.LandControlFile),
+    LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog)));
 // Xp.json: level rows keyed by level number, plus the NoKillXpFamilies list beside them.
 Type xpLevelRow = typeof(GameDataStore).GetNestedType("XpLevelRow", BindingFlags.NonPublic)
     ?? throw new InvalidOperationException("GameDataStore.XpLevelRow not found.");

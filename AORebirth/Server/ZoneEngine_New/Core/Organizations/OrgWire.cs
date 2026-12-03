@@ -21,7 +21,8 @@ namespace ZoneEngine_New.Core.Organizations
         /// organization (capture 20260623-084448). A null <paramref name="state"/> is the empty info retail sends when a
         /// character leaves, so the client clears its organization window.
         /// </summary>
-        public static OrgServerMessage Info(Identity recipient, OrgState? state, string rank, string governingForm)
+        public static OrgServerMessage Info(Identity recipient, OrgState? state, string rank, string governingForm,
+            ControlledArea[]? controlledAreas = null)
             => new()
             {
                 Identity = recipient,
@@ -36,7 +37,8 @@ namespace ZoneEngine_New.Core.Organizations
                     GoverningForm = governingForm,
                     LeaderName = state?.LeaderName ?? string.Empty,
                     Rank = rank,
-                    ControlledAreas = []
+                    // The organization's tower sites (OrgInfoLC / LC_AreaInfo lines, Gamecode.dll 0x10126d2e).
+                    ControlledAreas = controlledAreas ?? []
                 }
             };
 

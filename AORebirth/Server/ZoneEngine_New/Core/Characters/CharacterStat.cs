@@ -709,7 +709,13 @@ namespace ZoneEngine_New.Core.Characters
 
         AttackType = 0x00000162, 
 
-        NanoFocusLevel = 0x00000163, 
+        NanoFocusLevel = 0x00000163,
+
+        /// <summary>
+        /// AO's NPCHash (356): on a Notum Wars tower item, the 4-character hash of the tower NPC it creates ("SMNE" on
+        /// Control Tower - Neutral QL 10-200, "GUCO" on Guardian Conductor of Life; RDB tower items).
+        /// </summary>
+        NpcHash = 0x00000164,
 
         MonsterData = 0x00000167, 
 

@@ -842,6 +842,10 @@ namespace ChatEngine.CoreServer
                     case AORebirth.World.Contracts.V1.ChatEvent.BodyOneofCase.OrganizationRenamed:
                         this.ApplyOrganizationRenamed(chat.OrganizationRenamed.OrganizationId, chat.OrganizationRenamed.Name);
                         break;
+                    case AORebirth.World.Contracts.V1.ChatEvent.BodyOneofCase.Channel:
+                        this.SendChannelMessage((ChannelType)chat.Channel.ChannelType, chat.Channel.ChannelId, chat.Channel.SenderName,
+                            chat.Channel.Text);
+                        break;
                 }
             }
             catch (Exception e)
@@ -849,6 +853,20 @@ namespace ChatEngine.CoreServer
                 LogUtil.Debug(DebugInfoDetail.Error, "World chat event failed type=" + chat.BodyCase + " err=" + e.Message);
                 LogUtil.ErrorException(e);
             }
+        }
+
+        /// <summary>
+        /// A server line on a configured static channel (ChatChannels.json), by its wire identity: Notum Wars' "All Towers"
+        /// and "Tower Battle Outcome" (Towers, 0 and 2). Nothing happens when no such channel is configured.
+        /// </summary>
+        internal void SendChannelMessage(ChannelType channelType, uint channelId, string senderName, string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return;
+
+            ChannelBase channel = this.Channels.FirstOrDefault(
+                x => x is ConfiguredChannel && x.ChannelId == channelId && x.channelType == channelType);
+            channel?.BotMessage(0, string.IsNullOrEmpty(senderName) ? channel.ChannelName : senderName, text);
         }
 
         /// <summary>Delivers the captured server notice through the existing channel named "Org Msg".</summary>

@@ -1,0 +1,1 @@
+- Fixed: Entering Camelot no longer drops you into the gap under the entrance staircase.

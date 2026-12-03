@@ -29,6 +29,8 @@ public sealed class PetCommandMessageHandler : IMessageHandler<PetCommandMessage
             return;
 
         Identity[] pets = message.Pets == null ? [] : Array.ConvertAll(message.Pets, static pet => pet.Identity);
-        player.Playfield.GetRequiredService<PetService>().Command(player, (PetCommandCode)(int)message.Command, pets, message.Text);
+        // IsPetTower: /tower (1) commands the service towers, /pet and the pet window (0) the other pets.
+        player.Playfield.GetRequiredService<PetService>().Command(player, (PetCommandCode)(int)message.Command, pets, message.Text,
+            towers: message.IsPetTower);
     }
 }

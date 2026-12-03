@@ -131,6 +131,8 @@ namespace ZoneEngine_New
                 rootServices.GetRequiredService<ZoneEngine_New.Core.Organizations.OrganizationService>().Start();
                 // Loads every city district and starts their sync and due timers, before any client connects.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.Cities.CityService>().Start();
+                // Loads every tower site and starts the sync, gas and tower timers, before any client connects.
+                rootServices.GetRequiredService<ZoneEngine_New.Core.LandControl.LandControlService>().Start();
                 // Loads every rented player shop and what it holds, before any client connects.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.PlayerShops.PlayerShopService>().Start();
                 networkHost = rootServices.GetRequiredService<ZoneNetworkHost>();
@@ -313,6 +315,10 @@ namespace ZoneEngine_New
             services.AddSingleton<ZoneEngine_New.Core.Cities.CityCatalog>();
             services.AddSingleton<ZoneEngine_New.Core.Cities.ICityStore, ZoneEngine_New.Core.Cities.MySqlCityStore>();
             services.AddSingleton<ZoneEngine_New.Core.Cities.CityService>();
+            // Notum Wars land control: tower sites, towers, gas, sieges, bonuses and contracts (GameData LandControl.json).
+            services.AddSingleton<ZoneEngine_New.Core.LandControl.LandControlCatalog>();
+            services.AddSingleton<ZoneEngine_New.Core.LandControl.ILandControlStore, ZoneEngine_New.Core.LandControl.MySqlLandControlStore>();
+            services.AddSingleton<ZoneEngine_New.Core.LandControl.LandControlService>();
             // Player shops: "Shop for Rent" terminals players rent and stock (player_shops, player_shop_items).
             services.AddSingleton<IPlayerShopRepository, MySqlPlayerShopRepository>();
             services.AddSingleton<ZoneEngine_New.Core.PlayerShops.PlayerShopService>();
@@ -452,6 +458,7 @@ namespace ZoneEngine_New
             services.AddSingleton<ZoneEngine_New.Core.GameData.NoKillXpFamilyCatalog>();
             services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData, ZoneEngine_New.Core.GameData.NoKillXpFamiliesReload>();
             services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData, ZoneEngine_New.Core.Cities.CitiesReload>();
+            services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData, ZoneEngine_New.Core.LandControl.LandControlReload>();
             services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData, ZoneEngine_New.Core.Quests.Dungeons.MissionDestinationsReload>();
             services.AddSingleton<ZoneEngine_New.Core.GameData.IReloadableGameData>(provider =>
             {
@@ -488,6 +495,7 @@ namespace ZoneEngine_New
             services.AddSingleton<IGmCommand, GameTimeCommand>();
             services.AddSingleton<IGmCommand, WeatherCommand>();
             services.AddSingleton<IGmCommand, CityCommand>();
+            services.AddSingleton<IGmCommand, TowerCommand>();
             services.AddSingleton<IGmCommand, AnnounceCommand>();
             services.AddSingleton<IGmCommand, DespawnCommand>();
             services.AddSingleton<IGmCommand, PlayfieldCommand>();

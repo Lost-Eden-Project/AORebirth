@@ -32,6 +32,12 @@ namespace ZoneEngine_New.Core.Chat
         /// <summary>Delivers a server-generated notice to the existing Org Msg channel.</summary>
         bool SendOrganizationMessage(int organizationId, string text);
 
+        /// <summary>
+        /// A server line on a static chat channel (ChatChannels.json), by its wire identity: the channel type byte and its
+        /// id. False when the channel can not be reached.
+        /// </summary>
+        bool SendChannelMessage(int channelType, uint channelId, string senderName, string text) => false;
+
         /// <summary>Moves a character to an organization's chat channel; <paramref name="organizationId"/> 0 takes it out of every one.</summary>
         bool SendOrganizationMembership(int characterId, int organizationId, string organizationName) => false;
 
@@ -105,6 +111,21 @@ namespace ZoneEngine_New.Core.Chat
                 Organization = new OrganizationMessage
                 {
                     OrganizationId = organizationId,
+                    Text = text
+                }
+            });
+        }
+
+        public bool SendChannelMessage(int channelType, uint channelId, string senderName, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return Publish(new ChatEvent
+            {
+                Channel = new ChannelMessage
+                {
+                    ChannelType = channelType,
+                    ChannelId = channelId,
+                    SenderName = senderName ?? string.Empty,
                     Text = text
                 }
             });

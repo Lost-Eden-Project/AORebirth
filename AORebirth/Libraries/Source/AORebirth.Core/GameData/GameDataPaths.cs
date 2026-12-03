@@ -29,6 +29,9 @@ namespace AORebirth.Core.GameData
 
         public const string DistrictsFileName = "Districts.json";
 
+        /// <summary>Playfields\{id}\LandControlMap.json: the 4 m tiles where a land control tower may stand (RDB 1000008).</summary>
+        public const string LandControlMapFileName = "LandControlMap.json";
+
         public const string RoomsFileName = "Rooms.json";
 
         public const string SpawnsFileName = "Spawns.json";
@@ -63,6 +66,9 @@ namespace AORebirth.Core.GameData
 
         /// <summary>Org city rules: billing, timers, who may build (ZoneEngine_New CityCatalog).</summary>
         public const string CityRulesFileName = "CityRules.json";
+
+        /// <summary>Notum Wars land control: rules, tower classes and tower sites (ZoneEngine_New LandControlCatalog).</summary>
+        public const string LandControlFileName = "LandControl.json";
 
         /// <summary>Static ChatEngine channels and their join conditions (ChatEngine ChannelCatalog).</summary>
         public const string ChatChannelsFileName = "ChatChannels.json";
@@ -248,6 +254,9 @@ namespace AORebirth.Core.GameData
         {
             return Path.Combine(PlayfieldRelativeDirectory(playfieldId), MetadataFileName);
         }
+
+        public static string PlayfieldLandControlMapRelativePath(int playfieldId)
+            => Path.Combine(PlayfieldRelativeDirectory(playfieldId), LandControlMapFileName);
 
         public static string PlayfieldDistrictsRelativePath(int playfieldId)
         {

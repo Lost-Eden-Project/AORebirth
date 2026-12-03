@@ -361,6 +361,10 @@ namespace ZoneEngine_New.Core.Entities
                 // never depends on it here either: a perk trained with Bazzit's Alien Library keeps working when the
                 // library is gone. Training checks it (ResolveTrainRequirement).
                 Operator.ObtainedItem => true,
+                // Notum Wars: the client always passes IsTowerCreateAllowed (Gamecode.dll 0x10129914 returns 0); the plant
+                // tells its own refusal. CanDisableDefenseShield: in another organization's site below 75% gas.
+                Operator.IsTowerCreateAllowed => Playfield?.GetService<LandControl.LandControlService>()?.IsTowerCreateAllowed(this) == true,
+                Operator.CanDisableDefenseShield => Playfield?.GetService<LandControl.LandControlService>()?.CanDisableDefenseShield(this) == true,
                 _ => base.ResolveRequirement(requirement)
             };
         }
@@ -2894,6 +2898,7 @@ namespace ZoneEngine_New.Core.Entities
             ApplyBuffBonuses();
             ApplyTimedEffectBonuses();
             ApplyCityAdvantageBonuses(Stats);
+            ApplyLandControlBonuses(Stats);
             ApplyLevelIpBonus();
             SkillCatalog.ApplyTrickle(Stats);
         }
@@ -2924,6 +2929,75 @@ namespace ZoneEngine_New.Core.Entities
             foreach (ItemTemplate advantage in _cityAdvantages)
                 if (advantage.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells))
                     StatModifierSpells.Apply(spells, stats);
+        }
+
+        /// <summary>
+        /// Land control's layers (<see cref="LandControl.LandControlService"/>): the PersonalModifier of every tower the
+        /// player planted that stands, the OnFriendlyInVicinity of friendly towers near them, and their organization's
+        /// active contracts (OnUse ScalingModify). Each replaced whole; memory only, set again on login and every change.
+        /// </summary>
+        IReadOnlyList<ItemTemplate> _landControlPersonal = [], _landControlVicinity = [], _landControlContracts = [];
+
+        /// <summary>The land control layers in effect, for diagnostics and tests.</summary>
+        internal IReadOnlyList<ItemTemplate> LandControlPersonal => _landControlPersonal;
+
+        internal IReadOnlyList<ItemTemplate> LandControlVicinity => _landControlVicinity;
+
+        internal IReadOnlyList<ItemTemplate> LandControlContracts => _landControlContracts;
+
+        internal void SetLandControlPersonal(IReadOnlyList<ItemTemplate> templates) => SetLayer(ref _landControlPersonal, templates);
+
+        internal void SetLandControlVicinity(IReadOnlyList<ItemTemplate> templates) => SetLayer(ref _landControlVicinity, templates);
+
+        /// <summary>
+        /// The OnEnemyInVicinity of hostile towers near the player (a Depredating Pulse Turret's ChangeVariable MaxNCU 0),
+        /// and what hostile pulse turrets near them deny (<see cref="LandControl.TowerPulse"/>).
+        /// </summary>
+        IReadOnlyList<ItemTemplate> _landControlHostile = [];
+
+        internal IReadOnlyList<ItemTemplate> LandControlHostile => _landControlHostile;
+
+        internal void SetLandControlHostile(IReadOnlyList<ItemTemplate> templates) => SetLayer(ref _landControlHostile, templates);
+
+        /// <summary>What hostile pulse turrets near the player deny it now: flight, stealth, treatment kits.</summary>
+        internal LandControl.TowerPulse TowerPulses { get; set; }
+
+        internal void SetLandControlContracts(IReadOnlyList<ItemTemplate> templates) => SetLayer(ref _landControlContracts, templates);
+
+        /// <summary>Replaces a template layer; a set equal to the current one changes nothing.</summary>
+        void SetLayer(ref IReadOnlyList<ItemTemplate> layer, IReadOnlyList<ItemTemplate> templates)
+        {
+            ArgumentNullException.ThrowIfNull(templates);
+            if (templates.Count == layer.Count
+                && templates.Select(t => (t.Id, t.Quality)).SequenceEqual(layer.Select(t => (t.Id, t.Quality))))
+                return;
+            layer = templates.ToArray();
+            MarkRebaseDirty();
+        }
+
+        void ApplyLandControlBonuses(StatCollection stats)
+        {
+            ApplyLayer(_landControlPersonal, EventType.PersonalModifier, stats);
+            ApplyLayer(_landControlVicinity, EventType.OnFriendlyInVicinity, stats);
+            ApplyLayer(_landControlHostile, EventType.OnEnemyInVicinity, stats);
+            ApplyLayer(_landControlContracts, EventType.OnUse, stats);
+        }
+
+        static void ApplyLayer(IReadOnlyList<ItemTemplate> templates, EventType eventType, StatCollection stats)
+        {
+            foreach (ItemTemplate template in templates)
+                if (template.SpellList.TryGetValue(eventType, out List<ItemSpell>? spells))
+                    StatModifierSpells.Apply(spells, stats);
+        }
+
+        /// <summary>The nano strain resistance friendly towers near the player give (a control tower's ResistNanoStrain).</summary>
+        protected override int ExtraStrainResistPercent(int strain)
+        {
+            int total = 0;
+            foreach (ItemTemplate template in _landControlVicinity)
+                if (template.SpellList.TryGetValue(EventType.OnFriendlyInVicinity, out List<ItemSpell>? spells))
+                    total += StrainResist(spells, strain);
+            return total;
         }
 
         /// <summary>Prospective level-up bonus layers, without changing worn items or the live actor.</summary>

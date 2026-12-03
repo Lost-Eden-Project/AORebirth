@@ -180,6 +180,16 @@ namespace ZoneEngine_New.Core.Inventory
                 }
                 // The Grid's Exit to Controller (pf 152, OnEnter on the character stepping in): the window of the places
                 // its organization's Grid can take it.
+                // Notum Wars: a tower item plants its tower where the user stands; an Emergency Defense Shield Neutralizer
+                // takes down the defense shield of the site the user stands in (LandControlService).
+                case FunctionType.LandControlCreate:
+                    return (source as Player ?? target as Player) is { } planter && criteria?.Subject is Item towerItem
+                        && planter.Playfield?.GetService<LandControl.LandControlService>() is { } landControl
+                        && landControl.Plant(planter, towerItem, criteria.SubjectSlot);
+                case FunctionType.DisableDefenseShield:
+                    return (source as Player ?? target as Player) is { } disabler && criteria?.Subject is Item disablerItem
+                        && disabler.Playfield?.GetService<LandControl.LandControlService>() is { } shields
+                        && shields.DisableShield(disabler, disablerItem);
                 case FunctionType.OrganizationGrid:
                     return target is Player gridPlayer && gridPlayer.Playfield?.GetService<Cities.CityService>() is { } cities
                         && cities.OpenGridDestinations(gridPlayer);

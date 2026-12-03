@@ -49,6 +49,14 @@ namespace ZoneEngine_New.Core.Helpers
             if (attacker.IsDead || target.IsDead || ReferenceEquals(attacker, target))
                 return false;
 
+            // Notum Wars towers have their own rules: the site's gas, side, organization, level range and defense shield
+            // (LandControlService). A tower shoots only those who may attack it, and towers never fight towers.
+            if (target is LandControl.TowerNpc tower)
+                return attacker is not LandControl.TowerNpc
+                    && tower.Service?.CanAttackTower(attacker, tower) == LandControl.TowerAttackRefusal.None;
+            if (attacker is LandControl.TowerNpc shooter)
+                return shooter.Service?.CanTowerAttack(shooter, target) == true;
+
             if (IsShieldedByGas(target) || IsInRestrictedGas(attacker))
                 return false;
 
