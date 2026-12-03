@@ -257,6 +257,15 @@ namespace ZoneEngine_New.Core.Teams
                 case TeamEvent.BodyOneofCase.Declined:
                     OnDeclined(team.Declined);
                     break;
+                case TeamEvent.BodyOneofCase.OpenJoinRequest:
+                    OnOpenJoinRequest(team.OpenJoinRequest);
+                    break;
+                case TeamEvent.BodyOneofCase.OpenNotice:
+                    OnOpenNotice(team.OpenNotice);
+                    break;
+                case TeamEvent.BodyOneofCase.OpenState:
+                    OnOpenState(team.OpenState);
+                    break;
             }
         }
 
@@ -276,6 +285,7 @@ namespace ZoneEngine_New.Core.Teams
                         QueueRoster(leaving, departed, update.NotifyLeaving);
                         if (old != null) LeaveChat(departed, old.Id);
                         if (old != null) SendLootMode(leaving, TeamLootMode.FreeForAll, 0);
+                        SendOpenState(leaving);
                     }
                 }
 
@@ -291,6 +301,10 @@ namespace ZoneEngine_New.Core.Teams
                         QueueRoster(alone, departed);
                         LeaveChat(last, state.TeamId);
                         SendLootMode(alone, TeamLootMode.FreeForAll, 0);
+                        // The leader left alone keeps the team's listing as a solo player.
+                        if (update.LastMemberOpen != null) _soloOpen[last] = update.LastMemberOpen;
+                        else _soloOpen.Remove(last);
+                        SendOpenState(alone);
                     }
 
                     // Everyone this instance still shows in the team (World's resync of a team it no longer has).
@@ -302,6 +316,7 @@ namespace ZoneEngine_New.Core.Teams
                             if (id == last || id == departed || !_players.TryGetValue(id, out Player? member)) continue;
                             QueueRoster(member, departed > 0 ? departed : null);
                             LeaveChat(id, state.TeamId);
+                            SendOpenState(member);
                         }
                     return;
                 }
@@ -319,6 +334,8 @@ namespace ZoneEngine_New.Core.Teams
                     // Members learn a new mode; an arriving or joining member learns the current one.
                     if (modeChanged || update.Sync || update.Joined == id)
                         SendLootMode(viewer, mirror.LootMode, modeChanged ? update.LootModeSetBy : 0);
+                    // The team's listing (sent only when it changed for this member).
+                    SendOpenState(viewer);
                 }
 
                 PruneMirror(mirror);
@@ -339,6 +356,7 @@ namespace ZoneEngine_New.Core.Teams
             team.IsRaid = state.Raid;
             team.LootMode = state.LootMode == (int)TeamLootMode.NeedOrGreed ? TeamLootMode.NeedOrGreed : TeamLootMode.FreeForAll;
             team.ExplicitLeadershipTransfer = state.ExplicitLeader;
+            team.Open = state.Open;
             List<int> previous = [.. team.Members];
             team.Members.Clear();
             team.RaidTeamIndex.Clear();
@@ -348,6 +366,8 @@ namespace ZoneEngine_New.Core.Teams
                 if (id <= 0) continue;
                 team.Members.Add(id);
                 if (member.RaidTeam >= 0) team.RaidTeamIndex[id] = member.RaidTeam;
+                // In a team, its listing is the team's: a solo one it had was taken down when it joined.
+                _soloOpen.Remove(id);
                 if (!_players.ContainsKey(id) && member.Card != null)
                     _remoteData[id] = new MemberData(member.Card.Name, member.Card.Level, member.Card.Profession,
                         member.Card.MaxHealth, member.Card.MaxNano, member.Card.HasVitals, member.Card.Side);

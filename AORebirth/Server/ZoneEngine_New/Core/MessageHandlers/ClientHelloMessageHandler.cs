@@ -33,6 +33,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return;
             player.OnClientHello(session);
             teams.SendCurrentLootOrder(player);
+            teams.SendOpenStateOnHello(player);
             // The names of the player shops rented on this playfield.
             playerShops?.SendNames(player);
         }

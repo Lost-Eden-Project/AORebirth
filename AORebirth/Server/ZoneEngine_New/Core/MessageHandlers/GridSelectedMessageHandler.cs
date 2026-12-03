@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
     using System;
 
     using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Cities;
     using ZoneEngine_New.Core.Entities;

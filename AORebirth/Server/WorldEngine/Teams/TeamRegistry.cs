@@ -18,7 +18,7 @@ namespace WorldEngine.Teams
     /// this registry hands back before confirming an invite.
     /// Lock order: this registry's lock, then <see cref="WorldState"/>'s, never the reverse.
     /// </summary>
-    public sealed class TeamRegistry
+    public sealed partial class TeamRegistry
     {
         const int FirstTeamId = 0x02800000;
         // 40 raid groups of 6 (240 members); must match the zone TeamService's RaidTeamLists.
@@ -38,6 +38,8 @@ namespace WorldEngine.Teams
             public ulong Version;
             // 0 free for all, 1 Need or Greed (TeamState.loot_mode).
             public int LootMode;
+            // Its Open Teams listing; null when it is not listed.
+            public Listing? Listing;
         }
 
         const int FreeForAllLootMode = 0;
@@ -80,7 +82,7 @@ namespace WorldEngine.Teams
                     TeamOp.TeamAccept => Reply(actor.Value, accept: true, command.Target),
                     TeamOp.TeamDecline => Reply(actor.Value, accept: false, command.Target),
                     TeamOp.TeamLeave => Leave(actor.Value.CharacterId, notifyLeaving: true),
-                    TeamOp.TeamLogout => Leave(actor.Value.CharacterId, notifyLeaving: false),
+                    TeamOp.TeamLogout => Logout(actor.Value.CharacterId),
                     TeamOp.TeamKick => Kick(actor.Value, command.Target),
                     TeamOp.TeamPromote => Promote(actor.Value, command.Target),
                     TeamOp.TeamConvertRaid => ConvertToRaid(actor.Value),
@@ -88,6 +90,11 @@ namespace WorldEngine.Teams
                     TeamOp.TeamSync => Sync(actor.Value),
                     TeamOp.TeamDisconnect => Disconnected(actor.Value.CharacterId),
                     TeamOp.TeamSetLootMode => SetLootMode(actor.Value, command.LootMode),
+                    TeamOp.TeamBoardOpen => OpenListing(actor.Value, command.OpenMode, command.OpenNote),
+                    TeamOp.TeamBoardClose => CloseListing(actor.Value),
+                    TeamOp.TeamBoardList => ListOpen(actor.Value),
+                    TeamOp.TeamBoardJoin => OpenJoin(actor.Value, command),
+                    TeamOp.TeamBoardAnswer => OpenAnswer(actor.Value, command),
                     _ => Refused("Unsupported team command.")
                 };
             }
@@ -103,8 +110,11 @@ namespace WorldEngine.Teams
                 {
                     CancelInvitations(id);
                     _declinedUntilMs.Remove(id);
+                    OnOpenGone(id);
                     if (_membership.ContainsKey(id)) Remove(id, notifyLeaving: false);
                 }
+
+                SweepOpen();
 
                 foreach (KeyValuePair<int, Invitation> invitation in _invitations.Where(i => Now >= i.Value.ExpiresMs).ToList())
                     _invitations.Remove(invitation.Key);
@@ -192,7 +202,9 @@ namespace WorldEngine.Teams
                         members = t.Members.ToList(),
                         version = t.Version
                     }).ToList(),
-                    invitations = _invitations.Values.Select(i => new { inviter = i.Inviter, invitee = i.Invitee, team = i.TeamId }).ToList()
+                    invitations = _invitations.Values.Select(i => new { inviter = i.Inviter, invitee = i.Invitee, team = i.TeamId }).ToList(),
+                    openListings = _listings.Values.Select(l => new { listing = l.Id, team = l.Team?.Id ?? 0, solo = l.Solo, mode = l.Mode }).ToList(),
+                    openRequests = _joinRequests.Values.Select(r => new { requester = r.Requester, listing = r.ListingId }).ToList()
                 };
             }
         }
@@ -281,15 +293,8 @@ namespace WorldEngine.Teams
 
             if (team == null)
             {
-                if (_nextTeamId > int.MaxValue - RaidTeamIdentityCount) return Refused("Team identity space is exhausted.");
-                // Live raid subgroups use consecutive team identities; reserve them all before a possible conversion.
-                team = new Team(_nextTeamId + 1, invitation.Inviter);
-                _nextTeamId += RaidTeamIdentityCount;
-                _teams[team.Id] = team;
-                _membership[invitation.Inviter] = team;
-                foreach (int id in _invitations.Where(p => p.Value.Inviter == invitation.Inviter && p.Value.TeamId == 0)
-                    .Select(p => p.Key).ToArray())
-                    _invitations[id] = _invitations[id] with { TeamId = team.Id };
+                team = NewTeam(invitation.Inviter);
+                if (team == null) return Refused("Team identity space is exhausted.");
             }
 
             // Invites sent while the team had room are checked again here: once six are in, the rest are refused.
@@ -311,6 +316,30 @@ namespace WorldEngine.Teams
             return Ok();
         }
 
+        /// <summary>
+        /// A team led by <paramref name="leader"/>, who was in none. Their invitations sent while solo now invite into it.
+        /// Null when the team identity space is used up. Caller holds the lock.
+        /// </summary>
+        Team? NewTeam(int leader)
+        {
+            if (_nextTeamId > int.MaxValue - RaidTeamIdentityCount) return null;
+            // Live raid subgroups use consecutive team identities; reserve them all before a possible conversion.
+            var team = new Team(_nextTeamId + 1, leader);
+            _nextTeamId += RaidTeamIdentityCount;
+            _teams[team.Id] = team;
+            _membership[leader] = team;
+            foreach (int id in _invitations.Where(p => p.Value.Inviter == leader && p.Value.TeamId == 0).Select(p => p.Key).ToArray())
+                _invitations[id] = _invitations[id] with { TeamId = team.Id };
+            return team;
+        }
+
+        /// <summary>The member logged out for good: its Open Teams listing and requests end, then it leaves without the notice.</summary>
+        TeamCommandReply Logout(int memberId)
+        {
+            OnOpenGone(memberId);
+            return Leave(memberId, notifyLeaving: false);
+        }
+
         TeamCommandReply Leave(int memberId, bool notifyLeaving)
         {
             CancelInvitations(memberId);
@@ -325,6 +354,7 @@ namespace WorldEngine.Teams
                 || team.Leader != leader.CharacterId || !team.Members.Contains(targetId))
                 return Feedback("Feedback_NeedToBeTeamLeader");
             CancelInvitations(targetId);
+            OnKicked(leader.CharacterId, targetId, team.Id);
             Remove(targetId, notifyLeaving: true);
             return Ok();
         }
@@ -418,12 +448,18 @@ namespace WorldEngine.Teams
         {
             if (_membership.TryGetValue(member.CharacterId, out Team? team))
                 member.Owner.Send(new WorldToService { Team = new TeamEvent { Update = new TeamUpdate { Team = State(team), Sync = true } } });
+            else if (_soloListings.TryGetValue(member.CharacterId, out Listing? listing))
+                member.Owner.Send(new WorldToService
+                {
+                    Team = new TeamEvent { OpenState = new OpenStateChanged { Character = member.CharacterId, Open = StateOf(listing) } }
+                });
             return Ok();
         }
 
         TeamCommandReply Disconnected(int memberId)
         {
             CancelInvitations(memberId);
+            _joinRequests.Remove(memberId);
             return Ok();
         }
 
@@ -438,6 +474,7 @@ namespace WorldEngine.Teams
 
             team.Members.Remove(memberId);
             team.RaidTeamIndex.Remove(memberId);
+            _boardJoins.Remove(memberId);
             if (team.Members.Count == 1)
             {
                 int last = team.Members[0];
@@ -445,6 +482,8 @@ namespace WorldEngine.Teams
                 team.Members.Clear();
                 CancelInvitations(last);
                 _teams.Remove(team.Id);
+                _boardJoins.Remove(last);
+                OpenListingState? kept = OnDisbanded(team, last, team.Leader);
                 var update = new TeamUpdate
                 {
                     Team = State(team),
@@ -453,6 +492,7 @@ namespace WorldEngine.Teams
                     Disbanded = true,
                     LastMember = last
                 };
+                if (kept != null) update.LastMemberOpen = kept;
                 SendTo(memberId, update);
                 SendTo(last, update);
                 _log.LogInformation("Team {Team} disbanded", team.Id);
@@ -501,6 +541,7 @@ namespace WorldEngine.Teams
                 ExplicitLeader = team.ExplicitLeadershipTransfer,
                 LootMode = team.LootMode
             };
+            if (team.Listing != null) state.Open = StateOf(team.Listing);
             foreach (int id in team.Members)
             {
                 PlayerCard card = _state.View(id)?.Card ?? new PlayerCard { CharacterId = id };

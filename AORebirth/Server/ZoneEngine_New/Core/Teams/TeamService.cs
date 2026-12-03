@@ -36,6 +36,8 @@ namespace ZoneEngine_New.Core.Teams
             public Dictionary<int, int> RaidTeamIndex { get; } = new();
             /// <summary>Free for all unless the leader picked Need or Greed.</summary>
             public TeamLootMode LootMode;
+            /// <summary>World mode: the team's Open Teams listing; null when it is not listed.</summary>
+            public AORebirth.World.Contracts.V1.OpenListingState? Open;
         }
 
         private sealed record Invitation(Player Inviter, Player Invitee, IZoneSession InviterSession,
@@ -317,6 +319,7 @@ namespace ZoneEngine_New.Core.Teams
             _fullCharacterRosters.Remove(id);
             _declinedUntil.Remove(id);
             _lftLocations.Remove(id);
+            ForgetOpen(id);
         }
 
         public void Shutdown()

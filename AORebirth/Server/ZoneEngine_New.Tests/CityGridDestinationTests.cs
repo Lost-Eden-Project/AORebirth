@@ -71,7 +71,7 @@ public sealed partial class CityPlotTests
                 new GridDestination { Unknown1 = 0x253, Identity = new Identity((IdentityType)0xC354, 0x004BB852), Name = "The haunted forest outskirt", Unknown2 = 0xAF, Unknown3 = 4 },
                 new GridDestination { Unknown1 = 0x138A, Identity = new Identity((IdentityType)CityService.CityIdentityType, 0xC000), Name = CityService.CityGridTerminalName }
             ],
-            Window = new Identity((IdentityType)4, unchecked((int)0x8494FD4F))
+            Token = new Identity((IdentityType)4, unchecked((int)0x8494FD4F))
         };
         byte[] written = codec.Serialize(window, 0xDBD, 0x170BCBD6);
         CollectionAssert.AreEqual(retailWindow[2..], written[2..], "the window is retail's bytes after the packet id");
@@ -79,18 +79,18 @@ public sealed partial class CityPlotTests
         var read = (GridDestinationSelectMessage)codec.Deserialize(written).Body!;
         Assert.AreEqual(3, read.Destinations.Count);
         Assert.AreEqual(CityService.CityGridTerminalName, read.Destinations[2].Name);
-        Assert.AreEqual(window.Window, read.Window);
+        Assert.AreEqual(window.Token, read.Token);
 
         GridSelectedMessage choice = ReadAnswer("0161000000048494FD4F000000020000138A0000C4190000C000");
-        Assert.AreEqual(GridDestinationSelectMessage.WindowMarker, choice.Marker);
-        Assert.AreEqual(window.Window, choice.Window);
+        Assert.AreEqual((byte)0x61, choice.TokenType);
+        Assert.AreEqual(window.Token, choice.Token);
         Assert.AreEqual(2, choice.Index);
         Assert.AreEqual(0x138A, choice.Playfield);
         Assert.AreEqual(new Identity((IdentityType)CityService.CityIdentityType, 0xC000), choice.Destination);
         Assert.AreEqual(character, choice.Identity);
 
         GridSelectedMessage closed = ReadAnswer("0161000000048494FD4FFFFFFFFF000000000000000000000000");
-        Assert.AreEqual(GridSelectedMessage.Closed, closed.Index);
+        Assert.AreEqual(CityService.GridClosedIndex, closed.Index);
 
         static GridSelectedMessage ReadAnswer(string body)
         {
@@ -123,7 +123,7 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(new Identity((IdentityType)CityService.CityIdentityType, 0xC000), city.Identity, "and its controller as the client names it");
         Assert.AreEqual(CityService.CityGridTerminalName, city.Name);
         Assert.AreEqual(rig.Member.Identity, window.Identity);
-        Assert.AreEqual((IdentityType)4, window.Window.Type);
+        Assert.AreEqual((IdentityType)4, window.Token.Type);
 
         // Standing in the beam does not open it again.
         scene.Step(AtExitToController);
@@ -152,8 +152,8 @@ public sealed partial class CityPlotTests
 
         var forged = new List<Func<GridDestinationSelectMessage, GridSelectedMessage>>
         {
-            w => Edit(Choice(w, 0), m => m.Window = new Identity((IdentityType)4, w.Window.Instance + 1)),
-            w => Edit(Choice(w, 0), m => m.Window = new Identity(IdentityType.SimpleChar, w.Window.Instance)),
+            w => Edit(Choice(w, 0), m => m.Token = new Identity((IdentityType)4, w.Token.Instance + 1)),
+            w => Edit(Choice(w, 0), m => m.Token = new Identity(IdentityType.SimpleChar, w.Token.Instance)),
             w => Choice(w, 1),
             w => Edit(Choice(w, 0), m => m.Playfield = Playfield + 1),
             w => Edit(Choice(w, 0), m => m.Destination = new Identity((IdentityType)CityService.CityIdentityType, 0xC001)),
@@ -258,7 +258,7 @@ public sealed partial class CityPlotTests
         // An answer to a window never opened.
         scene.Answer(new GridSelectedMessage
         {
-            Identity = rig.Member.Identity, Window = new Identity((IdentityType)4, 1), Index = 0, Playfield = Playfield,
+            Identity = rig.Member.Identity, Token = new Identity((IdentityType)4, 1), Index = 0, Playfield = Playfield,
             Destination = new Identity((IdentityType)CityService.CityIdentityType, 0xC000)
         });
         Assert.AreEqual(0, scene.Transfers.Count);
@@ -286,7 +286,7 @@ public sealed partial class CityPlotTests
     static GridSelectedMessage Choice(GridDestinationSelectMessage window, int index) => new()
     {
         Identity = window.Identity,
-        Window = window.Window,
+        Token = window.Token,
         Index = index,
         Playfield = window.Destinations[0].Unknown1,
         Destination = window.Destinations[0].Identity
@@ -300,7 +300,7 @@ public sealed partial class CityPlotTests
 
     static GridSelectedMessage Closed(GridDestinationSelectMessage window) => new()
     {
-        Identity = window.Identity, Window = window.Window, Index = GridSelectedMessage.Closed
+        Identity = window.Identity, Token = window.Token, Index = CityService.GridClosedIndex
     };
 
     /// <summary>One character in the Grid beside its Exit to Controller, the Grid's walk-in pads as the engine bakes them.</summary>
