@@ -655,6 +655,59 @@ message TeamState {
   repeated TeamMember members = 6;
   // 0 free for all (the default), 1 Need or Greed rolls; only the leader changes it.
   int32 loot_mode = 7;
+  // The team's Open Teams listing; absent when it is not listed.
+  OpenListingState open = 8;
+}
+
+// A solo player's or a team's Open Teams listing, as its members are told it.
+message OpenListingState {
+  // 0 instant (a joiner is put in at once), 1 ask (the leader is asked first).
+  int32 mode = 1;
+  string note = 2;
+}
+
+// One listing on the Open Teams board.
+message OpenListing {
+  int32 listing = 1;
+  // The team's version (a solo listing's own); a join names it and a changed listing refuses.
+  uint64 version = 2;
+  int32 leader = 3;
+  int32 mode = 4;
+  bool raid = 5;
+  string note = 6;
+  // Every member's count; members holds at most a dozen, the leader first.
+  int32 member_count = 7;
+  repeated OpenListingMember members = 8;
+  // Every member's level (also those past the ones shown), for the viewer's range mark.
+  repeated int32 levels = 9;
+}
+
+message OpenListingMember {
+  PlayerCard card = 1;
+  int32 playfield = 2;
+}
+
+// To the leader of an ask listing: a player asks to join.
+message OpenJoinRequest {
+  int32 leader = 1;
+  PlayerCard requester = 2;
+  int32 seconds = 3;
+}
+
+// To a solo player arriving on an instance (TEAM_SYNC): the listing they keep; a team's rides in its TeamState.
+message OpenStateChanged {
+  int32 character = 1;
+  // Absent when not listed.
+  OpenListingState open = 2;
+}
+
+// To a player: how an Open Teams request of theirs ended (OpenTeamResult values of LostEden.Protocol.Extensions).
+message OpenNotice {
+  int32 character = 1;
+  // The OpenTeamAction it answers (4 join).
+  int32 action = 2;
+  int32 result = 3;
+  string name = 4;
 }
 
 // A team changed (or, with sync, its state for a member arriving on this instance).
@@ -670,6 +723,8 @@ message TeamUpdate {
   bool sync = 7;
   // The leader who just changed the loot mode; 0 when it did not change.
   int32 loot_mode_set_by = 8;
+  // On disband: the listing the last member keeps as a solo player (they were the leader); absent when none.
+  OpenListingState last_member_open = 9;
 }
 
 message TeamInvited {
@@ -695,6 +750,9 @@ message TeamEvent {
     TeamInvited invited = 2;
     TeamPresenceCard presence = 3;
     TeamDeclined declined = 4;
+    OpenJoinRequest open_join_request = 5;
+    OpenNotice open_notice = 6;
+    OpenStateChanged open_state = 7;
   }
 }
 
@@ -715,6 +773,16 @@ enum TeamOp {
   TEAM_DISCONNECT = 10;
   // The leader picks the team's loot mode (TeamCommand.loot_mode).
   TEAM_SET_LOOT_MODE = 11;
+  // Open Teams: a solo player or the leader lists (or updates) their listing (open_mode, open_note).
+  TEAM_BOARD_OPEN = 12;
+  // Open Teams: a solo player or the leader takes their listing off the board.
+  TEAM_BOARD_CLOSE = 13;
+  // Open Teams: the board as the actor may see it (TeamCommandReply.listings).
+  TEAM_BOARD_LIST = 14;
+  // Open Teams: join listing `listing` at `version`; first unconfirmed (World answers the range), then confirmed.
+  TEAM_BOARD_JOIN = 15;
+  // Open Teams: the leader answers `target`'s request (accept); an accept is confirmed after the range check too.
+  TEAM_BOARD_ANSWER = 16;
 }
 
 message TeamCommand {
@@ -727,12 +795,23 @@ message TeamCommand {
   string target_name = 6;
   // TEAM_SET_LOOT_MODE: 0 free for all, 1 Need or Greed.
   int32 loot_mode = 7;
+  // TEAM_BOARD_OPEN: 0 instant, 1 ask; the note shown on the board.
+  int32 open_mode = 8;
+  string open_note = 9;
+  // TEAM_BOARD_JOIN: the listing and the version the joiner saw (confirmed: the version the range was checked at); only
+  // the low 32 bits are compared, as the client carries them.
+  int32 listing = 10;
+  uint64 version = 11;
+  // TEAM_BOARD_ANSWER: let the requester in.
+  bool accept = 12;
 }
 
 // Invite before the range check: the zone checks level eligibility (GameData) and sends the invite again confirmed.
 message RangeCheck {
   PlayerCard target = 1;
   repeated PlayerCard members = 2;
+  // Open Teams: the listing's version the members are from; the confirmed command names it.
+  uint64 version = 3;
 }
 
 message TeamCommandReply {
@@ -742,6 +821,15 @@ message TeamCommandReply {
   // Chat text for the actor.
   string text = 3;
   RangeCheck range = 4;
+  // Open Teams: the OpenTeamResult value (LostEden.Protocol.Extensions), with seconds where it carries them.
+  int32 open_result = 5;
+  int32 open_seconds = 6;
+  // Open Teams: the board (TEAM_BOARD_LIST).
+  repeated OpenListing listings = 7;
+  // Open Teams: the actor's own listing after TEAM_BOARD_OPEN / TEAM_BOARD_CLOSE; absent when it is not listed.
+  OpenListingState open = 8;
+  // Open Teams: the name the result is about (the leader asked, the requester answered).
+  string open_name = 9;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

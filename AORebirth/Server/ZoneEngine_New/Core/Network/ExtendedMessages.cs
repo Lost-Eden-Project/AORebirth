@@ -4,7 +4,7 @@ namespace ZoneEngine_New.Core.Network
 
     /// <summary>
     /// N3 type ids of Lost Eden's own messages, beyond the stock protocol: "LEI" + n. The messages themselves (client
-    /// hello, team loot, bag names, player shops) are LostEden.Protocol.Extensions', the library the zone server and the
+    /// hello, team loot, bag names, player shops, open teams) are LostEden.Protocol.Extensions', the library the zone server and the
     /// Lost Eden client share (namespace LostEden.Protocol.Messages.N3Messages); 0x4C454901/02 are the ICC shop's,
     /// handled by its module. The stock client neither sends nor reads them; only a client that said hello is sent them.
     /// </summary>
@@ -42,6 +42,21 @@ namespace ZoneEngine_New.Core.Network
 
         /// <summary>Server to client: a player shop terminal's name and owner (PlayerShopNameMessage).</summary>
         public const int PlayerShopName = LostEdenMessageType.PlayerShopName;
+
+        /// <summary>Client to server: an Open Teams action (OpenTeamActionMessage).</summary>
+        public const int OpenTeamAction = LostEdenMessageType.OpenTeamAction;
+
+        /// <summary>Server to client: a part of the Open Teams board (OpenTeamListMessage).</summary>
+        public const int OpenTeamList = LostEdenMessageType.OpenTeamList;
+
+        /// <summary>Server to client: the player's own listing (OpenTeamStateMessage).</summary>
+        public const int OpenTeamState = LostEdenMessageType.OpenTeamState;
+
+        /// <summary>Server to client: how an Open Teams action or request went (OpenTeamResultMessage).</summary>
+        public const int OpenTeamResult = LostEdenMessageType.OpenTeamResult;
+
+        /// <summary>Server to client, to a leader: a player asks to join (OpenTeamJoinRequestMessage).</summary>
+        public const int OpenTeamJoinRequest = LostEdenMessageType.OpenTeamJoinRequest;
     }
 
     /// <summary>Registers Lost Eden's messages with the codec (once per process; safe to repeat).</summary>
@@ -50,8 +65,6 @@ namespace ZoneEngine_New.Core.Network
         public static void Register()
         {
             LostEdenMessages.Register();
-            // Stock messages the protocol names but cannot read: the Grid's destination window.
-            GridMessages.Register();
         }
     }
 }

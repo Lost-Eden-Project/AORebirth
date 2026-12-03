@@ -558,6 +558,7 @@ namespace ZoneEngine_New
             AddMessageHandler<LootRollChoiceMessageHandler>(services);
             AddMessageHandler<ClientHelloMessageHandler>(services);
             AddMessageHandler<PlayerShopActionMessageHandler>(services);
+            AddMessageHandler<OpenTeamActionMessageHandler>(services);
             AddMessageHandler<GridSelectedMessageHandler>(services);
             services.AddSingleton<IMessageRouter, MessageRouter>();
             services.AddSingleton<ZoneMessageDispatcher>();

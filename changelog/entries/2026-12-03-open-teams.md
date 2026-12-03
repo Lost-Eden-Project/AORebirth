@@ -1,0 +1,2 @@
+- Added: Open Teams, a board of players and teams you can join with one click, no invite needed. Solo players and team leaders list themselves with a note and choose whether joiners get in at once or the leader is asked first; you can only join a team whose level range you are in. (needs the latest Lost Eden client)
+- Added: A player a team leader kicks cannot join that leader's listed teams again for a few hours, and players kicked soon after joining through the board several times lose the board for an hour.

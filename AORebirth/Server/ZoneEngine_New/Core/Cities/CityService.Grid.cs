@@ -6,6 +6,7 @@ namespace ZoneEngine_New.Core.Cities
     using System.Security.Cryptography;
 
     using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
@@ -38,6 +39,9 @@ namespace ZoneEngine_New.Core.Cities
 
         /// <summary>The window identity's type, as retail sends it; its instance is a fresh random number per window.</summary>
         const IdentityType GridWindowType = (IdentityType)4;
+
+        /// <summary>The index GridSelected carries when the window closed without a choice.</summary>
+        internal const int GridClosedIndex = -1;
 
         const string NoGridDestinationText = "Your organization has no Grid House to take you to.";
         const string GridDestinationGoneText = "That Grid destination is no longer available.";
@@ -74,7 +78,8 @@ namespace ZoneEngine_New.Core.Cities
             {
                 Identity = player.Identity,
                 Destinations = [new GridDestination { Unknown1 = plot.PlayfieldId, Identity = destination, Name = CityGridTerminalName }],
-                Window = new Identity(GridWindowType, token)
+                Unknown = 1,
+                Token = new Identity(GridWindowType, token)
             });
             return true;
         }
@@ -89,12 +94,12 @@ namespace ZoneEngine_New.Core.Cities
             ArgumentNullException.ThrowIfNull(message);
             if (!_gridWindows.TryGetValue(player, out GridWindow? window) || !_gridWindows.Remove(player))
                 return;
-            if (message.Index == GridSelectedMessage.Closed)
+            if (message.Index == GridClosedIndex)
                 return;
 
             int id = player.Identity.Instance;
             // Only the row offered, under the window it was offered in. There is one row today: the city at index 0.
-            if (message.Window.Type != GridWindowType || message.Window.Instance != window.Token || message.Index != 0
+            if (message.Token.Type != GridWindowType || message.Token.Instance != window.Token || message.Index != 0
                 || message.Playfield != window.CityPlayfieldId || message.Destination != window.Destination)
             {
                 _logger.Warn("Grid destination refused character=" + id + ": the answer does not match the window it was sent");
