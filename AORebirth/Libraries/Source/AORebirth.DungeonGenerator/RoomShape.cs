@@ -140,7 +140,10 @@ namespace AORebirth.DungeonGenerator
                 return RoomRole.Unused;
 
             string name = template.Name ?? string.Empty;
-            if (name.EndsWith("_entrance", StringComparison.OrdinalIgnoreCase) && doorCount >= 2)
+            // The entrance templates are numbered and themed after the word (SL_TM_entrance_1_ICE, tarm_entrance1); an
+            // "_entrance_area" is an ordinary hall with no plugged doorway.
+            if (name.Contains("_entrance", StringComparison.OrdinalIgnoreCase)
+                && !name.Contains("_entrance_area", StringComparison.OrdinalIgnoreCase) && doorCount >= 2)
                 return RoomRole.Entrance;
             if (name.Contains("startroom", StringComparison.OrdinalIgnoreCase))
                 return RoomRole.Start;

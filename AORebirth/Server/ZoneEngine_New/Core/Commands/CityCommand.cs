@@ -10,7 +10,7 @@ namespace ZoneEngine_New.Core.Commands
     /// <summary>
     /// <c>.city</c>: diagnoses and drives the org city controller nearest the GM on its playfield. <c>info</c> shows the
     /// district; <c>raid start|stop</c> runs its alien raid without lowering the cloak; <c>cloak enable|disable</c> sets
-    /// its cloak past the toggle cooldown. The work is <see cref="CityService"/>'s (CityService.Gm.cs).
+    /// its cloak past the toggle cooldown; <c>release</c> takes it from its organization. The work is <see cref="CityService"/>'s (CityService.Gm.cs).
     /// </summary>
     public sealed class CityCommand : IGmCommand
     {
@@ -23,7 +23,7 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "city";
 
-        public string Usage => ".city [info] | .city raid start|stop | .city cloak enable|disable";
+        public string Usage => ".city [info] | .city raid start|stop | .city cloak enable|disable | .city release";
 
         public GmCommandHelp Help { get; } = new(
             "Diagnoses and debugs the org city controller nearest you on your playfield: its owner, charge, cloak and raid. "
@@ -36,6 +36,8 @@ namespace ZoneEngine_New.Core.Commands
                 new(".city raid stop", "Ends the running raid: the director and every raid mob it spawned leave at once, with no loot or XP."),
                 new(".city cloak enable", "Raises the cloak now, past the toggle cooldown, and clears the cooldown."),
                 new(".city cloak disable", "Lowers the cloak now, past the toggle cooldown, and clears the cooldown. Starts no raid."),
+                new(".city release", "Takes the district from its organization and puts it back on sale. Every building on it is gone for good; "
+                    + "nothing is refunded. Check .city info first."),
             ],
             [
                 new(".city", "Check the district you stand in."),
@@ -67,6 +69,7 @@ namespace ZoneEngine_New.Core.Commands
             bool known = verb switch
             {
                 "info" => args.Length == 1 || args.Length == 0,
+                "release" => args.Length == 1,
                 "raid" => args.Length == 2 && action is "start" or "stop",
                 "cloak" => args.Length == 2 && action is "enable" or "disable" or "on" or "off" or "up" or "down",
                 _ => false
@@ -103,6 +106,15 @@ namespace ZoneEngine_New.Core.Commands
                         string.Format(CultureInfo.InvariantCulture, "Raid stopped at controller {0}; {1} raid mob(s) despawning.",
                             controller.Index, adds));
                     return;
+
+                case "release":
+                {
+                    var session = context.Session;
+                    string? refused = _cities.GmRelease(gm, playfield, controller, outcome => GmCommandFeedback.Send(session, gm, outcome));
+                    if (refused != null)
+                        GmCommandFeedback.SendError(context.Session, gm, refused);
+                    return;
+                }
 
                 default:
                 {

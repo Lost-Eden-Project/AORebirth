@@ -294,6 +294,12 @@ namespace ZoneEngine_New.Core.Helpers
         /// </summary>
         public const int LootedItemFrom = 60420421;
 
+        /// <summary>
+        /// "%s deleted %s from %s." (category 110, 151543093): the arguments of <see cref="LootedItemFrom"/>, for an item
+        /// deleted out of a corpse or chest. Not captured.
+        /// </summary>
+        public const int DeletedItemFrom = 151543093;
+
         /// <summary>Client text category of the faction lines below (beside "Welcome to Shadowlevel %d.", id 5).</summary>
         public const int FactionCategoryId = 101;
 

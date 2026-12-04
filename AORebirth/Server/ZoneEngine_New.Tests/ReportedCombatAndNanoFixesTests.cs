@@ -78,10 +78,36 @@ public sealed class ReportedCombatAndNanoFixesTests
         Assert.AreEqual(BuffApplyDecision.Apply, npc.TryApplyBuff(calm, player.Identity, Start, out _, out _));
         Assert.IsTrue(npc.IsPacified);
 
-        Assert.IsFalse(npc.IsInCombat, "A calmed monster has no fight of its own, so its health regenerates.");
+        Assert.IsFalse(npc.IsInCombat, "A calmed monster has no fight of its own.");
 
         player.SetFightingTarget(npc.Identity);
         Assert.IsTrue(npc.IsInCombat, "Being fought keeps it in combat, calm or not.");
+    }
+
+    [TestMethod]
+    public void AMonsterRegeneratesWhileAttackedButNotWhileAttacking()
+    {
+        using var world = new World();
+        Player player = world.Player(1, CanFlags.Brawl);
+        NpcCharacter npc = world.Npc(2);
+        npc.Stats.Set(CharacterStat.HealDelta, 5);
+        npc.Stats.Set(CharacterStat.Health, 50);
+        int HealthAfterTick()
+        {
+            npc.Tick(30); // one health tick: 29 s at no Stamina
+            return npc.Stats.GetOrZero(CharacterStat.Health);
+        }
+
+        player.SetFightingTarget(npc.Identity);
+        Assert.AreEqual(55, HealthAfterTick(), "Attacked but not attacking: it regenerates.");
+
+        npc.SetFightingTarget(player.Identity);
+        Assert.AreEqual(55, HealthAfterTick(), "Attacking: no regeneration.");
+
+        NanoSpell calm = TestNanos.Create(CalmId, can: CanFlags.ApplyOnHostile,
+            modifiers: [new ItemSpell { FunctionType = (int)FunctionType.Pacify, Arguments = [] }]);
+        Assert.AreEqual(BuffApplyDecision.Apply, npc.TryApplyBuff(calm, player.Identity, DateTime.UtcNow, out _, out _));
+        Assert.AreEqual(60, HealthAfterTick(), "Calmed: it attacks no one, so it regenerates even while attacked.");
     }
 
     [TestMethod]

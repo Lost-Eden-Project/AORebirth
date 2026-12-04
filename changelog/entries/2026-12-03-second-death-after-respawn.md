@@ -1,0 +1,1 @@
+- Fixed: Respawning in the zone you died in no longer sets off traps and other hazards between where you died and your save point, which could kill you again right away.

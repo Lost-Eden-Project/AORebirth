@@ -100,6 +100,12 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>The NpcScripts program this NPC runs; null for the (vast) majority that run none.</summary>
         public NpcScripts.NpcScriptRunner? Scripts { get; private set; }
 
+        /// <summary>
+        /// Vector3 script parameters this NPC alone has, by name, in place of its binding's Args. Set before its script is
+        /// attached (SpawnMob's configure).
+        /// </summary>
+        public IReadOnlyDictionary<string, AORebirth.Core.Vector.Vector3>? ScriptVectors { get; set; }
+
         /// <summary>Adds a program: the first becomes <see cref="Scripts"/>, later ones (feature overlays) chain after it.</summary>
         public void AttachScript(NpcScripts.NpcScriptRunner runner)
         {

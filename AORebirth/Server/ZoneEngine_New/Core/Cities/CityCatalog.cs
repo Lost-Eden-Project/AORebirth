@@ -397,7 +397,8 @@ namespace ZoneEngine_New.Core.Cities
             ArgumentNullException.ThrowIfNull(prices);
             _root = gameDataRoot;
             _prices = prices;
-            LoadProblems = Reload().Problems;
+            RaidLandings = new CityRaidLandings(gameDataRoot, this);
+            LoadProblems = [.. Reload().Problems, .. RaidLandings.Reload().Problems];
         }
 
         /// <summary>Data for tests: no files. <paramref name="prices"/> scales the given definitions as a load would.</summary>
@@ -406,6 +407,7 @@ namespace ZoneEngine_New.Core.Cities
         {
             _root = string.Empty;
             _prices = prices ?? new GameplayCities();
+            RaidLandings = new CityRaidLandings(_root, this);
             _data = new Snapshot(rules, playfields.ToDictionary(p => p.PlayfieldId), templates.ToDictionary(t => t.Id)).Priced(_prices);
             LoadProblems = [];
         }
@@ -413,6 +415,9 @@ namespace ZoneEngine_New.Core.Cities
         public IReadOnlyList<string> LoadProblems { get; }
 
         public CityRules Rules => _data.Rules;
+
+        /// <summary>Where alien raids land, per controller (its own reload).</summary>
+        public CityRaidLandings RaidLandings { get; }
 
         public bool Enabled => _data.Rules.Enabled;
 

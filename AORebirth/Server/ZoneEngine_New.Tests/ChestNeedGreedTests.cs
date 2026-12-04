@@ -18,9 +18,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Chat;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Entities;
+using ZoneEngine_New.Core.Helpers;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Loot;
@@ -327,8 +329,72 @@ public sealed class ChestNeedGreedTests
         rig.AssertStorageMatchesMemory(sword);
     }
 
+    /// <summary>
+    /// Deleting an item out of an open chest tells the team and the players nearby, as looting does, in the client's own
+    /// "%s deleted %s from %s." line. A repeated request finds nothing and says nothing.
+    /// </summary>
+    [TestMethod]
+    public void DeletingAnItemFromAChestTellsTheTeamAndThePlayersNearby()
+    {
+        using var rig = new Rig();
+        rig.FormTeam(TeamLootMode.FreeForAll);
+        Item sword = rig.Stock(0, 51500101);
+        rig.NameChest(162447, "Treasure chest");
+        Assert.IsTrue(rig.Chest.TryUse(rig.Leader));
+
+        rig.Delete(rig.Leader, rig.Chest, 0, sword);
+        Assert.AreEqual(0, rig.Chest.Loot.Content.Count, "the sword is gone");
+        rig.AssertDeleteLines(sword, "Treasure chest");
+
+        rig.Delete(rig.Leader, rig.Chest, 0, sword);
+        Assert.AreEqual(2, rig.Chat.Lines.Count, "a repeated delete says nothing");
+        rig.Flush.HardFlush(rig.Leader);
+        rig.Store.AssertRow(sword, (int)IdentityType.None, LeaderId, sword.InstanceId);
+        rig.AssertNoFailure();
+    }
+
+    [TestMethod]
+    public void DeletingAnItemFromACorpseTellsTheTeamAndThePlayersNearby()
+    {
+        using var rig = new Rig();
+        rig.FormTeam(TeamLootMode.FreeForAll);
+        Corpse corpse = rig.AddCorpse();
+        Item pelt = rig.Transient(51500111);
+        Assert.IsTrue(corpse.Loot.Add(0, pelt));
+        Assert.IsTrue(corpse.TryUse(rig.Leader));
+
+        rig.Delete(rig.Leader, corpse, 0, pelt);
+        Assert.AreEqual(0, corpse.Loot.Content.Count, "the pelt is gone");
+        rig.AssertDeleteLines(pelt, corpse.Name);
+        rig.Flush.HardFlush(rig.Leader);
+        rig.AssertNoFailure();
+    }
+
+    /// <summary>Nothing is said about a refused delete (an item up for a roll) or one out of the player's own inventory.</summary>
+    [TestMethod]
+    public void RefusedAndInventoryDeletesAreNotAnnouncedAsLoot()
+    {
+        using var rig = new Rig();
+        rig.FormTeam(TeamLootMode.NeedOrGreed);
+        Item sword = rig.Stock(0, 51500121);
+        Assert.IsTrue(rig.Chest.TryUse(rig.Leader));
+        Assert.IsTrue(rig.Chest.IsHeldForRoll(sword));
+        rig.Chat.Lines.Clear();
+
+        rig.Delete(rig.Leader, rig.Chest, 0, sword);
+        Assert.IsTrue(rig.Chest.Loot.Content.ContainsKey(0), "an item up for a roll is not deleted");
+
+        rig.FillInventory(rig.Leader);
+        (int slot, Item filler) = rig.Leader.Inventory.Inventory.Content.First();
+        rig.Delete(rig.Leader, new Identity { Type = IdentityType.Inventory, Instance = slot }, filler);
+        Assert.IsFalse(rig.Leader.Inventory.Inventory.Content.ContainsKey(slot), "the player's own item is deleted");
+        Assert.AreEqual(0, rig.Chat.Lines.Count);
+        rig.AssertNoFailure();
+    }
+
     sealed class Rig : IDisposable
     {
+        internal readonly Chat Chat = new();
         internal readonly Store Store = new();
         internal readonly Logger Log = new();
         internal readonly Session LeaderSession = new();
@@ -361,6 +427,7 @@ public sealed class ChestNeedGreedTests
             Playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
             var manager = (PlayfieldManager)RuntimeHelpers.GetUninitializedObject(typeof(PlayfieldManager));
             SetOn(manager, "<Teams>k__BackingField", Teams);
+            SetOn(manager, "<Vicinity>k__BackingField", new VicinityChatRelay(Chat, Log));
             SetOn(manager, "<ItemTemplates>k__BackingField", RuntimeHelpers.GetUninitializedObject(typeof(ItemTemplateCatalog)));
             SetField("<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = 4582 });
             SetField("<ResourceId>k__BackingField", 4582);
@@ -458,6 +525,50 @@ public sealed class ChestNeedGreedTests
                 Assert.IsTrue(chest.Loot.Add(slot, item));
             }
             return true;
+        }
+
+        internal Item Transient(int instanceId) => _items.Create(5200, 5200, 50, ItemSource.Loot, instanceId: instanceId);
+
+        /// <summary>The member's remains beside the leader, lootable by anyone.</summary>
+        internal Corpse AddCorpse()
+        {
+            var corpse = new Corpse(new Identity { Type = IdentityType.Corpse, Instance = 52190002 }, Member,
+                (GameDataStore)RuntimeHelpers.GetUninitializedObject(typeof(GameDataStore)));
+            Registry.Register(corpse);
+            return corpse;
+        }
+
+        /// <summary>Draws the chest as an item template of that name.</summary>
+        internal void NameChest(int templateId, string name)
+        {
+            Chest.SpawnDefinition = StaticDungeonPlayfield.ChestAppearance(templateId, 0);
+            SetOn((ItemTemplateCatalog)_services.GetRequiredService<IItemTemplateCatalog>(), "_templates",
+                new Dictionary<int, ItemTemplate> { [templateId] = new() { Id = templateId, Name = name } });
+        }
+
+        /// <summary>The client's delete of an item in an open loot window.</summary>
+        internal void Delete(Player player, LootableDynel source, int slot, Item item)
+            => Delete(player, new Identity { Type = IdentityType.Backpack, Instance = (source.InventoryHandle << 16) | slot }, item);
+
+        internal void Delete(Player player, Identity target, Item item)
+            => Actions.Handle(player, new CharacterActionMessage
+            {
+                Identity = player.Identity, Action = CharacterActionType.DeleteItem, Target = target,
+                Parameter1 = item.LowId, Parameter2 = item.HighId
+            });
+
+        /// <summary>One Team Loot line and one Vicinity Loot line, each to both players.</summary>
+        internal void AssertDeleteLines(Item item, string source)
+        {
+            string text = ClientFeedback.FormatText(151543093, Leader.Name, item.LowId, item.HighId, item.Quality, item.Name, source);
+            Assert.AreEqual(2, Chat.Lines.Count);
+            foreach ((string line, int[] recipients, _) in Chat.Lines)
+            {
+                Assert.AreEqual(text, line);
+                CollectionAssert.AreEquivalent(new[] { LeaderId, MemberId }, recipients);
+            }
+            Assert.AreEqual(7, Chat.Lines[0].Blob, "Team Loot Messages");
+            Assert.AreEqual(6, Chat.Lines[1].Blob, "Vicinity Loot Messages");
         }
 
         internal void FillInventory(Player player)
@@ -653,6 +764,21 @@ public sealed class ChestNeedGreedTests
         public ItemTemplate CreateTemplate(int lowId, int highId, int quality) => new() { Id = lowId, Quality = quality };
 
         public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item) => throw new NotSupportedException();
+    }
+
+    sealed class Chat : IChatEngineLink
+    {
+        internal readonly List<(string Text, int[] Recipients, int Blob)> Lines = new();
+        public void Start() { }
+        public bool SendChatCommand(int characterId, string command) => true;
+        public bool SendVicinity(int senderId, string? senderName, byte messageType, string text, IReadOnlyList<int> recipients) => true;
+        public bool SendAnonymousVicinity(string text, IReadOnlyList<int> recipients, byte[]? blob = null)
+        {
+            Lines.Add((text, recipients.ToArray(), blob is { Length: > 0 } ? blob[0] : 0));
+            return true;
+        }
+        public bool SendOrganizationMessage(int organizationId, string text) => true;
+        public void Dispose() { }
     }
 
     sealed class Shops : AORebirth.Interfaces.Persistence.Shops.IShopDao

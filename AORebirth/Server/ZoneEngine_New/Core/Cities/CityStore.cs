@@ -111,6 +111,12 @@ namespace ZoneEngine_New.Core.Cities
         /// </summary>
         CityPlotState? SetCloak(int playfieldId, int controllerIndex, int cloakState);
 
+        /// <summary>
+        /// GM <c>.city release</c>: the district loses its owner and every house and goes back on sale, with no lockout. Null
+        /// when it is no longer held by the purchase <paramref name="ownershipId"/> names (released, or sold again, meanwhile).
+        /// </summary>
+        CityPlotState? ReleasePlot(int playfieldId, int controllerIndex, long ownershipId);
+
         /// <summary>Districts with something due: a bill or its warning, a finished demolition, an empty or orphaned district, a stale claim.</summary>
         IReadOnlyList<(int PlayfieldId, int ControllerIndex)> DuePlots(CityRules rules);
 
@@ -442,6 +448,19 @@ namespace ZoneEngine_New.Core.Cities
             connection.Execute("UPDATE city_plots SET CloakState=@State, CloakToggledAtUtc=NULL, Version=Version+1 "
                 + "WHERE PlayfieldId=@Pf AND ControllerIndex=@Idx",
                 new { State = cloakState != 0 ? 1 : 0, Pf = playfieldId, Idx = controllerIndex }, transaction);
+            CityPlotState state = Read(connection, transaction, playfieldId, controllerIndex);
+            transaction.Commit();
+            return state;
+        }
+
+        public CityPlotState? ReleasePlot(int playfieldId, int controllerIndex, long ownershipId)
+        {
+            using MySqlConnection connection = _open();
+            using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
+            PlotLock plot = LockPlot(connection, transaction, playfieldId, controllerIndex);
+            if (plot.OrganizationId == null || plot.OwnershipId != ownershipId)
+                return null;
+            Release(connection, transaction, playfieldId, controllerIndex, null, null);
             CityPlotState state = Read(connection, transaction, playfieldId, controllerIndex);
             transaction.Commit();
             return state;

@@ -416,6 +416,105 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(string.Empty, rig.Log.Problems);
     }
 
+    /// <summary>
+    /// Dying and respawning inside the city's own playfield reloads it on the client, which drops every house: they must
+    /// be sent again after PlayfieldAnarchyF (live defect: the city was gone until the player zoned out and back).
+    /// </summary>
+    [TestMethod]
+    public void RespawningInTheCitysPlayfieldSendsItsHousesAgain()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        Item hq = rig.GiveItem(rig.Buyer, HeadquartersItem, HeadquartersTemplate);
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(hq, HeadquartersTemplate, 10, 0)));
+        rig.Settle();
+        rig.UseSpawnService();
+
+        var session = (Session)rig.Member.Session!;
+        rig.Member.StoreSavePoint();
+        int before = session.Sent.Count;
+        rig.OnTick(() =>
+        {
+            rig.Member.OnDeath();
+            Set(rig.Member, "_diedAtUtc", DateTime.UtcNow.AddSeconds(-5));
+            // Observers lose the dead copy first; the respawn itself runs on the next pass.
+            rig.Member.RequestRespawn();
+            rig.Member.RequestRespawn();
+        });
+
+        Assert.IsFalse(rig.Member.IsDead);
+        List<MessageBody> sent = session.Sent.Skip(before).ToList();
+        int reload = sent.FindIndex(m => m is PlayfieldAnarchyFMessage);
+        int houses = sent.FindIndex(m => m is PlayfieldAllCitiesMessage);
+        Assert.IsTrue(reload >= 0, "the respawn reloads the playfield on the client: " + rig.Log.Problems);
+        Assert.IsTrue(houses > reload, "the houses follow the reload that clears them");
+        Assert.AreEqual(HeadquartersTemplate, ((PlayfieldAllCitiesMessage)sent[houses]).Houses.Single().Template.Instance);
+        Assert.IsTrue(sent.FindIndex(m => m is PlayfieldAllTowersMessage) > reload, "and so do the playfield's towers");
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    /// <summary>
+    /// Live defect (Andromeda, the Punishment Sphere 302138: Set Health 0 on whoever comes within 4 m): a runner it killed
+    /// slid on out of it, and the respawn's jump back to a save point in the same playfield counted as walking through it
+    /// again, so the player died a second time the moment they came back.
+    /// </summary>
+    [TestMethod]
+    public void RespawningPastTheThingThatKilledYouDoesNotSetItOffAgain()
+    {
+        using var rig = new Rig(geometry: new PlayfieldGeometryData());
+        rig.UseSpawnService();
+        rig.Member.StoreSavePoint();
+        var savePoint = new Vector3(rig.Member.Position.x, rig.Member.Position.y, rig.Member.Position.z);
+
+        var sphere = new ItemTemplate { Id = 302138, Quality = 1 };
+        sphere.Stats[CharacterStat.VicinityRange] = 4;
+        sphere.SpellList[AORebirth.Enums.EventType.OnTargetInVicinity] =
+        [
+            new ItemSpell
+            {
+                FunctionType = (int)FunctionType.Set, Target = (int)ItemTarget.Wearer, TickCount = 1,
+                Arguments = [(int)CharacterStat.Health, 0]
+            }
+        ];
+        Assert.IsTrue(rig.World!.RegisterVicinityDynel(new Identity(IdentityType.Terminal, 5000000), sphere,
+            savePoint.xf + 30, savePoint.yf, savePoint.zf));
+
+        void StandAt(double metresFromSavePoint) => rig.OnTick(() =>
+        {
+            rig.Member.Position = new Vector3(savePoint.x + metresFromSavePoint, savePoint.y, savePoint.z);
+            rig.World.TickSoftTriggers(rig.Field, 0.03);
+        });
+
+        StandAt(0);
+        StandAt(25);
+        Assert.IsFalse(rig.Member.IsDead, "still outside the sphere");
+        StandAt(27);
+        Assert.IsTrue(rig.Member.IsDead, "the sphere kills whoever runs into it: " + rig.Log.Problems);
+        StandAt(36); // the body slides out of the far side before it stops
+
+        rig.OnTick(() =>
+        {
+            Set(rig.Member, "_diedAtUtc", DateTime.UtcNow.AddSeconds(-5));
+            // Observers lose the dead copy first; the respawn itself runs on the next pass.
+            rig.Member.RequestRespawn();
+            rig.Member.RequestRespawn();
+        });
+        Assert.IsFalse(rig.Member.IsDead);
+        Assert.AreEqual(savePoint.x, rig.Member.Position.x, 0.01, "back at the save point");
+
+        rig.OnTick(() => rig.World.TickSoftTriggers(rig.Field, 0.03));
+        Assert.IsFalse(rig.Member.IsDead, "the respawn is not a walk through the sphere");
+
+        // It is no protection: running into the sphere again kills again.
+        Thread.Sleep(700);
+        StandAt(0);
+        Assert.IsFalse(rig.Member.IsDead);
+        StandAt(27);
+        Assert.IsTrue(rig.Member.IsDead, "the sphere still kills the next time");
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
     [TestMethod]
     public void OneItemSentForTwoTilesBuildsOneHouse()
     {
@@ -1061,6 +1160,75 @@ public sealed partial class CityPlotTests
     }
 
     [TestMethod]
+    public void GmReleaseFreesTheDistrictWithItsHousesAndRefundsNothing()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        Item hq = rig.GiveItem(rig.Buyer, HeadquartersItem, HeadquartersTemplate);
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(hq, HeadquartersTemplate, 10, 0)));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Store.Load(Playfield, 0).StandingHouses.Count());
+        long bank = rig.Store.Bank;
+
+        string released = string.Join(" | ", Gm(rig, "release"));
+
+        StringAssert.Contains(released, "Released");
+        CityPlotState plot = rig.Store.Load(Playfield, 0);
+        Assert.IsFalse(plot.IsOwned, "the district is for sale again");
+        Assert.AreEqual(0, plot.Houses.Count);
+        Assert.IsFalse(rig.Cities.CachedPlot(Playfield, 0).IsOwned, "this instance sells it at once");
+        Assert.AreEqual(1, rig.Signals(rig.Buyer, CitySignal.HouseRemoved).Count(), "the building disappears for players there");
+        Assert.AreEqual(bank, rig.Store.Bank, "the price is not refunded");
+        Assert.IsFalse(rig.Buyer.Inventory.Inventory.Content.Values.Any(i => i.InstanceId == hq.InstanceId), "nor the house item");
+
+        StringAssert.Contains(string.Join(" | ", Gm(rig, "release")), "nothing to release");
+
+        // The organization that lost it may buy again, at the full price, and gets an empty district.
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() => rig.Cities.Buy(rig.Buyer, 0xC000));
+        rig.Settle();
+        Assert.AreEqual(OrganizationId, rig.Store.Load(Playfield, 0).OrganizationId);
+        Assert.AreEqual(0, rig.Store.Load(Playfield, 0).Houses.Count);
+        Assert.IsTrue(rig.Store.Bank < bank, "and pays for it");
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    /// <summary>A release whose house item is still being taken: the house never stands, not even for the next purchase.</summary>
+    [TestMethod]
+    public void GmReleaseDuringABuildLeavesNoHouseBehind()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        Item hq = rig.GiveItem(rig.Buyer, HeadquartersItem, HeadquartersTemplate);
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() =>
+        {
+            rig.Cities.Build(rig.Buyer, rig.BuildMessage(hq, HeadquartersTemplate, 10, 0));
+            Assert.IsTrue(rig.Cities.TryFindControllerForGm(rig.Field, rig.Buyer.Position, out CityControllerDefinition controller, out _));
+            Assert.IsNull(rig.Cities.GmRelease(rig.Buyer, rig.Field, controller, _ => { }));
+        });
+        rig.Settle();
+
+        Assert.IsFalse(rig.Store.Load(Playfield, 0).IsOwned);
+        Assert.AreEqual(0, rig.Store.Load(Playfield, 0).Houses.Count);
+    }
+
+    [TestMethod]
+    public void GmReleaseNeverTakesTheDistrictFromALaterBuyer()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        // Another zone sold the district on; this one still shows the GM the old owner.
+        rig.Store.SellToSomeoneElse(Playfield, 0, OrganizationId + 1);
+
+        string released = string.Join(" | ", Gm(rig, "release"));
+
+        StringAssert.Contains(released, "changed hands");
+        Assert.AreEqual(OrganizationId + 1, rig.Store.Load(Playfield, 0).OrganizationId);
+    }
+
+    [TestMethod]
     public void GmCityInfoAndAMalformedCallNameTheDistrictOrTheUsage()
     {
         using var rig = new Rig();
@@ -1285,7 +1453,10 @@ public sealed partial class CityPlotTests
             var locality = new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(Playfield, null);
             // The rig's house templates have no doors, so a house's fixtures spawn nothing; the service only has to be there.
             _services = new ServiceCollection().AddSingleton(registry).AddSingleton(locality).AddSingleton(Cities).AddSingleton(actions)
-                .AddSingleton(Blank<ZoneEngine_New.Core.Playfield.SpawnService>()).AddSingleton(worldAccess).BuildServiceProvider();
+                .AddSingleton(Blank<ZoneEngine_New.Core.Playfield.SpawnService>()).AddSingleton(worldAccess).AddSingleton(_manager)
+                .AddSingleton(new ZoneEngine_New.Core.Pets.PetService(_world, gameData, Log))
+                .AddSingleton(new InventoryMoveService(Log, _flush, actions))
+                .AddSingleton<IItemBuilder>(items).AddSingleton(Fake<IInventoryRepository>()).BuildServiceProvider();
             Set(_world, "_serviceProvider", _services);
 
             _controller = new CityController(new Identity(IdentityType.CityController, unchecked((int)(0xC0000000u | Playfield))),
@@ -1343,6 +1514,17 @@ public sealed partial class CityPlotTests
         }
 
         internal void HardFlush(Player player) => _flush.HardFlush(player);
+
+        /// <summary>Wires the rig's spawn service far enough to run an in-zone respawn.</summary>
+        internal void UseSpawnService()
+        {
+            var spawn = _services.GetRequiredService<SpawnService>();
+            Set(spawn, "_services", _services);
+            Set(spawn, "_registry", _services.GetRequiredService<DynelRegistry>());
+            Set(spawn, "_logger", Log);
+            Set(spawn, "_playfield", _world);
+            Set(spawn, "_playfieldManager", _manager);
+        }
 
         object TryGetHash(object?[] args)
         {
@@ -1536,7 +1718,7 @@ public sealed partial class CityPlotTests
         internal void SellToSomeoneElse(int pf, int idx, int organizationId)
         {
             lock (_sync)
-                _plots[(pf, idx)] = With(Get((pf, idx)), org: organizationId, ownership: 1, pending: false, bill: _now.AddDays(30));
+                _plots[(pf, idx)] = With(Get((pf, idx)), org: organizationId, ownership: Get((pf, idx)).OwnershipId + 1, pending: false, bill: _now.AddDays(30));
         }
 
         internal void Give(int pf, int idx, int organizationId, int buyer, CityService cities)
@@ -1680,6 +1862,17 @@ public sealed partial class CityPlotTests
             }
         }
 
+        public CityPlotState? ReleasePlot(int playfieldId, int controllerIndex, long ownershipId)
+        {
+            lock (_sync)
+            {
+                CityPlotState plot = Get((playfieldId, controllerIndex));
+                if (!plot.IsOwned || plot.OwnershipId != ownershipId)
+                    return null;
+                return _plots[plot.Key] = With(plot, release: true);
+            }
+        }
+
         /// <summary>A player toggled the cloak at <paramref name="at"/>: the cooldown a GM's cloak clears.</summary>
         internal void CloakToggledAt(int pf, int idx, DateTime at)
         {
@@ -1790,6 +1983,7 @@ public sealed partial class CityPlotTests
             lock (Transfers) Transfers.Add((destination, landing, heading));
             return true;
         }
+        public void SendSamePlayfieldRespawnTeleport(Vector3 landing) { }
         public void Send(byte[] packet) { }
         public void Send(MessageBody body) { lock (Sent) Sent.Add(body); }
         public void Send(MessageBody body, int sender, int receiver) => Send(body);

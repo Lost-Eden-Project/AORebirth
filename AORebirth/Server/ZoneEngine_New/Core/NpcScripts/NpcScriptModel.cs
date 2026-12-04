@@ -496,6 +496,25 @@ public sealed class ScriptArgs
         Strings = strings;
     }
 
+    /// <summary>
+    /// These arguments with <paramref name="program"/>'s Vector3 parameters named in <paramref name="vectors"/> replaced; a
+    /// name the program has no Vector3 parameter for is ignored.
+    /// </summary>
+    public ScriptArgs With(NpcScriptProgram program, IReadOnlyDictionary<string, Vector3>? vectors)
+    {
+        if (vectors is not { Count: > 0 })
+            return this;
+        var replaced = (Vector3[]?[])Vectors.Clone();
+        foreach ((string name, Vector3 vector) in vectors)
+        {
+            int slot = program.IndexOfParam(name);
+            if (slot >= 0 && slot < replaced.Length && program.Params[slot].Type == ScriptParamType.Vector3)
+                replaced[slot] = [vector];
+        }
+
+        return new ScriptArgs(replaced, Ints, Strings);
+    }
+
     /// <summary>Vector3[] and Vector3 (one element) parameters.</summary>
     public Vector3[]?[] Vectors { get; }
 

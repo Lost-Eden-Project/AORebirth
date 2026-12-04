@@ -1,0 +1,1 @@
+- Added: Deleting an item from a corpse or chest now shows a message to your team and to players nearby, as looting does.

@@ -1,0 +1,1 @@
+- Changed: Monsters now regenerate health whenever they aren't attacking anyone, even while they are being attacked. Once a monster fights back, it stops regenerating.

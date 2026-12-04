@@ -159,13 +159,26 @@ namespace ZoneEngine_New.Core.Cities
                 // Facing north (no turn): its script's offsets are world axes. Without a heading the rotation is all
                 // zeros and every offset it turns comes out NaN.
                 new AORebirth.Core.Vector.Quaternion(0, 0, 0, 1), null, SpawnSource.Script,
-                spawnHash: hash, configure: npc => npc.ServerOnly = true, attachDefaultBrain: false);
+                spawnHash: hash, configure: npc => ConfigureDirector(npc, controller), attachDefaultBrain: false);
             _raids[(controller.PlayfieldId, controller.Index)] = director;
             _raidInitiators[director.Identity.Instance] = initiatorId;
             _raidDistricts[director.Identity.Instance] = controller;
             _logger.Info("City raid started playfield=" + controller.PlayfieldId + " controller=" + controller.Index
                 + " director=" + director.Identity.Instance);
             return null;
+        }
+
+        /// <summary>The controller's own landing (CityRaidLandings.json) replaces its script's, which is an offset from the director.</summary>
+        void ConfigureDirector(NpcCharacter director, CityControllerDefinition controller)
+        {
+            director.ServerOnly = true;
+            if (!_catalog.RaidLandings.TryGet(controller.PlayfieldId, controller.Index, out Vector3 landing))
+                return;
+            Vector3 at = director.Position;
+            director.ScriptVectors = new Dictionary<string, Vector3>
+            {
+                [CityRaidLandings.ScriptParameter] = new Vector3(landing.x - at.x, landing.y - at.y, landing.z - at.z)
+            };
         }
 
         /// <summary>The city controllers standing on <paramref name="playfield"/> (its districts' CityController dynels).</summary>

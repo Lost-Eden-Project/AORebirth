@@ -448,7 +448,7 @@ public sealed class NpcScriptCatalog
 
         if (binding.Program != null)
         {
-            var runner = new NpcScriptRunner(binding.Program, binding.Args, npc);
+            var runner = new NpcScriptRunner(binding.Program, binding.Args.With(binding.Program, npc.ScriptVectors), npc);
             npc.AttachScript(runner);
             runner.Raise(NpcScriptTrigger.Spawned);
         }

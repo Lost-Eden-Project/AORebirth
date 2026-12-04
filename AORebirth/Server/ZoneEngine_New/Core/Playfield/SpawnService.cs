@@ -1237,7 +1237,12 @@ namespace ZoneEngine_New.Core.Playfield
                 _playfield.GetRequiredService<Pets.PetService>().AnnounceOwnedPets(player);
 
             TryRestoreJournal(player);
+            TryRestoreAdvantages(player);
+        }
 
+        /// <summary>City and land control advantages again: the client keeps none across a playfield load.</summary>
+        void TryRestoreAdvantages(Player player)
+        {
             try
             {
                 // The Lost Eden client counts city advantages itself and keeps none across a playfield load: a member whose
@@ -1351,6 +1356,16 @@ namespace ZoneEngine_New.Core.Playfield
         {
             // Both captured retail zone transitions finish the ready block with
             // towers, cities and SpecialAttackWeapon before the client sends CharInPlay.
+            SendPlayfieldStructures(session);
+            session.Send(player.BuildSpecialAttackWeaponMessage());
+        }
+
+        /// <summary>
+        /// The playfield's standing towers, gas and city houses. The client drops them on every PlayfieldAnarchyF, so they
+        /// follow each one: zone entry, reconnect and an in-zone respawn.
+        /// </summary>
+        void SendPlayfieldStructures(IZoneSession session)
+        {
             var playfieldIdentity = new Identity
             {
                 Type = IdentityType.Playfield2,
@@ -1377,7 +1392,6 @@ namespace ZoneEngine_New.Core.Playfield
                     Identity = playfieldIdentity,
                     Houses = _playfield.GetService<ZoneEngine_New.Core.Cities.CityService>()?.HousesFor(_playfield) ?? []
                 });
-            session.Send(player.BuildSpecialAttackWeaponMessage());
         }
 
         void DespawnExpiredLinkDeadPlayers()
@@ -1474,6 +1488,9 @@ namespace ZoneEngine_New.Core.Playfield
 
             Pets.PetService pets = _playfield.GetRequiredService<Pets.PetService>();
             pets.RemoveClientPetEntries(player);
+            // As on any arrival, the next trigger sample starts at the landing: a path drawn from where the character died
+            // would set off every pad between there and the save point, the one that killed it included.
+            _playfield.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(player.Identity.Instance);
             if (SendSamePlayfieldArrival(player, landing))
             {
                 player.SendDeathRespawnAction();
@@ -1558,10 +1575,21 @@ namespace ZoneEngine_New.Core.Playfield
             player.SyncLastPerkResetTime();
             player.FlushDirtyStats();
 
+            try
+            {
+                SendPlayfieldStructures(session);
+            }
+            catch (Exception ex)
+            {
+                // The respawn has already moved the character: it must still get its surroundings.
+                _logger.Error(ex, "Playfield structures failed on in-zone arrival character=" + characterId.ToString(CultureInfo.InvariantCulture));
+            }
+
             TryEnsureMissionChests();
             locality.ActivatePlayerVisibility(player);
-            // The teleport reloads the playfield on the client, which clears its quest journal.
+            // The teleport reloads the playfield on the client, which clears its quest journal and its advantages.
             TryRestoreJournal(player);
+            TryRestoreAdvantages(player);
             return true;
         }
 

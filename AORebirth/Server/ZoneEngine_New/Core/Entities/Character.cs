@@ -2527,9 +2527,10 @@ namespace ZoneEngine_New.Core.Entities
             int breed = Stats.GetOrZero(CharacterStat.Breed);
             bool sitting = Stats.GetOrZero(CharacterStat.CurrentMovementMode) == (int)MovementState.Sit;
 
-            // A monster (not a pet) gets no natural health regen while it is fighting: its HealDelta is MaxHealth/120,
-            // which at the 2 s floor of a high-Stamina mob outheals a team. The tick starts over when the fight ends.
-            if (IsFightingMonster)
+            // A monster (not a pet) gets no natural health regen while it is attacking: its HealDelta is MaxHealth/120,
+            // which at the 2 s floor of a high-Stamina mob outheals a team. Being attacked does not stop the regen. The
+            // tick starts over when the monster stops attacking.
+            if (IsAttackingMonster)
             {
                 _healRegenElapsed = 0;
             }
@@ -2574,15 +2575,18 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// Attacking something (a fighting target) or being attacked (on someone's attacker list). A pacified character
         /// (a Calm running in its NCU) has no fight of its own, whatever target it still remembers: it is in combat only
-        /// while someone is fighting it, so a calmed monster regenerates as live's does (bug #539).
+        /// while someone is fighting it.
         /// </summary>
         public bool IsInCombat => !IsDead && ((FightingTarget.Instance != 0 && !IsPacified) || _attackers.Count > 0);
 
         /// <summary>A pet heals every second while it has no fighting target, even if something is attacking it.</summary>
         bool IsRestingPet => this is NpcCharacter { PetOwner: not null } && FightingTarget.Instance == 0;
 
-        /// <summary>A monster (an NPC that is no one's pet) in combat.</summary>
-        bool IsFightingMonster => this is NpcCharacter { PetOwner: null } && IsInCombat;
+        /// <summary>
+        /// A monster (an NPC that is no one's pet) with a fight of its own, chasing its target included. One that is only
+        /// being attacked is not, nor is a calmed one, whatever target it still remembers (bug #539).
+        /// </summary>
+        bool IsAttackingMonster => this is NpcCharacter { PetOwner: null } && FightingTarget.Instance != 0 && !IsPacified;
 
         void TickOneRegen(
             ref double elapsed,

@@ -86,22 +86,43 @@ namespace ZoneEngine_New.Core.Chat
         /// </summary>
         public void AnnounceLoot(Player looter, Corpse corpse, Inventory.Item item)
         {
-            ArgumentNullException.ThrowIfNull(looter);
             ArgumentNullException.ThrowIfNull(corpse);
+            AnnounceLootLine(Helpers.ClientFeedback.LootedItemFrom, looter, corpse, corpse.Name, item);
+        }
+
+        /// <summary>
+        /// "<paramref name="player"/> deleted <paramref name="item"/> from <paramref name="source"/>.": an item deleted out
+        /// of an open corpse or chest, told to the same players as <see cref="AnnounceLoot"/>.
+        /// </summary>
+        public void AnnounceLootDeleted(Player player, LootableDynel source, Inventory.Item item)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            string sourceName = source switch
+            {
+                Corpse corpse => corpse.Name,
+                Chest chest => chest.Name,
+                _ => string.Empty
+            };
+            AnnounceLootLine(Helpers.ClientFeedback.DeletedItemFrom, player, source, sourceName, item);
+        }
+
+        void AnnounceLootLine(int messageId, Player looter, LootableDynel source, string sourceName, Inventory.Item item)
+        {
+            ArgumentNullException.ThrowIfNull(looter);
             ArgumentNullException.ThrowIfNull(item);
 
-            Playfield? playfield = corpse.Playfield;
+            Playfield? playfield = source.Playfield;
             if (playfield == null)
                 return;
 
             string text = Helpers.ClientFeedback.FormatText(
-                Helpers.ClientFeedback.LootedItemFrom,
+                messageId,
                 looter.Name ?? string.Empty,
                 item.LowId,
                 item.HighId > 0 ? item.HighId : item.LowId,
                 item.Quality,
                 item.Name ?? string.Empty,
-                corpse.Name);
+                sourceName);
 
             if (playfield.GetService<Teams.TeamService>()?.GetTeam(looter) is { } team)
                 Announce(text, team.MemberIds, TeamLootBlob);
@@ -110,7 +131,7 @@ namespace ZoneEngine_New.Core.Chat
             var nearby = new List<int>();
             foreach (Player other in playfield.GetRequiredService<DynelRegistry>().PlayerEntities())
             {
-                if (corpse.GetEdgeDistanceTo(other) <= range)
+                if (source.GetEdgeDistanceTo(other) <= range)
                     nearby.Add(other.Identity.Instance);
             }
 

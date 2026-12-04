@@ -71,3 +71,19 @@ General - Cha'Khaz). Only "Advance Sentry - Jaax'Uri"-style and Brigadier Genera
 
 Feedback category 110: 124550313 (7 times), 154558667 (6), 206104233 (6), 214890029 (3), sent around waves.
 Their texts are in the client's LDB table 110.
+
+## Landing point per city controller
+
+`GameData/CityRaidLandings.json` sets where the ship and the waves land for one city controller, as a world position:
+
+```json
+{ "Landings": [ { "PlayfieldId": 550, "Index": 0, "X": 1210.5, "Y": 30.0, "Z": 845.0 } ] }
+```
+
+`PlayfieldId` and `Index` are the controller's in `CityControllers.json`; `.city info` shows both, and the landing in use. From
+a CityController dynel's instance, `Index` is `(instance >> 16) & 0x3FFF`. A controller not listed keeps the `Landing` of
+its raid director's NPC script.
+
+The file reloads on its own as `CityRaidLandings`. A module writes the whole file to `IZoneGameData.OverrideDirectory` and
+calls `IZoneGameData.Reload("CityRaidLandings")` (capability `gamedata-reload`) on every zone instance. The next raid uses
+the new landing; a running one keeps its own. A file with an error is refused, with the reason in the result.

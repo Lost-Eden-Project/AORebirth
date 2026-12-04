@@ -1,0 +1,1 @@
+- Fixed: City buildings no longer disappear when you die and respawn in the same zone.

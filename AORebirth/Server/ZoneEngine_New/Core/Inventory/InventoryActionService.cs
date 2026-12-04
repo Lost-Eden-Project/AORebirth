@@ -48,7 +48,7 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 // The client names the item's template in Parameter1/Parameter2 (live: 85366/85366); a slot holding
                 // anything else is not the item the player chose, and a delete cannot be undone.
-                if (!TryResolveDeleteSlot(player, message.Target, out _, out _, out Item item, out _)
+                if (!TryResolveDeleteSlot(player, message.Target, out _, out _, out Item item, out LootableDynel? loot)
                     || !IsTemplateOf(item, message.Parameter1) || !IsTemplateOf(item, message.Parameter2)
                     || !TryDelete(player, message.Target, item.InstanceId)) return;
                 player.Session?.Send(new CharacterActionMessage
@@ -57,6 +57,8 @@ namespace ZoneEngine_New.Core.Inventory
                     Unknown = message.Unknown, Unknown1 = message.Unknown1, Unknown2 = message.Unknown2,
                     Parameter1 = 0, Parameter2 = 0
                 });
+                if (loot != null)
+                    player.Playfield?.GetService<Chat.VicinityChatRelay>()?.AnnounceLootDeleted(player, loot, item);
             }
             else if (message.Action == CharacterActionType.SplitItem)
             {

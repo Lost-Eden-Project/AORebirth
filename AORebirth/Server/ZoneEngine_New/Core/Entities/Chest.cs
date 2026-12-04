@@ -276,6 +276,14 @@ namespace ZoneEngine_New.Core.Entities
             }
         }
 
+        /// <summary>The name of the template the chest is drawn as ("Treasure chest", "Skeleton"); "Chest" when it has none.</summary>
+        public string Name
+            => TemplateId is > 0 and int templateId
+                && Playfield?.GetService<IItemTemplateCatalog>() is { } catalog
+                && catalog.TryGet(templateId, out ItemTemplate template) && !string.IsNullOrEmpty(template.Name)
+                    ? template.Name
+                    : "Chest";
+
         /// <summary>
         /// The chest template's OnOpen functions, on the opener as their own caster. A Shadow Rift (162451-162454,
         /// 162630-162632) is an empty container whose OnOpen casts its blessing (162809 Blessed by the Eagle, whose

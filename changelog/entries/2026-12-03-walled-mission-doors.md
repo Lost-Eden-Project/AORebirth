@@ -1,0 +1,1 @@
+- Fixed: Some doors in Shadowlands missions no longer have an invisible wall behind them.

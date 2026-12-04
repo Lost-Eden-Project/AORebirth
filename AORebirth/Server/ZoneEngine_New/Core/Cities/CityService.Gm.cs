@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Core.Cities
     using Vector3 = AORebirth.Core.Vector.Vector3;
 
     /// <summary>
-    /// GM <c>.city</c>: reads a district's controller and forces its raid and cloak, bypassing what a player's window
-    /// requires (the cloak, its cooldown, the raid charge). Every method runs on the GM's playfield's tick, which is the
+    /// GM <c>.city</c>: reads a district's controller, forces its raid and cloak, bypassing what a player's window
+    /// requires (the cloak, its cooldown, the raid charge), and takes it from its owner. Every method runs on the GM's playfield's tick, which is the
     /// district's: a GM acts on the controller of the playfield it stands on.
     /// </summary>
     public sealed partial class CityService
@@ -70,6 +70,9 @@ namespace ZoneEngine_New.Core.Cities
                     rules.Raid.Enabled ? "enabled" : "disabled", rules.Raid.DirectorHash));
             }
 
+            lines.Add(_catalog.RaidLandings.TryGet(controller.PlayfieldId, controller.Index, out Vector3 landing)
+                ? string.Format(CultureInfo.InvariantCulture, "Raid landing: {0:0.0}, {1:0.0}, {2:0.0}", landing.x, landing.y, landing.z)
+                : "Raid landing: default");
             lines.Add(string.Format(CultureInfo.InvariantCulture, "Houses: {0} standing of {1}",
                 state.StandingHouses.Count(), state.Houses.Count));
             return lines;
@@ -156,6 +159,55 @@ namespace ZoneEngine_New.Core.Cities
                 {
                     _logger.Error(exception, "GM city cloak write failed " + key.PlayfieldId + "/" + key.Index);
                     outcome = "The cloak could not be stored: " + exception.Message;
+                }
+
+                Dispatch(gm, () => reply(outcome));
+            });
+            return null;
+        }
+
+        /// <summary>
+        /// <c>.city release</c>: the organization loses the district and everything built on it, and the district is for sale
+        /// again. Nothing is refunded: not the price, not the house items. Its raid, if one runs, ends with it. The store write
+        /// is off the tick and releases only the purchase seen here, never a later buyer's; <paramref name="reply"/> runs on
+        /// <paramref name="gm"/>'s tick with the outcome. Null when queued; otherwise why not.
+        /// </summary>
+        public string? GmRelease(Player gm, PlayfieldInstance playfield, CityControllerDefinition controller, Action<string> reply)
+        {
+            ArgumentNullException.ThrowIfNull(reply);
+            CityPlotState seen = Plot(controller.PlayfieldId, controller.Index);
+            if (!seen.IsOwned || seen.OrganizationId is not int organizationId)
+                return "No organization owns this district; there is nothing to release.";
+            var key = (controller.PlayfieldId, controller.Index);
+            Queue(key, () =>
+            {
+                string outcome;
+                try
+                {
+                    CityPlotState? state = _store.ReleasePlot(key.PlayfieldId, key.Index, seen.OwnershipId);
+                    if (state == null)
+                    {
+                        outcome = "The district changed hands meanwhile; nothing was released.";
+                        Refresh(key.PlayfieldId, key.Index);
+                    }
+                    else
+                    {
+                        Publish(state);
+                        // Behind any raid start a cloak toggle queued before the release.
+                        playfield.Dispatch(() => GmStopRaid(playfield, controller, out _));
+                        NotifyMembersText(organizationId, "Your organization's city district in " + PlayfieldName(controller)
+                            + " has been released by a game master.");
+                        outcome = string.Format(CultureInfo.InvariantCulture, "Released {0} controller {1} from {2} ({3}); it is for sale again.",
+                            PlayfieldName(controller), controller.Index, seen.OrganizationName, organizationId);
+                        _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                            "City district released by GM {0} playfield={1} controller={2} org={3} houses={4}",
+                            gm.Identity.Instance, key.PlayfieldId, key.Index, organizationId, seen.Houses.Count));
+                    }
+                }
+                catch (Exception exception) when (exception is MySqlException or InvalidOperationException or TimeoutException)
+                {
+                    _logger.Error(exception, "GM city release failed " + key.PlayfieldId + "/" + key.Index);
+                    outcome = "The district could not be released: " + exception.Message;
                 }
 
                 Dispatch(gm, () => reply(outcome));
