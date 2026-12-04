@@ -1,0 +1,1 @@
+- Fixed: Some player-made implants gave the wrong skill bonus. A Multi Ranged cluster in a right-wrist implant, for example, gave Rifle instead.

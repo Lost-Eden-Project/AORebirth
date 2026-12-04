@@ -19,6 +19,7 @@ using LostEden.Protocol.Messages.N3Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ZoneEngine_New.Core.Ai;
 using ZoneEngine_New.Core.Characters;
 using ZoneEngine_New.Core.Configuration;
 using ZoneEngine_New.Core.Data;
@@ -43,7 +44,7 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// (J8XK gives SRCQ and J7X8), Bane of Ice used on the Pulsating Ice Obelisk reaches the obelisk's script (NpcSay), a
 /// Knubot dialog can tell a teamed player from a lone one (InTeam), Penumbra's terminal takes each team into its own copy
 /// of Alappaa and nobody alone (Gameplay.json teamPlayfields), and an escort's ambush adds go for the escorted NPC
-/// (SpawnNpc AttackOwner).
+/// (SpawnNpc AttackOwner), and the Old Man attacks her when she reaches him (AttackNpc, team request #84).
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -821,7 +822,110 @@ public sealed class AlappaaServerPiecesTests
         Assert.AreNotEqual(world.Sheila.Identity, add.FightingTarget);
     }
 
-    /// <summary>Sheila (SHML) and a Bleeding Shadow (BLSH) on a fixture playfield, spawned the engine's way.</summary>
+    // ----------------------------------------------------------------------------------------------------------------
+    // AttackNpc
+    // ----------------------------------------------------------------------------------------------------------------
+
+    [TestMethod]
+    public void AttackNpcCompilesWithAHashAndARadius()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        Assert.IsNotNull(world.Compile("""{ "AttackNpc": { "Hash": "SHML", "Radius": 20 } }""", out List<string> problems), string.Join("; ", problems));
+        Assert.IsNotNull(world.Compile("""{ "AttackNpc": { "Hash": ["SHML", "BLSH"], "Radius": 100 } }""", out problems), string.Join("; ", problems));
+
+        foreach (string op in new[]
+        {
+            """{ "AttackNpc": "SHML" }""", """{ "AttackNpc": { "Radius": 20 } }""", """{ "AttackNpc": { "Hash": "SHML" } }""",
+            """{ "AttackNpc": { "Hash": "SHML", "Radius": 101 } }""", """{ "AttackNpc": { "Hash": "ZZZZ", "Radius": 20 } }"""
+        })
+        {
+            world.Compile(op, out problems);
+            Assert.IsTrue(problems.Any(problem => problem.Contains("AttackNpc", StringComparison.Ordinal)), op);
+        }
+    }
+
+    /// <summary>
+    /// Retail: Sheila reaches the Old Man, he attacks her, she attacks him, and the team then takes him over. His script
+    /// runs AttackNpc on her signal.
+    /// </summary>
+    [TestMethod]
+    public void TheOldManAttacksSheilaOnHerSignalAndSheFightsBack()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        NpcCharacter oldMan = world.OldMan();
+        Assert.AreEqual(Identity.None, oldMan.FightingTarget, "He waits for her signal.");
+
+        world.SignalOldMan(oldMan);
+        Assert.AreEqual(world.Sheila.Identity, oldMan.FightingTarget, "He attacks her at once.");
+
+        world.Hit(world.Sheila, oldMan);
+        Assert.IsTrue(world.Sheila.Brain!.Hate.Contains(oldMan.Identity), "She fights him back.");
+
+        // Someone he merely notices in the same moment does not take him off her; someone who out-threatens her does.
+        NpcCharacter other = world.Spawn("BLSH", 2);
+        oldMan.Brain!.AddThreat(other.Identity, NpcAiRules.ProximityHate);
+        Assert.IsTrue(oldMan.Brain.Hate.ThreatOf(world.Sheila.Identity) > oldMan.Brain.Hate.ThreatOf(other.Identity));
+        world.Hit(oldMan, other);
+        Assert.IsTrue(oldMan.Brain.Hate.ThreatOf(other.Identity) > oldMan.Brain.Hate.ThreatOf(world.Sheila.Identity));
+    }
+
+    /// <summary>The nearest one he may attack: not a dead one, not a NoCombat one, and nobody past the radius.</summary>
+    [TestMethod]
+    public void AttackNpcTakesTheNearestTargetItMayAttack()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        NpcCharacter nearer = world.Spawn("SHML", 6);
+        NpcCharacter noCombat = world.Spawn("SHML", 7);
+        noCombat.Attackable = false;
+        NpcCharacter oldMan = world.OldMan();
+        world.SignalOldMan(oldMan);
+        Assert.AreEqual(nearer.Identity, oldMan.FightingTarget);
+
+        using var far = new EscortWorld(attackOwner: false);
+        oldMan = far.OldMan(distance: 60);
+        far.SignalOldMan(oldMan);
+        Assert.AreEqual(Identity.None, oldMan.FightingTarget, "She is 60 m away, past his 20 m.");
+        Assert.IsTrue(oldMan.Brain!.Hate.IsEmpty);
+    }
+
+    /// <summary>One already fighting turns by threat: the target outranks whoever he was on, at his next aggro decision.</summary>
+    [TestMethod]
+    public void AttackNpcOutranksTheEnemyItIsAlreadyFighting()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        NpcCharacter oldMan = world.OldMan();
+        NpcCharacter enemy = world.Spawn("BLSH", 2);
+        world.Hit(oldMan, enemy);
+        oldMan.StartFighting(enemy.Identity, 0);
+
+        world.SignalOldMan(oldMan);
+        Assert.AreEqual(enemy.Identity, oldMan.FightingTarget);
+        Assert.IsTrue(oldMan.Brain!.Hate.ThreatOf(world.Sheila.Identity) > oldMan.Brain.Hate.ThreatOf(enemy.Identity));
+    }
+
+    /// <summary>
+    /// The Old Man's template is blue-named (Flags 8388609): without the Combat feature (MonsterCombatRules.json) he is
+    /// NoCombat, has no brain and never fights, whatever his script says.
+    /// </summary>
+    [TestMethod]
+    public void ABlueNamedOldManNeedsTheCombatFeatureToFight()
+    {
+        using var world = new EscortWorld(attackOwner: false, oldManFlags: 8388609);
+        NpcCharacter oldMan = world.OldMan();
+        Assert.IsFalse(oldMan.Attackable);
+        world.SignalOldMan(oldMan);
+        Assert.AreEqual(Identity.None, oldMan.FightingTarget);
+
+        using var fighter = new EscortWorld(attackOwner: false, oldManFlags: 8388609, rules: """{ "THOL": { "Features": ["Combat"] } }""");
+        oldMan = fighter.OldMan();
+        Assert.IsTrue(oldMan.Attackable);
+        fighter.SignalOldMan(oldMan);
+        Assert.AreEqual(fighter.Sheila.Identity, oldMan.FightingTarget);
+    }
+
+    /// <summary>
+    /// Sheila (SHML), a Bleeding Shadow (BLSH) and the Old Man (THOL) on a fixture playfield, spawned the engine's way.
+    /// </summary>
     sealed class EscortWorld : IDisposable
     {
         const int PlayfieldId = 4336;
@@ -832,14 +936,19 @@ public sealed class AlappaaServerPiecesTests
         readonly NpcScriptRunner _runner;
         internal readonly NpcCharacter Sheila;
 
-        internal EscortWorld(bool attackOwner)
+        readonly GameDataStore _data;
+
+        internal EscortWorld(bool attackOwner, int oldManFlags = 1, string? rules = null)
         {
             Directory.CreateDirectory(Path.Combine(_root, "Playfields", PlayfieldId.ToString()));
             File.WriteAllText(Path.Combine(_root, "NpcTemplates.json"),
                 "{" + Template("SHML", "Sheila Marlene") + "," + Template("BLSH", "Bleeding Shadow") + ","
+                + Template("THOL", "Old Man", oldManFlags) + ","
                 + "\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]}}");
             File.WriteAllText(Path.Combine(_root, "Playfields", PlayfieldId.ToString(), "Spawns.json"),
                 "{\"SchemaVersion\":1,\"PlayfieldId\":" + PlayfieldId + ",\"Spawns\":[]}");
+            if (rules != null)
+                File.WriteAllText(Path.Combine(_root, "MonsterCombatRules.json"), rules);
 
             void Field(string name, object value)
                 => typeof(Playfield).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_playfield, value);
@@ -848,7 +957,7 @@ public sealed class AlappaaServerPiecesTests
             Field("<FightModes>k__BackingField", DistrictFightModes.None);
             Field("_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
             Field("_lifecycleSync", new Lock());
-            var data = new GameDataStore(new QuietLogger(), null, _root);
+            var data = _data = new GameDataStore(new QuietLogger(), null, _root);
             var locality = new PlayfieldLocality(PlayfieldId, data.GetPlayfieldMetaData(PlayfieldId));
             var items = new StubItemBuilder();
             var templates = new NoTemplates();
@@ -883,8 +992,43 @@ public sealed class AlappaaServerPiecesTests
             Sheila.AttachScript(_runner);
         }
 
-        static string Template(string hash, string name)
-            => "\"" + hash + "\":{\"Templates\":[{\"Name\":\"" + name + "\",\"Level\":200,\"Stats\":{\"54\":200,\"1\":100000,\"27\":100000}}]}";
+        static string Template(string hash, string name, int flags = 1)
+            => "\"" + hash + "\":{\"Templates\":[{\"Name\":\"" + name + "\",\"Level\":200,\"Stats\":{\"0\":" + flags + ",\"54\":200,\"1\":100000,\"27\":100000}}]}";
+
+        /// <summary>An NPC <paramref name="offset"/> metres from where the Old Man stands by default.</summary>
+        internal NpcCharacter Spawn(string hash, double offset)
+        {
+            Assert.IsTrue(_data.TryResolveMobTemplate(hash, 200, out ZoneEngine_New.Core.Mobs.MobTemplate template));
+            return _services.GetRequiredService<SpawnService>().SpawnMob(template, new Vector3(220, 31, 280 + offset), level: 200,
+                spawnSource: SpawnSource.Script, spawnHash: hash);
+        }
+
+        /// <summary>The Old Man, <paramref name="distance"/> metres from Sheila, with his script's signal handler.</summary>
+        internal NpcCharacter OldMan(double distance = 10)
+        {
+            NpcCharacter oldMan = Spawn("THOL", distance - 10);
+            NpcScriptProgram? program = Compile("""{ "AttackNpc": { "Hash": "SHML", "Radius": 20 } }""", out List<string> problems);
+            Assert.IsNotNull(program, string.Join("; ", problems));
+            oldMan.AttachScript(new NpcScriptRunner(program, ScriptArgs.Empty, oldMan));
+            return oldMan;
+        }
+
+        /// <summary>Sheila's Signal event 2 reaching him, then his script's tick, as on his cell tick.</summary>
+        internal void SignalOldMan(NpcCharacter oldMan)
+        {
+            oldMan.Scripts!.Raise(NpcScriptTrigger.Signal, 2);
+            long now = Environment.TickCount64;
+            for (int i = 0; i < 3; i++)
+                oldMan.Scripts.Tick(now + (i * 100));
+        }
+
+        internal NpcScriptProgram? Compile(string op, out List<string> problems)
+        {
+            using JsonDocument document = JsonDocument.Parse(
+                """{ "Id": "Test_OldMan", "Handlers": [ { "On": "Signal", "Event": 2, "Do": [ """ + op + " ] } ] }");
+            problems = new List<string>();
+            return new NpcScriptCompiler(_data).CompileProgram("Test_OldMan.json", document.RootElement, problems);
+        }
 
         /// <summary>The escort script's wave: SpawnNpc on the runner's tick, as on the NPC's cell tick.</summary>
         internal NpcCharacter Ambush()

@@ -144,6 +144,13 @@ public enum ScriptOpCode : byte
     Signal,
 
     /// <summary>
+    /// The NPC attacks the nearest living NPC of the same playfield instance (never itself or a player's pet) within B
+    /// metres, edge to edge, whose spawn or template hash is in <see cref="NpcScriptProgram.HashLists"/>[A] and which it
+    /// may attack. Does not block; with no such NPC it does nothing.
+    /// </summary>
+    AttackNpc,
+
+    /// <summary>
     /// Completes the Quests.json quest step <see cref="NpcScriptProgram.Strings"/>[A], as an NPC turn-in does, for
     /// every living player of the same playfield instance within B metres, edge to edge, who holds it active. Players
     /// without it are left alone. Does not block.
@@ -454,7 +461,7 @@ public sealed class NpcScriptProgram
     /// <summary>The nano lists of <see cref="ScriptOpCode.CastNano"/> ops given an array: nano id value refs.</summary>
     public int[][] NanoLists { get; }
 
-    /// <summary>NPC hash filters of <see cref="NpcScriptTarget.RandomNearby"/> casts and <see cref="ScriptOpCode.Signal"/> ops (ordinal).</summary>
+    /// <summary>NPC hash filters of <see cref="NpcScriptTarget.RandomNearby"/> casts and <see cref="ScriptOpCode.Signal"/> / <see cref="ScriptOpCode.AttackNpc"/> ops (ordinal).</summary>
     public string[][] HashLists { get; }
 
     public uint TriggerMask { get; }

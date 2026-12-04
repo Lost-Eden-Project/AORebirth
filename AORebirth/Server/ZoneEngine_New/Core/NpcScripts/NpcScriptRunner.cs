@@ -687,6 +687,10 @@ public sealed class NpcScriptRunner
                     DoSignal(op);
                     break;
 
+                case ScriptOpCode.AttackNpc:
+                    DoAttackNpc(op);
+                    break;
+
                 case ScriptOpCode.CompleteQuest:
                     DoCompleteQuest(op);
                     break;
@@ -1409,13 +1413,22 @@ public sealed class NpcScriptRunner
     /// the owner is dead or the add may not attack it (an unattackable owner, a pet).
     /// </summary>
     static void GoFor(NpcCharacter add, NpcCharacter owner)
+        => GoFor(add, owner, NpcAiRules.ProximityHate);
+
+    /// <summary>
+    /// <paramref name="npc"/> takes <paramref name="threat"/> from <paramref name="target"/> and attacks it. One already
+    /// in a fight is not torn off its target here: its brain turns at its next aggro decision, by threat.
+    /// </summary>
+    static void GoFor(NpcCharacter npc, NpcCharacter target, float threat)
     {
-        if (owner.IsDead || add.Brain is not { } brain || !ReferenceEquals(add.Playfield, owner.Playfield)
-            || !ZoneEngine_New.Core.Helpers.CombatRules.CanAttack(add, owner))
+        if (target.IsDead || npc.Brain is not { } brain || !ReferenceEquals(npc.Playfield, target.Playfield)
+            || !ZoneEngine_New.Core.Helpers.CombatRules.CanAttack(npc, target))
             return;
 
-        brain.AddThreatFrom(owner, NpcAiRules.ProximityHate);
-        add.StartFighting(owner.Identity, 0);
+        // A leashing or pacified NPC takes no threat, and so starts no fight.
+        brain.AddThreatFrom(target, threat);
+        if (brain.Hate.Contains(target.Identity) && npc.FightingTarget.Instance == 0)
+            npc.StartFighting(target.Identity, 0);
     }
 
     /// <summary>Drops owned NPCs that have died or left the world.</summary>
@@ -1826,6 +1839,57 @@ public sealed class NpcScriptRunner
         }
 
         nearby.Clear();
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------
+    // AttackNpc
+    // ----------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// How far an AttackNpc target's threat goes over everyone else's: more than one proximity aggro, so players the NPC
+    /// notices in the same moment do not take it off the target just by standing nearer.
+    /// </summary>
+    const float AttackNpcThreatLead = 2f * NpcAiRules.ProximityHate;
+
+    /// <summary>
+    /// The NPC attacks the op's nearest target, picked as <see cref="DoSignal"/> picks its receivers (the target needs no
+    /// script) among those it may attack. The target becomes its highest threat and the fight is an ordinary one from
+    /// there: whoever then out-threatens the target takes the NPC over, and the target fights back when hit.
+    /// </summary>
+    void DoAttackNpc(ScriptOp op)
+    {
+        Playfield? playfield = _npc.Playfield;
+        if (playfield == null || _npc.IsDead || _npc.Brain is not { } brain || op.A < 0 || op.A >= _program.HashLists.Length)
+            return;
+
+        string[] hashes = _program.HashLists[op.A];
+        List<NpcCharacter> nearby = _nearby ??= new List<NpcCharacter>();
+        playfield.GetRequiredService<PlayfieldLocality>().CollectNearby(_npc, op.B, nearby);
+        NpcCharacter? target = null;
+        double nearest = op.B;
+        for (int i = 0; i < nearby.Count; i++)
+        {
+            NpcCharacter other = nearby[i];
+            if (ReferenceEquals(other, _npc) || other.IsDead || other.Pet != null)
+                continue;
+            if (Array.IndexOf(hashes, other.SpawnHash) < 0 && Array.IndexOf(hashes, other.MobTemplate?.Hash) < 0)
+                continue;
+            double distance = _npc.GetEdgeDistanceTo(other);
+            if (distance > nearest || !ZoneEngine_New.Core.Helpers.CombatRules.CanAttack(_npc, other))
+                continue;
+
+            target = other;
+            nearest = distance;
+        }
+
+        nearby.Clear();
+        if (target == null)
+            return;
+
+        float top = 0f;
+        foreach (HateEntry entry in brain.Hate.Entries)
+            top = Math.Max(top, entry.Threat);
+        GoFor(_npc, target, top - brain.Hate.ThreatOf(target.Identity) + AttackNpcThreatLead);
     }
 
     /// <summary>

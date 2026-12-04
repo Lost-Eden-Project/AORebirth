@@ -489,6 +489,10 @@ public sealed class NpcScriptCompiler
                 CompileSignal(value, ctx);
                 return;
 
+            case "AttackNpc":
+                CompileAttackNpc(value, ctx);
+                return;
+
             case "CompleteQuest":
                 CompileCompleteQuest(value, ctx);
                 return;
@@ -1377,7 +1381,7 @@ public sealed class NpcScriptCompiler
     /// <summary>Longest CastNano RandomNearby Hashes list.</summary>
     public const int MaxCastHashList = 16;
 
-    /// <summary>Largest Signal Radius in metres.</summary>
+    /// <summary>Largest Signal and AttackNpc Radius in metres.</summary>
     public const int MaxSignalRadius = 100;
 
     /// <summary>
@@ -1387,10 +1391,44 @@ public sealed class NpcScriptCompiler
     /// </summary>
     void CompileSignal(JsonElement value, ProgramContext ctx)
     {
+        if (!TryNpcsInRadius("Signal", "Hash, Radius and Event", value, ctx, out string[] hashes, out int radius))
+            return;
+
+        int signalEvent = GetInt(value, "Event", 0);
+        if (signalEvent < 1)
+        {
+            ctx.Error("Signal: Event must be a whole number >= 1");
+            return;
+        }
+
+        ctx.HashLists.Add(hashes);
+        ctx.Ops.Add(new ScriptOp(ScriptOpCode.Signal, ctx.HashLists.Count - 1, radius, signalEvent));
+    }
+
+    /// <summary>
+    /// <c>{ "Hash": "SHML" | ["SHML", "COUI"], "Radius": 1..100 }</c>: the NPC attacks the nearest living NPC within
+    /// Radius whose spawn or template hash is listed.
+    /// </summary>
+    void CompileAttackNpc(JsonElement value, ProgramContext ctx)
+    {
+        if (!TryNpcsInRadius("AttackNpc", "Hash and Radius", value, ctx, out string[] hashes, out int radius))
+            return;
+
+        ctx.HashLists.Add(hashes);
+        ctx.Ops.Add(new ScriptOp(ScriptOpCode.AttackNpc, ctx.HashLists.Count - 1, radius));
+    }
+
+    /// <summary>
+    /// The Hash (one or a list) and Radius an op picks other NPCs by; false once an error is reported.
+    /// </summary>
+    bool TryNpcsInRadius(string op, string needs, JsonElement value, ProgramContext ctx, out string[] found, out int radius)
+    {
+        found = Array.Empty<string>();
+        radius = 0;
         if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Hash", out JsonElement hashElement))
         {
-            ctx.Error("Signal: an object with Hash, Radius and Event");
-            return;
+            ctx.Error(op + ": an object with " + needs);
+            return false;
         }
 
         var hashes = new List<string>();
@@ -1406,8 +1444,8 @@ public sealed class NpcScriptCompiler
         }
         else
         {
-            ctx.Error("Signal: Hash is an NPC template hash or a list of 1.." + MaxCastHashList);
-            return;
+            ctx.Error(op + ": Hash is an NPC template hash or a list of 1.." + MaxCastHashList);
+            return false;
         }
 
         var unique = new List<string>(hashes.Count);
@@ -1415,30 +1453,23 @@ public sealed class NpcScriptCompiler
         {
             if (!_gameData.HasMobTemplate(hash))
             {
-                ctx.Error("Signal: Hash: no NPC template for hash '" + hash + "'");
-                return;
+                ctx.Error(op + ": Hash: no NPC template for hash '" + hash + "'");
+                return false;
             }
 
             if (!unique.Contains(hash))
                 unique.Add(hash);
         }
 
-        int radius = GetInt(value, "Radius", -1);
+        radius = GetInt(value, "Radius", -1);
         if (radius < 1 || radius > MaxSignalRadius)
         {
-            ctx.Error("Signal: Radius must be 1.." + MaxSignalRadius + " metres");
-            return;
+            ctx.Error(op + ": Radius must be 1.." + MaxSignalRadius + " metres");
+            return false;
         }
 
-        int signalEvent = GetInt(value, "Event", 0);
-        if (signalEvent < 1)
-        {
-            ctx.Error("Signal: Event must be a whole number >= 1");
-            return;
-        }
-
-        ctx.HashLists.Add(unique.ToArray());
-        ctx.Ops.Add(new ScriptOp(ScriptOpCode.Signal, ctx.HashLists.Count - 1, radius, signalEvent));
+        found = unique.ToArray();
+        return true;
     }
 
     /// <summary>Largest CompleteQuest Radius in metres.</summary>

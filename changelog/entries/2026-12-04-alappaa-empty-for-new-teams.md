@@ -1,0 +1,1 @@
+- Fixed: A team entering Alappaa no longer finds it empty because an earlier team killed everything there.

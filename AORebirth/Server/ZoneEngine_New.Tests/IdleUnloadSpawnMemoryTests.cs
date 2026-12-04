@@ -211,6 +211,30 @@ public sealed class IdleUnloadSpawnMemoryTests
         second.Npc("BOSS");
     }
 
+    /// <summary>
+    /// Lost Eden, 2026-12-04: each new team in Alappaa (18 hour respawns) got the last team's copy with every NPC dead.
+    /// </summary>
+    [TestMethod]
+    public void ATeamCopyLoadsFreshAfterAnIdleUnload()
+    {
+        using var content = new Content();
+        content.WriteSpawns(Entry("BOSS", BossAt, respawnTime: 65535), Entry("TRSH", TrashAt, respawnTime: 65535));
+        var zone = new Zone();
+        Assert.IsTrue(TeamPlayfieldCopies.TryCreate(Content.PlayfieldId, 1, out int copy));
+        using (var first = new World(content.Root, zone, copy))
+        {
+            first.SpawnAll();
+            first.Npc("BOSS").DespawnAsDeath();
+            first.Npc("TRSH").DespawnAsDeath();
+            first.IdleUnload();
+        }
+
+        using var second = new World(content.Root, zone, copy);
+        second.SpawnAll();
+        Assert.AreEqual(2, second.LivingNpcs(), "The next team's copy must not be missing what the last team killed.");
+        Assert.AreEqual(0, zone.Memory.Count);
+    }
+
     static PlayfieldSpawnEntry Entry(string hash, float[] position, int respawnTime = 600) => new()
     {
         HashText = hash, Position = position, Radius = 0, MinLevel = 1, MaxLevel = 1,
@@ -288,11 +312,11 @@ public sealed class IdleUnloadSpawnMemoryTests
     {
         readonly ServiceProvider _services;
 
-        internal World(string root, Zone zone)
+        internal World(string root, Zone zone, int instance = Content.PlayfieldId)
         {
             const int id = Content.PlayfieldId;
             var settings = new GameplaySettings { StuckLocation = new GameplayLocation { Playfield = 566, X = 1, Y = 2, Z = 3 } };
-            Field(Playfield, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = id });
+            Field(Playfield, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = instance });
             Field(Playfield, "<ResourceId>k__BackingField", id);
             Field(Playfield, "_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
             Field(Playfield, "_lifecycleSync", new Lock());

@@ -795,11 +795,12 @@ namespace ZoneEngine_New.Core.Playfield
         /// <summary>
         /// An idle unload (<see cref="TryBeginIdleRetirement"/>) leaves its spawn state with the zone, so loading the
         /// playfield again does not bring back killed NPCs early or re-roll the ones it held. A reload in place or a
-        /// shutdown keeps nothing. Under the tick lock with the heartbeat stopped, before anything is cleared.
+        /// shutdown keeps nothing, and neither does a team's copy: its id goes to the next team, which gets it fresh.
+        /// Under the tick lock with the heartbeat stopped, before anything is cleared.
         /// </summary>
         internal void RememberSpawnsForIdleUnload()
         {
-            if (!_retiring)
+            if (!_retiring || TeamPlayfieldCopies.IsTeamCopy(Identity.Instance))
                 return;
             try
             {
