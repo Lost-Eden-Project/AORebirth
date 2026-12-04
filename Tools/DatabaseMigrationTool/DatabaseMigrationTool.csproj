@@ -49,8 +49,8 @@
     <Content Include="../../AORebirth/Libraries/Source/AORebirth.Database/Migrations/20261202_land_control.sql" Link="Migrations/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../AORebirth/Libraries/Source/AORebirth.Database/Migrations/20261202_land_control_terminate.sql" Link="Migrations/%(Filename)%(Extension)" />
     <Content Include="../../AORebirth/Libraries/Source/AORebirth.Database/Migrations/20261202_land_control_terminate.sql" Link="Migrations/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <EmbeddedResource Include="../../AORebirth/Libraries/Source/AORebirth.Database/Migrations/20261203_account_roles.sql" Link="Migrations/%(Filename)%(Extension)" />
-    <Content Include="../../AORebirth/Libraries/Source/AORebirth.Database/Migrations/20261203_account_roles.sql" Link="Migrations/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../AORebirth/Libraries/Source/AORebirth.Database/Migrations/20261203_account_gm_roles.sql" Link="Migrations/%(Filename)%(Extension)" />
+    <Content Include="../../AORebirth/Libraries/Source/AORebirth.Database/Migrations/20261203_account_gm_roles.sql" Link="Migrations/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../AORebirth/Libraries/Source/AORebirth.Database/SqlTables/*.sql" Link="SqlTables/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -45,14 +45,16 @@ public static class SchemaContract
         "20261125_player_shops.sql",
         "20261202_land_control.sql",
         "20261202_land_control_terminate.sql",
-        "20261203_account_roles.sql"
+        "20261203_account_gm_roles.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
     public static readonly IReadOnlyList<string> OtherKnownMigrations = Array.AsReadOnly(new[]
     {
         "20260816_account_email_verification_tokens.sql",
-        "20260831_account_password_reset_tokens.sql"
+        "20260831_account_password_reset_tokens.sql",
+        // Replaced by 20261203_account_gm_roles.sql before any release: the account service owns a table named account_roles.
+        "20261203_account_roles.sql"
     });
 
     public static readonly IReadOnlyList<ColumnRequirement> Columns = BuildColumns();
@@ -66,7 +68,7 @@ public static class SchemaContract
         "generatedmissionbindings", "generatedmissionobservations", "generatedmissionartifacts", "generatedmissionobjects",
         "characterskilllocks", "characterquests", "generatedquests", "questdungeonkeys",
         "characterperklocks", "characterresearch", "characternanolinelocks", "characterpetnames", "characterbagnames", "dailyloginclaims",
-        "account_sanctions", "account_roles",
+        "account_sanctions", "account_gm_roles",
         "org_organizations", "org_members", "org_votes", "org_vote_ballots",
         "module_schema_migrations", "staticdungeoninstances",
         "city_plots", "city_houses",
@@ -97,7 +99,7 @@ public static class SchemaContract
         ("characterbagnames", "CharacterId,BagInstanceId"),
         ("staticdungeoninstances", "PlayfieldId"), ("staticdungeoninstances", "EntranceType,EntranceInstance,OwnerKind,OwnerId"),
         ("dailyloginclaims", "Id"), ("dailyloginclaims", "ClaimToken"), ("dailyloginclaims", "CharacterId,ClaimDateUtc"),
-        ("account_sanctions", "SanctionId"), ("account_roles", "AccountId,Role"),
+        ("account_sanctions", "SanctionId"), ("account_gm_roles", "AccountId,Role"),
         ("org_organizations", "OrganizationId"), ("org_organizations", "Name"), ("org_members", "CharacterId"),
         ("org_votes", "VoteId"), ("org_vote_ballots", "VoteId,CharacterId"),
         ("module_schema_migrations", "ModuleId,MigrationName"),
@@ -209,9 +211,9 @@ public static class SchemaContract
         Add("account_sanctions", "int", "AccountId", false);
         Add("account_sanctions", "datetime", "IssuedAtUtc EndsAtUtc LiftedAtUtc");
         Add("account_sanctions", "varchar", "IssuedBy Reason LiftedBy LiftReason");
-        Add("account_roles", "int", "AccountId", false);
-        Add("account_roles", "varchar", "Role GrantedBy", false);
-        Add("account_roles", "datetime", "GrantedAtUtc", false);
+        Add("account_gm_roles", "int", "AccountId", false);
+        Add("account_gm_roles", "varchar", "Role GrantedBy", false);
+        Add("account_gm_roles", "datetime", "GrantedAtUtc", false);
         Add("org_organizations", "int", "OrganizationId GoverningForm LeaderId", false);
         Add("org_organizations", "varchar", "Name Description Objective History");
         Add("org_organizations", "bigint", "Bank Version", false);

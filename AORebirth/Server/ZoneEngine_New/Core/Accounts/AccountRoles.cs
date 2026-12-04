@@ -19,7 +19,7 @@ namespace ZoneEngine_New.Core.Accounts
     using ZoneEngine_New.Core.Logging;
     using ZoneEngine_New.Core.Playfield;
 
-    /// <summary>The account_roles rows of login accounts, by the account name exactly as login stores it.</summary>
+    /// <summary>The account_gm_roles rows of login accounts, by the account name exactly as login stores it.</summary>
     public interface IAccountRoleRepository
     {
         /// <summary>The account's roles, sorted; empty when it has none or does not exist.</summary>
@@ -37,7 +37,7 @@ namespace ZoneEngine_New.Core.Accounts
 
     public sealed class MySqlAccountRoleRepository : IAccountRoleRepository
     {
-        /// <summary>account_roles.GrantedBy is VARCHAR(64); a longer name is cut.</summary>
+        /// <summary>account_gm_roles.GrantedBy is VARCHAR(64); a longer name is cut.</summary>
         public const int MaxGrantedByLength = 64;
 
         static MySqlConnection Open()
@@ -59,7 +59,7 @@ namespace ZoneEngine_New.Core.Accounts
         {
             using MySqlConnection connection = Open();
             return connection.Query<string>(
-                "SELECT r.Role FROM account_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@Account ORDER BY r.Role",
+                "SELECT r.Role FROM account_gm_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@Account ORDER BY r.Role",
                 new { Account = account }).ToArray();
         }
 
@@ -75,7 +75,7 @@ namespace ZoneEngine_New.Core.Accounts
             foreach (string[] batch in accounts.Distinct(StringComparer.OrdinalIgnoreCase).Chunk(RolesOfBatch))
             {
                 foreach (IGrouping<string, AccountRoleRow> rows in connection.Query<AccountRoleRow>(
-                        "SELECT l.Username AS Account, r.Role FROM account_roles r INNER JOIN login l ON l.Id=r.AccountId "
+                        "SELECT l.Username AS Account, r.Role FROM account_gm_roles r INNER JOIN login l ON l.Id=r.AccountId "
                         + "WHERE l.Username IN @Accounts ORDER BY r.Role", new { Accounts = batch })
                     .GroupBy(row => row.Account, StringComparer.OrdinalIgnoreCase))
                 {
@@ -101,7 +101,7 @@ namespace ZoneEngine_New.Core.Accounts
             using MySqlConnection connection = Open();
             // INSERT IGNORE on the (AccountId, Role) key: granting a role twice, or from two GMs at once, keeps one row.
             return connection.Execute(
-                "INSERT IGNORE INTO account_roles (AccountId, Role, GrantedAtUtc, GrantedBy) "
+                "INSERT IGNORE INTO account_gm_roles (AccountId, Role, GrantedAtUtc, GrantedBy) "
                 + "SELECT Id, @Role, UTC_TIMESTAMP(6), @By FROM login WHERE Username=@Account LIMIT 1",
                 new { Account = account, Role = role, By = by }) == 1;
         }
@@ -110,7 +110,7 @@ namespace ZoneEngine_New.Core.Accounts
         {
             using MySqlConnection connection = Open();
             return connection.Execute(
-                "DELETE r FROM account_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@Account AND r.Role=@Role",
+                "DELETE r FROM account_gm_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@Account AND r.Role=@Role",
                 new { Account = account, Role = role }) > 0;
         }
     }
@@ -125,7 +125,7 @@ namespace ZoneEngine_New.Core.Accounts
     }
 
     /// <summary>
-    /// Grants and revokes GM roles (account_roles) and brings a changed account's characters in play up to date: here at
+    /// Grants and revokes GM roles (account_gm_roles) and brings a changed account's characters in play up to date: here at
     /// once, on other zone instances through World, and everywhere else at their next zone-in, which resolves the roles
     /// again (CharacterHydrationService).
     /// </summary>
@@ -221,7 +221,7 @@ namespace ZoneEngine_New.Core.Accounts
         }
 
         /// <summary>
-        /// Reads account_roles again for <paramref name="account"/>, or for every account in play when null, and applies it
+        /// Reads account_gm_roles again for <paramref name="account"/>, or for every account in play when null, and applies it
         /// to their characters in play: here, and on every other zone instance through World. For a role written straight to
         /// the database (the website, SQL, the LoginEngine console), which otherwise applies at the next login. The result is
         /// this instance's; the others refresh on their own.

@@ -142,14 +142,14 @@ namespace AORebirth.Database.Dao
             }
         }
 
-        /// <summary>The GM roles (account_roles) of the account owning <paramref name="characterId"/>, sorted; empty when none.</summary>
+        /// <summary>The GM roles (account_gm_roles) of the account owning <paramref name="characterId"/>, sorted; empty when none.</summary>
         public IReadOnlyList<string> GetRolesByCharacterId(int characterId)
         {
             using (IDbConnection conn = Connector.GetConnection())
             {
                 return conn.Query<string>(
                     "SELECT r.Role FROM characters c INNER JOIN login l ON l.Username=c.Username "
-                    + "INNER JOIN account_roles r ON r.AccountId=l.Id WHERE c.Id=@characterId ORDER BY r.Role",
+                    + "INNER JOIN account_gm_roles r ON r.AccountId=l.Id WHERE c.Id=@characterId ORDER BY r.Role",
                     new { characterId }).ToList();
             }
         }
@@ -160,7 +160,7 @@ namespace AORebirth.Database.Dao
             using (IDbConnection conn = Connector.GetConnection())
             {
                 return conn.Query<string>(
-                    "SELECT r.Role FROM account_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@user ORDER BY r.Role",
+                    "SELECT r.Role FROM account_gm_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@user ORDER BY r.Role",
                     new { user }).ToList();
             }
         }
@@ -174,7 +174,7 @@ namespace AORebirth.Database.Dao
             using (IDbConnection conn = Connector.GetConnection())
             {
                 return conn.Execute(
-                    "INSERT IGNORE INTO account_roles (AccountId, Role, GrantedAtUtc, GrantedBy) "
+                    "INSERT IGNORE INTO account_gm_roles (AccountId, Role, GrantedAtUtc, GrantedBy) "
                     + "SELECT Id, @role, UTC_TIMESTAMP(6), @grantedBy FROM login WHERE Username=@user LIMIT 1",
                     new { user, role, grantedBy }) == 1;
             }
@@ -186,7 +186,7 @@ namespace AORebirth.Database.Dao
             using (IDbConnection conn = Connector.GetConnection())
             {
                 return conn.Execute(
-                    "DELETE r FROM account_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@user AND r.Role=@role",
+                    "DELETE r FROM account_gm_roles r INNER JOIN login l ON l.Id=r.AccountId WHERE l.Username=@user AND r.Role=@role",
                     new { user, role }) > 0;
             }
         }

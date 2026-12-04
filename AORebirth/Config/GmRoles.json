@@ -1,15 +1,15 @@
 {
-  // Staff roles. Which account holds which role is the account_roles table: grant with ".role grant <account> <role>"
+  // Staff roles. Which account holds which role is the account_gm_roles table: grant with ".role grant <account> <role>"
   // in game or "grantrole <account> <role>" on the LoginEngine console.
   //
   // gmLevel: the GmLevel stat a holder gets (the client's GM flag; the highest of the account's roles wins).
   // permissions: "command.<name>" runs .<name>; actions inside a command have their own (set.other, account.ban, ...);
   //   "account.*" grants everything under account., "*" grants everything.
   // inherits: other roles whose permissions and gmLevel this one includes.
-  // "everyone" applies to every account, with no account_roles row.
+  // "everyone" applies to every account, with no account_gm_roles row.
   //
   // A role is only granted or revoked by someone holding every permission it gives and at least its gmLevel.
-  // The 20261203_account_roles migration seeds gamemaster (login.GM 1-99), senior_gm (100-999) and admin (1000+).
+  // The 20261203_account_gm_roles migration seeds gamemaster (login.GM 1-99), senior_gm (100-999) and admin (1000+).
   "schemaVersion": 1,
   "roles": {
     "everyone": {

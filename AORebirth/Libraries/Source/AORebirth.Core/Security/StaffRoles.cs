@@ -215,7 +215,7 @@ namespace AORebirth.Core.Security
 
     /// <summary>
     /// Config/GmRoles.json: the staff roles, each a GM level and a set of permissions, optionally including other roles.
-    /// Which accounts hold which role is the account_roles table. The role named <see cref="EveryoneRole"/> applies to
+    /// Which accounts hold which role is the account_gm_roles table. The role named <see cref="EveryoneRole"/> applies to
     /// every account. Resolved like GmPermissions.json was: beside the GameData tree first, else beside the process.
     /// </summary>
     public sealed class StaffRoleCatalog
@@ -224,10 +224,10 @@ namespace AORebirth.Core.Security
 
         public const string ConfigFileName = "GmRoles.json";
 
-        /// <summary>The role every account has without a row in account_roles.</summary>
+        /// <summary>The role every account has without a row in account_gm_roles.</summary>
         public const string EveryoneRole = "everyone";
 
-        /// <summary>account_roles.Role is VARCHAR(32).</summary>
+        /// <summary>account_gm_roles.Role is VARCHAR(32).</summary>
         public const int MaxRoleNameLength = 32;
 
         public static readonly StaffRoleCatalog Empty = new StaffRoleCatalog(new Dictionary<string, StaffRole>(StringComparer.OrdinalIgnoreCase));
@@ -299,7 +299,7 @@ namespace AORebirth.Core.Security
             return new StaffAccess(names.ToArray(), gmLevel, permissions.ToArray());
         }
 
-        /// <summary>The names in a comma-separated list (a GROUP_CONCAT of account_roles.Role); empty for null.</summary>
+        /// <summary>The names in a comma-separated list (a GROUP_CONCAT of account_gm_roles.Role); empty for null.</summary>
         public static IReadOnlyList<string> SplitRoles(string roles)
         {
             if (string.IsNullOrWhiteSpace(roles))

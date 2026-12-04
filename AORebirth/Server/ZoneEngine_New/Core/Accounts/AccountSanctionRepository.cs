@@ -202,7 +202,7 @@ namespace ZoneEngine_New.Core.Accounts
                     })
                 .Select(row => new AccountCharacter(row.Id, row.Name, row.Level, row.Profession, row.PlayfieldId, row.Online != 0))
                 .ToArray();
-            string[] roles = connection.Query<string>("SELECT Role FROM account_roles WHERE AccountId=@Id ORDER BY Role",
+            string[] roles = connection.Query<string>("SELECT Role FROM account_gm_roles WHERE AccountId=@Id ORDER BY Role",
                 new { login.Id }).ToArray();
             return new AccountDetails(login.Id, login.Username, login.CreationDate, login.Email, roles, login.Expansions,
                 login.AllowedCharacters, login.Flags, characters);

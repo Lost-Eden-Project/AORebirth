@@ -58,7 +58,7 @@ Write("CityRaidLandings", "Where an alien raid lands, per city controller (CityR
 Write("LandControl", "Notum Wars land control: rules and tower sites (LandControl.json).",
     "LandControlCatalog.LandControlFile", typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog.LandControlFile),
     LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog)));
-// Config/GmRoles.json: the staff roles (permissions and GM level); account_roles holds which account has which. Written in
+// Config/GmRoles.json: the staff roles (permissions and GM level); account_gm_roles holds which account has which. Written in
 // camelCase like Gameplay.json; the loader matches names case-insensitively. Read by ZoneEngine_New, ChatEngine, LoginEngine.
 Type gmRolesFile = typeof(AORebirth.Core.Security.StaffRoleCatalog).GetNestedType("FileModel", BindingFlags.NonPublic)
     ?? throw new InvalidOperationException("StaffRoleCatalog.FileModel not found.");

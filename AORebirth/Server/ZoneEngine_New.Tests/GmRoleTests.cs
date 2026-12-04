@@ -26,7 +26,7 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.Playfield.Locality;
 
     /// <summary>
-    /// GM commands authorized by roles (Config/GmRoles.json + account_roles) in place of GM levels: the shipped roles keep
+    /// GM commands authorized by roles (Config/GmRoles.json + account_gm_roles) in place of GM levels: the shipped roles keep
     /// every current GM's access, commands and actions run only for a role that grants them, a role is granted or revoked
     /// only by someone holding all of it, a revoke stops the very next command, and zone-in resolves the account's roles.
     /// </summary>
@@ -76,7 +76,7 @@ namespace ZoneEngine_New.Tests
         public void TheShippedRolesKeepEveryOldGmLevelBandsAccessExactly()
         {
             StaffRoleCatalog shipped = StaffRoleCatalog.Load(ShippedRolesPath());
-            // What 20261203_account_roles seeds for each login.GM band.
+            // What 20261203_account_gm_roles seeds for each login.GM band.
             var bands = new (string? Role, int Level)[] { (null, 0), ("gamemaster", 1), ("senior_gm", 100), ("admin", 1000) };
             foreach ((string? role, int level) in bands)
             {
@@ -574,7 +574,7 @@ namespace ZoneEngine_New.Tests
             public void Close() => State = ZoneEngine_New.Core.Network.SessionState.Closed;
         }
 
-        /// <summary>An account_roles stand-in keeping rows in memory, as INSERT IGNORE and DELETE would.</summary>
+        /// <summary>An account_gm_roles stand-in keeping rows in memory, as INSERT IGNORE and DELETE would.</summary>
         sealed class RoleRecorder : IAccountRoleRepository
         {
             readonly Dictionary<string, SortedSet<string>> _rows = new(StringComparer.OrdinalIgnoreCase);

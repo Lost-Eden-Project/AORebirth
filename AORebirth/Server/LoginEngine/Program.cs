@@ -782,7 +782,7 @@ namespace LoginEngine
 
         /// <summary>
         /// The GM roles of Config/GmRoles.json, read for each console command so an edit applies without a restart. GM
-        /// access is the account's roles (account_roles); login.GM is no longer read, so there is no setgm.
+        /// access is the account's roles (account_gm_roles); login.GM is no longer read, so there is no setgm.
         /// </summary>
         private static AORebirth.Core.Security.StaffRoleCatalog LoadRoleCatalog()
         {

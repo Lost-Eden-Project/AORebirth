@@ -22,7 +22,7 @@ namespace AORebirth.Interfaces.Persistence.Characters
         /// <summary>The owning account's login.AccountFlags (read at load; never saved from here).</summary>
         public int AccountFlags { get; set; }
 
-        /// <summary>The owning account's account_roles.Role names, comma-separated (read at load; never saved from here).</summary>
+        /// <summary>The owning account's account_gm_roles.Role names, comma-separated (read at load; never saved from here).</summary>
         public string Roles { get; set; }
     }
 

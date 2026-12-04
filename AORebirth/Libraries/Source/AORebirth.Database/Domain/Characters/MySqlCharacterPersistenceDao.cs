@@ -183,7 +183,7 @@ namespace AORebirth.Database.Domain.Characters
             if (characterId <= 0) return null;
             var rows = Query("SELECT c.Id,c.Name,c.FirstName,c.LastName,c.Playfield,c.X,c.Y,c.Z,"
                 + "c.HeadingW,c.HeadingX,c.HeadingY,c.HeadingZ,COALESCE(l.AccountFlags,0),"
-                + "(SELECT GROUP_CONCAT(r.Role ORDER BY r.Role SEPARATOR ',') FROM account_roles r WHERE r.AccountId=l.Id) "
+                + "(SELECT GROUP_CONCAT(r.Role ORDER BY r.Role SEPARATOR ',') FROM account_gm_roles r WHERE r.AccountId=l.Id) "
                 + "FROM characters c LEFT JOIN login l ON l.Username=c.Username WHERE c.Id=@Id LIMIT 1",
                 r => new CharacterStateData
                 {

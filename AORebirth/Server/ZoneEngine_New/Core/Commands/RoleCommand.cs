@@ -13,7 +13,7 @@ namespace ZoneEngine_New.Core.Commands
     using ZoneEngine_New.Core.Network;
 
     /// <summary>
-    /// <c>.role</c>: the GM roles of Config/GmRoles.json and who holds them (account_roles). Listing and looking need
+    /// <c>.role</c>: the GM roles of Config/GmRoles.json and who holds them (account_gm_roles). Listing and looking need
     /// command.role; granting and revoking also need role.grant and every permission and the GM level of the role
     /// (<see cref="AccountRoleService.Refusal"/>). Database work runs on a worker thread; the answer comes back on the GM's
     /// own tick.

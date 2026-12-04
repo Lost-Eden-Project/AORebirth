@@ -91,7 +91,7 @@ namespace ChatEngine.CoreClient
         public static AORebirth.Core.Security.StaffRoleCatalog RoleCatalog { get; set; } = AORebirth.Core.Security.StaffRoleCatalog.Empty;
 
         /// <summary>
-        /// The account's GM roles (account_roles) resolved against <see cref="RoleCatalog"/>: read once per chat login,
+        /// The account's GM roles (account_gm_roles) resolved against <see cref="RoleCatalog"/>: read once per chat login,
         /// so a role granted or revoked meanwhile applies to chat at the next login.
         /// </summary>
         public AORebirth.Core.Security.StaffAccess Access

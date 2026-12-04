@@ -9,7 +9,7 @@
 -- Additive: login.GM is left as it is. INSERT IGNORE on the (AccountId, Role) key never duplicates or overwrites a row
 -- (note that running the seed again would give back a seeded role revoked since).
 
-CREATE TABLE IF NOT EXISTS `account_roles` (
+CREATE TABLE IF NOT EXISTS `account_gm_roles` (
     `AccountId` INT NOT NULL,
     `Role` VARCHAR(32) NOT NULL,
     `GrantedAtUtc` DATETIME(6) NOT NULL,
@@ -20,11 +20,11 @@ COMMENT='GM roles held by each login account; the roles are defined in Config/Gm
 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
 ENGINE=InnoDB;
 
-INSERT IGNORE INTO `account_roles` (`AccountId`, `Role`, `GrantedAtUtc`, `GrantedBy`)
+INSERT IGNORE INTO `account_gm_roles` (`AccountId`, `Role`, `GrantedAtUtc`, `GrantedBy`)
 SELECT `Id`, 'gamemaster', UTC_TIMESTAMP(6), 'migration:login.GM' FROM `login` WHERE `GM` BETWEEN 1 AND 99;
 
-INSERT IGNORE INTO `account_roles` (`AccountId`, `Role`, `GrantedAtUtc`, `GrantedBy`)
+INSERT IGNORE INTO `account_gm_roles` (`AccountId`, `Role`, `GrantedAtUtc`, `GrantedBy`)
 SELECT `Id`, 'senior_gm', UTC_TIMESTAMP(6), 'migration:login.GM' FROM `login` WHERE `GM` BETWEEN 100 AND 999;
 
-INSERT IGNORE INTO `account_roles` (`AccountId`, `Role`, `GrantedAtUtc`, `GrantedBy`)
+INSERT IGNORE INTO `account_gm_roles` (`AccountId`, `Role`, `GrantedAtUtc`, `GrantedBy`)
 SELECT `Id`, 'admin', UTC_TIMESTAMP(6), 'migration:login.GM' FROM `login` WHERE `GM` >= 1000;

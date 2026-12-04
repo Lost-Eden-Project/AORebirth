@@ -134,7 +134,7 @@ The target is an account or character name; use `account:NAME` or `char:NAME` wh
 
 ## Permissions
 
-- GM commands are authorized by **roles**, not GM levels. Roles are defined in `Config/GmRoles.json` (beside the GameData tree, else beside the process); which account holds which role is the `account_roles` table.
+- GM commands are authorized by **roles**, not GM levels. Roles are defined in `Config/GmRoles.json` (beside the GameData tree, else beside the process); which account holds which role is the `account_gm_roles` table.
 - `.name` needs the permission `command.name`. Actions inside commands have their own: `set.other` (`.set` on another character), `account.info`, `account.suspend`, `account.history`, `account.ban`, `account.unban`, `role.grant`.
 - Chat: `chat.channel.gm` joins the GM channel, `chat.channel.any` joins any raid or organization channel.
 - The `everyone` role applies to every account (`.online`, `.bug`).

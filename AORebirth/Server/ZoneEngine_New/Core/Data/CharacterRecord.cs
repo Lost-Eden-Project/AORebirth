@@ -33,7 +33,7 @@ namespace ZoneEngine_New.Core.Data
         /// <summary>The owning account's login.AccountFlags; the character's AccountFlags stat is set from it.</summary>
         public int AccountFlags { get; init; }
 
-        /// <summary>The owning account's account_roles rows (role names), as stored.</summary>
+        /// <summary>The owning account's account_gm_roles rows (role names), as stored.</summary>
         public System.Collections.Generic.IReadOnlyList<string> Roles { get; init; } = System.Array.Empty<string>();
 
         /// <summary>
