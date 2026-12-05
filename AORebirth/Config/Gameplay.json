@@ -82,7 +82,9 @@
     "ownerAlwaysOnHateList": true,
     "ownerSharesPetEngageRange": true,
     "ownerAggroChance": { "ceilingPercent": 79.181, "scalePercent": 28.683, "perAggressiveness": 0.0088877 },
-    "ownerAggroStayPercent": 100
+    "ownerAggroStayPercent": 100,
+    "ownerAggroFarRange": 20,
+    "ownerAggroFarChancePercent": 50
   },
   "worldClock": {
     "epochUtc": "2026-01-01T00:00:00Z",

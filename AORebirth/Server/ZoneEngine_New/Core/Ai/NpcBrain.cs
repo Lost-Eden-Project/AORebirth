@@ -1009,7 +1009,7 @@ namespace ZoneEngine_New.Core.Ai
             _quietCalls.Clear();
             _currentTarget = Identity.None;
             _aggroHoldSeconds = 0;
-            _flickeredToOwner = false;
+            _flickeredFromPet = false;
             _approachTarget = Identity.None;
             _engageTarget = Identity.None;
             _lastChanceUtc = default;
@@ -1522,47 +1522,73 @@ namespace ZoneEngine_New.Core.Ai
         internal Random AggroRandom { get; set; } = Random.Shared;
 
         /// <summary>
-        /// The pet/owner flicker (Gameplay.json pets.ownerAggroChance): when the top threat is a player's pet and the
-        /// owner is on the hate list and in reach, each aggro decision rolls whether the NPC attacks the owner or the
-        /// pet. The chance falls with the pet's Aggressiveness. The NPC only switches to one it can see; failing that it
-        /// stays on its current one of the two. Only pet and owner flicker: other players keep plain threat order.
+        /// The pet flicker (Gameplay.json pets.ownerAggroChance): when the top threat is a player's pet, each aggro
+        /// decision rolls whether the NPC attacks the pet or the next highest threat in reach (the owner, or whoever
+        /// else has passed them). The chance falls with the pet's Aggressiveness and is cut beyond
+        /// pets.ownerAggroFarRange. The NPC only switches to one it can see; failing that it stays on its current one
+        /// of the two. With no player's pet on top there is no flicker: plain threat order.
         /// </summary>
         Identity PetOwnerAggro(Identity top, float topThreat, ZoneEngine_New.Core.Configuration.GameplayPets? rules, Func<Identity, bool> candidate)
         {
             if (rules?.OwnerAggroChance is not { } chance
                 || Resolve(top) is not NpcCharacter { PetOwner: Player owner } pet
-                || !Hate.Contains(owner.Identity) || !candidate(owner.Identity))
+                || !TryNextBelowPet(pet.Identity, owner.Identity, candidate, out Character? second))
             {
-                _flickeredToOwner = false;
+                _flickeredFromPet = false;
                 return top;
             }
 
-            // On the owner by the last flicker: how long the NPC stays is the owner's own threat against the pet's
-            // (pets.ownerAggroStayPercent). An owner who has done nothing loses it after this one decision; one who
-            // has nuked up to the pet's threat keeps it. No new flicker roll on the way back.
-            if (_flickeredToOwner && _currentTarget == owner.Identity)
+            // On the second by the last flicker: how long the NPC stays is their own threat against the pet's
+            // (pets.ownerAggroStayPercent). One who has done nothing loses it after this one decision; one who has
+            // nuked up to the pet's threat keeps it. No new flicker roll on the way back.
+            if (_flickeredFromPet && _currentTarget == second.Identity)
             {
-                double ratio = topThreat > 0f ? Math.Clamp(Hate.ThreatOf(owner.Identity) / topThreat, 0f, 1f) : 0;
+                double ratio = topThreat > 0f ? Math.Clamp(Hate.ThreatOf(second.Identity) / topThreat, 0f, 1f) : 0;
                 if (AggroRandom.NextDouble() * 100 < ratio * rules.OwnerAggroStayPercent)
-                    return owner.Identity;
-                _flickeredToOwner = false;
+                    return second.Identity;
+                _flickeredFromPet = false;
                 return top;
             }
 
             double percent = chance.PercentFor(pet.Stats.GetOrZero(CharacterStat.Aggressiveness));
-            Character wanted = AggroRandom.NextDouble() * 100 < percent ? owner : pet;
+            if (Npc.Distance3D(second) > rules.OwnerAggroFarRange)
+                percent *= rules.OwnerAggroFarChancePercent / 100.0;
+            Character wanted = AggroRandom.NextDouble() * 100 < percent ? second : pet;
             if (wanted.Identity == _currentTarget || Npc.HasLineOfSightTo(wanted))
             {
-                _flickeredToOwner = ReferenceEquals(wanted, owner);
+                _flickeredFromPet = ReferenceEquals(wanted, second);
                 return wanted.Identity;
             }
 
-            _flickeredToOwner = _currentTarget == owner.Identity;
-            return _flickeredToOwner ? owner.Identity : top;
+            _flickeredFromPet = _currentTarget == second.Identity;
+            return _flickeredFromPet ? second.Identity : top;
         }
 
-        /// <summary>The current target is the pet's owner by a flicker roll, not by threat; see <see cref="PetOwnerAggro"/>.</summary>
-        bool _flickeredToOwner;
+        /// <summary>
+        /// The highest threat below the pet that this NPC could fight: the one a pet flicker turns it on. The pet's
+        /// owner wins a tie (both on only the proximity minimum).
+        /// </summary>
+        bool TryNextBelowPet(Identity pet, Identity owner, Func<Identity, bool> candidate,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Character? second)
+        {
+            second = null;
+            float best = float.MinValue;
+            foreach (HateEntry entry in Hate.Entries)
+            {
+                if (entry.Identity == pet || entry.Threat < best
+                    || (entry.Threat == best && entry.Identity != owner)
+                    || !candidate(entry.Identity) || Resolve(entry.Identity) is not Character enemy)
+                    continue;
+
+                second = enemy;
+                best = entry.Threat;
+            }
+
+            return second != null;
+        }
+
+        /// <summary>The current target came from a pet flicker roll, not from threat; see <see cref="PetOwnerAggro"/>.</summary>
+        bool _flickeredFromPet;
 
         /// <summary>
         /// Several enemies on the same top threat (a pack that only has proximity hate on everyone) are not an even

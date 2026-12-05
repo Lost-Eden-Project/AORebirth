@@ -29,8 +29,8 @@ namespace ZoneEngine_New.Tests
 
     /// <summary>
     /// Aggro is decided every Gameplay.json aggroIntervalSeconds (2 s), and a mob fighting a player's pet flickers to
-    /// the pet's owner on those decisions: about half the time for an untrimmed pet, less the more Aggressiveness the pet
-    /// has, only to an owner it can see, and never between unrelated players.
+    /// the next highest threat (usually the pet's owner) on those decisions: about half the time for an untrimmed pet,
+    /// less the more Aggressiveness the pet has, half that beyond 20 m, and only to one it can see.
     /// </summary>
     [TestClass]
     public sealed class PetOwnerAggroTests
@@ -215,8 +215,36 @@ namespace ZoneEngine_New.Tests
         }
 
         [TestMethod]
-        public void AnotherPlayerBehindThePetDoesNotFlicker()
+        public void ThePetFlickersToTheSecondHighestThreatNotAlwaysTheOwner()
         {
+            using var world = new AggroWorld();
+            Player healer = world.Player(5, new Vector3(4, 0, 0));
+            var roll = new FixedRoll(0.30);
+            world.Brain.AggroRandom = roll;
+            world.Brain.AddThreat(world.PetNpc.Identity, 20f);
+            world.Brain.AddThreat(healer.Identity, 10f);
+            world.Brain.AddThreat(world.Owner.Identity, 5f);
+
+            world.Mob.Tick(Think);
+            Assert.AreEqual(healer.Identity, world.Mob.FightingTarget, "the flicker goes to the second on the hate list");
+
+            // A high roll sends it back to the pet; the owner below the healer is never flickered to.
+            roll.Value = 0.99;
+            for (int i = 0; i < 4; i++)
+                world.Mob.Tick(Think);
+            Assert.AreEqual(world.PetNpc.Identity, world.Mob.FightingTarget);
+            roll.Value = 0.0;
+            for (int i = 0; i < 8; i++)
+            {
+                world.Mob.Tick(Think);
+                Assert.AreNotEqual(world.Owner.Identity, world.Mob.FightingTarget);
+            }
+        }
+
+        [TestMethod]
+        public void APlayerSecondOnTheHateListGetsTheFlickerWithoutTheOwner()
+        {
+            // No owner on the hate list at all: the second highest still takes the flicker roll.
             using var world = new AggroWorld();
             Player bystander = world.Player(5, new Vector3(4, 0, 0));
             world.Brain.AggroRandom = new FixedRoll(0.0);
@@ -225,7 +253,59 @@ namespace ZoneEngine_New.Tests
 
             world.Mob.Tick(Think);
 
-            Assert.AreEqual(world.PetNpc.Identity, world.Mob.FightingTarget);
+            Assert.AreEqual(bystander.Identity, world.Mob.FightingTarget);
+        }
+
+        [TestMethod]
+        public void OwnerBeyondTheFarRangeGetsHalfTheFlickerChance()
+        {
+            using var world = new AggroWorld();
+            world.Owner.Position = new Vector3(25, 0, 0);
+            // An untrimmed pet's chance is about 50%; beyond 20 m it is about 25%, so 0.30 keeps the mob on the pet.
+            var roll = new FixedRoll(0.30);
+            world.Brain.AggroRandom = roll;
+            world.Brain.AddThreat(world.PetNpc.Identity, 20f);
+            world.Brain.AddThreat(world.Owner.Identity, 5f);
+
+            for (int i = 0; i < 8; i++)
+            {
+                world.Mob.Tick(Think);
+                Assert.AreEqual(world.PetNpc.Identity, world.Mob.FightingTarget);
+            }
+
+            roll.Value = 0.20;
+            for (int i = 0; i < 4; i++)
+                world.Mob.Tick(Think);
+            Assert.AreEqual(world.Owner.Identity, world.Mob.FightingTarget);
+        }
+
+        [TestMethod]
+        public void FarChancePercentOfHundredIgnoresRange()
+        {
+            using var world = new AggroWorld(new GameplaySettings { Pets = new GameplayPets { OwnerAggroFarChancePercent = 100f } });
+            world.Owner.Position = new Vector3(25, 0, 0);
+            world.Brain.AggroRandom = new FixedRoll(0.30);
+            world.Brain.AddThreat(world.PetNpc.Identity, 20f);
+            world.Brain.AddThreat(world.Owner.Identity, 5f);
+
+            world.Mob.Tick(Think);
+
+            Assert.AreEqual(world.Owner.Identity, world.Mob.FightingTarget);
+        }
+
+        [TestMethod]
+        public void FarChancePercentOutsideZeroToHundredIsRejected()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gameplay-far-" + Guid.NewGuid().ToString("N") + ".json");
+            System.IO.File.WriteAllText(path, "{ \"pets\": { \"ownerAggroFarChancePercent\": 150 } }");
+            try
+            {
+                Assert.ThrowsExactly<System.IO.InvalidDataException>(() => GameplaySettings.Load(path));
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
         }
 
         [TestMethod]
@@ -325,6 +405,8 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0f, shipped.Pets.OwnerThreatSharePercent);
             Assert.IsTrue(shipped.Pets.OwnerAlwaysOnHateList);
             Assert.AreEqual(100f, shipped.Pets.OwnerAggroStayPercent);
+            Assert.AreEqual(20f, shipped.Pets.OwnerAggroFarRange);
+            Assert.AreEqual(50f, shipped.Pets.OwnerAggroFarChancePercent);
             Assert.AreEqual(0f, new GameplaySettings().Pets.OwnerThreatSharePercent);
         }
 

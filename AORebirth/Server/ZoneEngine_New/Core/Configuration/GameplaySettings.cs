@@ -279,6 +279,11 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": pets.ownerThreatSharePercent must be a finite, non-negative percent.");
             if (!float.IsFinite(Pets.OwnerAggroStayPercent) || Pets.OwnerAggroStayPercent < 0 || Pets.OwnerAggroStayPercent > 100)
                 throw new InvalidDataException(path + ": pets.ownerAggroStayPercent must be 0 to 100.");
+            if (!float.IsFinite(Pets.OwnerAggroFarRange) || Pets.OwnerAggroFarRange < 0)
+                throw new InvalidDataException(path + ": pets.ownerAggroFarRange must be a finite number of meters, 0 or more.");
+            if (!float.IsFinite(Pets.OwnerAggroFarChancePercent) || Pets.OwnerAggroFarChancePercent < 0
+                || Pets.OwnerAggroFarChancePercent > 100)
+                throw new InvalidDataException(path + ": pets.ownerAggroFarChancePercent must be 0 to 100.");
             if (Pets.OwnerAggroChance == null || !Pets.OwnerAggroChance.IsValid)
                 throw new InvalidDataException(path + ": pets.ownerAggroChance ceilingPercent, scalePercent and perAggressiveness must be finite numbers.");
             if (!double.IsFinite(AggroIntervalSeconds) || AggroIntervalSeconds < 0)
@@ -730,13 +735,26 @@ namespace ZoneEngine_New.Core.Configuration
         public bool OwnerSharesPetEngageRange { get; init; } = true;
 
         /// <summary>
-        /// Aggro flicker between a player's pet and its owner. On each aggro decision (<see
-        /// cref="GameplaySettings.AggroIntervalSeconds"/>) where the pet is the NPC's top threat and the owner is on its
-        /// hate list, the NPC rolls this chance to attack the owner instead (it switches only to one it can see). The
-        /// pet's Aggressiveness (pet trimmers) lowers the chance. An owner above the pet on the hate list is simply the
-        /// NPC's target, with no roll.
+        /// Aggro flicker off a player's pet. On each aggro decision (<see cref="GameplaySettings.AggroIntervalSeconds"/>)
+        /// where the pet is the NPC's top threat, the NPC rolls this chance to attack the next highest threat on its
+        /// hate list instead: the owner, or whoever has more threat than the owner (it switches only to one it can
+        /// see). The pet's Aggressiveness (pet trimmers) lowers the chance. Anyone above the pet on the hate list is
+        /// simply the NPC's target, with no roll.
         /// </summary>
         public GameplayPetOwnerAggroChance OwnerAggroChance { get; init; } = new();
+
+        /// <summary>
+        /// Meters from the NPC beyond which the one a pet flicker would turn it on gets only <see
+        /// cref="OwnerAggroFarChancePercent"/> of the <see cref="OwnerAggroChance"/> roll. Live flicker data was taken at
+        /// 10-20 m; standing further back roughly halved it.
+        /// </summary>
+        public float OwnerAggroFarRange { get; init; } = 20f;
+
+        /// <summary>
+        /// Percent of the <see cref="OwnerAggroChance"/> roll kept for one beyond <see cref="OwnerAggroFarRange"/>. 100
+        /// ignores range; 50 halves the flicker chance at range.
+        /// </summary>
+        public float OwnerAggroFarChancePercent { get; init; } = 50f;
 
         /// <summary>
         /// How long a flicker lasts. An NPC the flicker turned on the owner holds them for one aggro decision (one

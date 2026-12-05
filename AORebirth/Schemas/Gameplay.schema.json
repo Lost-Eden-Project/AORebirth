@@ -296,6 +296,12 @@
           },
           "additionalProperties": false
         },
+        "ownerAggroFarRange": {
+          "type": "number"
+        },
+        "ownerAggroFarChancePercent": {
+          "type": "number"
+        },
         "ownerAggroStayPercent": {
           "type": "number"
         }

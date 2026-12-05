@@ -1,0 +1,2 @@
+- Changed: A monster fighting your pet now flickers to whoever is second on its hate list, not always the pet's owner. A healer or nuker who has drawn more attention than the owner takes those hits instead.
+- Changed: Standing more than 20 meters from a monster fighting your pet halves its chance to flicker onto you.
