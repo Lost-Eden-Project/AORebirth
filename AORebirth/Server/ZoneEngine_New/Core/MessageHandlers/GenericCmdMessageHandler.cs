@@ -476,6 +476,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return false;
 
             ItemTemplate? template = null;
+            StaticDynel? usedObject = null;
             bool questUsed = false;
             if (playfield.GetRequiredService<DynelRegistry>().TryGet(target, out Dynel? dynel) && dynel is StaticDynel staticDynel)
             {
@@ -495,6 +496,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     return true;
 
                 template = staticDynel.Template;
+                usedObject = staticDynel;
             }
             else if (!worn && player.Inventory.TryGetUseItem(target, out Item targetItem))
             {
@@ -516,13 +518,18 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return questUsed;
             }
 
+            // A world object's own User rows act on it; one that ends it (the Empty Power Core Slot's Set TimeExist 0 once
+            // the Power Core goes in) takes it out after the functions ran, so nothing can be used on it again.
             var criteria = new SpellCriteria
             {
                 SecondaryItemTemplate = source.LowId,
                 Subject = source,
-                SubjectSlot = sourceSlot
+                SubjectSlot = sourceSlot,
+                UsedObject = usedObject
             };
-            if (template.ExecuteSpells(EventType.OnUseItemOn, player, _inventoryRepository, _items, criteria))
+            bool used = template.ExecuteSpells(EventType.OnUseItemOn, player, _inventoryRepository, _items, criteria);
+            UsedObjectRows.EndIfUsedUp(criteria);
+            if (used)
                 return true;
             // The functions written for this item refused it on their own checks (a statue's GOS standing for its key).
             if (!questUsed)

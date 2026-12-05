@@ -21,6 +21,7 @@ using ZoneEngine_New.Core.Characters;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Helpers;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Network;
@@ -471,6 +472,88 @@ public sealed class TradeQueuedInsertOrderTests
         rig.AssertHealthy();
         rig.Store.AssertRow(bagged, (int)shop.Machine!.Identity.Type, shop.Machine.Identity.Instance, bagged.InstanceId);
         rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// Bug #878: an empty bag sells to a shop, as live's do. Its row is retired to the shop like any sold item, the
+    /// player keeps no page for it, and a quest reward queued behind the sale is stored where it is held.
+    /// </summary>
+    [TestMethod]
+    public void AnEmptyBagSellsToAShop()
+    {
+        using var rig = new Rig();
+        Item bag = rig.BagItem;
+        TradeSession shop = rig.OpenShop();
+
+        Assert.IsTrue(rig.TryOffer(rig.Player, shop, bag), "the empty bag goes on the table");
+        rig.CommitShop(shop);
+        Assert.AreEqual(0, shop.InitiatorOffer.Count, "the sale went through");
+        Item reward = rig.QueueQuestReward();
+
+        Assert.IsNull(rig.Holder(bag), "the player no longer holds the bag");
+        Assert.IsFalse(rig.Player.Inventory.TryGetBackpackPage(bag.Identity, out _), "the sold bag leaves no page behind");
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.AssertHealthy();
+        rig.Store.AssertRow(bag, (int)shop.Machine!.Identity.Type, shop.Machine.Identity.Instance, bag.InstanceId);
+        rig.AssertStoredWhereHeld(reward);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// Bug #878: a bag with anything in it stays with the player, with the client's own line; its item stays inside,
+    /// stored under the bag, and nothing is queued.
+    /// </summary>
+    [TestMethod]
+    public void ABagWithAnItemInsideIsNotSoldToAShop()
+    {
+        using var rig = new Rig();
+        Item inside = rig.InBag(51222161);
+        int insideSlot = rig.Bag.Content.Single(pair => ReferenceEquals(pair.Value, inside)).Key;
+        Item bag = rig.BagItem;
+        TradeSession shop = rig.OpenShop();
+        rig.TakeSent();
+
+        Assert.IsFalse(rig.TryOffer(rig.Player, shop, bag), "a bag holding an item stays off the table");
+
+        Assert.IsTrue(rig.TakeSent().OfType<FeedbackMessage>().Any(message => message.MessageId == ClientFeedback.ContainerMustBeEmptyToSell),
+            "the player is told the container must be empty");
+        Assert.AreSame(rig.Player, rig.Holder(bag));
+        Assert.IsFalse(bag.Locked, "the bag stays usable");
+        Assert.AreSame(inside, rig.Bag.Content[insideSlot], "the item stays in the bag");
+        Assert.IsFalse(rig.Player.Lane.HasQueuedWork);
+        rig.Store.AssertRow(inside, (int)IdentityType.Container, rig.Bag.Identity.Instance, insideSlot);
+        rig.AssertNoFailure();
+    }
+
+    /// <summary>
+    /// Bug #878, the exploit guard: an item that reaches a bag already on the shop's table (by any path) refuses the sale
+    /// at commit. Retiring the bag would leave that item's row under a bag nobody holds: lost on relog, or a second copy
+    /// if the row were ever read again. The bag stays on the table, the item stays inside, nothing is written, no credits.
+    /// </summary>
+    [TestMethod]
+    public void AnItemThatReachesAnOfferedBagRefusesTheSaleAtCommit()
+    {
+        using var rig = new Rig();
+        Item bag = rig.BagItem;
+        TradeSession shop = rig.OpenShop();
+        Assert.IsTrue(rig.TryOffer(rig.Player, shop, bag), "the empty bag goes on the table");
+        int cash = rig.Player.Stats.GetOrZero(CharacterStat.Cash);
+
+        Item inside = rig.InBag(51222162);
+        int insideSlot = rig.Bag.Content.Single(pair => ReferenceEquals(pair.Value, inside)).Key;
+        rig.TakeSent();
+        rig.CommitShop(shop);
+
+        Assert.AreSame(bag, shop.InitiatorOffer.Items.Values.Single(), "the sale did not go through: the bag is still on the table");
+        Assert.IsTrue(rig.TakeSent().OfType<FeedbackMessage>().Any(message => message.MessageId == ClientFeedback.ContainerMustBeEmptyToSell));
+        Assert.AreEqual(cash, rig.Player.Stats.GetOrZero(CharacterStat.Cash), "no credits for a refused sale");
+        Assert.IsTrue(rig.Player.Inventory.TryGetBackpackPage(bag.Identity, out Container page) && ReferenceEquals(page, rig.Bag),
+            "the owner keeps the bag's page");
+        Assert.AreSame(inside, rig.Bag.Content[insideSlot]);
+        Assert.IsFalse(rig.Player.Lane.HasQueuedWork, "nothing was queued");
+        rig.Store.AssertRow(inside, (int)IdentityType.Container, rig.Bag.Identity.Instance, insideSlot);
+        rig.AssertNoFailure();
     }
 
     /// <summary>The client takes an item back out of the window into its main inventory, wherever it came from; so does the server.</summary>

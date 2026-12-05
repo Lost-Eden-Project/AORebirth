@@ -1373,28 +1373,18 @@ namespace ZoneEngine_New.Core.Entities
             return instance;
         }
 
+        /// <summary>
+        /// The players with kill credit, chosen among those alive and on this playfield at the kill, so a damage qualifier
+        /// who died or reclaimed first leaves the credit to the living players who fought (team request #92).
+        /// </summary>
         List<int> CollectPresentQualifiers(Playfield playfield)
         {
-            var present = new List<int>();
-            List<int> qualifying = _killRewards.GetQualifyingPlayerInstances();
-            if (qualifying.Count == 0)
-                return present;
-
             DynelRegistry registry = playfield.GetRequiredService<DynelRegistry>();
-            for (int i = 0; i < qualifying.Count; i++)
-            {
-                int instance = qualifying[i];
-                if (!_killRewards.TryGetIdentity(instance, out Identity identity))
-                    continue;
-                if (!registry.TryGet(identity, out Dynel? dynel) || dynel is not Character killer)
-                    continue;
-                if (!killer.IsPlayer || killer.IsDead || ReferenceEquals(killer, this))
-                    continue;
-
-                present.Add(instance);
-            }
-
-            return present;
+            return _killRewards.GetQualifyingPlayerInstances(instance =>
+                _killRewards.TryGetIdentity(instance, out Identity identity)
+                && registry.TryGet(identity, out Dynel? dynel)
+                && dynel is Character { IsPlayer: true, IsDead: false } killer
+                && !ReferenceEquals(killer, this));
         }
 
         /// <summary>

@@ -123,8 +123,10 @@ namespace ZoneEngine_New.Core.Ai
             // A pet sent at a mob stays on it when its owner steps out of the room or behind a pillar, where the walk
             // back runs long or no route is found at all (bug #144): only the straight line past MaxPlayerPetDistance
             // brings an attacking pet back.
+            // A guarding pet in a fight is held the same way: its enemy is near the owner, the pet beside it is not
+            // pulled back over the walk.
             double straight = Distance(brain.Npc, pet.Owner);
-            if (pet.Mode == PetMode.Attack && pet.AttackTarget != Identity.None)
+            if (IsInFight(brain))
                 return straight > PetService.MaxPlayerPetDistance;
 
             // A heal pet walking with the one it heals stays with them out to HealLeashMeters from its owner. No route
@@ -232,11 +234,14 @@ namespace ZoneEngine_New.Core.Ai
             NpcCharacter npc = brain.Npc;
             Character? enemy = null;
 
-            // Leashed to the owner: a guarding pet drops its fight past GuardRange of the owner (by the walk back) and
-            // heads back. An attack order holds until the straight line passes MaxPlayerPetDistance, the same rule
-            // ShouldRejoinOwner warps it by: a pet sent at a mob keeps fighting when its owner leaves the room or steps
-            // behind a pillar, where the walk back runs long or finds no route at all (bug #144).
-            bool leashed = pet.Mode == PetMode.Attack && pet.AttackTarget != Identity.None
+            // Leashed to the owner. A pet in a fight (an attack order, or a guarding pet on an enemy still within
+            // GuardRange of the owner) holds until the straight line passes MaxPlayerPetDistance, the same rule
+            // ShouldRejoinOwner warps it by: it keeps fighting when its owner leaves the room or steps behind a pillar,
+            // where the walk back runs long or finds no route at all (bug #144). A guarding pet used to be leashed by
+            // its own walk back past GuardRange while it took enemies by their straight line to the owner, so beside a
+            // mob its owner shot from 25-30 m it landed one hit, broke off, walked back and went again. A guarding pet
+            // out of a fight takes no new enemy past GuardRange of the owner by the walk back, and heads back.
+            bool leashed = IsInFight(brain)
                 ? Distance(npc, pet.Owner) > PetService.MaxPlayerPetDistance
                 : OwnerDistance(brain) > GuardRange;
             if (leashed)
@@ -298,6 +303,22 @@ namespace ZoneEngine_New.Core.Ai
 
             brain.SetCurrentTarget(enemy.Identity);
             return true;
+        }
+
+        /// <summary>
+        /// The pet is fighting: on an attack order, or guarding with an enemy picked last think that is still fair
+        /// game and within <see cref="GuardRange"/> of its owner. Such a pet is held by the straight line to its owner,
+        /// not the walk back (see <see cref="PickEnemy"/>).
+        /// </summary>
+        static bool IsInFight(NpcBrain brain)
+        {
+            PetController pet = brain.Pet!;
+            if (pet.Mode == PetMode.Attack)
+                return pet.AttackTarget != Identity.None;
+            return pet.Mode is PetMode.Guard or PetMode.Assist
+                   && !PetTypes.NeverFights(pet.Type)
+                   && PetTypes.Slot(pet.Type) != PetTypes.Slot(PetTypes.Heal)
+                   && Resolve(brain.Npc, brain.CurrentTarget, requireNearOwner: true) != null;
         }
 
         /// <summary>A pet heals its charge whenever it is below this percent: greedy, all the way to full.</summary>

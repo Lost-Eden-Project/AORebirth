@@ -1546,7 +1546,7 @@
         static bool IsOwnerRow(ItemSpell row) => row.Target == (int)AORebirth.Enums.ItemTarget.User;
 
         /// <summary>A Set that ends the dynel it runs on: Health to 0 or below, or a TimeExist countdown.</summary>
-        static bool IsSelfDestruct(ItemSpell row)
+        internal static bool IsSelfDestruct(ItemSpell row)
             => row.Is(AORebirth.Enums.FunctionType.Set)
                 && row.TryReadInt(0, out int stat)
                 && (stat == (int)CharacterStat.TimeExist
@@ -1556,12 +1556,12 @@
         /// Removes a vicinity pad's owner as if picked up (GM <c>.despawn</c>): a spawn point's static comes back on its
         /// own timer, a loose world item just goes. A placed playfield static is left alone.
         /// </summary>
-        static void DestroyVicinityOwner(PlayfieldType playfield, Identity owner)
+        internal static void DestroyVicinityOwner(PlayfieldType playfield, Identity owner)
         {
             if (!playfield.GetRequiredService<DynelRegistry>().TryGet(owner, out ZoneEngine_New.Core.Entities.Dynel? dynel)
                 || dynel is not StaticDynel staticDynel || !ReferenceEquals(staticDynel.Playfield, playfield))
                 return;
-            if (!playfield.GetRequiredService<HashSpawnSystem>().TryDespawnStaticAsDeath(staticDynel)
+            if (playfield.GetService<HashSpawnSystem>()?.TryDespawnStaticAsDeath(staticDynel) != true
                 && staticDynel is WorldItem worldItem)
                 playfield.GetRequiredService<SpawnService>().DespawnStatic(worldItem);
         }

@@ -25,6 +25,10 @@ static class Program
               Casts the nano at the camp's mob --trials times through the engine's cast completion (resists, then its
               functions, CastChance included) and reports how often it landed and which nanos it left on the mob.
 
+          dojo calm <playfield> --at x,z [--nano 100429] [--seconds 45] [--start-share 0.5] [--skill 3000] [--verbose]
+              Watches the camp's mob regenerate on the real heartbeat: idle, attacking a player, then calmed by the
+              nano cast through the engine's cast completion (bug #829: a calmed mob must regenerate).
+
           dojo pets [--name text] [--profession 12]
               Summon nanos and items: id, pet level, pet hash, profession, name.
 
@@ -58,6 +62,7 @@ static class Program
                 "pull" => Pull(ParsePull(args)),
                 "run" => Pull(LoadScenario(args)),
                 "nano" => Nano(args),
+                "calm" => Calm(args),
                 "aggro" => Aggro(args),
                 "pets" => Pets(args),
                 _ => throw new DojoException("Unknown command '" + args[0] + "'.\n" + Usage)
@@ -93,6 +98,31 @@ static class Program
         using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
         options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
         return new NanoSim(world, options).Run();
+    }
+
+    static int Calm(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo calm <playfield> --at x,z ...");
+        var options = new CalmOptions
+        {
+            Playfield = playfield,
+            At = Floats(Option(args, "--at") ?? throw new DojoException("--at x,z is required")),
+            Gameplay = Option(args, "--gameplay"),
+            Verbose = args.Contains("--verbose")
+        };
+        if (Option(args, "--nano") is string nano)
+            options.Nano = int.Parse(nano, CultureInfo.InvariantCulture);
+        if (Option(args, "--seconds") is string seconds)
+            options.Seconds = double.Parse(seconds, CultureInfo.InvariantCulture);
+        if (Option(args, "--start-share") is string share)
+            options.StartShare = double.Parse(share, CultureInfo.InvariantCulture);
+        if (Option(args, "--skill") is string skill)
+            options.Skill = int.Parse(skill, CultureInfo.InvariantCulture);
+
+        using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
+        options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
+        return new CalmSim(world, options).Run();
     }
 
     static int Pets(string[] args)

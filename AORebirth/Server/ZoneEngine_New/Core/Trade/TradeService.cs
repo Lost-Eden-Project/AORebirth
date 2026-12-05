@@ -406,15 +406,23 @@ namespace ZoneEngine_New.Core.Trade
             bool fromBag = !ReferenceEquals(page, player.Inventory.Inventory);
             if (InventoryMoveService.IsBagItem(item))
             {
-                // A bag changes hands whole, and only between players: its contents' rows hang off the bag's own row, so
-                // they follow it. Like the client, a bag holding a NoDrop item stays. A bag one of whose items is already
+                // A bag changes hands whole: its contents' rows hang off the bag's own row, so they follow it to another
+                // player. A shop takes only an empty bag, as live's ("The container must be empty before it can be
+                // sold!"; bug #878). Like the client, a bag holding a NoDrop item stays. A bag one of whose items is already
                 // on the table stays too: that item's row is still under the bag until the lane writes its parked row.
-                Container? contents = session.Kind == TradeKind.Player && !fromBag && !session.OfferFor(player).HoldsContentsOf(item.Identity)
+                Container? contents = session.Kind is TradeKind.Player or TradeKind.Shop && !fromBag
+                    && !session.OfferFor(player).HoldsContentsOf(item.Identity)
                     ? LoadBagContents(player, item, source)
                     : null;
                 if (contents == null)
                 {
                     ClientFeedback.Send(player, "Feedback_ItemCantBeTraded");
+                    return;
+                }
+
+                if (session.Kind == TradeKind.Shop && contents.Content.Count > 0)
+                {
+                    ClientFeedback.Send(player, ClientFeedback.ContainerMustBeEmptyToSell);
                     return;
                 }
 
@@ -819,6 +827,10 @@ namespace ZoneEngine_New.Core.Trade
             return page.IsHydrated ? page : null;
         }
 
+        /// <summary>The offered bag's page is loaded and holds nothing (see <see cref="LoadBagContents"/>, run at the offer).</summary>
+        static bool IsEmptyBagPage(Player player, Item bag)
+            => player.Inventory.TryGetBackpackPage(bag.Identity, out Container page) && page.IsHydrated && page.Content.Count == 0;
+
         // Reserve only durable main-inventory locations. Offers remain untouched until COMMIT.
         static void PlanDeliveries(IEnumerable<Item> items, Player receiver, List<Delivery> deliveries)
         {
@@ -1201,6 +1213,14 @@ namespace ZoneEngine_New.Core.Trade
                     return;
                 }
 
+                // A sold bag is retired with its row: anything inside would be left under a bag no one holds. Checked
+                // again here, not only at the offer, so nothing that reached the bag since is lost.
+                if (InventoryMoveService.IsBagItem(item) && !IsEmptyBagPage(player, item))
+                {
+                    ClientFeedback.Send(player, ClientFeedback.ContainerMustBeEmptyToSell);
+                    return;
+                }
+
                 int sellPrice = TradeRules.SellPrice(
                     TradeRules.StackValue(item, TradeRules.ItemValue(_catalog, item.LowId, item.HighId, item.Quality)),
                     machine.BuyModifier,
@@ -1275,11 +1295,18 @@ namespace ZoneEngine_New.Core.Trade
                 WithGates(player, null, () =>
                 {
                     PlanDeliveries(bought, player, deliveries);
-                    TradePlan plan = PlanRows(player, checked((int)finalCash), null, 0, deliveries, offer.Items.Values.ToArray(), machine.Identity,
+                    Item[] retiredItems = offer.Items.Values.ToArray();
+                    TradePlan plan = PlanRows(player, checked((int)finalCash), null, 0, deliveries, retiredItems, machine.Identity,
                         currency, payInCash ? 0 : checked((int)finalCurrency));
                     applied = true;
                     offer.DrainAll();
                     ApplyDeliveries(deliveries);
+                    // A sold bag leaves no page behind: nothing can be moved into it after the sale.
+                    foreach (Item soldBag in retiredItems.Where(InventoryMoveService.IsBagItem))
+                    {
+                        player.Inventory.ForgetBackpackPage(soldBag.Identity);
+                        player.BagNames.Remove(soldBag.InstanceId);
+                    }
                     if (!payInCash)
                         player.Stats.Set(currency, (int)finalCurrency, StatDetail.Base, dirty: true);
                     SetCash(player, finalCash, AORebirth.Modules.Events.StatChangeReason.Shop, ModuleHooks.ShopSource(machine));

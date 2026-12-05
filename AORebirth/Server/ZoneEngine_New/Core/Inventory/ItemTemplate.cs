@@ -399,13 +399,13 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// Event criteria (Rnd, LastRnd, SecondaryItemTemplate) come from the event, not a character, so they
-        /// always read the default subject even inside a selector's group.
+        /// Event criteria (Rnd, LastRnd, SecondaryItemTemplate, SecondaryItemInstance) come from the event, not a
+        /// character, so they always read the default subject even inside a selector's group.
         /// </summary>
         static bool IsEventCriterion(ItemRequirement requirement)
             => IsStatComparison(requirement)
                 && (CharacterStat)requirement.StatNumber is CharacterStat.Rnd or CharacterStat.LastRnd
-                    or CharacterStat.SecondaryItemTemplate;
+                    or CharacterStat.SecondaryItemTemplate or CharacterStat.SecondaryItemInstance;
 
         static bool IsStatComparison(ItemRequirement requirement)
             => (Operator)requirement.Operator is Operator.EqualTo or Operator.Unequal or Operator.GreaterThan
@@ -718,6 +718,9 @@ namespace ZoneEngine_New.Core.Inventory
             Character applyOn = ResolveApplyOn(target, source, spell, userIsRecipient);
             if (!skipRequirements && !SpellRequirementsMet(target, source, spell, criteria, userIsRecipient))
                 return false;
+            // A world object's own use: its User rows (GfxEffect, Set TimeExist 0) are the object's, not the player's.
+            if (UsedObjectRows.TryRun(spell, criteria))
+                return true;
             target = applyOn;
 
             if (spell.Is(FunctionType.Modify) || spell.Is(FunctionType.ScalingModify) || spell.Is(FunctionType.Skill)

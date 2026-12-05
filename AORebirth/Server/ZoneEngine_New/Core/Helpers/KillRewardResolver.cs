@@ -144,8 +144,16 @@ namespace ZoneEngine_New.Core.Helpers
             return false;
         }
 
-        public List<int> GetQualifyingPlayerInstances()
+        /// <summary>
+        /// The players with kill credit, out of those <paramref name="isPresent"/> accepts (alive and on the playfield at
+        /// the kill): each with <see cref="MinimumContributionPercent"/> of all damage, or, when no present player reached
+        /// it, the present player(s) with the most. A qualifier who died or left before the kill does not take the credit
+        /// with them: the living players who fought it still get it.
+        /// </summary>
+        public List<int> GetQualifyingPlayerInstances(Func<int, bool> isPresent)
         {
+            ArgumentNullException.ThrowIfNull(isPresent);
+
             var qualifiers = new List<int>();
             if (_damage.Count == 0)
                 return qualifiers;
@@ -161,28 +169,32 @@ namespace ZoneEngine_New.Core.Helpers
             if (!PlayersCarriedNpcAssistedKill())
                 return qualifiers;
 
+            var present = new List<KeyValuePair<int, int>>(_damage.Count);
             foreach (KeyValuePair<int, int> pair in _damage)
             {
-                if (IsPlayerDamager(pair.Key) && pair.Value * 100L >= total * MinimumContributionPercent)
-                    qualifiers.Add(pair.Key);
+                if (IsPlayerDamager(pair.Key) && isPresent(pair.Key))
+                    present.Add(pair);
+            }
+
+            for (int i = 0; i < present.Count; i++)
+            {
+                if (present[i].Value * 100L >= total * MinimumContributionPercent)
+                    qualifiers.Add(present[i].Key);
             }
 
             if (qualifiers.Count > 0)
                 return qualifiers;
 
             int max = 0;
-            foreach (KeyValuePair<int, int> pair in _damage)
-            {
-                if (IsPlayerDamager(pair.Key) && pair.Value > max)
-                    max = pair.Value;
-            }
+            for (int i = 0; i < present.Count; i++)
+                max = Math.Max(max, present[i].Value);
 
             if (max == 0)
                 return qualifiers;
-            foreach (KeyValuePair<int, int> pair in _damage)
+            for (int i = 0; i < present.Count; i++)
             {
-                if (IsPlayerDamager(pair.Key) && pair.Value == max)
-                    qualifiers.Add(pair.Key);
+                if (present[i].Value == max)
+                    qualifiers.Add(present[i].Key);
             }
 
             return qualifiers;

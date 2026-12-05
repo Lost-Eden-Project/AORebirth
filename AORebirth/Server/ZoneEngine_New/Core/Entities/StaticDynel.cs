@@ -111,13 +111,18 @@ namespace ZoneEngine_New.Core.Entities
             if (Playfield == null || player.Session == null)
                 return false;
 
-            if (Playfield.GetService<WorldSimulation.AreaTriggerService>() is { } triggers)
-                return triggers.BeginUse(this, player);
-
-            return Template.ExecuteOnUseSpells(
-                player,
-                Playfield.GetRequiredService<IInventoryRepository>(),
-                Playfield.GetRequiredService<IItemBuilder>());
+            // The object's own User rows act on it (UsedObjectRows); one that ends it takes it out once the use is done,
+            // so a second user's delayed use finds it gone (CanStillUse) and runs nothing.
+            var criteria = new SpellCriteria { UsedObject = this };
+            bool used = Playfield.GetService<WorldSimulation.AreaTriggerService>() is { } triggers
+                ? triggers.BeginEvent(this, player, EventType.OnUse, criteria)
+                : Template.ExecuteOnUseSpells(
+                    player,
+                    Playfield.GetRequiredService<IInventoryRepository>(),
+                    Playfield.GetRequiredService<IItemBuilder>(),
+                    criteria: criteria);
+            UsedObjectRows.EndIfUsedUp(criteria);
+            return used;
         }
 
         public override MessageBody BuildSpawnMessage()

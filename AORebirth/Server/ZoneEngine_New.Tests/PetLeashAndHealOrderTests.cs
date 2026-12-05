@@ -10,9 +10,10 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Ai;
+    using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
     using ZoneEngine_New.Core.Nanos;
@@ -85,6 +86,60 @@ namespace ZoneEngine_New.Tests
             Assert.IsFalse(PetAi.ShouldRejoinOwner(brain));
             Assert.IsFalse(PetAi.PickEnemy(brain));
             Assert.AreEqual(Identity.None, brain.CurrentTarget);
+        }
+
+        /// <summary>
+        /// An Engineer's dog on /pet guard hit a mob its owner shot from near the edge of GuardRange once and came
+        /// back: it took the mob by the mob's distance to the owner, then broke off by its own walk back, which beside
+        /// the mob was past GuardRange. It went again, hit once, came back, for as long as the fight lasted.
+        /// </summary>
+        [TestMethod]
+        public void GuardingPetKeepsFightingAnEnemyNearTheEdgeOfGuardRange()
+        {
+            using var world = new PetWorld();
+            Player owner = world.Player(1, new Vector3(0, 0, 0));
+            NpcCharacter enemy = world.Npc(3, new Vector3(PetAi.GuardRange - 1, 0, 0));
+            (NpcCharacter pet, PetController controller) = world.Pet(2, owner, PetTypes.Support, new Vector3(1, 0, 0));
+            NpcBrain brain = NpcBrain.CreatePet(pet, controller);
+            Assert.AreEqual(PetMode.Guard, controller.Mode);
+
+            // The mob is fighting the owner: the guarding pet takes it from the owner's side.
+            enemy.StartFighting(owner.Identity, 0);
+            Assert.IsTrue(PetAi.PickEnemy(brain));
+            Assert.AreEqual(enemy.Identity, brain.CurrentTarget);
+            pet.StartFighting(enemy.Identity, 0);
+
+            // At its spot on the far side of the mob, past GuardRange of the owner, after its first hit turned the mob.
+            pet.Position = new Vector3(PetAi.GuardRange + PetAi.AttackReach, 0, 0);
+            enemy.StartFighting(pet.Identity, 0);
+
+            for (int think = 0; think < 3; think++)
+            {
+                Assert.IsFalse(PetAi.ShouldRejoinOwner(brain), "the pet is not sent back to its owner mid-fight");
+                Assert.IsTrue(PetAi.PickEnemy(brain), "the pet keeps its fight");
+                Assert.AreEqual(enemy.Identity, brain.CurrentTarget);
+            }
+        }
+
+        [TestMethod]
+        public void GuardingPetDoesNotFollowItsEnemyPastGuardRangeOfTheOwner()
+        {
+            using var world = new PetWorld();
+            Player owner = world.Player(1, new Vector3(0, 0, 0));
+            NpcCharacter enemy = world.Npc(3, new Vector3(PetAi.GuardRange - 1, 0, 0));
+            (NpcCharacter pet, PetController controller) = world.Pet(2, owner, PetTypes.Support, new Vector3(PetAi.GuardRange, 0, 0));
+            NpcBrain brain = NpcBrain.CreatePet(pet, controller);
+            pet.StartFighting(enemy.Identity, 0);
+            enemy.StartFighting(pet.Identity, 0);
+            brain.SetCurrentTarget(enemy.Identity);
+
+            // The mob backs off past GuardRange of the owner, and the pet with it.
+            enemy.Position = new Vector3(PetAi.GuardRange + 10, 0, 0);
+            pet.Position = new Vector3(PetAi.GuardRange + 9, 0, 0);
+
+            Assert.IsFalse(PetAi.PickEnemy(brain));
+            Assert.AreEqual(Identity.None, brain.CurrentTarget);
+            Assert.IsFalse(PetAi.ShouldRejoinOwner(brain), "it walks back; only past MaxPlayerPetDistance is it warped");
         }
 
         [TestMethod]
@@ -160,7 +215,7 @@ namespace ZoneEngine_New.Tests
 
             public NpcCharacter Npc(int id, Vector3 at, StubItemBuilder? items = null)
             {
-                var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = id }, items ?? new StubItemBuilder())
+                var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = id }, items ?? new StubItemBuilder())
                 {
                     Playfield = Playfield,
                     Attackable = true,

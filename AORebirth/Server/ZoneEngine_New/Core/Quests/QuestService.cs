@@ -346,7 +346,8 @@ namespace ZoneEngine_New.Core.Quests
         /// whose <see cref="QuestTemplate.SpawnQuest"/> it is, as live gave Dark Ruins Solo's steps from the Sacrificed
         /// Corpses, the Bookshelf and the Spirit Energy Bottle. Unlike <see cref="TryAssignTemplate"/> it never starts a
         /// quest over: one the player holds active or has completed is left alone, so using the item again cannot hand
-        /// out the step (and its reward) a second time. False when nothing was given.
+        /// out the step (and its reward) a second time. A <see cref="QuestTemplate.Repeatable"/> step is given again once it is
+        /// completed, never while it is active. False when nothing was given.
         /// </summary>
         public bool TryGiveSpawnQuest(Player player, string spawnQuestHash)
         {
@@ -359,7 +360,7 @@ namespace ZoneEngine_New.Core.Quests
             }
 
             if (GetLog(player).TryFind(template.Hash, out PlayerQuest? held)
-                && held.State is QuestState.Active or QuestState.Completed)
+                && (held.State == QuestState.Active || (held.State == QuestState.Completed && !template.Repeatable)))
                 return false;
 
             bool given = TryAssignTemplate(player, template.Hash, out string result);

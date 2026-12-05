@@ -801,6 +801,9 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>SpawnItem Flags: RelX/Y/Z is a playfield position, not an offset from the user.</summary>
         const int SpawnItemAbsolutePosition = 4;
 
+        /// <summary>SpawnMonster2 Flags: RelX/Y/Z is a playfield position.</summary>
+        const int SpawnMonsterAtWorldPosition = 1;
+
         static bool SpawnItem(Character target, ItemSpell spell)
         {
             if (!spell.TryReadString(0, out string hash) || hash.Length == 0)
@@ -1531,7 +1534,10 @@ namespace ZoneEngine_New.Core.Inventory
         /// Catalog shape from nano 205606: SpawnMonster2("KHAL", 73, 3600): hash, level, lifetime in seconds. One-shot
         /// spawns do not hash-respawn. Each spawned NPC leaves the world when its lifetime runs out (0 or less: it stays):
         /// Upper Scheol's vicinity trap CLIG spawns Granite Spiders GASD for 600 s and re-arms every 600 s, so spiders
-        /// nobody killed piled up at the crack until the lifetime was kept (bug #796).
+        /// nobody killed piled up at the crack until the lifetime was kept (bug #796). The items.dat form goes on: Flags,
+        /// RelX, RelY, RelZ. Flags 1 makes Rel a world position: the Sector 7 Strange Device 287902 spawns its Prison Leet
+        /// POLT at (17, 1, 13), the Alien Distress Beacon its four 1KSD at the ship's corners (live capture 2026-12-05,
+        /// team request #93). Without it they come at the user, as the spider trap's (Flags 0, Rel 0) do.
         /// </summary>
         static bool SpawnMonster2(Character target, ItemSpell spell)
         {
@@ -1550,11 +1556,16 @@ namespace ZoneEngine_New.Core.Inventory
             if (!gameData.CanResolveMobHash(hash))
                 return false;
 
+            Vector3 at = target.Position;
+            if (spell.TryReadInt(3, out int flags) && (flags & SpawnMonsterAtWorldPosition) != 0
+                && spell.TryReadInt(4, out int relX) && spell.TryReadInt(5, out int relY) && spell.TryReadInt(6, out int relZ))
+                at = new Vector3(relX, relY, relZ);
+
             try
             {
                 IReadOnlyList<NpcCharacter> spawned = playfield.GetRequiredService<SpawnService>().SpawnBranches(
                     hash,
-                    target.Position,
+                    at,
                     target.Rotation,
                     level,
                     SpawnSource.ItemSpawn);

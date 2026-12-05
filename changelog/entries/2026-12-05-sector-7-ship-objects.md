@@ -1,0 +1,2 @@
+- Fixed: In the crashed alien ship in Sector 7, the Strange Device, the Alien Distress Beacon and the Empty Power Core Slot now do their work once and then disappear, with their effect playing where they stand. The Power Core now fits the slot, and the slot only offers its mission while you are not already on it.
+- Fixed: Objects that take a specific item, such as the Mineral Rich Rock with a Rock Sampler, the desert orchids, the Corrupted Crystals and the Tombstone, now react when you use that item on them, and they disappear once used.

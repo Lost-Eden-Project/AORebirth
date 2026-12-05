@@ -1,0 +1,1 @@
+- Fixed: A guarding pet sent after a monster you attacked from range no longer hits it once and runs back to you. It stays in the fight while the monster is within guard range of you.

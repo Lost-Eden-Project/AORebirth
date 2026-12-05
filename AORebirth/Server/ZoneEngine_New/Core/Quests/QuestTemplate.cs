@@ -138,6 +138,13 @@ namespace ZoneEngine_New.Core.Quests
         /// </summary>
         public string? SpawnQuest { get; set; }
 
+        /// <summary>
+        /// The item whose <see cref="SpawnQuest"/> gives this step may give it again once it is completed (never while it
+        /// is active). Live repeated the Sector 7 Alien Gene Bank's IVYZ ("This mission can be repeated") and the Empty
+        /// Power Core Slot's C1QG, which the items' own ToUse checks gate (team request #93). False: given once.
+        /// </summary>
+        public bool Repeatable { get; set; }
+
         public QuestReward? Reward { get; set; }
 
         /// <summary>

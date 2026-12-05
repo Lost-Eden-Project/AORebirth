@@ -5,7 +5,7 @@ namespace ZoneEngine_New.Tests
     using System.Reflection;
     using System.Runtime.CompilerServices;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Playfield;

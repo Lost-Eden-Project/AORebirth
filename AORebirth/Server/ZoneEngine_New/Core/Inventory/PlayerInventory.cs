@@ -18,7 +18,14 @@ namespace ZoneEngine_New.Core.Inventory
     {
         public const int BackpackCapacity = 21;
 
-        public const int BankCapacity = 104;
+        /// <summary>The stock client's bank holds 102 items (it shows n/102); the server takes no more than that.</summary>
+        public const int BankCapacity = 102;
+
+        /// <summary>
+        /// Bank slot numbers. Banks filled under the old 104-item limit hold items in slots 102 and 103; those still
+        /// load and can be withdrawn, and the bank takes nothing new until it is back under <see cref="BankCapacity"/>.
+        /// </summary>
+        public const int BankSlots = 104;
 
         /// <summary>Matches the legacy OverflowInventoryPage geometry (64 slots starting at 0).</summary>
         public const int OverflowCapacity = 0x40;
@@ -1301,8 +1308,9 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 Flags = ContainerFlags.CanAdd | ContainerFlags.CanRemove
             };
-            Bank = new Container(IdentityType.BankByRef, offset: 0, capacity: BankCapacity, instanceId: characterId)
+            Bank = new Container(IdentityType.BankByRef, offset: 0, capacity: BankSlots, instanceId: characterId)
             {
+                ItemLimit = BankCapacity,
                 Flags = ContainerFlags.Bank | ContainerFlags.CanAdd | ContainerFlags.CanRemove,
                 IsHydrated = false
             };

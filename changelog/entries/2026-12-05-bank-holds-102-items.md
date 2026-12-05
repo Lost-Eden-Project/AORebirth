@@ -1,0 +1,1 @@
+- Fixed: The bank now holds 102 items, the number its window shows, instead of letting a 103rd and 104th item in. A bank already holding more keeps every item; it takes new ones again once it is back under 102.

@@ -55,6 +55,24 @@ namespace ZoneEngine_New.Core.Inventory
         const int ThirdSpecializationRequired = 241952942;
         const int FourthSpecializationRequired = 64711726;
 
+        /// <summary>"Target must be player character.": [SelectedTargetType NotBitAnd 16], a stim used on a monster (bug #890).</summary>
+        const int TargetMustBePlayerCharacter = 37657666;
+
+        /// <summary>"The selected target needs to be an NPC.": [SelectedTargetType BitAnd 16].</summary>
+        const int SelectedTargetMustBeNpc = 16807491;
+
+        /// <summary>"Target must be sitting on ground in order to perform this action.": [WaitState EqualTo 2] read on the target.</summary>
+        const int TargetMustBeSitting = 248158311;
+
+        /// <summary>"Target is not your pet.": MustBeCastersPet.</summary>
+        const int TargetIsNotYourPet = 90448100;
+
+        /// <summary>SelectedTargetType bit set while the selection is an NPC (see Player's look-at update).</summary>
+        const int SelectedNpcFlag = 16;
+
+        /// <summary>WaitState while sitting (the motor sets 2 on Sit).</summary>
+        const int Sitting = 2;
+
         /// <summary>
         /// Sends the failing checks of <paramref name="actionType"/> as feedback. Does nothing when the
         /// requirements pass (the action was refused for another reason). Falls back to the client's
@@ -99,8 +117,14 @@ namespace ZoneEngine_New.Core.Inventory
             // Each check once: an action can list the same one under several selectors.
             var sent = new HashSet<string>(StringComparer.Ordinal);
             var plain = new List<string>();
+            // "Target is your pet" is the other way of passing (the Health and Nano Recharger 291082: sit and use it on a
+            // player, or on your own pet). With anything else unmet it is not what stopped the player: name the rest.
+            bool petIsAnAlternative = unmet.Any(entry => !IsPetCheck(entry));
             foreach (UnmetRequirement entry in unmet)
             {
+                if (petIsAnAlternative && IsPetCheck(entry))
+                    continue;
+
                 if (TryClientLine(entry, nameOf, out int messageId, out object[] args))
                 {
                     if (sent.Add(messageId + "|" + string.Join("|", args)))
@@ -168,6 +192,9 @@ namespace ZoneEngine_New.Core.Inventory
 
             switch (op)
             {
+                case Operator.MustBeCastersPet:
+                    messageId = TargetIsNotYourPet;
+                    return true;
                 case Operator.HasRunningNano when nameOf(requirement.Value) is { } running:
                     (messageId, args) = (MustHaveNanoRunning, [who, running]);
                     return true;
@@ -182,6 +209,18 @@ namespace ZoneEngine_New.Core.Inventory
                 // Stab and the like: [TargetFacing EqualTo 1], 1 while standing behind the target.
                 case Operator.EqualTo when stat == CharacterStat.TargetFacing && requirement.Value == 1:
                     messageId = MustBeBehindTarget;
+                    return true;
+                // The user's own SelectedTargetType says what is selected: the Health and Nano Stim 291043 refuses an NPC.
+                case Operator.NotBitAnd when !entry.OnTarget && stat == CharacterStat.SelectedTargetType
+                    && requirement.Value == SelectedNpcFlag:
+                    messageId = TargetMustBePlayerCharacter;
+                    return true;
+                case Operator.BitAnd when !entry.OnTarget && stat == CharacterStat.SelectedTargetType
+                    && requirement.Value == SelectedNpcFlag:
+                    messageId = SelectedTargetMustBeNpc;
+                    return true;
+                case Operator.EqualTo when entry.OnTarget && stat == CharacterStat.WaitState && requirement.Value == Sitting:
+                    messageId = TargetMustBeSitting;
                     return true;
                 case Operator.BitAnd when !entry.OnTarget && stat == CharacterStat.Specialization
                     && SpecializationLine(requirement.Value) is int specialization:
@@ -213,6 +252,9 @@ namespace ZoneEngine_New.Core.Inventory
             }
         }
 
+        /// <summary>MustBeCastersPet: reads the action's target, whatever subject the leaf sits under.</summary>
+        static bool IsPetCheck(UnmetRequirement entry) => (Operator)entry.Requirement.Operator == Operator.MustBeCastersPet;
+
         /// <summary>The client's line for one specialization flag (Professor Dedlock's items set 1, 3, 7, 15); null for a
         /// combined or unknown mask.</summary>
         static int? SpecializationLine(int flag) => flag switch
@@ -235,9 +277,10 @@ namespace ZoneEngine_New.Core.Inventory
         static string? Describe(UnmetRequirement entry, Func<int, string?> nameOf)
         {
             ItemRequirement requirement = entry.Requirement;
-            // Reads the action's target, whatever subject the leaf sits under.
-            if ((Operator)requirement.Operator == Operator.MustBeCastersPet)
-                return "target must be your pet";
+            // The client has a line only for a target that must sit (TryClientLine); the user's own is worded here.
+            if (!entry.OnTarget && (Operator)requirement.Operator == Operator.EqualTo
+                && (CharacterStat)requirement.StatNumber == CharacterStat.WaitState && requirement.Value == Sitting)
+                return "you must be sitting";
 
             string Named(int id) => nameOf(id) is { Length: > 0 } name ? name : id.ToString(CultureInfo.InvariantCulture);
             string line = requirement.Value.ToString(CultureInfo.InvariantCulture);

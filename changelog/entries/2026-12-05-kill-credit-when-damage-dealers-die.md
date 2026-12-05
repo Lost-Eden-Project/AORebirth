@@ -1,0 +1,1 @@
+- Fixed: When the players who did most of the damage to a monster die or leave before it falls, the players still fighting it now get the kill: its experience and kill-mission credit no longer vanish with them.

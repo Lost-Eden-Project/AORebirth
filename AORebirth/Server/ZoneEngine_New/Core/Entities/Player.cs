@@ -365,8 +365,25 @@ namespace ZoneEngine_New.Core.Entities
                 // tells its own refusal. CanDisableDefenseShield: in another organization's site below 75% gas.
                 Operator.IsTowerCreateAllowed => Playfield?.GetService<LandControl.LandControlService>()?.IsTowerCreateAllowed(this) == true,
                 Operator.CanDisableDefenseShield => Playfield?.GetService<LandControl.LandControlService>()?.CanDisableDefenseShield(this) == true,
+                HoldsQuestOperator => HoldsQuest(id),
                 _ => base.ResolveRequirement(requirement)
             };
+        }
+
+        /// <summary>
+        /// items.dat operator 117: the user holds the quest whose four-character hash the value packs, high byte first.
+        /// The Sector 7 Empty Power Core Slot 287981 gives C1QG only while neither C1QG (1127305543) nor Z604 is held, and
+        /// the Alien Gene Bank 288066 refuses while IVYZ is (live capture 2026-12-05, team request #93).
+        /// </summary>
+        const Operator HoldsQuestOperator = (Operator)117;
+
+        /// <summary>The Quests.json quest <paramref name="packedHash"/> names is active in this player's journal.</summary>
+        bool HoldsQuest(int packedHash)
+        {
+            uint value = unchecked((uint)packedHash);
+            string hash = new([(char)(value >> 24), (char)((value >> 16) & 0xff), (char)((value >> 8) & 0xff), (char)(value & 0xff)]);
+            return Playfield?.GetService<Quests.QuestService>()?.GetLog(this) is { } log
+                && log.TryFind(hash, out Quests.PlayerQuest held) && held.IsActive;
         }
 
         /// <summary>

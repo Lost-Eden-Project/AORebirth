@@ -51,6 +51,12 @@ namespace ZoneEngine_New.Core.Inventory
 
         public Identity ParentSlot { get; set; } = Identity.None;
 
+        /// <summary>
+        /// The most items a free slot is handed out for, when that is fewer than the slots (the bank). Items already
+        /// held beyond it stay where they are; the container just takes nothing new until it is back under.
+        /// </summary>
+        public int ItemLimit { get; init; } = int.MaxValue;
+
         public bool Add(int slot, Item item)
         {
             if (Content.ContainsKey(slot))
@@ -106,6 +112,9 @@ namespace ZoneEngine_New.Core.Inventory
 
         public int FindFreeSlot()
         {
+            if (Content.Count >= ItemLimit)
+                return -1;
+
             for (int slot = Offset; slot < Offset + Capacity; slot++)
             {
                 if (!Content.ContainsKey(slot))

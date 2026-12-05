@@ -188,6 +188,16 @@ namespace ZoneEngine_New.Core.Inventory
         public Dynel? SelectedDynel { get; init; }
 
         /// <summary>
+        /// The world object (a placed or spawned item, a statel) whose own OnUse or OnUseItemOn is running. Its User
+        /// rows name the object itself, not the player: the Sector 7 Strange Device 287902 ends with GfxEffect 71214 and
+        /// Set TimeExist 0 on ApplyOn User, which play at the device and take it out of the world (team request #93).
+        /// </summary>
+        public StaticDynel? UsedObject { get; init; }
+
+        /// <summary>Set when one of <see cref="UsedObject"/>'s rows ended it (Set TimeExist): the caller removes it.</summary>
+        public bool UsedObjectEnds { get; set; }
+
+        /// <summary>
         /// The functions run as a weapon's OnHit proc: a CastChance nano whose every function names the User or Wearer is
         /// the attacker's own (Glory 250469 from the Kyr'Ozch weapons' Fightingtarget CastChance, bug #773), the rule
         /// <see cref="Nanos.ProcRules"/> applies to AddOffProc.
@@ -206,6 +216,12 @@ namespace ZoneEngine_New.Core.Inventory
             switch (stat)
             {
                 case CharacterStat.SecondaryItemTemplate:
+                    return SecondaryItemTemplate;
+                // Stat 83 names the used item by its template id too: the Sector 7 Empty Power Core Slot 287981 takes the
+                // Power Core on "83 == 287978", as do the Mineral Rich Rock 265477 (Rock Sampler 263794), the Corrupted
+                // Crystals, the desert orchids and the Tombstone 262314 (team request #93). Each of those that hands out an
+                // item or a monster also ends itself on that use (UsedObjectRows), so one use pays once.
+                case CharacterStat.SecondaryItemInstance when SecondaryItemTemplate != 0:
                     return SecondaryItemTemplate;
                 case CharacterStat.Rnd:
                     _lastRnd = NextRoll != null

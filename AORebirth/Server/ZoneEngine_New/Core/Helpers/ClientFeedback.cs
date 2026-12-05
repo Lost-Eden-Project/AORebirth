@@ -106,6 +106,9 @@ namespace ZoneEngine_New.Core.Helpers
         /// <summary>"You failed to hide as you are currently fighting." (category 110). A stealth attempt mid-fight.</summary>
         public const int FailedToHideWhileFighting = 247632055;
 
+        /// <summary>"The container must be empty before it can be sold!" (category 110). A bag offered to a shop with items in it.</summary>
+        public const int ContainerMustBeEmptyToSell = 80264137;
+
         /// <summary>"You can't log out while in a fight." (category 110). A /camp refused mid-fight.</summary>
         public const int CantLogoutInFight = 207248100;
 

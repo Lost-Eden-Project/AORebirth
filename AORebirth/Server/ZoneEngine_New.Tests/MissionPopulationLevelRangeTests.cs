@@ -147,6 +147,85 @@ public sealed class MissionPopulationLevelRangeTests
         Assert.IsTrue(checkedMissions > 0, "No rubika mission resolved.");
     }
 
+    /// <summary>
+    /// A Families.json row with Mission false is out of every Rubi-Ka terminal mission: the overpowered monsters taken out
+    /// of the pool (Slayerdroids, outpost guard robots, Sandcrawlers) never come up in a mission of any quality or side,
+    /// while the same hashes stay in the catalog for static spawns, outposts and dungeons.
+    /// </summary>
+    [TestMethod]
+    public void AFamilyTakenOutOfMissionsIsNeverPickedForARubiKaMission()
+    {
+        GameDataStore data = Data();
+        (HashSet<string> inMissions, HashSet<string> outOfMissions) = MissionFlags(data);
+        string[] present = OverpoweredForMissions.Where(data.HasMobTemplate).ToArray();
+        if (present.Length == 0)
+            Assert.Inconclusive("The runtime GameData has none of the monsters taken out of missions.");
+        // Before: they were Mission true and Pick drew them like any other family.
+        CollectionAssert.AreEquivalent(Array.Empty<string>(), present.Where(inMissions.Contains).ToArray(),
+            "Families.json still offers these overpowered monsters to missions.");
+        DungeonPresets presets = DungeonPresets.Load(data, new Logger());
+        int checkedMissions = 0;
+        for (int quality = 1; quality <= 300; quality++)
+        {
+            ResolvedDungeon? resolved = presets.Resolve(new DungeonRequest { Population = new DungeonPopulationBlock { Preset = "rubika" } },
+                quality, out string? problem);
+            if (resolved == null)
+            {
+                if (problem != null && problem.Contains("rubika", StringComparison.Ordinal))
+                    Assert.Inconclusive("The runtime GameData has no rubika population: " + problem);
+                continue;
+            }
+            foreach (int seed in new[] { 1140174067, quality * 7919, 42, 5, 97 })
+            {
+                foreach (int side in new[] { 0, 1, 2 })
+                {
+                    DungeonPopulationBlock? picked = presets.Pick(resolved.Population, quality, side,
+                        new Random(unchecked(seed * 92821 + 17)), out problem);
+                    Assert.IsNotNull(picked, "QL " + quality + ": " + problem);
+                    foreach (string hash in picked.Npcs!)
+                    {
+                        Assert.IsFalse(outOfMissions.Contains(hash), "QL " + quality + " side " + side + " seed " + seed
+                            + " picked " + hash + ", which Families.json takes out of missions.");
+                        Assert.IsTrue(inMissions.Contains(hash), "QL " + quality + " picked " + hash + ", which is no mission family.");
+                    }
+                    checkedMissions++;
+                }
+            }
+        }
+        Assert.IsTrue(checkedMissions > 0, "No rubika mission resolved.");
+        // Out of missions only: they still have their templates for every other spawn.
+        Assert.IsTrue(outOfMissions.All(data.HasMobTemplate), "A family taken out of missions lost its NPC template.");
+    }
+
+    /// <summary>
+    /// Monsters 4x or more the threat (health ratio times damage ratio) of the typical mission monster of their level,
+    /// taken out of Rubi-Ka terminal missions (team request 94): Slayerdroids, outpost guard robots, Sandcrawlers and others.
+    /// </summary>
+    static readonly string[] OverpoweredForMissions =
+    [
+        "HHCS", "PACS", "LMTH", "FOSA", "PILI", "DCRA", "CN10", "GHMI", "CN21", "FLOH",
+        "SUHU", "SLAY", "SCSA", "GAWF", "CN08", "OMSL", "CN19", "HAMM", "SD06", "BREI",
+        "SNAK", "TD05", "CN16", "SAND", "SUSK", "SCYW", "CN14", "ER01", "ER04", "QULI",
+    ];
+
+    /// <summary>The Families.json hashes with Mission true, and those with Mission false that have an NPC template.</summary>
+    static (HashSet<string> In, HashSet<string> Out) MissionFlags(GameDataStore data)
+    {
+        using JsonDocument families = JsonDocument.Parse(File.ReadAllText(Path.Combine(data.RootPath, "Dungeons", "Families.json")));
+        var inMissions = new HashSet<string>(StringComparer.Ordinal);
+        var outOfMissions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty family in families.RootElement.EnumerateObject())
+        {
+            if (!family.Value.TryGetProperty("Mission", out JsonElement mission))
+                continue;
+            if (mission.ValueKind == JsonValueKind.True)
+                inMissions.Add(family.Name);
+            else if (mission.ValueKind == JsonValueKind.False && data.HasMobTemplate(family.Name))
+                outOfMissions.Add(family.Name);
+        }
+        return (inMissions, outOfMissions);
+    }
+
     static void AssertSpawnsStayInRange(GameDataStore data, DungeonPopulationRoll fielding, int low, int high, Random roll, string what)
     {
         for (int spawn = 0; spawn < 60; spawn++)
