@@ -14,6 +14,12 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>A character in an organization: the org rank block follows.</summary>
         CharacterOrg = InfoPacket.Unknown1Flag | InfoPacket.ClanFlag,
 
+        /// <summary>
+        /// A character in an organization with the towers they planted listed (the items block, as in retail capture 0x47):
+        /// the client shows each one's PersonalModifier under "PersonalTowerModifiers" (GUI.dll 0x1003482c).
+        /// </summary>
+        CharacterOrgTower = CharacterOrg | InfoPacket.ItemsFlag,
+
         /// <summary>With the org's tower fields.</summary>
         CharacterOrgSite = CharacterOrg | InfoPacket.DestinationsFlag,
 

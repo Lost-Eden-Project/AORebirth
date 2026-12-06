@@ -985,8 +985,10 @@ namespace ZoneEngine_New.Core.Inventory
         /// (Mongo Slam! 100194: 2000 to 4000 by the caster's skill). Threat comes from the same sources as damage
         /// threat (NpcCharacter.OnDamaged): a player or a player's pet. True means the taunt was
         /// delivered; a pacified or evading NPC still keeps no hate. Negative amounts (detaunts) are not implemented.
-        /// The taunt is a hostile nano landing, so it first rolls the NPC's calm and other crowd control for a break as
-        /// a debuff landing does (bug #776: Mongo never broke a calm, because a taunt does no damage and is no buff).
+        /// The taunt is a hostile nano hitting the NPC, so it first rolls the NPC's calm and other crowd control for a
+        /// break as a nano attack does (ChanceOfBreakOnSpellAttack), not as a debuff landing (bug #776: Mongo never broke
+        /// a calm). Empowered Sleep 224133 and Contemplation 155577 never break on a debuff (0) but always on a nano
+        /// attack (100), and players expect Mongo to break them.
         /// </summary>
         static bool TauntNpc(Character target, Character? source, ItemSpell spell)
         {
@@ -1001,7 +1003,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (!spell.TryReadInt(0, out int amount) || amount <= 0)
                 return false;
 
-            npc.RollBuffBreaks(BuffBreakCause.Debuff, source);
+            npc.RollBuffBreaks(BuffBreakCause.SpellAttack, source);
 
             // A taunt is a loud pull (Gameplay.json socialAggro.tauntRadiusPercent), called from where the NPC stands now.
             npc.Brain.AddThreatFrom(source, amount, ZoneEngine_New.Core.Configuration.SocialCall.Taunt);
@@ -1367,6 +1369,12 @@ namespace ZoneEngine_New.Core.Inventory
             if (destPlayfield == source.Identity.Instance)
                 return false;
 
+            // A team playfield behind the door (Gameplay.json teamPlayfields: the Sector 7 ship) opens the team's copy
+            // instead of the door's shared instance; refused before the way back is written.
+            if (!TryResolveTeamCopy(player, source, destPlayfield, out int teamCopy, out bool toTeamPlayfield)
+                || teamCopy == source.Identity.Instance)
+                return false;
+
             Vector3 landing;
             Quaternion heading;
             if (landsOnLine)
@@ -1397,9 +1405,11 @@ namespace ZoneEngine_New.Core.Inventory
 
             // An interior or backyard behind a walk-in door is a per-door instance (live's proxy playfields); the
             // landing above was resolved on the interior's own geometry, which the instance shares.
-            int targetPlayfield = landsOnLine
-                ? destPlayfield
-                : ProxyPlayfieldIds.ResolveTarget(gameData, source.ResourceId, sourceDoor, destPlayfield);
+            int targetPlayfield = toTeamPlayfield
+                ? teamCopy
+                : landsOnLine
+                    ? destPlayfield
+                    : ProxyPlayfieldIds.ResolveTarget(gameData, source.ResourceId, sourceDoor, destPlayfield);
 
             source.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(player.Identity.Instance);
             return source.GetRequiredService<PlayfieldManager>().WithPlayfield(targetPlayfield, player, arrival =>
@@ -1474,18 +1484,25 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// Where a one-way terminal into <paramref name="destinationPlayfield"/> takes <paramref name="player"/>: the
-        /// playfield itself, or, for a Gameplay.json teamPlayfields entry, the player's team's copy
-        /// (<see cref="TeamPlayfieldCopies"/>), which every member of the team reaches and no other team does. False when
-        /// the playfield is a team playfield and the player is in no team, or every copy it may have is taken.
+        /// Where a one-way terminal or a door into <paramref name="destinationPlayfield"/> takes <paramref name="player"/>:
+        /// the playfield itself (<paramref name="isTeamPlayfield"/> false), or, for a Gameplay.json teamPlayfields entry,
+        /// the player's team's copy (<see cref="TeamPlayfieldCopies"/>), which every member of the team reaches and no
+        /// other team does. False when the playfield is a team playfield and the player is in no team, or every copy it may
+        /// have is taken.
         /// </summary>
         internal static bool TryResolveTeamCopy(Player player, Playfield source, int destinationPlayfield, out int target)
+            => TryResolveTeamCopy(player, source, destinationPlayfield, out target, out _);
+
+        internal static bool TryResolveTeamCopy(Player player, Playfield source, int destinationPlayfield, out int target,
+            out bool isTeamPlayfield)
         {
             target = destinationPlayfield;
+            isTeamPlayfield = false;
             if (source.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.TeamPlayfields is not { Count: > 0 } rules
                 || !rules.TryGetValue(destinationPlayfield, out ZoneEngine_New.Core.Configuration.GameplayTeamPlayfield? rule))
                 return true;
 
+            isTeamPlayfield = true;
             if (source.GetService<ZoneEngine_New.Core.Teams.TeamService>() is not { } teams
                 || !teams.TryGetTeamId(player, out int teamId, out _))
             {

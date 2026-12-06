@@ -29,6 +29,12 @@ namespace ZoneEngine_New.Core.Cities
         public string DirectorHash { get; set; } = "RDIR";
     }
 
+    /// <summary>
+    /// A city raid's group as a raid script spawn reads it: the members counted, their highest level, and the sums of
+    /// their levels and title levels. All zero with nobody.
+    /// </summary>
+    public readonly record struct RaidGroupLevels(int Members, int Highest, int LevelSum, int TitleLevelSum);
+
     public sealed partial class CityService
     {
         // The raid director running on each district, while it lives, and the character who started each director's raid.
@@ -79,24 +85,27 @@ namespace ZoneEngine_New.Core.Cities
         /// group that leaves, goes inside a building (another playfield) or dies counts no more. (0, 0) with nobody.
         /// </summary>
         public (int Members, int Highest) RaidGroup(NpcCharacter director, float range)
-            => RaidGroup(director, range, null);
+        {
+            RaidGroupLevels group = RaidGroup(director, range, null);
+            return (group.Members, group.Highest);
+        }
 
         /// <summary>
-        /// <see cref="RaidGroup(NpcCharacter, float)"/>, also filling <paramref name="levels"/> (cleared first) with each
-        /// counted member's level, ordered by character id so successive calls rotate over members the same way.
+        /// <see cref="RaidGroup(NpcCharacter, float)"/> with the counted members' level and title level sums, also filling
+        /// <paramref name="levels"/> (cleared first) with each counted member's level, ordered by character id.
         /// </summary>
-        public (int Members, int Highest) RaidGroup(NpcCharacter director, float range, List<(int Id, int Level)>? levels)
+        public RaidGroupLevels RaidGroup(NpcCharacter director, float range, List<(int Id, int Level)>? levels)
         {
             levels?.Clear();
             if (!_raidInitiators.TryGetValue(director.Identity.Instance, out int initiatorId)
                 || director.Playfield is not { } playfield
                 || !_playfields.Value.FindPlayer(initiatorId, out Player initiator))
-                return (0, 0);
+                return default;
 
             IEnumerable<int> ids = initiator.Playfield?.GetService<Teams.TeamService>()?.GetTeam(initiator) is { } team
                 ? team.MemberIds
                 : new[] { initiatorId };
-            int members = 0, highest = 0;
+            int members = 0, highest = 0, levelSum = 0, titleLevelSum = 0;
             double range2 = range * (double)range;
             foreach (int id in ids)
             {
@@ -108,10 +117,12 @@ namespace ZoneEngine_New.Core.Cities
                 members++;
                 int level = member.Stats.GetOrOne(CharacterStat.Level);
                 highest = Math.Max(highest, level);
+                levelSum += level;
+                titleLevelSum += member.Stats.GetOrOne(CharacterStat.TitleLevel);
                 levels?.Add((id, level));
             }
             levels?.Sort(static (a, b) => a.Id.CompareTo(b.Id));
-            return (members, highest);
+            return new RaidGroupLevels(members, highest, levelSum, titleLevelSum);
         }
 
         /// <summary>A raid is running on the district: its director lives.</summary>

@@ -36,8 +36,10 @@ namespace ZoneEngine_New.Core.Playfield
             rule = null!;
             int id = playfield.Identity.Instance;
             isCopy = TeamPlayfieldCopies.TryDecode(id, out int resource, out _);
+            // Not a copy: the listed playfield itself, or a door's shared instance of it (ProxyPlayfieldIds), which is
+            // entered only as copies too.
             if (!isCopy)
-                resource = id;
+                resource = playfield.ResourceId;
             return playfield.GetService<GameplaySettings>()?.TeamPlayfields is { Count: > 0 } rules
                 && rules.TryGetValue(resource, out rule!) && rule != null;
         }

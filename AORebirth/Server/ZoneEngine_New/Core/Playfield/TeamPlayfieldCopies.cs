@@ -42,7 +42,6 @@ namespace ZoneEngine_New.Core.Playfield
         static readonly Dictionary<int, Claim> s_byCopy = new();
 
         public static bool IsTeamCopy(int playfieldId) => playfieldId >= First && playfieldId < Cities.CityInsides.FirstPlayfield;
-
         public static bool TryCreate(int resourcePlayfieldId, int slot, out int copyId)
         {
             copyId = 0;

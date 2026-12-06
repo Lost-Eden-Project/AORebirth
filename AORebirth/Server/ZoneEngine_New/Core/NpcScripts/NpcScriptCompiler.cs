@@ -29,6 +29,9 @@ public sealed class NpcScriptCompiler
     public const int MaxWorldItemLifetimeSeconds = 3600;
     public const int MaxNpcLifetimeSeconds = 3600;
     public const int MaxSpawnCount = 12;
+
+    /// <summary>Most NPC hashes one SpawnNpc Hash list may pick among.</summary>
+    public const int MaxSpawnHashes = 8;
     public const float MaxSpawnRadius = 30f;
     public const int MaxSpawnLevelPercent = 200;
     public const int MaxCastDistance = 40;
@@ -999,21 +1002,58 @@ public sealed class NpcScriptCompiler
 
     /// <summary>
     /// <c>{ "Hash", "At" | "Offset"?, "Count"?, "Radius"?, "LifetimeSeconds"?, "DespawnWithOwner"?, "Level" | "LevelPercent"?, "JoinFight"?, "AttackOwner"? }</c>.
-    /// The hash is a constant or a $NpcHash param. DespawnWithOwner is true (at once), false (independent) or the
+    /// The hash is a constant, a $NpcHash param, or a list of constants each spawn picks one of. DespawnWithOwner is true (at once), false (independent) or the
     /// seconds the spawn outlives its owner's death, reset or despawn; default true. Tag names the spawns for the
     /// owner's AddDied handlers; several SpawnNpc may share one.
     /// </summary>
     void CompileSpawnNpc(JsonElement value, ProgramContext ctx)
     {
-        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Hash", out JsonElement hash) || hash.ValueKind != JsonValueKind.String)
+        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Hash", out JsonElement hash)
+            || hash.ValueKind is not (JsonValueKind.String or JsonValueKind.Array))
         {
             ctx.Error("SpawnNpc: needs { Hash, At? | Offset?, Count?, Radius?, LifetimeSeconds?, DespawnWithOwner?, Level?, JoinFight?, AttackOwner?, Tag? }");
             return;
         }
 
-        string hashText = (hash.GetString() ?? string.Empty).Trim();
+        // A list of hashes: each spawn takes one at random (a raid wave's mixed alien types). Constants only.
+        string[]? hashes = null;
+        if (hash.ValueKind == JsonValueKind.Array)
+        {
+            var list = new List<string>();
+            foreach (JsonElement item in hash.EnumerateArray())
+            {
+                string text = item.ValueKind == JsonValueKind.String ? (item.GetString() ?? string.Empty).Trim() : string.Empty;
+                if (text.Length == 0 || text.StartsWith('$'))
+                {
+                    ctx.Error("SpawnNpc: a Hash list holds NPC template hashes (no $params)");
+                    return;
+                }
+
+                if (!_gameData.HasMobTemplate(text))
+                {
+                    ctx.Error("SpawnNpc: no NPC template for hash '" + text + "'");
+                    return;
+                }
+
+                list.Add(text);
+            }
+
+            if (list.Count < 2 || list.Count > MaxSpawnHashes)
+            {
+                ctx.Error("SpawnNpc: a Hash list holds 2.." + MaxSpawnHashes + " hashes");
+                return;
+            }
+
+            hashes = list.ToArray();
+        }
+
+        string hashText = hashes?[0] ?? (hash.GetString() ?? string.Empty).Trim();
         int hashRef;
-        if (hashText.StartsWith('$'))
+        if (hashes != null)
+        {
+            hashRef = ctx.String(hashText);
+        }
+        else if (hashText.StartsWith('$'))
         {
             int slot = ctx.ParamSlot(hashText.Substring(1), ScriptParamType.NpcHash, out _);
             if (slot < 0)
@@ -1060,9 +1100,9 @@ public sealed class NpcScriptCompiler
         }
 
         int count = GetInt(value, "Count", 1);
-        if (count < 1 || count > MaxSpawnCount)
+        if (count < 0 || count > MaxSpawnCount)
         {
-            ctx.Error("SpawnNpc: Count must be 1.." + MaxSpawnCount);
+            ctx.Error("SpawnNpc: Count must be 1.." + MaxSpawnCount + ", or 0 with PerMember");
             return;
         }
 
@@ -1135,16 +1175,36 @@ public sealed class NpcScriptCompiler
 
         int perMember = GetInt(value, "PerMember", 0);
         float groupRange = (float)GetDouble(value, "GroupRange", 150);
-        bool levelFromGroup = false, levelPerMember = false;
-        int levelOffset = 0, levelMin = 1, levelMax = 300;
+        bool levelFromGroup = false, levelPerMember = false, levelAverage = false, addTitleLevels = false;
+        int levelOffset = 0, levelMin = 1, levelMax = 300, floorPercent = 0;
+        double offsetPercent = 0, spreadPercent = 0;
         if (value.TryGetProperty("LevelFromGroup", out JsonElement group))
         {
-            // { "Use": "Highest" | "Member", "Offset": -5, "Min": 1, "Max": 300 }
+            // { "Use": "Highest" | "Member" | "Average", "AddTitleLevels", "OffsetPercent", "Offset", "SpreadPercent",
+            //   "FloorPercentOfHighest", "Min", "Max" }
             string use = group.ValueKind == JsonValueKind.Object ? GetString(group, "Use") ?? "Highest" : string.Empty;
             levelPerMember = string.Equals(use, "Member", StringComparison.OrdinalIgnoreCase);
-            if (!levelPerMember && !string.Equals(use, "Highest", StringComparison.OrdinalIgnoreCase))
+            levelAverage = string.Equals(use, "Average", StringComparison.OrdinalIgnoreCase);
+            if (!levelPerMember && !levelAverage && !string.Equals(use, "Highest", StringComparison.OrdinalIgnoreCase))
             {
-                ctx.Error("SpawnNpc: LevelFromGroup is { \"Use\": \"Highest\" or \"Member\", \"Offset\", \"Min\", \"Max\" }");
+                ctx.Error("SpawnNpc: LevelFromGroup is { \"Use\": \"Highest\", \"Member\" or \"Average\", \"AddTitleLevels\", "
+                    + "\"OffsetPercent\", \"Offset\", \"SpreadPercent\", \"FloorPercentOfHighest\", \"Min\", \"Max\" }");
+                return;
+            }
+
+            addTitleLevels = GetBool(group, "AddTitleLevels", false);
+            if (addTitleLevels && levelPerMember)
+            {
+                ctx.Error("SpawnNpc: LevelFromGroup AddTitleLevels adds the whole group's title levels; not with Use Member");
+                return;
+            }
+
+            offsetPercent = GetDouble(group, "OffsetPercent", 0);
+            spreadPercent = GetDouble(group, "SpreadPercent", 0);
+            floorPercent = GetInt(group, "FloorPercentOfHighest", 0);
+            if (offsetPercent < -90 || offsetPercent > 100 || spreadPercent < 0 || spreadPercent > 50 || floorPercent < 0 || floorPercent > 100)
+            {
+                ctx.Error("SpawnNpc: LevelFromGroup OffsetPercent is -90..100, SpreadPercent 0..50, FloorPercentOfHighest 0..100");
                 return;
             }
 
@@ -1166,9 +1226,15 @@ public sealed class NpcScriptCompiler
             return;
         }
 
+        if (count == 0 && perMember == 0)
+        {
+            ctx.Error("SpawnNpc: Count 0 needs PerMember (Count 0 with PerMember 1: one spawn per member)");
+            return;
+        }
+
         var spec = new SpawnNpcSpec(at, count, radius, lifetime, ownerDelay, level, GetBool(value, "JoinFight", true), levelPercent, tag,
             perMember, levelFromGroup, levelOffset, levelMin, levelMax, groupRange, GetBool(value, "ServerOnly", false), levelPerMember,
-            GetBool(value, "AttackOwner", false));
+            GetBool(value, "AttackOwner", false), levelAverage, addTitleLevels, offsetPercent, spreadPercent, floorPercent, hashes);
         ctx.Spawns.Add(spec);
         ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnNpc, hashRef, centreRef, ctx.Spawns.Count - 1));
     }

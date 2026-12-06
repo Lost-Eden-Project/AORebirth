@@ -128,9 +128,11 @@ namespace ZoneEngine_New.Core.Configuration
         public GameplayMonsterAggDef MonsterAggDef { get; init; } = new();
 
         /// <summary>
-        /// Playfield id to its team copy rule: a one-way terminal (TeleportProxy2) into a listed playfield takes each team
-        /// to a copy of its own, and refuses a player in no team. Live: Penumbra's terminal into Alappaa (4336), "The portal
-        /// will open for you as soon as you find yourself in a team with your friends". Other ways in are not changed.
+        /// Playfield id to its team copy rule: a one-way terminal (TeleportProxy2) or a door (TeleportProxy, used or walked
+        /// into) into a listed playfield takes each team to a copy of its own, and refuses a player in no team. Live:
+        /// Penumbra's terminal into Alappaa (4336), "The portal will open for you as soon as you find yourself in a team
+        /// with your friends"; the crashed alien ship (6123) through its door in Sector 7's Unicorn camp (4468), "You need
+        /// to be in a team to enter this ship", a copy per run.
         /// </summary>
         public Dictionary<int, GameplayTeamPlayfield> TeamPlayfields { get; init; } = new();
 

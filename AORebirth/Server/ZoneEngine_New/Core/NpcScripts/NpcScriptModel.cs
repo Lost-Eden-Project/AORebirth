@@ -250,18 +250,30 @@ public enum NpcScriptTarget
 /// <param name="JoinFight">The spawn takes the owner's current target as its first hate.</param>
 /// <param name="LevelPercent">Spawn level as a percent of the owner's level, rounded, at least 1; 0 when unused.</param>
 /// <param name="Tag">Index into <see cref="NpcScriptProgram.Tags"/> the spawns carry for AddDied; -1 for none.</param>
-/// <param name="PerMember">One spawn more for each this many members of the raid group (0: none), read at the spawn.</param>
-/// <param name="LevelFromGroup">The level is the raid group's highest plus <paramref name="LevelOffset"/>, kept within
-/// <paramref name="LevelMin"/>..<paramref name="LevelMax"/>; with nobody in the group, <paramref name="LevelMin"/>.
-/// With <paramref name="LevelPerMember"/> each spawn instead takes the next member's level in turn.</param>
+/// <param name="PerMember">One spawn more for each this many members of the raid group (0: none), read at the spawn.
+/// With a <paramref name="Count"/> of 0 and PerMember 1, exactly one spawn per member.</param>
+/// <param name="LevelFromGroup">The level comes from the raid group (<see cref="NpcScriptRunner.GroupSpawnLevel"/>): its
+/// highest, a member's (<paramref name="LevelPerMember"/>) or its average (<paramref name="LevelAverage"/>), kept within
+/// <paramref name="LevelMin"/>..<paramref name="LevelMax"/>; with nobody in the group, <paramref name="LevelMin"/>.</param>
 /// <param name="GroupRange">The raid group counts members within this many metres of the spawning NPC.</param>
 /// <param name="ServerOnly">The spawn is never on any client (<see cref="Entities.NpcCharacter.ServerOnly"/>): a helper
 /// that only runs a script, such as a raid's ship fly-bys.</param>
-/// <param name="LevelPerMember">LevelFromGroup's <c>"Use": "Member"</c>: each spawn takes one raid group member's level
-/// plus <paramref name="LevelOffset"/>, the members taken in turn across every such spawn of the runner (ordered by
-/// character id), so a wave's support aliens match the levels of the players they came for.</param>
+/// <param name="LevelPerMember">LevelFromGroup's <c>"Use": "Member"</c>: the op's spawns take the raid group members'
+/// levels in turn, from the first member (ordered by character id) at every op, so a wave of one spawn per member gives
+/// each player one add at their own level.</param>
 /// <param name="AttackOwner">The spawn goes for the NPC that spawned it: that NPC is its first hate and target (in place
 /// of <paramref name="JoinFight"/>), as Alappaa's ambush waves go straight for Sheila Marlene, who fights back.</param>
+/// <param name="LevelAverage">LevelFromGroup's <c>"Use": "Average"</c>: the group's average level.</param>
+/// <param name="LevelAddTitleLevels">LevelFromGroup AddTitleLevels: every counted member's title level is added (a city
+/// raid General: average level plus each player's TL).</param>
+/// <param name="LevelOffsetPercent">LevelFromGroup OffsetPercent: the level is raised (or lowered) by this percent before
+/// <paramref name="LevelOffset"/> is added.</param>
+/// <param name="LevelSpreadPercent">LevelFromGroup SpreadPercent: the level is rolled evenly within this percent either
+/// way (a city raid hacker: the highest level, plus or minus 10%).</param>
+/// <param name="LevelFloorPercentOfHighest">LevelFromGroup FloorPercentOfHighest: the level is at least this percent of
+/// the group's highest, so low-level members cannot drag an average-levelled spawn down; 0 for no floor.</param>
+/// <param name="Hashes">Two or more NPC hashes: each spawn takes one of them at random (the op's own hash is the
+/// first); null for the op's single hash.</param>
 public readonly record struct SpawnNpcSpec(
     bool Absolute,
     int Count,
@@ -280,7 +292,13 @@ public readonly record struct SpawnNpcSpec(
     float GroupRange = 150f,
     bool ServerOnly = false,
     bool LevelPerMember = false,
-    bool AttackOwner = false);
+    bool AttackOwner = false,
+    bool LevelAverage = false,
+    bool LevelAddTitleLevels = false,
+    double LevelOffsetPercent = 0,
+    double LevelSpreadPercent = 0,
+    int LevelFloorPercentOfHighest = 0,
+    string[]? Hashes = null);
 
 /// <summary>
 /// What a SpawnNpc add remembers of the runner that spawned it, so its kill reaches that runner as AddDied. Only

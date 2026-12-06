@@ -1247,26 +1247,80 @@ public sealed class NpcScriptRunner
         return false;
     }
 
-    /// <summary>The raid group this NPC's raid counts (members, highest level); nobody when it runs no raid.</summary>
-    (int Members, int Highest) RaidGroup(float range, List<(int Id, int Level)>? levels = null)
+    /// <summary>The raid group this NPC's raid counts; nobody when it runs no raid.</summary>
+    Cities.RaidGroupLevels RaidGroup(float range, List<(int Id, int Level)>? levels = null)
     {
         levels?.Clear();
-        return _npc.Playfield?.GetService<Cities.CityService>()?.RaidGroup(_npc, range, levels) ?? (0, 0);
+        return _npc.Playfield?.GetService<Cities.CityService>()?.RaidGroup(_npc, range, levels) ?? default;
     }
 
     /// <summary>Members' levels for LevelFromGroup Member, reused across spawns.</summary>
     List<(int Id, int Level)>? _memberLevels;
 
-    /// <summary>The next member a LevelFromGroup Member spawn takes; runs on across ops so a wave's adds spread over the group.</summary>
-    int _memberTurn;
+    /// <summary>Spawns one SpawnNpc op makes: <see cref="SpawnNpcSpec.Count"/> plus one per <see cref="SpawnNpcSpec.PerMember"/> members.</summary>
+    internal static int SpawnCount(in SpawnNpcSpec spec, int members)
+        => spec.Count + (spec.PerMember > 0 ? members / spec.PerMember : 0);
 
     /// <summary>
-    /// LevelFromGroup Member: the level of the member whose <paramref name="turn"/> it is (turns wrap over the members)
-    /// plus <paramref name="offset"/>, clamped to <paramref name="min"/>..<paramref name="max"/>; <paramref name="min"/>
-    /// with nobody in the group.
+    /// The hash and level of spawn <paramref name="index"/> of one SpawnNpc op. <paramref name="hashPick"/> picks among
+    /// <see cref="SpawnNpcSpec.Hashes"/> (taken modulo their count); <paramref name="spreadRoll"/> (0..1) places a
+    /// SpreadPercent level within its range. A LevelFromGroup Member spawn takes member <paramref name="index"/>'s level,
+    /// wrapping over <paramref name="members"/>, so an op of one spawn per member gives every member one. Level null: the
+    /// op names none (the template's own, or the runner's Level / LevelPercent).
     /// </summary>
-    internal static int MemberSpawnLevel(IReadOnlyList<(int Id, int Level)> members, int turn, int offset, int min, int max)
-        => members.Count == 0 ? min : Math.Clamp(members[(int)((uint)turn % (uint)members.Count)].Level + offset, min, max);
+    internal static (string Hash, int? Level) PlanSpawn(in SpawnNpcSpec spec, string hash, int index, Cities.RaidGroupLevels group,
+        IReadOnlyList<(int Id, int Level)>? members, int hashPick, double spreadRoll)
+    {
+        if (spec.Hashes is { Length: > 0 } hashes)
+            hash = hashes[(int)((uint)hashPick % (uint)hashes.Length)];
+        if (!spec.LevelFromGroup)
+            return (hash, null);
+
+        int? memberLevel = spec.LevelPerMember && members is { Count: > 0 }
+            ? members[(int)((uint)index % (uint)members.Count)].Level
+            : null;
+        return (hash, GroupSpawnLevel(spec, group, memberLevel, spreadRoll));
+    }
+
+    /// <summary>
+    /// A LevelFromGroup spawn's level. The base is the group's highest, <paramref name="memberLevel"/> (Use Member) or the
+    /// average (Use Average); AddTitleLevels adds every member's title level; OffsetPercent then Offset adjust it;
+    /// SpreadPercent rolls it evenly within that percent either way (<paramref name="spreadRoll"/>, 0..1, picks the whole
+    /// level); FloorPercentOfHighest keeps it at least that percent of the highest; Min..Max clamps it, and is Min with
+    /// nobody in the group. Every step before the spread is unrounded; each rounding takes halves up.
+    /// </summary>
+    internal static int GroupSpawnLevel(in SpawnNpcSpec spec, Cities.RaidGroupLevels group, int? memberLevel, double spreadRoll)
+    {
+        if (group.Members <= 0)
+            return spec.LevelMin;
+
+        double level = spec.LevelPerMember ? memberLevel ?? group.Highest
+            : spec.LevelAverage ? (double)group.LevelSum / group.Members
+            : group.Highest;
+        if (spec.LevelAddTitleLevels)
+            level += group.TitleLevelSum;
+        level = level * (1 + (spec.LevelOffsetPercent / 100.0)) + spec.LevelOffset;
+
+        int result;
+        if (spec.LevelSpreadPercent > 0)
+        {
+            int low = RoundLevel(level * (1 - (spec.LevelSpreadPercent / 100.0)));
+            int high = RoundLevel(level * (1 + (spec.LevelSpreadPercent / 100.0)));
+            int pick = (int)(Math.Clamp(spreadRoll, 0, 1) * (high - low + 1));
+            result = Math.Min(high, low + pick);
+        }
+        else
+        {
+            result = RoundLevel(level);
+        }
+
+        if (spec.LevelFloorPercentOfHighest > 0)
+            result = Math.Max(result, RoundLevel(group.Highest * (spec.LevelFloorPercentOfHighest / 100.0)));
+        return Math.Clamp(result, spec.LevelMin, spec.LevelMax);
+    }
+
+    static int RoundLevel(double level)
+        => (int)Math.Clamp(Math.Round(level, MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);
 
     /// <summary><see cref="ScriptOpCode.SummonPet"/>.</summary>
     void DoSummonPet(ScriptOp op)
@@ -1301,8 +1355,10 @@ public sealed class NpcScriptRunner
         SpawnNpcSpec spec = _program.Spawns[op.C];
         PruneOwned();
         List<(int Id, int Level)>? memberLevels = spec.LevelPerMember ? _memberLevels ??= new List<(int Id, int Level)>() : null;
-        (int members, int highest) = spec.PerMember > 0 || spec.LevelFromGroup ? RaidGroup(spec.GroupRange, memberLevels) : (0, 0);
-        int count = spec.Count + (spec.PerMember > 0 ? members / spec.PerMember : 0);
+        Cities.RaidGroupLevels group = spec.PerMember > 0 || spec.LevelFromGroup ? RaidGroup(spec.GroupRange, memberLevels) : default;
+        int count = SpawnCount(spec, group.Members);
+        if (count <= 0)
+            return; // One per member, and nobody counts.
         int wanted = Math.Min(count, _program.MaxOwned - (_owned?.Count ?? 0));
         if (wanted <= 0)
         {
@@ -1311,18 +1367,18 @@ public sealed class NpcScriptRunner
         }
 
         SpawnService? spawns = playfield.GetService<SpawnService>();
-        int? level = spec.Level > 0 ? spec.Level : null;
+        int? fixedLevel = spec.Level > 0 ? spec.Level : null;
         if (spec.LevelPercent > 0)
-            level = Math.Max(1, (int)Math.Round(_npc.Stats.GetOrOne(CharacterStat.Level) * spec.LevelPercent / 100.0, MidpointRounding.AwayFromZero));
-        if (spec.LevelFromGroup)
-            level = members > 0 ? Math.Clamp(highest + spec.LevelOffset, spec.LevelMin, spec.LevelMax) : spec.LevelMin;
-        if (memberLevels != null)
-            level = MemberSpawnLevel(memberLevels, _memberTurn, spec.LevelOffset, spec.LevelMin, spec.LevelMax);
+            fixedLevel = Math.Max(1, (int)Math.Round(_npc.Stats.GetOrOne(CharacterStat.Level) * spec.LevelPercent / 100.0, MidpointRounding.AwayFromZero));
         IGameData gameData = playfield.GetRequiredService<IGameData>();
-        if (spawns == null
-            || !gameData.TryResolveMobTemplate(hash, level, out MobTemplate template)
-            || !NpcTemplateValidation.CanSpawn(template))
+        if (spawns == null)
             return;
+
+        // Each spawn's hash and level (a raid wave: one add per member at their level, of a random type); the template
+        // is resolved again only when they change from the previous spawn's.
+        string? resolvedHash = null;
+        int? resolvedLevel = null;
+        MobTemplate template = default!;
 
         Vector3 centre = _npc.Position;
         if (VectorValue(op.B) is Vector3 vector)
@@ -1350,30 +1406,28 @@ public sealed class NpcScriptRunner
                 at = new Vector3(centre.x + (spec.Radius * Math.Cos(angle)), centre.y, centre.z + (spec.Radius * Math.Sin(angle)));
             }
 
-            if (memberLevels != null)
+            int hashPick = spec.Hashes is { Length: > 1 } choices ? NextInt(0, choices.Length - 1) : 0;
+            double spreadRoll = spec.LevelSpreadPercent > 0 ? NextInt(0, 999_999) / 1_000_000.0 : 0;
+            (string spawnHash, int? planned) = PlanSpawn(spec, hash, i, group, memberLevels, hashPick, spreadRoll);
+            int? level = planned ?? fixedLevel;
+            if (resolvedHash == null || !string.Equals(resolvedHash, spawnHash, StringComparison.Ordinal) || resolvedLevel != level)
             {
-                // Each add is the next member's: its own level, so its own template band.
-                int memberLevel = MemberSpawnLevel(memberLevels, _memberTurn++, spec.LevelOffset, spec.LevelMin, spec.LevelMax);
-                if (memberLevel != level)
-                {
-                    if (!gameData.TryResolveMobTemplate(hash, memberLevel, out MobTemplate memberTemplate)
-                        || !NpcTemplateValidation.CanSpawn(memberTemplate))
-                        return;
-                    template = memberTemplate;
-                    level = memberLevel;
-                }
+                if (!gameData.TryResolveMobTemplate(spawnHash, level, out template) || !NpcTemplateValidation.CanSpawn(template))
+                    return;
+                resolvedHash = spawnHash;
+                resolvedLevel = level;
             }
 
             NpcCharacter add;
             try
             {
                 bool serverOnly = spec.ServerOnly;
-                add = spawns.SpawnMob(template, at, _npc.Rotation, level, SpawnSource.Script, spawnHash: hash,
+                add = spawns.SpawnMob(template, at, _npc.Rotation, level, SpawnSource.Script, spawnHash: spawnHash,
                     configure: serverOnly ? npc => npc.ServerOnly = true : null);
             }
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
             {
-                WarnSpawnOnce("cannot spawn '" + hash + "': " + exception.Message);
+                WarnSpawnOnce("cannot spawn '" + spawnHash + "': " + exception.Message);
                 return;
             }
 

@@ -1,0 +1,4 @@
+- Changed: City raid waves now send one alien for each player in the raid team, at that player's own level.
+- Changed: City raid hackers now arrive within about 10% of the team's highest level, either way.
+- Changed: The city raid General's level is now the team's average level plus every player's title level.
+- Fixed: Low-level characters now face city raid aliens at their own level instead of a level 50 to 68 minimum.

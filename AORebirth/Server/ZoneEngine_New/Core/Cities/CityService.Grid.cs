@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.Cities
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using System.Runtime.CompilerServices;
     using System.Security.Cryptography;
@@ -10,6 +11,7 @@ namespace ZoneEngine_New.Core.Cities
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
+    using ZoneEngine_New.Core.LandControl;
     using ZoneEngine_New.Core.Network;
 
     using PlayfieldInstance = ZoneEngine_New.Core.Playfield.Playfield;
@@ -18,15 +20,16 @@ namespace ZoneEngine_New.Core.Cities
 
     /// <summary>
     /// The Grid's Exit to Controller (pf 152 terminal C0480098, OnEnter OrganizationGrid): a window of the places the
-    /// character's organization can take it, as retail sends it (capture 20261130-015420Z). Today that is the
-    /// organization's city when its district has a Grid House; tower fields are not offered yet.
+    /// character's organization can take it, as retail sends it (capture 20261130-015420Z): first every tower field the
+    /// organization holds with a standing control tower (its district, the controller's QL and the field type), then the
+    /// organization's city when its district has a Grid House.
     /// <para>
     /// The window is a server-side offer, not a ticket. Each open remembers one window per character (a fresh random
     /// identity, the rows offered, the playfield and spot it opened at); the client's answer is honoured once, only with
     /// that identity and a row exactly as offered, only while the character is still on that playfield near that spot with
-    /// no move under way, and only if the district, the organization and the Grid House still hold when the answer comes.
-    /// Anything else is dropped. Nothing is paid or granted, so there is nothing to duplicate; what is guarded is where the
-    /// character can be sent from and to.
+    /// no move under way, and only if the organization still holds that destination when the answer comes (the district
+    /// and its Grid House, or the tower field and the same control tower). Anything else is dropped. Nothing is paid or
+    /// granted, so there is nothing to duplicate; what is guarded is where the character can be sent from and to.
     /// </para>
     /// </summary>
     public sealed partial class CityService
@@ -37,18 +40,32 @@ namespace ZoneEngine_New.Core.Cities
         /// <summary>How far from where the window opened its answer may still move the character, in metres.</summary>
         internal const float GridSelectRange = 10f;
 
+        /// <summary>A tower field row's identity type, as retail sends it; its instance is the control tower's.</summary>
+        internal const IdentityType GridTowerType = (IdentityType)0xC354;
+
+        /// <summary>How far from its control tower, towards the field's centre, a Grid move to a tower field lands, in metres.</summary>
+        internal const float GridTowerClearance = 8f;
+
         /// <summary>The window identity's type, as retail sends it; its instance is a fresh random number per window.</summary>
         const IdentityType GridWindowType = (IdentityType)4;
 
         /// <summary>The index GridSelected carries when the window closed without a choice.</summary>
         internal const int GridClosedIndex = -1;
 
-        const string NoGridDestinationText = "Your organization has no Grid House to take you to.";
+        const string NoGridDestinationText = "Your organization has no Grid House or control tower to take you to.";
         const string GridDestinationGoneText = "That Grid destination is no longer available.";
 
+        /// <summary>One row of a Grid window: the playfield and identity the client echoes back.</summary>
+        abstract record GridRow(int PlayfieldId, Identity Destination);
+
+        /// <summary>The organization's city, in front of its Grid House.</summary>
+        sealed record CityGridRow(int PlayfieldId, Identity Destination, long HouseId, int ControllerIndex) : GridRow(PlayfieldId, Destination);
+
+        /// <summary>A tower field the organization holds, beside its control tower.</summary>
+        sealed record TowerGridRow(int PlayfieldId, Identity Destination, int Site, long ControllerId) : GridRow(PlayfieldId, Destination);
+
         /// <summary>One open Grid window: what was offered, and where.</summary>
-        sealed record GridWindow(int Token, PlayfieldInstance Playfield, Vector3 OpenedAt, long HouseId, int CityPlayfieldId,
-            int ControllerIndex, Identity Destination);
+        sealed record GridWindow(int Token, PlayfieldInstance Playfield, Vector3 OpenedAt, IReadOnlyList<GridRow> Rows);
 
         // Per player object, so a window never outlives the login it was opened for.
         readonly ConditionalWeakTable<Player, GridWindow> _gridWindows = new();
@@ -60,24 +77,46 @@ namespace ZoneEngine_New.Core.Cities
         public bool OpenGridDestinations(Player player)
         {
             ArgumentNullException.ThrowIfNull(player);
-            if (!Enabled || player.Session == null || player.Playfield is not PlayfieldInstance playfield)
+            if (player.Session == null || player.Playfield is not PlayfieldInstance playfield)
+                return false;
+            LandControlService? landControl = playfield.GetService<LandControlService>();
+            if (!Enabled && landControl is not { Enabled: true })
                 return false;
 
             _gridWindows.Remove(player);
-            if (!TryGridHouse(player.Organization?.Id ?? 0, out CityPlotState plot, out CityControllerDefinition controller, out CityHouse house))
+            int organizationId = player.Organization?.Id ?? 0;
+            var rows = new List<GridRow>();
+            var destinations = new List<GridDestination>();
+            foreach (GridTowerSite site in landControl?.GridSites(organizationId) ?? [])
+            {
+                var destination = new Identity(GridTowerType, unchecked((int)site.Controller.TowerId));
+                rows.Add(new TowerGridRow(site.Site.PlayfieldId, destination, site.Site.Site, site.Controller.TowerId));
+                destinations.Add(new GridDestination
+                {
+                    Unknown1 = site.Site.PlayfieldId, Identity = destination, Name = site.Site.District,
+                    Unknown2 = site.ControllerQuality, Unknown3 = site.FieldType
+                });
+            }
+
+            if (Enabled && TryGridHouse(organizationId, out CityPlotState plot, out CityControllerDefinition controller, out CityHouse house))
+            {
+                var destination = new Identity((IdentityType)CityIdentityType, controller.CityInstance);
+                rows.Add(new CityGridRow(plot.PlayfieldId, destination, house.HouseId, plot.ControllerIndex));
+                destinations.Add(new GridDestination { Unknown1 = plot.PlayfieldId, Identity = destination, Name = CityGridTerminalName });
+            }
+
+            if (rows.Count == 0)
             {
                 SendText(player, NoGridDestinationText);
                 return true;
             }
 
             int token = RandomNumberGenerator.GetInt32(1, int.MaxValue);
-            var destination = new Identity((IdentityType)CityIdentityType, controller.CityInstance);
-            _gridWindows.AddOrUpdate(player, new GridWindow(token, playfield, player.Position, house.HouseId, plot.PlayfieldId,
-                plot.ControllerIndex, destination));
+            _gridWindows.AddOrUpdate(player, new GridWindow(token, playfield, player.Position, rows));
             player.Session.Send(new GridDestinationSelectMessage
             {
                 Identity = player.Identity,
-                Destinations = [new GridDestination { Unknown1 = plot.PlayfieldId, Identity = destination, Name = CityGridTerminalName }],
+                Destinations = destinations,
                 Unknown = 1,
                 Token = new Identity(GridWindowType, token)
             });
@@ -98,35 +137,47 @@ namespace ZoneEngine_New.Core.Cities
                 return;
 
             int id = player.Identity.Instance;
-            // Only the row offered, under the window it was offered in. There is one row today: the city at index 0.
-            if (message.Token.Type != GridWindowType || message.Token.Instance != window.Token || message.Index != 0
-                || message.Playfield != window.CityPlayfieldId || message.Destination != window.Destination)
+            // Only a row offered, under the window it was offered in, as it was offered.
+            GridRow? row = message.Index >= 0 && message.Index < window.Rows.Count ? window.Rows[message.Index] : null;
+            if (message.Token.Type != GridWindowType || message.Token.Instance != window.Token || row == null
+                || message.Playfield != row.PlayfieldId || message.Destination != row.Destination)
             {
                 _logger.Warn("Grid destination refused character=" + id + ": the answer does not match the window it was sent");
                 return;
             }
 
             // Still standing at the Exit to Controller: an open window is no way out of another playfield or a fight.
-            if (!Enabled || player.Session is not { IsTransferring: false } || player.IsDead
+            if (player.Session is not { IsTransferring: false } || player.IsDead
                 || !ReferenceEquals(player.Playfield, window.Playfield) || Distance(player.Position, window.OpenedAt) > GridSelectRange)
             {
                 _logger.Info("Grid destination dropped character=" + id + ": moved away from the Exit to Controller");
                 return;
             }
 
-            // The district, the organization and the Grid House as they are now, not as they were when the window opened.
-            if (!TryGridHouse(player.Organization?.Id ?? 0, out CityPlotState plot, out _, out CityHouse house)
-                || house.HouseId != window.HouseId || plot.PlayfieldId != window.CityPlayfieldId || plot.ControllerIndex != window.ControllerIndex
-                || !TryGridLanding(plot, house, out Vector3 landing, out Quaternion heading))
+            // The destination as it is now, not as it was when the window opened.
+            int organizationId = player.Organization?.Id ?? 0;
+            Vector3 landing = null!;
+            Quaternion heading = null!;
+            bool stands = row switch
+            {
+                CityGridRow city => Enabled && TryGridHouse(organizationId, out CityPlotState plot, out _, out CityHouse house)
+                    && house.HouseId == city.HouseId && plot.PlayfieldId == city.PlayfieldId && plot.ControllerIndex == city.ControllerIndex
+                    && TryGridLanding(plot, house, out landing, out heading),
+                TowerGridRow tower => window.Playfield.GetService<LandControlService>() is { } landControl
+                    && landControl.TryGridSite(organizationId, tower.PlayfieldId, tower.Site, tower.ControllerId, out GridTowerSite site)
+                    && TryTowerLanding(site, out landing, out heading),
+                _ => false
+            };
+            if (!stands)
             {
                 SendText(player, GridDestinationGoneText);
                 return;
             }
 
             PlayfieldInstance source = window.Playfield;
-            int cityPlayfield = plot.PlayfieldId;
-            _logger.Info("Grid destination character=" + id + " to city playfield=" + cityPlayfield + " house=" + house.HouseId);
-            _playfields.Value.WithPlayfield(cityPlayfield, player, arrival =>
+            int destinationPlayfield = row.PlayfieldId;
+            _logger.Info("Grid destination character=" + id + " to playfield=" + destinationPlayfield + " " + row.Destination);
+            _playfields.Value.WithPlayfield(destinationPlayfield, player, arrival =>
             {
                 if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session || player.IsDead)
                     return;
@@ -175,6 +226,24 @@ namespace ZoneEngine_New.Core.Cities
             (Vector3 position, heading) = Place(template, house.Rotation, door.X, door.Y, door.Z, door.Turn, baseX, baseY, baseZ);
             landing = WorldSimulation.PortalDoorLandingResolver.LandingInFront(position, heading,
                 WorldSimulation.PortalDoorLandingResolver.ExitDoorClearance);
+            return true;
+        }
+
+        /// <summary>
+        /// Beside the tower field's control tower, <see cref="GridTowerClearance"/> towards the field's centre and facing it,
+        /// on the ground there (the tower's own height when the playfield has no terrain).
+        /// </summary>
+        bool TryTowerLanding(GridTowerSite site, out Vector3 landing, out Quaternion heading)
+        {
+            LandControlTower controller = site.Controller;
+            double dx = site.Site.CentreX - controller.X, dz = site.Site.CentreZ - controller.Z;
+            double yaw = dx * dx + dz * dz < 1 ? 0 : Math.Atan2(dx, dz);
+            heading = new Quaternion(0, Math.Sin(yaw / 2.0), 0, Math.Cos(yaw / 2.0));
+            landing = WorldSimulation.PortalDoorLandingResolver.LandingInFront(new Vector3(controller.X, controller.Y, controller.Z), heading,
+                GridTowerClearance);
+            if (_gameData.GetPlayfieldGeometry(site.Site.PlayfieldId).Collision?.Terrain is { } terrain
+                && terrain.TryGetHeight((float)landing.x, (float)landing.z, out float ground))
+                landing = new Vector3(landing.x, ground, landing.z);
             return true;
         }
 

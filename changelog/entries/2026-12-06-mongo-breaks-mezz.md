@@ -1,0 +1,1 @@
+- Fixed: Mongo and other taunts now wake calmed and mezzed monsters they reach, including Empowered Sleep and Contemplation, and the woken monsters go for the taunter.

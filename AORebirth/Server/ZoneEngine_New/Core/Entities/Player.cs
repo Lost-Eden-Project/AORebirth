@@ -3644,10 +3644,14 @@ namespace ZoneEngine_New.Core.Entities
             // strings (often empty). Unique name already arrives in SCFU.Name.
             // An organization member's info carries the org block: its rank name (retail captures 0x43 / 0x47: "Veteran",
             // "Applicant"), then the member's city (0 without one). Without it the info window shows no rank.
+            // A planter's info also lists the towers whose personal modifiers they carry (only an org member owns towers).
             Organizations.PlayerOrganization? organization = Organization;
+            AcgItem[] towers = organization == null ? []
+                : Playfield?.GetService<LandControl.LandControlService>()?.PersonalTowerItems(Identity.Instance) ?? [];
             InfoPacketMessage message = BuildCharacterInfoPacket(
                 0,
-                organization != null ? InfoPacketType.CharacterOrg : InfoPacketType.Character,
+                organization == null ? InfoPacketType.Character
+                    : towers.Length > 0 ? InfoPacketType.CharacterOrgTower : InfoPacketType.CharacterOrg,
                 FirstName,
                 LastName);
             InfoPacket info = message.Info;
@@ -3656,6 +3660,9 @@ namespace ZoneEngine_New.Core.Entities
                 info.ClanLevel = organization.RankName ?? string.Empty;
                 info.ClanCity = 0;
             }
+
+            if (towers.Length > 0)
+                info.Items = [.. towers];
             Logger.Info(
                 string.Format(
                     CultureInfo.InvariantCulture,

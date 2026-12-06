@@ -204,22 +204,32 @@
           "additionalProperties": false,
           "required": ["Hash"],
           "properties": {
-            "Hash": { "type": "string", "minLength": 1, "description": "An NPC template hash or a $NpcHash param." },
+            "Hash": {
+              "description": "An NPC template hash, a $NpcHash param, or a list of 2..8 template hashes each spawn picks one of at random.",
+              "oneOf": [
+                { "type": "string", "minLength": 1 },
+                { "type": "array", "minItems": 2, "maxItems": 8, "items": { "type": "string", "minLength": 1, "pattern": "^[^$]" } }
+              ]
+            },
             "At": { "$ref": "#/$defs/vector3", "description": "World position of the centre." },
             "Offset": {
               "description": "Centre relative to the NPC, in its frame: [x, y, z] or a $Vector3 param (one city's landing point for a raid director bound per playfield).",
               "oneOf": [ { "$ref": "#/$defs/vector3" }, { "$ref": "#/$defs/paramRef" } ]
             },
-            "Count": { "type": "integer", "minimum": 1, "maximum": 12, "default": 1, "description": "Above 1 needs Radius: the spawns stand evenly on that circle, from a random start angle." },
+            "Count": { "type": "integer", "minimum": 0, "maximum": 12, "default": 1, "description": "Above 1 needs Radius: the spawns stand evenly on that circle, from a random start angle. 0 only with PerMember (Count 0, PerMember 1: one spawn per member)." },
             "PerMember": { "type": "integer", "minimum": 0, "default": 0, "description": "One more spawn for every this many members of the raid group (the team of the character who started the city raid, alive and within GroupRange of the NPC). 0: none." },
             "GroupRange": { "type": "number", "exclusiveMinimum": 0, "default": 150, "description": "Metres from the NPC within which a raid group member counts for PerMember and LevelFromGroup." },
             "LevelFromGroup": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Spawn level from the raid group, plus Offset, clamped to Min..Max; Min when nobody counts. Highest: the group's highest level. Member: each spawn takes the next member's level in turn (ordered by character id, continuing across the script's spawns), so adds match the players they came for. Not with Level or LevelPercent.",
+              "description": "Spawn level from the raid group, clamped to Min..Max; Min when nobody counts. Highest: the group's highest level. Member: the op's spawns take the members' levels in turn, from the first member (ordered by character id) at every op, so Count 0 with PerMember 1 gives each player one add at their level. Average: the group's average level. Then AddTitleLevels, OffsetPercent, Offset, SpreadPercent and FloorPercentOfHighest apply in that order. Not with Level or LevelPercent.",
               "properties": {
-                "Use": { "type": "string", "enum": ["Highest", "Member"], "default": "Highest" },
+                "Use": { "type": "string", "enum": ["Highest", "Member", "Average"], "default": "Highest" },
+                "AddTitleLevels": { "type": "boolean", "default": false, "description": "Adds every counted member's title level (a raid General: average level plus each player's TL). Not with Use Member." },
+                "OffsetPercent": { "type": "number", "minimum": -90, "maximum": 100, "default": 0, "description": "Raises (or lowers) the level by this percent, before Offset." },
                 "Offset": { "type": "integer", "default": 0 },
+                "SpreadPercent": { "type": "number", "minimum": 0, "maximum": 50, "default": 0, "description": "Rolls the level evenly within this percent either way (a raid hacker: the highest level plus or minus 10%)." },
+                "FloorPercentOfHighest": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0, "description": "The level is at least this percent of the group's highest, so low-level members cannot drag it down. 0: no floor." },
                 "Min": { "type": "integer", "minimum": 1, "default": 1 },
                 "Max": { "type": "integer", "minimum": 1, "default": 300 }
               }

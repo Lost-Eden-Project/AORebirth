@@ -25,14 +25,23 @@ namespace ZoneEngine_New.Core.LandControl
         /// (Delmus: the planter, globally, while they own the tower).
         /// </summary>
         internal IReadOnlyList<ItemTemplate> PersonalTemplates(int characterId)
-        {
-            var templates = new List<ItemTemplate>();
-            foreach (LandControlSiteState state in _sites.Values)
-                foreach (LandControlTower tower in state.StandingTowers)
-                    if (tower.PlantedBy == characterId && state.IsPlanted)
-                        templates.Add(_items.CreateTemplate(tower.ItemLowId, tower.ItemHighId, tower.Quality));
-            return templates;
-        }
+            => PersonalTowers(characterId).Select(t => _items.CreateTemplate(t.ItemLowId, t.ItemHighId, t.Quality)).ToList();
+
+        /// <summary>
+        /// The character's inspect window items (InfoPacket flag 4): the towers whose PersonalModifier they carry. The client
+        /// lists each one under "PersonalTowerModifiers" with its name and tower type (GUI.dll character info 0x1003482c,
+        /// event 0x1A). A tower without a PersonalModifier (a controller) would print nothing, so it is not sent. Empty when
+        /// land control is off.
+        /// </summary>
+        internal AcgItem[] PersonalTowerItems(int characterId)
+            => !Enabled ? [] : PersonalTowers(characterId)
+                .Where(t => _items.CreateTemplate(t.ItemLowId, t.ItemHighId, t.Quality).SpellList.ContainsKey(EventType.PersonalModifier))
+                .Select(t => new AcgItem { LowId = t.ItemLowId, HighId = t.ItemHighId, Quality = t.Quality }).ToArray();
+
+        /// <summary>Every tower the character planted that stands on a planted site, in tower order.</summary>
+        IEnumerable<LandControlTower> PersonalTowers(int characterId)
+            => _sites.Values.Where(s => s.IsPlanted).SelectMany(s => s.StandingTowers)
+                .Where(t => t.PlantedBy == characterId).OrderBy(t => t.TowerId);
 
         /// <summary>On the player's tick: the planter's personal tower modifiers from the cache.</summary>
         void ApplyPersonal(Player player)
@@ -222,8 +231,9 @@ namespace ZoneEngine_New.Core.LandControl
             LandControlSiteState state = SiteState(tower.PlayfieldId, tower.Site);
             string owner = state.OrganizationName;
             string created = state.PlantedAtUtc?.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+            // A controller's client appends "Time until suppression field changes ..." to this text with no break of its own.
             info.Info = "Organization: " + owner + (tower.IsController ? "\nCreated at UTC: " + created : string.Empty)
-                + "\nAlignment: " + SideName(state.Side) + PersonalBenefitsText(tower, state);
+                + "\nAlignment: " + SideName(state.Side) + (tower.IsController ? "\n" : string.Empty);
             if (tower.IsController && _catalog.TryGetSite(tower.PlayfieldId, tower.Site, out LandControlSite site) && state.PlantedAtUtc is { } planted)
             {
                 DateTime now = DateTime.UtcNow;
@@ -241,54 +251,6 @@ namespace ZoneEngine_New.Core.LandControl
             }
 
             return message;
-        }
-
-        /// <summary>
-        /// The inspect window's personal benefits: what a tower's PersonalModifier gives its planter everywhere, at the
-        /// tower's QL (<see cref="PersonalTemplates"/>). A controller has none of its own, so it lists every standing tower of
-        /// its site that gives one; any other tower lists its own. Empty when there are none.
-        /// </summary>
-        string PersonalBenefitsText(TowerNpc tower, LandControlSiteState state)
-        {
-            IEnumerable<(int Low, int High, int Quality)> sources = !tower.IsController ? [(tower.ItemLowId, tower.ItemHighId, tower.Quality)]
-                : state.IsPlanted ? state.StandingTowers.OrderBy(t => t.TowerId).Select(t => (t.ItemLowId, t.ItemHighId, t.Quality))
-                : [];
-            var lines = new System.Text.StringBuilder();
-            foreach ((int low, int high, int quality) in sources)
-            {
-                ItemTemplate template = _items.CreateTemplate(low, high, quality);
-                if (!template.SpellList.TryGetValue(EventType.PersonalModifier, out List<ItemSpell>? spells))
-                    continue;
-                string effects = string.Join(", ", spells.Select(DescribePersonal).OfType<string>());
-                if (effects.Length == 0)
-                    continue;
-                lines.Append('\n');
-                if (tower.IsController)
-                {
-                    string name = _templates.TryGet(low, out ItemTemplate named) && !string.IsNullOrEmpty(named.Name) ? named.Name : template.Name;
-                    lines.Append(name).Append(" (QL ").Append(quality).Append("): ");
-                }
-
-                lines.Append(effects);
-            }
-
-            return lines.Length == 0 ? string.Empty : "\n\nPersonal benefits (to the planter):" + lines;
-        }
-
-        /// <summary>One PersonalModifier function as the planter gets it ("Max Health +750"); null for one that adds no stat.</summary>
-        string? DescribePersonal(ItemSpell spell)
-        {
-            if (!spell.TryReadInt(0, out int stat) || !spell.TryReadInt(1, out int value) || value == 0
-                || stat is (int)CharacterStat.Health or (int)CharacterStat.Cash)
-                return null;
-            string text = _statNames.Value.Name(stat) + " " + value.ToString("+0;-0", System.Globalization.CultureInfo.InvariantCulture);
-            if (spell.Is(FunctionType.Modify))
-                return text;
-            if (spell.Is(FunctionType.ModifyPercentage))
-                return text + "%";
-            if (spell.Is(FunctionType.ScalingModify))
-                return text + " at level 200";
-            return null;
         }
     }
 }

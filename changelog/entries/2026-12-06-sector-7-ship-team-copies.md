@@ -1,0 +1,2 @@
+- Changed: Each team that enters the crashed alien ship in Sector 7 now gets a ship of its own, fresh for every run.
+- Changed: Leaving the team inside the crashed alien ship puts you back outside its door.

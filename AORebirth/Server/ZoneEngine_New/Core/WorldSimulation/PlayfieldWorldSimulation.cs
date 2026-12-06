@@ -914,16 +914,24 @@
             if (destPlayfieldId <= 0 || destPlayfieldId == source.Identity.Instance)
                 return;
 
-            // Walking into a door that records a way back opens that door's own instance of the interior, as using the
-            // door does. The landing stays resolved on the interior's geometry, which the instance shares.
-            if (crossing.Trigger.RecordsReturn && crossing.Trigger.LandingKind == PortalLandingKind.DoorDynel)
-                destPlayfieldId = ZoneEngine_New.Core.Playfield.ProxyPlayfieldIds.ResolveTarget(
-                    _gameData, source.ResourceId, crossing.Trigger.DynelInstance, destPlayfieldId);
-
             IZoneSession? session = player.Session;
             // A move already on its way (the door used and walked into in the same tick) carries the character.
             if (session == null || session.IsTransferring)
                 return;
+
+            // A team playfield (Gameplay.json teamPlayfields: the Sector 7 ship behind its door) opens the team's copy, as
+            // using the door does; a player it refuses stays. Otherwise walking into a door that records a way back opens
+            // that door's own instance of the interior. The landing stays resolved on the interior's geometry, which the
+            // copy or instance shares.
+            if (!Inventory.ItemUseFunctions.TryResolveTeamCopy(player, source, destPlayfieldId, out int teamCopy,
+                    out bool toTeamPlayfield)
+                || teamCopy == source.Identity.Instance)
+                return;
+            if (toTeamPlayfield)
+                destPlayfieldId = teamCopy;
+            else if (crossing.Trigger.RecordsReturn && crossing.Trigger.LandingKind == PortalLandingKind.DoorDynel)
+                destPlayfieldId = ZoneEngine_New.Core.Playfield.ProxyPlayfieldIds.ResolveTarget(
+                    _gameData, source.ResourceId, crossing.Trigger.DynelInstance, destPlayfieldId);
 
             int id = player.Identity.Instance;
             _zoneGraceUntil[id] = now + ZoneGrace.OnZone(id, now, source.Identity.Instance, destPlayfieldId);

@@ -1,0 +1,3 @@
+- Changed: Inspecting a player who planted towers now lists each tower's personal bonus to its planter.
+- Removed: Tower inspect windows no longer list the planter's personal bonuses.
+- Fixed: A control tower's inspect window now shows the suppression field timer on its own line.

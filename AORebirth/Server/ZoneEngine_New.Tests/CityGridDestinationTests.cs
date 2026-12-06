@@ -312,7 +312,8 @@ public sealed partial class CityPlotTests
         readonly ServiceProvider _services;
         readonly ZoneEngine_New.Core.Playfield.Playfield? _left;
 
-        internal GridScene(Rig rig, Player player)
+        /// <param name="landControl">The engine's land control service, as every playfield's services carry it; none when null.</param>
+        internal GridScene(Rig rig, Player player, ZoneEngine_New.Core.LandControl.LandControlService? landControl = null)
         {
             _rig = rig;
             _player = player;
@@ -336,10 +337,13 @@ public sealed partial class CityPlotTests
             Set(Grid, "_dynelRegistry", registry);
             Set(Grid, "_logger", rig.Log);
             Set(Grid, "<Geometry>k__BackingField", geometry);
-            _services = new ServiceCollection().AddSingleton(registry).AddSingleton(rig.Cities).AddSingleton<IGameData>(data)
+            IServiceCollection services = new ServiceCollection().AddSingleton(registry).AddSingleton(rig.Cities).AddSingleton<IGameData>(data)
                 .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(GridPlayfield, null))
                 .AddSingleton(new WorldSimulationAccess { Instance = _world })
-                .AddSingleton(Fake<IInventoryRepository>()).AddSingleton<IItemBuilder>(new Items()).BuildServiceProvider();
+                .AddSingleton(Fake<IInventoryRepository>()).AddSingleton<IItemBuilder>(new Items());
+            if (landControl != null)
+                services.AddSingleton(landControl);
+            _services = services.BuildServiceProvider();
             Set(Grid, "_serviceProvider", _services);
 
             _left = player.Playfield;

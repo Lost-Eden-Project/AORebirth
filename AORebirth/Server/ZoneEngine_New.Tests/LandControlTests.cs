@@ -449,7 +449,7 @@ public sealed partial class CityPlotTests
     // ------------------------------------------------------------------------------------------------ inspect
 
     [TestMethod]
-    public void AControllersInspectListsThePersonalBenefitsOfItsSitesTowers()
+    public void ThePlantersInspectListsTheirTowersAndATowersInspectDoesNot()
     {
         using var rig = new LandRig();
         // As items.dat has Guardian Conductor of Life 202945 (QL 200): PersonalModifier Modify MaxHealth 750, for its planter.
@@ -476,8 +476,8 @@ public sealed partial class CityPlotTests
             Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = standingController.TowerId,
             TowerType = TowerTypes.Controller, Quality = 200, ItemLowId = ControllerItem, ItemHighId = ControllerItem, PlantedBy = LcLeaderId,
         };
-        StringAssert.DoesNotMatch(controllerNpc.BuildInfoPacket().Info.Info, new System.Text.RegularExpressions.Regex("Personal benefits"),
-            "a controller alone gives no personal benefit");
+        InfoPacket memberBefore = rig.Member.BuildInfoPacket().Info;
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, memberBefore.Flags, "no tower planted, no items block");
 
         Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 200);
         rig.Member.Position = new Vector3(140, 10, 100);
@@ -485,19 +485,36 @@ public sealed partial class CityPlotTests
         rig.Settle();
         Assert.AreEqual(1, rig.Member.LandControlPersonal.Count, "the planter carries the tower's personal modifier");
 
-        var names = ZoneEngine_New.Core.Helpers.ClientStatNames.Load(GameDataPaths.ResolveRuntimeRoot());
-        string benefit = names.Name((int)CharacterStat.MaxHealth) + " +750, " + names.Name((int)CharacterStat.MaxNanoEnergy) + " +750";
-        string controllerInfo = controllerNpc.BuildInfoPacket().Info.Info;
-        StringAssert.Contains(controllerInfo, "Personal benefits (to the planter):\nGuardian Conductor of Life (QL 200): " + benefit,
-            "the controller lists the site's towers' personal benefits");
+        // The planter's own inspect carries the tower (the client prints its PersonalModifier under PersonalTowerModifiers).
+        InfoPacket member = rig.Member.BuildInfoPacket().Info;
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrgTower, member.Flags, "org member with towers");
+        Assert.AreEqual(InfoPacket.ItemsFlag, member.Flags & InfoPacket.ItemsFlag, "the client reads the items block on bit 0x04");
+        AcgItem listed = member.Items.Single();
+        Assert.AreEqual((TurretItem, TurretItem, 200), (listed.LowId, listed.HighId, listed.Quality), "the planted turret at its QL");
+        Assert.AreEqual("Member", member.ClanLevel, "the org rank still follows");
 
+        // The leader planted the controller only: it has no PersonalModifier, so nothing is listed.
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, rig.Leader.BuildInfoPacket().Info.Flags, "a controller is not sent");
+
+        // The towers' own inspect windows carry no personal benefits text; the controller's ends on a break before the gas line.
+        string controllerInfo = controllerNpc.BuildInfoPacket().Info.Info;
+        StringAssert.DoesNotMatch(controllerInfo, new System.Text.RegularExpressions.Regex("Personal benefits"));
+        StringAssert.EndsWith(controllerInfo, "\n", "the client appends the gas timer straight after the text");
         LandControlTower standingTurret = rig.LandControl.CachedSite(LcPlayfield, LcSite).StandingTowers.Single(t => t.TowerType == TowerTypes.Turret);
         var turretNpc = new TowerNpc(new Identity(IdentityType.SimpleChar, 77003), rig.ItemBuilder)
         {
             Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = standingTurret.TowerId,
             TowerType = TowerTypes.Turret, Quality = 200, ItemLowId = TurretItem, ItemHighId = TurretItem, PlantedBy = LcMemberId,
         };
-        StringAssert.EndsWith(turretNpc.BuildInfoPacket().Info.Info, "Personal benefits (to the planter):\n" + benefit, "a tower lists its own");
+        InfoPacket turretInfo = turretNpc.BuildInfoPacket().Info;
+        StringAssert.DoesNotMatch(turretInfo.Info, new System.Text.RegularExpressions.Regex("Personal benefits"));
+        Assert.AreEqual(TurretItem, turretInfo.Items.Single().LowId, "the tower still lists its own item");
+
+        // A tower that comes down leaves the planter's inspect.
+        rig.Store.Put(Planted(LcSite, 200, DateTime.UtcNow, [], version: 90));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, rig.Member.BuildInfoPacket().Info.Flags, "the turret is gone from the member's inspect");
     }
 
     [TestMethod]
@@ -536,6 +553,33 @@ public sealed partial class CityPlotTests
         var org =controllerNpc.BuildInfoPacket().Info;
         Assert.AreEqual(0, org.Gas, "5% changes to 75%");
         Assert.IsTrue(org.GasSeconds is > 1790 and <= 1800, "got " + org.GasSeconds);
+    }
+
+    [TestMethod]
+    public void ATowerListEntryNamesItsRealTowerSoTheClientSwapsTheDummyForIt()
+    {
+        // Retail capture 2026-12-06 (running up to a Control Tower - Omni, then zoning): PlayfieldAllTowers lists every tower
+        // as a dummy keyed 0xC354:<tower instance> naming the real tower's SimpleChar; the client draws the dummy until that
+        // SimpleChar's full update arrives in range and hides it while the real tower is in view.
+        using var rig = new LandRig();
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        LandControlTower standing = rig.LandControl.CachedSite(LcPlayfield, LcSite).Controller!;
+        var towerNpc = new TowerNpc(new Identity(IdentityType.SimpleChar, 77005), rig.ItemBuilder)
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = standing.TowerId,
+            TowerType = TowerTypes.Controller, Quality = 150, ItemLowId = ControllerItem, ItemHighId = ControllerItem, PlantedBy = LcLeaderId,
+        };
+
+        TowerInfo entry = rig.LandControl.TowerInfoOf(towerNpc);
+        Assert.AreEqual(towerNpc.Identity, entry.TowerCharId, "the dummy names the real tower NPC the client swaps it for");
+        Assert.AreEqual((IdentityType)0xC354, entry.PlaceholderId.Type, "the placeholder is retail's tower proxy type");
+        Assert.AreEqual(unchecked((int)standing.TowerId), entry.PlaceholderId.Instance, "with the tower's own instance");
+        Assert.AreNotEqual(IdentityType.SimpleChar, entry.PlaceholderId.Type, "so it can never name a dynel the client looks up");
+
+        // The planted/destroyed updates key the same entry, so a later Destroyed removes this dummy.
+        Assert.AreEqual(entry.PlaceholderId, LandControlService.ProxyIdentity(standing.TowerId));
     }
 
     // ------------------------------------------------------------------------------------------------ contracts out, new members

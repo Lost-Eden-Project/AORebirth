@@ -80,7 +80,7 @@ public sealed class ProcCalmDrainFixesTests
         Player gm = world.Player(1);
         Player other = world.Player(3);
         World.SameCell(gm, other);
-        gm.Target = other.Identity;
+        gm.SetTarget(other.Identity);
 
         Give(world, buff, gm, "buff", GivenBuffId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
@@ -183,31 +183,34 @@ public sealed class ProcCalmDrainFixesTests
     // #776 -----------------------------------------------------------------------------------------------------------
 
     [TestMethod]
-    public void MongoBreaksACalmThatBreaksOnDebuffAndTheMonsterThenHatesTheTaunter()
+    public void MongoBreaksACalmThatBreaksOnANanoAttackAndTheMonsterThenHatesTheTaunter()
     {
         using var world = new World(new StubItemBuilder().Add(Taunt()));
         Player enforcer = world.Player(1);
         Player calmer = world.Player(3);
         NpcCharacter mob = world.Npc(2);
         NpcBrain brain = NpcBrain.Create(mob);
-        Assert.AreEqual(BuffApplyDecision.Apply, mob.TryApplyBuff(Calm(breakOnDebuff: 100), calmer.Identity, Start, out _, out _));
+        // Empowered Sleep 224133's chances: never breaks on a debuff, always on a nano attack.
+        Assert.AreEqual(BuffApplyDecision.Apply,
+            mob.TryApplyBuff(Calm(breakOnSpellAttack: 100, breakOnDebuff: 0), calmer.Identity, Start, out _, out _));
         Assert.IsTrue(mob.IsPacified);
 
         Assert.IsTrue(NanoRuntime.TryApplyImmediate(enforcer, mob, TauntId, world.Items, world.Inventory, Start));
 
-        Assert.IsFalse(mob.IsPacified, "the taunt rolls the calm's break chance");
+        Assert.IsFalse(mob.IsPacified, "the taunt rolls the calm's nano-attack break chance");
         Assert.IsFalse(mob.Buffs.Any(b => b.Id == CalmId));
         Assert.IsTrue(brain.Hate.ThreatOf(enforcer.Identity) >= 500f, "the taunt's threat lands once the calm is gone");
     }
 
     [TestMethod]
-    public void ACalmThatNeverBreaksOnDebuffHoldsThroughMongo()
+    public void ACalmThatNeverBreaksOnANanoAttackHoldsThroughMongoWhateverItsDebuffChance()
     {
         using var world = new World(new StubItemBuilder().Add(Taunt()));
         Player enforcer = world.Player(1);
         NpcCharacter mob = world.Npc(2);
         NpcBrain brain = NpcBrain.Create(mob);
-        Assert.AreEqual(BuffApplyDecision.Apply, mob.TryApplyBuff(Calm(breakOnDebuff: 0), enforcer.Identity, Start, out _, out _));
+        Assert.AreEqual(BuffApplyDecision.Apply,
+            mob.TryApplyBuff(Calm(breakOnSpellAttack: 0, breakOnDebuff: 100), enforcer.Identity, Start, out _, out _));
 
         Assert.IsTrue(NanoRuntime.TryApplyImmediate(enforcer, mob, TauntId, world.Items, world.Inventory, Start));
 
@@ -368,7 +371,7 @@ public sealed class ProcCalmDrainFixesTests
                 }
             ]);
 
-    static NanoSpell Calm(int breakOnDebuff)
+    static NanoSpell Calm(int breakOnSpellAttack, int breakOnDebuff)
         => NanoSpell.From(new ItemTemplate
         {
             Id = CalmId,
@@ -378,6 +381,7 @@ public sealed class ProcCalmDrainFixesTests
             {
                 [CharacterStat.TimeExist] = 6000,
                 [CharacterStat.Level] = 10,
+                [CharacterStat.ChanceOfBreakOnSpellAttack] = breakOnSpellAttack,
                 [CharacterStat.ChanceOfBreakOnDebuff] = breakOnDebuff,
                 [CharacterStat.Can] = unchecked((int)CanFlags.ApplyOnHostile)
             },

@@ -84,7 +84,6 @@ namespace ZoneEngine_New.Core.LandControl
         readonly WorldLink? _world;
         readonly WorldCommands? _commands;
         readonly IZoneLogger _logger;
-        readonly Lazy<Helpers.ClientStatNames> _statNames;
 
         readonly ConcurrentDictionary<(int, int), LandControlSiteState> _sites = new();
         readonly Dictionary<(int, int), Task> _queues = new();
@@ -121,7 +120,6 @@ namespace ZoneEngine_New.Core.LandControl
             _chat = chat;
             _world = world;
             _commands = commands;
-            _statNames = new Lazy<Helpers.ClientStatNames>(() => Helpers.ClientStatNames.Load(_gameData.RootPath));
         }
 
         public LandControlCatalog Catalog => _catalog;
@@ -558,10 +556,23 @@ namespace ZoneEngine_New.Core.LandControl
 
         static Identity PlayfieldIdentity(PlayfieldInstance playfield) => new(IdentityType.Playfield2, playfield.ClientPlayfieldId);
 
-        /// <summary>The tower list key the client matches updates and removals on (TowerProxyBase Identity A, compared whole).</summary>
-        static Identity ProxyIdentity(long towerId) => new(IdentityType.SimpleChar, unchecked((int)(0x40000000L | (towerId & 0x3FFFFFFF))));
+        /// <summary>The identity type of a tower list entry's placeholder, as retail sends it (capture 2026-12-06).</summary>
+        internal const IdentityType TowerProxyType = (IdentityType)0xC354;
 
-        TowerInfo TowerInfoOf(TowerNpc npc)
+        /// <summary>
+        /// The tower list key the client matches updates and removals on (TowerProxyBase Identity A, compared whole):
+        /// type 0xC354 with the tower's own instance, as retail sends it. It never names a dynel.
+        /// </summary>
+        internal static Identity ProxyIdentity(long towerId) => new(TowerProxyType, unchecked((int)towerId));
+
+        /// <summary>
+        /// A tower's entry in PlayfieldAllTowers and PlayfieldTowerUpdateClient. The stock client draws the entry as a dummy
+        /// tower (its mesh, side beam and scale) every frame that no SimpleChar named by TowerCharId is in its dynel table,
+        /// and hides the dummy while that real tower NPC is in view or the player is within 35 m of it (Gamecode.dll
+        /// 0x10129b45). So TowerCharId must be the standing tower NPC's own identity: the dummy stands in for it far
+        /// away, and the NPC's SimpleCharFullUpdate in range swaps it out.
+        /// </summary>
+        internal TowerInfo TowerInfoOf(TowerNpc npc)
         {
             int scale = npc.Stats.GetOrZero(CharacterStat.Scale);
             return new TowerInfo

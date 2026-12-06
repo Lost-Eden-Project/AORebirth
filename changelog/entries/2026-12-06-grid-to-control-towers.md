@@ -1,0 +1,1 @@
+- Added: The Grid's Exit to Controller now lists your organization's tower fields as well as its city. Pick one to grid out beside that field's control tower.
