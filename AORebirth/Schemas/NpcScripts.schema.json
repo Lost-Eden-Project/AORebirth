@@ -328,6 +328,19 @@
             "Radius": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Metres, edge to edge, from the attacking NPC." }
           }
         },
+        "Aggro": {
+          "type": "object",
+          "description": "Starts the NPC's fight with players whatever its Aggressiveness (a boss's dormant tower waking): every living player of the same playfield instance within Radius that it may attack goes onto its hate list, and the one Target names becomes its highest threat and target. Does not block; with nobody eligible it does nothing.",
+          "additionalProperties": false,
+          "required": ["Target", "Radius"],
+          "properties": {
+            "Target": {
+              "enum": ["OwnerTarget", "Nearest", "RandomHostile"],
+              "description": "OwnerTarget: whoever the NPC's owner is fighting (the NPC that spawned it by SpawnNpc or by item, else the NPC whose Signal last reached it); the nearest player when that target is missing or out of Radius. Nearest: the nearest eligible player. RandomHostile: a random eligible player."
+            },
+            "Radius": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Metres, edge to edge, from the NPC." }
+          }
+        },
         "CompleteQuest": {
           "type": "object",
           "description": "Completes the Quests.json step Hash, as an NPC turn-in does (reward, mission bit, NextStep given), for every living player of the same playfield instance within Radius metres, edge to edge, who holds it active. Players without the step are left alone. Does not block. A Death handler may complete; any other handler does nothing once the NPC is dead.",

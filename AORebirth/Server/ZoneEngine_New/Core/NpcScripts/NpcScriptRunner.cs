@@ -687,6 +687,10 @@ public sealed class NpcScriptRunner
                     DoSignal(op);
                     break;
 
+                case ScriptOpCode.Aggro:
+                    DoAggro(op);
+                    break;
+
                 case ScriptOpCode.AttackNpc:
                     DoAttackNpc(op);
                     break;
@@ -1889,6 +1893,7 @@ public sealed class NpcScriptRunner
             if (_npc.GetEdgeDistanceTo(other) > op.B)
                 continue;
 
+            other.SignalSender = _npc;
             other.Scripts.Raise(NpcScriptTrigger.Signal, op.C);
         }
 
@@ -1944,6 +1949,85 @@ public sealed class NpcScriptRunner
         foreach (HateEntry entry in brain.Hate.Entries)
             top = Math.Max(top, entry.Threat);
         GoFor(_npc, target, top - brain.Hate.ThreatOf(target.Identity) + AttackNpcThreatLead);
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------
+    // Aggro
+    // ----------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// <see cref="ScriptOpCode.Aggro"/>: every living player within B metres that the NPC may attack takes proximity
+    /// hate, and the target A picks takes the lead over every threat already there and is attacked (as
+    /// <see cref="DoAttackNpc"/> leads). The fight is an ordinary one from there. The players come from the locality
+    /// query, so another playfield instance's players are never reached.
+    /// </summary>
+    void DoAggro(ScriptOp op)
+    {
+        Playfield? playfield = _npc.Playfield;
+        if (playfield == null || _npc.IsDead || _npc.Brain is not { } brain)
+            return;
+
+        var mode = (NpcScriptAggroTarget)op.A;
+        int radius = op.B;
+        Character? target = mode == NpcScriptAggroTarget.OwnerTarget ? OwnerFightingTarget(playfield, radius) : null;
+        Player? picked = null;
+        double nearest = double.MaxValue;
+        int eligible = 0;
+
+        List<Player> players = _nearbyPlayers ??= new List<Player>();
+        playfield.GetRequiredService<PlayfieldLocality>().CollectNearby(_npc, radius, players);
+        for (int i = 0; i < players.Count; i++)
+        {
+            Player player = players[i];
+            if (player.IsDead || !ReferenceEquals(player.Playfield, playfield))
+                continue;
+            double distance = _npc.GetEdgeDistanceTo(player);
+            if (distance > radius || !CombatRules.CanAttack(_npc, player))
+                continue;
+
+            brain.AddThreatFrom(player, NpcAiRules.ProximityHate);
+            eligible++;
+            if (mode == NpcScriptAggroTarget.RandomHostile)
+            {
+                if (NextInt(0, eligible - 1) == 0)
+                    picked = player;
+            }
+            else if (distance < nearest)
+            {
+                picked = player;
+                nearest = distance;
+            }
+        }
+
+        players.Clear();
+        target ??= picked;
+        if (target == null)
+            return;
+
+        float top = 0f;
+        foreach (HateEntry entry in brain.Hate.Entries)
+            top = Math.Max(top, entry.Threat);
+        brain.AddThreatFrom(target, top - brain.Hate.ThreatOf(target.Identity) + AttackNpcThreatLead);
+        if (brain.Hate.Contains(target.Identity) && _npc.FightingTarget.Instance == 0)
+            _npc.StartFighting(target.Identity, 0);
+    }
+
+    /// <summary>
+    /// The living character the NPC's owner is fighting (<see cref="NpcCharacter.ScriptOwner"/>, else
+    /// <see cref="NpcCharacter.ItemSpawner"/>, else <see cref="NpcCharacter.SignalSender"/>), when this NPC may attack it
+    /// and it is within <paramref name="radius"/> metres; otherwise null.
+    /// </summary>
+    Character? OwnerFightingTarget(Playfield playfield, int radius)
+    {
+        NpcCharacter? owner = _npc.ScriptOwner ?? _npc.ItemSpawner ?? _npc.SignalSender;
+        if (owner == null || owner.IsDead || !ReferenceEquals(owner.Playfield, playfield) || owner.FightingTarget.Instance == 0)
+            return null;
+        if (!playfield.GetRequiredService<DynelRegistry>().TryGet(owner.FightingTarget, out Dynel? dynel)
+            || dynel is not Character target || target.IsDead || ReferenceEquals(target, _npc)
+            || !ReferenceEquals(target.Playfield, playfield) || _npc.GetEdgeDistanceTo(target) > radius
+            || !CombatRules.CanAttack(_npc, target))
+            return null;
+        return target;
     }
 
     /// <summary>

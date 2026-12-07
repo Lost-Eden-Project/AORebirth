@@ -125,6 +125,12 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         public NpcCharacter? ItemSpawner { get; set; }
 
+        /// <summary>
+        /// The NPC whose script Signal op last reached this one (a boss waking its towers); null until one does. An
+        /// Aggro OwnerTarget op falls back to it when this NPC has no <see cref="ScriptOwner"/> or <see cref="ItemSpawner"/>.
+        /// </summary>
+        public NpcCharacter? SignalSender { get; set; }
+
         /// <summary>SpawnNpc generations behind this NPC: 0 for a placed or hash-spawned NPC, 1 for its adds, and so on.</summary>
         public int ScriptSpawnDepth { get; set; }
 

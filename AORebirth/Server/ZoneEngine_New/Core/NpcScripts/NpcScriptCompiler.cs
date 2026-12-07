@@ -496,6 +496,10 @@ public sealed class NpcScriptCompiler
                 CompileAttackNpc(value, ctx);
                 return;
 
+            case "Aggro":
+                CompileAggro(value, ctx);
+                return;
+
             case "CompleteQuest":
                 CompileCompleteQuest(value, ctx);
                 return;
@@ -1482,6 +1486,36 @@ public sealed class NpcScriptCompiler
 
         ctx.HashLists.Add(hashes);
         ctx.Ops.Add(new ScriptOp(ScriptOpCode.AttackNpc, ctx.HashLists.Count - 1, radius));
+    }
+
+    /// <summary>
+    /// <c>{ "Target": "OwnerTarget" | "Nearest" | "RandomHostile", "Radius": 1..100 }</c>: the NPC takes every player
+    /// within Radius it may attack onto its hate list and attacks the one Target names, even with Aggressiveness 0 (a
+    /// Kyr'Ozch Technician's dormant tower waking).
+    /// </summary>
+    void CompileAggro(JsonElement value, ProgramContext ctx)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            ctx.Error("Aggro: an object with Target and Radius");
+            return;
+        }
+
+        string targetName = GetString(value, "Target") ?? string.Empty;
+        if (!Enum.TryParse(targetName, ignoreCase: false, out NpcScriptAggroTarget target) || !Enum.IsDefined(target))
+        {
+            ctx.Error("Aggro: Target is OwnerTarget, Nearest or RandomHostile");
+            return;
+        }
+
+        int radius = GetInt(value, "Radius", -1);
+        if (radius < 1 || radius > MaxSignalRadius)
+        {
+            ctx.Error("Aggro: Radius must be 1.." + MaxSignalRadius + " metres");
+            return;
+        }
+
+        ctx.Ops.Add(new ScriptOp(ScriptOpCode.Aggro, (int)target, radius));
     }
 
     /// <summary>

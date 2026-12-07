@@ -204,7 +204,32 @@ public enum ScriptOpCode : byte
     /// rest one TickInterval apart), as retail's Searing Flame Wearitem 268355 casts the Alien Napalm's Searing Flame
     /// 268372 and then its pulse 268363 every 2 s. Does not block; the NPC's death or despawn drops what is still due.
     /// </summary>
-    UseItem
+    UseItem,
+
+    /// <summary>
+    /// Starts the NPC's fight with players, whatever its Aggressiveness: every living player of the playfield instance
+    /// within B metres (edge to edge) that it may attack goes onto its hate list, and the one A
+    /// (<see cref="NpcScriptAggroTarget"/>) names becomes its highest threat and target. Does not block; with nobody
+    /// eligible it does nothing.
+    /// </summary>
+    Aggro
+}
+
+/// <summary>Whom an <see cref="ScriptOpCode.Aggro"/> op attacks first.</summary>
+public enum NpcScriptAggroTarget
+{
+    /// <summary>
+    /// The fighting target of the NPC's owner: the NPC that spawned it (SpawnNpc, or the item that spawned it), else the
+    /// NPC whose Signal last reached it. A boss's towers go for the player the boss is fighting. When there is no such
+    /// target within the op's radius, the nearest player instead.
+    /// </summary>
+    OwnerTarget = 0,
+
+    /// <summary>The nearest eligible player.</summary>
+    Nearest = 1,
+
+    /// <summary>A random eligible player.</summary>
+    RandomHostile = 2
 }
 
 /// <summary>Who a <see cref="ScriptOpCode.CastNano"/> lands on.</summary>
