@@ -47,7 +47,9 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// the four towers and the Kyr'Ozch Technician appear at their points at level 200 / 210, and the slot leaves; the slot
 /// gives C1QG only while neither C1QG nor Z604 is held (operator 117), again after both are done. Ours ran the items'
 /// own "Set TimeExist 0" on the player, spawned everything at the player's feet, never took the Power Core (the slot
-/// tests stat 83) and let the slot hand C1QG out over a held step.
+/// tests stat 83) and let the slot hand C1QG out over a held step. Team request #107: the items.dat built before the
+/// extractor kept SpawnMonster2's Flags and Rel (53063=1h,9n) carried only hash, QL and TimeExist, so every spawn still
+/// came at the player; the position asserts below fail on such an items.dat.
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -72,6 +74,7 @@ public sealed class Sector7ShipItemTests
 
         NpcCharacter leet = rig.Spawned("POLT").Single();
         Assert.AreEqual(1, leet.Stats.GetOrZero(CharacterStat.Level), "QL 1 is its level");
+        AssertAt(new Vector3(17, 1, 13), leet, "the Leet stands at the device's world point (Flags 1), not on the player");
         Assert.IsFalse(rig.IsInWorld(device), "the device's own Set TimeExist 0 takes it out of the world");
         Assert.AreEqual(PlayerTimeExist, player.Stats.GetOrZero(CharacterStat.TimeExist), "the device's own Set never lands on the user");
         GfxTriggerMessage gfx = rig.Sent(player).OfType<GfxTriggerMessage>().Single();
@@ -114,9 +117,18 @@ public sealed class Sector7ShipItemTests
         rig.UseItemOn(player, firstCore, slot);
 
         Assert.IsFalse(player.Inventory.TryGetUseItem(firstCore, out _), "the Power Core went into the slot");
-        (string Hash, int Level)[] fight = [("ADRO", 200), ("AICH", 200), ("AIPC", 200), ("AUFW", 200), ("KYTE", 210)];
-        foreach ((string hash, int level) in fight)
-            Assert.AreEqual(level, rig.Spawned(hash).Single().Stats.GetOrZero(CharacterStat.Level), hash + "'s QL is its level");
+        (string Hash, int Level, Vector3 At)[] fight =
+        [
+            ("ADRO", 200, new Vector3(268, 5, 204)), ("AICH", 200, new Vector3(268, 5, 186)),
+            ("AIPC", 200, new Vector3(286, 5, 204)), ("AUFW", 200, new Vector3(286, 5, 186)),
+            ("KYTE", 210, new Vector3(277, 5, 195))
+        ];
+        foreach ((string hash, int level, Vector3 at) in fight)
+        {
+            NpcCharacter spawned = rig.Spawned(hash).Single();
+            Assert.AreEqual(level, spawned.Stats.GetOrZero(CharacterStat.Level), hash + "'s QL is its level");
+            AssertAt(at, spawned, hash + " stands at its world point (Flags 1), not on the player (team request #107)");
+        }
 
         Assert.IsFalse(rig.IsInWorld(slot), "the slot's own Set TimeExist 0 takes it out of the world");
         Assert.AreEqual(PlayerTimeExist, player.Stats.GetOrZero(CharacterStat.TimeExist));
