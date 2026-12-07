@@ -328,6 +328,70 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, rig.Persistence.Retired(again.InstanceId));
     }
 
+    /// <summary>A controller in its 5% hour with the shield down, and two attacking organizations on other sides in range.</summary>
+    static (TowerNpc Controller, Player Heavy, Player Light) UnderAttack(LandRig rig)
+    {
+        rig.Store.Put(Planted(LcSite, 200, DateTime.UtcNow.AddHours(-23.5), [], version: 1));
+        rig.Store.DisableShield(LcPlayfield, LcSite, LcMemberId);
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        var controller = new TowerNpc(new Identity(IdentityType.SimpleChar, 77002), new Items())
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = LcSite * 100, TowerType = TowerTypes.Controller,
+            Quality = 200, Name = "Control Tower", Position = new Vector3(100, 10, 100),
+        };
+        controller.Stats.Set(CharacterStat.MaxHealth, 1000);
+        controller.Stats.Set(CharacterStat.Health, 1000);
+        return (controller, rig.Attacker(63001, "Heavy", 7001, "Big Hitters", 1), rig.Attacker(63002, "Light", 7002, "Last Hitters", 2));
+    }
+
+    static bool Won(LandRig rig, string organization)
+        => rig.ChannelLines.Any(l => l.Type == 10 && l.Id == 2
+            && l.Text.Contains("organization " + organization + " attacked", StringComparison.Ordinal) && l.Text.Contains("The attackers won!!", StringComparison.Ordinal));
+
+    [TestMethod]
+    public void TheOrganizationThatDidTheMostDamageWinsTheSiteNotTheLastHit()
+    {
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        (TowerNpc controller, Player heavy, Player light) = UnderAttack(rig);
+
+        rig.OnTick(() =>
+        {
+            Assert.IsFalse(controller.ApplyDamage(heavy, 600, HitType.Normal));
+            Assert.IsFalse(controller.ApplyDamage(light, 300, HitType.Normal));
+            Assert.IsTrue(controller.ApplyDamage(light, 500, HitType.Normal), "the light hitters land the killing blow");
+        });
+        rig.Settle();
+
+        Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned, "the controller's fall loses the site");
+        Assert.IsTrue(Won(rig, "Big Hitters"), "600 damage beats the last hitters' 400: " + string.Join(" | ", rig.ChannelLines.Select(l => l.Text)));
+        Assert.IsFalse(Won(rig, "Last Hitters"));
+        Assert.IsFalse(rig.ChannelLines.Any(l => l.Text.Contains("lost their base", StringComparison.Ordinal)), "a won base is not told as only lost");
+    }
+
+    [TestMethod]
+    public void ATowerSetToZeroHealthCreditsItsTopDamageDealerAndAFullyHealedTowerStartsANewFight()
+    {
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        (TowerNpc controller, Player heavy, Player light) = UnderAttack(rig);
+
+        rig.OnTick(() =>
+        {
+            Assert.IsFalse(controller.ApplyDamage(heavy, 600, HitType.Normal));
+            // Healed back to full: the big hitters' damage belongs to a fight that is over.
+            controller.Stats.Set(CharacterStat.Health, 1000, StatDetail.Base, dirty: true);
+            Assert.IsFalse(controller.ApplyDamage(light, 100, HitType.Normal));
+            // A GM's .set Health 0 (or any function that zeroes it): a death with no killer.
+            controller.Stats.Set(CharacterStat.Health, 0, StatDetail.Base, dirty: true);
+        });
+        rig.Settle();
+
+        Assert.IsTrue(controller.IsDead);
+        Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned);
+        Assert.IsTrue(Won(rig, "Last Hitters"), "the only damage of this fight is theirs: " + string.Join(" | ", rig.ChannelLines.Select(l => l.Text)));
+        Assert.IsFalse(Won(rig, "Big Hitters"), "damage before the tower healed to full does not count");
+    }
+
     [TestMethod]
     public void TowersAreAttackedOnlyBelow75GasByOutsidersInRangeAndPastTheShield()
     {
@@ -856,6 +920,17 @@ public sealed partial class CityPlotTests
             var session = new Session();
             player.EnterOnline(session);
             session.BindPlayer(player);
+            return player;
+        }
+
+        /// <summary>An online level 200 player of another organization and side, standing at the site's centre.</summary>
+        internal Player Attacker(int id, string name, int organizationId, string organizationName, int side)
+        {
+            Player player = Online(id, name, ItemBuilder);
+            player.Organization = new PlayerOrganization(organizationId, organizationName, "Member");
+            player.Stats.Set(CharacterStat.Side, side);
+            player.Playfield = _world;
+            player.Position = new Vector3(100, 10, 100);
             return player;
         }
 

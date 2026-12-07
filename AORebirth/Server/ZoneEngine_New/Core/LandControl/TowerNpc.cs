@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.LandControl
 {
     using System;
+    using System.Collections.Generic;
 
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
@@ -54,10 +55,40 @@ namespace ZoneEngine_New.Core.LandControl
 
         internal override byte TowerBuildEffect => DateTime.UtcNow < BuildEffectUntilUtc ? (byte)1 : (byte)0;
 
+        /// <summary>
+        /// The damage each attacking organization did to this tower since it was last at full health, by organization id.
+        /// The tower's playfield tick owns it (damage and death both run there).
+        /// </summary>
+        readonly Dictionary<int, OrganizationDamage> _organizationDamage = [];
+
+        /// <summary>Adds an organization's damage to this fight's tally; a hit on a tower at full health starts a new fight.</summary>
+        internal void RecordOrganizationDamage(int organizationId, string organizationName, int side, int hpRemoved, bool newFight)
+        {
+            if (newFight)
+                _organizationDamage.Clear();
+            if (organizationId <= 0 || hpRemoved <= 0)
+                return;
+            long total = hpRemoved + (_organizationDamage.TryGetValue(organizationId, out OrganizationDamage known) ? known.Damage : 0);
+            _organizationDamage[organizationId] = new OrganizationDamage(organizationId, organizationName, side, total);
+        }
+
+        /// <summary>The organization that did the most damage this fight, other than <paramref name="ownerOrganizationId"/>; null if none.</summary>
+        internal OrganizationDamage? TopOrganization(int ownerOrganizationId)
+        {
+            OrganizationDamage? top = null;
+            foreach (OrganizationDamage share in _organizationDamage.Values)
+            {
+                if (share.OrganizationId != ownerOrganizationId && (top == null || share.Damage > top.Value.Damage))
+                    top = share;
+            }
+
+            return top;
+        }
+
         protected override void OnDamaged(Character attacker, int hpRemoved, HitType hitType)
         {
             base.OnDamaged(attacker, hpRemoved, hitType);
-            Service?.OnTowerDamaged(this, attacker);
+            Service?.OnTowerDamaged(this, attacker, hpRemoved);
         }
 
         public override void OnDeath(Character? killer = null)
@@ -83,4 +114,7 @@ namespace ZoneEngine_New.Core.LandControl
         internal InfoPacketMessage BuildTowerInfoPacket(Entities.InfoPacketType type)
             => BuildCharacterInfoPacket(1, type, string.Empty, string.Empty);
     }
+
+    /// <summary>An organization's damage to a tower in one fight, with its name and side as they were when it attacked.</summary>
+    internal readonly record struct OrganizationDamage(int OrganizationId, string Name, int Side, long Damage);
 }

@@ -225,14 +225,17 @@ public sealed record KnubotTradeItem(string Hash, HashSet<int> TemplateIds, int 
     public bool Matches(int lowId, int highId) => TemplateIds.Contains(lowId) || TemplateIds.Contains(highId);
 }
 
-/// <summary><see cref="Effects"/> is every effect in <see cref="Pieces"/>, checked together before the line starts.</summary>
+/// <summary>
+/// <see cref="Effects"/> is every effect in <see cref="Pieces"/>, checked together before the line starts.
+/// <see cref="Goto"/> is the lines its <c>{goto}</c> picks from at random when it ends (one: always that line).
+/// </summary>
 public sealed record KnubotLine(
     string Id,
     KnubotPiece[] Pieces,
     KnubotEffect[] Effects,
     string? Fail,
     KnubotReply[] Replies,
-    string? Goto,
+    string[]? Goto,
     int? CloseSeconds);
 
 /// <summary>Text or pacing inside a line, in the order written.</summary>

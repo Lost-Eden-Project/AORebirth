@@ -112,9 +112,14 @@ namespace ZoneEngine_New.Core.LandControl
         /// A tower took damage (on the tick): the attack is recorded (the attacker's organization's penalty, the war
         /// announcement, the tower PvP flag of an attacker without one) and the owners hear of 75, 50 and 25% health.
         /// </summary>
-        internal void OnTowerDamaged(TowerNpc tower, Character attacker)
+        internal void OnTowerDamaged(TowerNpc tower, Character attacker, int hpRemoved)
         {
             Player? player = attacker as Player ?? (attacker is NpcCharacter { PetOwner: Player owner } ? owner : null);
+            // The organization that did the most damage takes the site, not the last hit (retail).
+            int maxHealth = tower.Stats.GetOrZero(CharacterStat.MaxHealth);
+            bool newFight = maxHealth > 0 && tower.Stats.GetOrZero(CharacterStat.Health) + hpRemoved >= maxHealth;
+            tower.RecordOrganizationDamage(player?.Organization?.Id ?? 0, player?.Organization?.Name ?? string.Empty,
+                player?.Stats.GetOrZero(CharacterStat.Side, StatDetail.Base) ?? 0, hpRemoved, newFight);
             if (player == null || !_catalog.TryGetSite(tower.PlayfieldId, tower.Site, out LandControlSite site))
                 return;
             LandControlSiteState state = SiteState(tower.PlayfieldId, tower.Site);
@@ -192,7 +197,8 @@ namespace ZoneEngine_New.Core.LandControl
 
         /// <summary>
         /// A tower fell (on the tick). Its row goes in the site's queue; the controller takes the whole site, and the site's
-        /// loss is announced to everyone.
+        /// loss is announced to everyone. The winners are the organization that did the most damage to the tower this
+        /// fight, whoever (or whatever) dealt the last hit.
         /// </summary>
         internal void OnTowerKilled(TowerNpc tower, Character? killer)
         {
@@ -201,7 +207,7 @@ namespace ZoneEngine_New.Core.LandControl
             Player? player = killer as Player ?? (killer is NpcCharacter { PetOwner: Player owner } ? owner : null);
             string killerName = player?.Name ?? killer?.Name ?? string.Empty;
             string? killerOrg = player?.Organization?.Name;
-            int killerSide = player?.Stats.GetOrZero(CharacterStat.Side, StatDetail.Base) ?? 0;
+            OrganizationDamage? winners = tower.TopOrganization(SiteState(site.PlayfieldId, site.Site).OrganizationId ?? 0);
             string towerName = tower.Name ?? "tower";
             int x = (int)tower.Position.x, z = (int)tower.Position.z;
             long towerId = tower.TowerId;
@@ -226,9 +232,9 @@ namespace ZoneEngine_New.Core.LandControl
                     return;
                 _logger.Info(string.Format(CultureInfo.InvariantCulture, "Land control site lost site={0} org={1} killer={2}",
                     site, ownerOrg, killerName));
-                AnnounceOutcome(killerOrg != null
+                AnnounceOutcome(winners is { } won
                     ? string.Format(CultureInfo.InvariantCulture, "The {0} organization {1} attacked the {2} {3} at their base in {4}. The attackers won!!",
-                        SideName(killerSide), killerOrg, SideName(before.Side), before.OrganizationName, playfieldName)
+                        SideName(won.Side), won.Name, SideName(before.Side), before.OrganizationName, playfieldName)
                     : string.Format(CultureInfo.InvariantCulture, "Notum Wars Update: The {0} organization {1} lost their base in {2}.",
                         SideName(before.Side), before.OrganizationName, playfieldName));
             });

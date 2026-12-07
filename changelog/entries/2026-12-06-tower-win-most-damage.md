@@ -1,0 +1,1 @@
+- Fixed: A Notum Wars base now goes to the organization that did the most damage to its control tower, not to whoever landed the last hit, and the "attackers won" announcement names that organization.

@@ -12,7 +12,7 @@ using ZoneEngine_New.Core.Inventory;
 /// <summary>
 /// Turns line text into ordered pieces and effects. Tags:
 /// text <c>{name}</c> <c>{npc}</c> <c>{itemref LOW HIGH QL}</c> <c>{emote}…{/emote}</c> <c>{delay SECONDS}</c>;
-/// effects (applied when the text reaches them) <c>{givequest HASH}</c> <c>{completequest HASH}</c> <c>{spawn ITEMHASH QL|level [count]}</c> <c>{take ITEMHASH [count]}</c> <c>{shop}</c> <c>{opentrade}</c> <c>{givebuff NANOID}</c> <c>{useitem ITEMID}</c> <c>{teleport X Y Z PLAYFIELD}</c>; <c>{npcevent N}</c> (raises Dialog event N on the NPC's script); flow <c>{goto LINE}</c> <c>{close [SECONDS]}</c>.
+/// effects (applied when the text reaches them) <c>{givequest HASH}</c> <c>{completequest HASH}</c> <c>{spawn ITEMHASH QL|level [count]}</c> <c>{take ITEMHASH [count]}</c> <c>{shop}</c> <c>{opentrade}</c> <c>{givebuff NANOID}</c> <c>{useitem ITEMID}</c> <c>{teleport X Y Z PLAYFIELD}</c>; <c>{npcevent N}</c> (raises Dialog event N on the NPC's script); flow <c>{goto LINE [LINE...]}</c> (several lines: one at random) <c>{close [SECONDS]}</c>.
 /// <c>{{</c> and <c>}}</c> write literal braces. Reply text allows only the text tags without delay.
 /// </summary>
 public static class KnubotParser
@@ -20,12 +20,13 @@ public static class KnubotParser
     public const double MaxDelaySeconds = 10;
     public const int MaxItemCount = 10;
     public const int MaxCloseSeconds = 60;
+    public const int MaxGotoChoices = 16;
 
     public sealed class Parsed
     {
         public List<KnubotPiece> Pieces { get; } = new();
         public List<KnubotEffect> Effects { get; } = new();
-        public string? Goto { get; set; }
+        public string[]? Goto { get; set; }
         public int? CloseSeconds { get; set; }
     }
 
@@ -275,13 +276,14 @@ public static class KnubotParser
                     break;
 
                 case "goto":
-                    if (words.Length != 2 || parsed.Goto != null)
+                    // Several lines: one is picked at random each time (a line named twice is picked twice as often).
+                    if (words.Length < 2 || words.Length > MaxGotoChoices + 1 || parsed.Goto != null)
                     {
-                        errors.Add("expected one {goto LINE} per line: {" + body + "}");
+                        errors.Add("expected one {goto LINE [LINE...]} per line, at most " + MaxGotoChoices + " lines: {" + body + "}");
                         break;
                     }
 
-                    parsed.Goto = words[1];
+                    parsed.Goto = words[1..];
                     break;
 
                 case "close":

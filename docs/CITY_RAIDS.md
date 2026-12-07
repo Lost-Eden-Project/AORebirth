@@ -54,7 +54,8 @@ General - Cha'Khaz). Only "Advance Sentry - Jaax'Uri"-style and Brigadier Genera
 ## Rules from the guide
 
 - No raid while the controller's charge is below 50%; none at all once it is below 10% (the aliens have won; a running
-  raid stops sending waves and no boss comes).
+  raid stops sending waves and no boss comes). Lost Eden uses 30% (`CityRules.json` `Raid.MinCharge`), and the cloak
+  cannot be lowered below it, so lowering the cloak always brings a raid (team request 105).
 - Turning the cloak off (from on) guarantees a raid within 5 minutes (the capture: 3 minutes). The cloak cannot be
   toggled during a raid; after any toggle it is locked for one hour.
 - Random raids: on average one every 7 days cloaked, one every 3 days uncloaked or with no cloaking device, when 5+

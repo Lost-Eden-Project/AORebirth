@@ -308,6 +308,7 @@ public sealed class KnubotDungeonQuestGateTests
         internal readonly Logger Log = new();
         internal readonly QuestService Quests;
         internal readonly KnubotService Knubot;
+        internal readonly KnubotCatalog Scripts;
         readonly Playfield _world = Blank<Playfield>();
         readonly PlayfieldManager _manager = Blank<PlayfieldManager>();
         readonly InventoryFlushService _flush;
@@ -320,7 +321,9 @@ public sealed class KnubotDungeonQuestGateTests
         /// snapshot service with no repository behind it (the quests completed here change no stats).</param>
         /// <param name="dungeons">Builds the dungeon service (Inconclusive without dungeon quest 829N and a working
         /// dungeon generator); false for tests of plain quests only.</param>
-        internal Rig(bool completion = false, bool dungeons = true)
+        /// <param name="knubotRoot">A Knubot override folder whose scripts claim their NPCs over the shipped ones.</param>
+        /// <param name="pick">The <c>{goto}</c> picker handed to the Knubot service; random when null.</param>
+        internal Rig(bool completion = false, bool dungeons = true, string? knubotRoot = null, Func<int, int>? pick = null)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             var data = new GameDataStore(Log, null, root);
@@ -382,7 +385,7 @@ public sealed class KnubotDungeonQuestGateTests
                 items, ids, _flush, actions, new Lazy<PlayfieldManager>(() => _manager), data, Log, minter);
 
             string? overrideRoot = Environment.GetEnvironmentVariable(KnubotCatalog.OverrideVariable);
-            Environment.SetEnvironmentVariable(KnubotCatalog.OverrideVariable, null);
+            Environment.SetEnvironmentVariable(KnubotCatalog.OverrideVariable, knubotRoot);
             KnubotCatalog scripts;
             try
             {
@@ -394,7 +397,8 @@ public sealed class KnubotDungeonQuestGateTests
             }
 
             var trades = new TradeService(Log, data, templates, minter, ids, _flush, persistence);
-            Knubot = new KnubotService(scripts, new KnubotEffectServices(Quests, minter, _flush, trades, actions), Log, () => _clock);
+            Scripts = scripts;
+            Knubot = new KnubotService(scripts, new KnubotEffectServices(Quests, minter, _flush, trades, actions), Log, () => _clock, pick);
             Log.Reset();
         }
 

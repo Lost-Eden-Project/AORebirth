@@ -1093,7 +1093,15 @@ namespace ZoneEngine_New.Core.Cities
             if (organizationId <= 0 || state.OrganizationId != organizationId || !state.IsActive || !CanManage(player, organizationId))
                 return;
             (int cloak, int timer) = CloakSignal(state, DateTime.UtcNow);
-            if (cloak == 0 || timer >= 0 || RaidRunning(controller.PlayfieldId, controller.Index) || !BeginWork(player))
+            if (cloak == 0 || timer >= 0 || RaidRunning(controller.PlayfieldId, controller.Index))
+                return;
+            if (cloak > 0 && state.ControllerCharge < Rules.Raid.MinCharge)
+            {
+                RefuseCloakLowering(player, controller, state);
+                return;
+            }
+
+            if (!BeginWork(player))
                 return;
             int characterId = player.Identity.Instance;
             string name = player.Name ?? string.Empty;
@@ -1106,13 +1114,16 @@ namespace ZoneEngine_New.Core.Cities
                     if (result.Status == CityWriteStatus.Done && result.State != null)
                     {
                         Publish(result.State);
-                        NotifyMembers(organizationId, CityText.NoticeCategory, CityText.CloakToggled, name, PlayfieldName(controller));
+                        NotifyMembers(organizationId, CityText.NoticeCategory, CityText.CloakToggled, name, CloakNoticeState(result.State.CloakState));
                         if (result.State.CloakState == 0)
                             ScheduleRaid(controller, result.State, characterId);
                     }
                     else
                     {
                         Refresh(controller.PlayfieldId, controller.Index);
+                        // The charge drained between this tick's check and the district's row lock: tell the player, as above.
+                        if (result.Status == CityWriteStatus.ChargeTooLow)
+                            Dispatch(player, () => RefuseCloakLowering(player, controller, Plot(controller.PlayfieldId, controller.Index)));
                     }
                 }
                 finally
@@ -1120,6 +1131,18 @@ namespace ZoneEngine_New.Core.Cities
                     EndWork(player);
                 }
             });
+        }
+
+        /// <summary>
+        /// The cloak stays up below <see cref="CityRaidRules.MinCharge"/> (no raid could start): says why and sends the cloak
+        /// and charge signals again so the terminal shows the cloak still up. On the player's tick.
+        /// </summary>
+        void RefuseCloakLowering(Player player, CityControllerDefinition controller, CityPlotState state)
+        {
+            SendText(player, string.Format(CultureInfo.InvariantCulture,
+                "The city controller needs at least {0}% charge before the cloak can be lowered.",
+                (int)Math.Round(Rules.Raid.MinCharge * 100f)));
+            SendWindowState(player, controller, state);
         }
 
         string PlayfieldName(CityControllerDefinition controller)
@@ -1655,6 +1678,9 @@ namespace ZoneEngine_New.Core.Cities
         void NotifyMembersFormatted(int organizationId, int category, int id, params object[] args)
             => NotifyMembers(organizationId, category, id, args);
 
+        /// <summary>The last argument of <see cref="CityText.CloakToggled"/>: the cloak's new state, not the city's name.</summary>
+        internal static string CloakNoticeState(int cloakState) => cloakState == 0 ? "off" : "on";
+
         void NotifyMembersText(int organizationId, string text)
         {
             foreach (Player member in OnlineMembers(organizationId))
@@ -1872,7 +1898,7 @@ namespace ZoneEngine_New.Core.Cities
         public const int BuildingBuilt = 206323989;
 
         public const int NoticeCategory = 1001;
-        /// <summary>"%s turned the cloaking device in your city %s."</summary>
+        /// <summary>"%s turned the cloaking device in your city %s.": the player's name, then the new state "on" or "off".</summary>
         public const int CloakToggled = 1;
         /// <summary>"%s has initiated removal of the HQ in %s! ... in 2 minutes. This will also cause the other houses in the city to be deleted!"</summary>
         public const int HeadquartersRemovalStarted = 7;

@@ -1,0 +1,4 @@
+- Changed: City raids now need at least 30% controller charge instead of 50%.
+- Changed: A city's cloak can no longer be lowered while its controller is below 30% charge, and you are told why.
+- Changed: The city cloak can be toggled again after one hour instead of two.
+- Fixed: The city cloak notice now says whether the cloaking device was turned on or off.

@@ -25,7 +25,9 @@ using ZoneEngine_New.Core.Trade;
 /// next line. Inbound messages and <see cref="Tick"/> run on the playfield owner; delays are owner-tick deadlines,
 /// never sleeps. One conversation per player. Every step revalidates the session, playfield, NPC and range.
 /// </summary>
-public sealed class KnubotService(KnubotCatalog catalog, KnubotEffectServices effects, IZoneLogger logger, Func<long>? milliseconds = null)
+/// <param name="pick">Index in [0, count) for a <c>{goto}</c> with several lines; <see cref="Random.Shared"/> when null.</param>
+public sealed class KnubotService(KnubotCatalog catalog, KnubotEffectServices effects, IZoneLogger logger, Func<long>? milliseconds = null,
+    Func<int, int>? pick = null)
 {
     /// <summary>Gap between two KnuBot packets, as in the retail captures.</summary>
     const int PacketPacingMilliseconds = 20;
@@ -57,6 +59,7 @@ public sealed class KnubotService(KnubotCatalog catalog, KnubotEffectServices ef
     }
 
     readonly Func<long> _milliseconds = milliseconds ?? (() => Environment.TickCount64);
+    readonly Func<int, int> _pick = pick ?? Random.Shared.Next;
     readonly ConcurrentDictionary<int, Conversation> _sessions = new();
     readonly ConditionalWeakTable<Player, HashSet<string>> _met = new();
 
@@ -562,7 +565,12 @@ public sealed class KnubotService(KnubotCatalog catalog, KnubotEffectServices ef
     {
         if (line.Goto != null)
         {
-            Say(conversation, line.Goto, chain + 1);
+            // Picked here on the server, once the line is out: the client never names the branch.
+            string next = line.Goto.Length == 1 ? line.Goto[0] : line.Goto[_pick(line.Goto.Length)];
+            if (line.Goto.Length > 1)
+                logger.Info(string.Format(CultureInfo.InvariantCulture, "Knubot {0}: line '{1}' picked '{2}' for char={3}",
+                    conversation.Script.Id, line.Id, next, conversation.Player.Identity.Instance));
+            Say(conversation, next, chain + 1);
             return;
         }
 

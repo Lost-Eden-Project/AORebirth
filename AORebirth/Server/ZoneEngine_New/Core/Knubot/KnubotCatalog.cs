@@ -465,8 +465,11 @@ public sealed class KnubotCatalog
                 errors.Add("line '" + line.Id + "': {opentrade} needs a Trades section");
             if (line.Fail != null && !lines.ContainsKey(line.Fail))
                 errors.Add("line '" + line.Id + "': Fail names unknown line '" + line.Fail + "'");
-            if (line.Goto != null && !lines.ContainsKey(line.Goto))
-                errors.Add("line '" + line.Id + "': {goto} names unknown line '" + line.Goto + "'");
+            foreach (string target in line.Goto ?? [])
+            {
+                if (!lines.ContainsKey(target))
+                    errors.Add("line '" + line.Id + "': {goto} names unknown line '" + target + "'");
+            }
         }
 
         string? tradeRefused = string.IsNullOrWhiteSpace(file.TradeRefused) ? null : file.TradeRefused.Trim();

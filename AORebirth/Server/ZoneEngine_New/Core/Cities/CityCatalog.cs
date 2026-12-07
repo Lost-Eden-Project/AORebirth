@@ -268,7 +268,7 @@ namespace ZoneEngine_New.Core.Cities
         public int DemolishSeconds { get; init; } = 120;
 
         /// <summary>Seconds between two changes of a cloaking device.</summary>
-        public int CloakToggleCooldownSeconds { get; init; } = 7200;
+        public int CloakToggleCooldownSeconds { get; init; } = 3600;
 
         /// <summary>A new district's controller charge, 0..1. Nothing charges or drains it yet.</summary>
         public float StartingControllerCharge { get; init; }
@@ -656,7 +656,7 @@ namespace ZoneEngine_New.Core.Cities
             public int EmptyPlotReleaseHours { get; set; } = 24;
             public int NoHeadquartersLockoutHours { get; set; } = 48;
             public int DemolishSeconds { get; set; } = 120;
-            public int CloakToggleCooldownSeconds { get; set; } = 7200;
+            public int CloakToggleCooldownSeconds { get; set; } = 3600;
             public float StartingControllerCharge { get; set; }
             public float AdvantageChargeThreshold { get; set; }
             public int AdvantageQuality { get; set; } = 300;

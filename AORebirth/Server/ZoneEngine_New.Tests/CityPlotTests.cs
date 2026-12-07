@@ -25,6 +25,7 @@ using ZoneEngine_New.Core.Cities;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Helpers;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Network;
@@ -54,6 +55,7 @@ public sealed partial class CityPlotTests
     const int GridItem = 254135;
     const int CafeTemplate = 6946828;
     const int CafeItem = 254183;
+    const int CloakTemplate = 6946840;
     const long Price = 50_000_000;
 
     // ------------------------------------------------------------------------------------------------ footprints, rules
@@ -1141,6 +1143,122 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, rig.Store.Charges.Count, "the charge is untouched");
     }
 
+    // ------------------------------------------------------------------------------------------------ cloak toggle
+
+    /// <summary>The player presses the cloak toggle in its open terminal; the district queue and ticks settle.</summary>
+    static List<MessageBody> PressCloak(Rig rig, Player player)
+    {
+        var session = (Session)player.Session!;
+        int before = session.Sent.Count;
+        rig.OnTick(() => new ZoneEngine_New.Core.MessageHandlers.ToggleCloakMessageHandler(rig.Cities)
+            .Handle(new ToggleCloakMessage { CityInstance = 0xC000 }, session));
+        rig.Settle();
+        return session.Sent.Skip(before).ToList();
+    }
+
+    static void AssertRefusedWithTheCloakStillUp(List<MessageBody> sent, float charge)
+    {
+        Assert.IsTrue(sent.OfType<FormatFeedbackMessage>().Any(m => m.Message.Contains(
+                "The city controller needs at least 30% charge before the cloak can be lowered.", StringComparison.Ordinal)),
+            "the player is told why");
+        AOTransportSignalMessage cloak = sent.OfType<AOTransportSignalMessage>().Last(s => s.Signal == CitySignal.CloakingDeviceState);
+        Assert.AreEqual(1, cloak.Int1, "the terminal is told the cloak is still up");
+        Assert.AreEqual(-1, cloak.Int2, "and may still be toggled: no lock started");
+        Assert.AreEqual(charge, sent.OfType<AOTransportSignalMessage>().Last(s => s.Signal == CitySignal.ControllerCharge).Float, 0.0001f);
+    }
+
+    /// <summary>
+    /// The members' notice is retail's "%s turned the cloaking device in your city %s." with the player's name and the
+    /// new state: the last %s is "on" or "off", not the city's name ("...in your city Athen Shire." said neither).
+    /// </summary>
+    static void AssertCloakNotice(List<MessageBody> sent, Player player, string state)
+    {
+        string expected = ClientFeedback.FormatCategoryText(CityText.NoticeCategory, CityText.CloakToggled, player.Name!, state);
+        Assert.AreEqual(1, sent.OfType<FormatFeedbackMessage>().Count(m => m.Message == expected),
+            "the toggling member is told the cloak went " + state);
+    }
+
+    [TestMethod]
+    public void LoweringTheCloakTellsMembersItWentOff()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        rig.Store.StoreCloak(Playfield, 0, cloak: 1, charge: 0.9f);
+        rig.Cities.SyncNow();
+        rig.OpenWindow(rig.Buyer);
+
+        List<MessageBody> sent = PressCloak(rig, rig.Buyer);
+
+        Assert.AreEqual(0, rig.Store.Load(Playfield, 0).CloakState, "the cloak is down");
+        AssertCloakNotice(sent, rig.Buyer, "off");
+    }
+
+    [TestMethod]
+    public void TheCloakCannotBeLoweredBelowTheRaidsMinimumCharge()
+    {
+        // Team request 105: at 38% (then below the 50% raid minimum) the cloak went down, the lock ran and no raid came.
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        rig.Store.StoreCloak(Playfield, 0, cloak: 1, charge: 0.29f);
+        rig.Cities.SyncNow();
+        rig.OpenWindow(rig.Buyer);
+        long version = rig.Store.Load(Playfield, 0).Version;
+
+        List<MessageBody> sent = PressCloak(rig, rig.Buyer);
+
+        CityPlotState plot = rig.Store.Load(Playfield, 0);
+        Assert.AreEqual(1, plot.CloakState, "the cloak stays up");
+        Assert.IsNull(plot.CloakToggledAtUtc, "no toggle lock starts");
+        Assert.AreEqual(version, plot.Version, "nothing is stored");
+        Assert.AreEqual(0, rig.Store.Toggles);
+        Assert.IsFalse(rig.Cities.RaidRunning(Playfield, 0), "no raid is scheduled");
+        AssertRefusedWithTheCloakStillUp(sent, 0.29f);
+    }
+
+    [TestMethod]
+    public void TheStoreRefusesWhenTheChargeDrainedAfterTheTicksCheck()
+    {
+        // This instance's cache still has 40%; the stored charge (the district's row) is 20% when the toggle reaches it.
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        rig.Store.StoreCloak(Playfield, 0, cloak: 1, charge: 0.4f);
+        rig.Cities.SyncNow();
+        rig.OpenWindow(rig.Buyer);
+        rig.Store.StoreCloak(Playfield, 0, cloak: 1, charge: 0.2f);
+
+        List<MessageBody> sent = PressCloak(rig, rig.Buyer);
+
+        CityPlotState plot = rig.Store.Load(Playfield, 0);
+        Assert.AreEqual(1, plot.CloakState, "the cloak stays up");
+        Assert.IsNull(plot.CloakToggledAtUtc, "no toggle lock starts");
+        Assert.AreEqual(0, rig.Store.Toggles);
+        Assert.IsFalse(rig.Cities.RaidRunning(Playfield, 0));
+        AssertRefusedWithTheCloakStillUp(sent, 0.2f);
+    }
+
+    [TestMethod]
+    public void RaisingTheCloakIgnoresTheChargeAndLocksItForOneHour()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        rig.Store.StoreCloak(Playfield, 0, cloak: 0, charge: 0.1f);
+        rig.Cities.SyncNow();
+        rig.OpenWindow(rig.Buyer);
+
+        List<MessageBody> sent = PressCloak(rig, rig.Buyer);
+
+        CityPlotState plot = rig.Store.Load(Playfield, 0);
+        Assert.AreEqual(1, plot.CloakState, "the cloak goes up at 10%");
+        Assert.IsNotNull(plot.CloakToggledAtUtc, "and the toggle lock starts");
+        Assert.AreEqual(1, rig.Store.Toggles);
+        Assert.IsFalse(sent.OfType<FormatFeedbackMessage>().Any(m => m.Message.Contains("charge before the cloak", StringComparison.Ordinal)));
+        AssertCloakNotice(sent, rig.Buyer, "on");
+
+        // The lock is one hour: the stored toggle time plus 3600 s, not two hours.
+        Assert.AreEqual(TimeSpan.FromHours(1), new CityRules().CloakToggleCooldown);
+        Assert.AreEqual(0.3f, new CityRules().Raid.MinCharge, 0.0001f);
+    }
+
     [TestMethod]
     public void GmCloakAndRaidOnAnUnownedDistrictAreRefusedAndChangeNothing()
     {
@@ -1384,7 +1502,7 @@ public sealed partial class CityPlotTests
             Controller(out CityPlayfieldDefinition playfieldDefinition, secondDistrict);
             var catalog = new CityCatalog(new CityRules(), [playfieldDefinition],
                 [headquarters ?? Template(HeadquartersTemplate, HouseType.Headquarters, 20, 20), grid ?? Template(GridTemplate, HouseType.Grid, 5, 5),
-                    Template(CafeTemplate, HouseType.Normal, 5, 5)], prices);
+                    Template(CafeTemplate, HouseType.Normal, 5, 5), Template(CloakTemplate, HouseType.CloakingDevice, 2, 2)], prices);
             Store = new MemoryCityStore(catalog, rules, Form);
             IGameData gameData = Fake<IGameData>((method, args) => method.Name switch
             {
@@ -1392,6 +1510,8 @@ public sealed partial class CityPlotTests
                 "get_RootPath" => root,
                 nameof(IGameData.TryGetHashInstance) => TryGetHash(args!),
                 nameof(IGameData.GetPlayfieldGeometry) => geometry ?? new PlayfieldGeometryData(),
+                // Lowering the cloak schedules a raid; no director template here, so it stops before any spawn.
+                nameof(IGameData.TryResolveMobTemplate) => false,
                 _ => throw new AssertFailedException("Unexpected game data call " + method.Name)
             });
 
@@ -1843,8 +1963,50 @@ public sealed partial class CityPlotTests
             }
         }
 
+        internal int Toggles;
+
+        /// <summary>The MySQL store's checks, in its order, under the district's lock.</summary>
         public CityWriteResult ToggleCloak(CityControllerDefinition controller, CityCatalog cities, int organizationId, int characterId,
-            CityManagePermission canManage) => CityWriteResult.Fail(CityWriteStatus.NoCloakingDevice);
+            CityManagePermission canManage)
+        {
+            lock (_sync)
+            {
+                CityPlotState plot = Get((controller.PlayfieldId, controller.Index));
+                if (plot.OrganizationId != organizationId || plot.ClaimPending)
+                    return CityWriteResult.Fail(CityWriteStatus.NotOwner);
+                if (!Manages(organizationId, characterId))
+                    return CityWriteResult.Fail(CityWriteStatus.NoPermission);
+                if (!plot.Houses.Any(h => h.Standing && cities.TryGetTemplate(h.TemplateId, out HouseTemplateDefinition t)
+                        && CityPlacement.IsCloakingDevice(t.Type)))
+                    return CityWriteResult.Fail(CityWriteStatus.NoCloakingDevice);
+                if (plot.CloakToggledAtUtc is { } toggled && toggled + cities.Rules.CloakToggleCooldown > _now)
+                    return CityWriteResult.Fail(CityWriteStatus.CloakCoolingDown);
+                if (plot.CloakState != 0 && plot.ControllerCharge < cities.Rules.Raid.MinCharge)
+                    return CityWriteResult.Fail(CityWriteStatus.ChargeTooLow);
+                Toggles++;
+                CityPlotState next = With(plot, cloak: plot.CloakState != 0 ? 0 : 1, cloakAt: _now);
+                _plots[next.Key] = next;
+                return new CityWriteResult(CityWriteStatus.Done, BuildRefusal.None, 0, next);
+            }
+        }
+
+        /// <summary>
+        /// The district gets a standing cloaking device, the cloak <paramref name="cloak"/> and the charge
+        /// <paramref name="charge"/>, as stored; this instance's cache is not told (another instance, or a drain, wrote it).
+        /// </summary>
+        internal void StoreCloak(int pf, int idx, int cloak, float charge)
+        {
+            lock (_sync)
+            {
+                CityPlotState s = Get((pf, idx));
+                IReadOnlyList<CityHouse> houses = s.Houses.Any(h => h.TemplateId == CloakTemplate)
+                    ? s.Houses
+                    : s.Houses.Append(new CityHouse(++_nextHouse, CloakTemplate, 30, 30, 0, BuyerId, false, _now, null, 0, 0, 1)).ToArray();
+                _plots[(pf, idx)] = new CityPlotState(s.PlayfieldId, s.ControllerIndex, s.OrganizationId, s.OrganizationName, s.OwnershipId,
+                    s.ClaimPending, s.PurchasedBy, s.PurchasedAtUtc, s.NextBillAtUtc, s.UpkeepWarnedForUtc, s.EmptySinceUtc,
+                    s.HeadquartersBuiltAtUtc, cloak, null, charge, s.LockoutOrganizationId, s.LockoutUntilUtc, s.Version + 1, houses);
+            }
+        }
 
         public CityPlotState? SetCloak(int playfieldId, int controllerIndex, int cloakState)
         {

@@ -6,7 +6,7 @@
   "EmptyPlotReleaseHours": 24,
   "NoHeadquartersLockoutHours": 48,
   "DemolishSeconds": 120,
-  "CloakToggleCooldownSeconds": 7200,
+  "CloakToggleCooldownSeconds": 3600,
   "StartingControllerCharge": 0.0,
   "AdvantageChargeThreshold": 0.0,
   "AdvantageQuality": 300,
@@ -20,7 +20,7 @@
   },
   "Raid": {
     "Enabled": true,
-    "MinCharge": 0.5,
+    "MinCharge": 0.3,
     "DirectorHash": "RDIR"
   }
 }

@@ -35,7 +35,9 @@ namespace ZoneEngine_New.Core.Cities
         Refused,
         NoHouse,
         NoCloakingDevice,
-        CloakCoolingDown
+        CloakCoolingDown,
+        /// <summary>The cloak may not be lowered while the controller's charge is below the raid minimum.</summary>
+        ChargeTooLow
     }
 
     public readonly record struct CityWriteResult(CityWriteStatus Status, BuildRefusal Refusal, long HouseId, CityPlotState? State)
@@ -209,7 +211,7 @@ namespace ZoneEngine_New.Core.Cities
                 new { Pf = playfieldId, Idx = controllerIndex }, transaction);
             return connection.QuerySingle<PlotLock>(
                 "SELECT OrganizationId, OwnershipId, ClaimPending, ClaimedAtUtc, NextBillAtUtc, UpkeepWarnedForUtc, EmptySinceUtc, "
-                + "HeadquartersBuiltAtUtc, CloakState, CloakToggledAtUtc, LockoutOrganizationId, LockoutUntilUtc "
+                + "HeadquartersBuiltAtUtc, CloakState, CloakToggledAtUtc, ControllerCharge, LockoutOrganizationId, LockoutUntilUtc "
                 + "FROM city_plots WHERE PlayfieldId=@Pf AND ControllerIndex=@Idx FOR UPDATE",
                 new { Pf = playfieldId, Idx = controllerIndex }, transaction);
         }
@@ -429,6 +431,8 @@ namespace ZoneEngine_New.Core.Cities
             DateTime now = Now(connection, transaction);
             if (plot.CloakToggledAtUtc is { } toggled && Utc(toggled) + catalog.Rules.CloakToggleCooldown > now)
                 return CityWriteResult.Fail(CityWriteStatus.CloakCoolingDown);
+            if (plot.CloakState != 0 && plot.ControllerCharge < catalog.Rules.Raid.MinCharge)
+                return CityWriteResult.Fail(CityWriteStatus.ChargeTooLow);
 
             connection.Execute("UPDATE city_plots SET CloakState=@State, CloakToggledAtUtc=@Now, Version=Version+1 "
                 + "WHERE PlayfieldId=@Pf AND ControllerIndex=@Idx",
@@ -642,6 +646,7 @@ namespace ZoneEngine_New.Core.Cities
             public DateTime? HeadquartersBuiltAtUtc { get; set; }
             public int CloakState { get; set; }
             public DateTime? CloakToggledAtUtc { get; set; }
+            public float ControllerCharge { get; set; }
             public int? LockoutOrganizationId { get; set; }
             public DateTime? LockoutUntilUtc { get; set; }
         }

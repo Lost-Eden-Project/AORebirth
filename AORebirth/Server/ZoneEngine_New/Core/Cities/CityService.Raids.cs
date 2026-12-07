@@ -22,8 +22,8 @@ namespace ZoneEngine_New.Core.Cities
     {
         public bool Enabled { get; set; } = true;
 
-        /// <summary>The controller's charge needed to start a raid (the guide: 50%).</summary>
-        public float MinCharge { get; set; } = 0.5f;
+        /// <summary>The controller's charge needed to start a raid, and to lower the cloak at all (30%).</summary>
+        public float MinCharge { get; set; } = 0.3f;
 
         /// <summary>The raid director's NPC hash: its NPC script runs the raid.</summary>
         public string DirectorHash { get; set; } = "RDIR";
@@ -131,7 +131,7 @@ namespace ZoneEngine_New.Core.Cities
 
         /// <summary>
         /// The cloak went down: the raid director spawns at the city controller (the guide: lowering the cloak brings an
-        /// attack; none below 50% charge). Off the tick: the spawn goes to the city playfield's tick, and nothing happens
+        /// attack; the cloak cannot be lowered below the minimum charge). Off the tick: the spawn goes to the city playfield's tick, and nothing happens
         /// when that playfield is not running.
         /// </summary>
         void ScheduleRaid(CityControllerDefinition controller, CityPlotState state, int initiatorId)
