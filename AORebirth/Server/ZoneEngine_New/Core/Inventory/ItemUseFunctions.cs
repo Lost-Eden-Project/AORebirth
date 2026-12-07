@@ -1556,7 +1556,7 @@ namespace ZoneEngine_New.Core.Inventory
         /// POLT at (17, 1, 13), the Alien Distress Beacon its four 1KSD at the ship's corners (live capture 2026-12-05,
         /// team request #93). Without it they come at the user, as the spider trap's (Flags 0, Rel 0) do.
         /// </summary>
-        static bool SpawnMonster2(Character target, ItemSpell spell)
+        internal static bool SpawnMonster2(Character target, ItemSpell spell)
         {
             Playfield? playfield = target.Playfield;
             if (playfield == null)

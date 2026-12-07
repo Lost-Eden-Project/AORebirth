@@ -125,7 +125,8 @@ namespace ZoneEngine_New.Core.Nanos
                     or FunctionType.AreaCastNano or FunctionType.CastChance or FunctionType.SummonPet
                     or FunctionType.SpawnItem or FunctionType.SpawnMonster2
                     || (!IsHostile && spell.Is(FunctionType.Hit));
-                if (!launches || (spell.TickCount > 1 && spell.TickInterval > 0) || Buff.IsDelayedOnce(spell))
+                // Only a delayed cast or hit makes a launch an NCU entry; a delayed spawn stays the one-shot it always was.
+                if (!launches || (spell.TickCount > 1 && spell.TickInterval > 0) || (Buff.IsDelayedOnce(spell) && Buff.IsTimedFunction(spell)))
                     return true;
             }
 

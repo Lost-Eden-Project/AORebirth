@@ -60,10 +60,23 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary>
         /// One tick after a delay (TickCount 1, TickInterval N): runs once, N centiseconds after landing, and not at the
-        /// land. Proc buffs refresh this way: Soothing Herbs 263341 lasts 50 s and recasts itself at 45 s.
+        /// land. Proc buffs refresh this way: Soothing Herbs 263341 lasts 50 s and recasts itself at 45 s. Every function
+        /// the land runs is delayed so, not only hits and casts: Self Termination 288457's Set Health 0 (TickInterval 370)
+        /// kills its drone 3.7 s after the cast, after its GfxEffects at 1.5, 3 and 3.5 s (retail capture 2026-12-05). The
+        /// buff's own modifiers (<see cref="IsBuffModifier"/>) hold for its whole life and are never delayed.
         /// </summary>
         internal static bool IsDelayedOnce(ItemSpell spell)
-            => spell.TickCount == 1 && spell.TickInterval > 0 && IsTimedFunction(spell);
+            => spell.TickCount == 1 && spell.TickInterval > 0 && (IsTimedFunction(spell) || !IsBuffModifier(spell));
+
+        /// <summary>
+        /// Functions a buff holds while it is in NCU, which every rebase applies (stat modifiers, flags, action
+        /// restrictions, absorb pools, shape, procs), rather than effects its land runs once.
+        /// </summary>
+        internal static bool IsBuffModifier(ItemSpell spell)
+            => (FunctionType)spell.FunctionType is FunctionType.Modify or FunctionType.ScalingModify or FunctionType.Skill
+                or FunctionType.ModifyPercentage or FunctionType.MonsterShape or FunctionType.CanFly or FunctionType.SetFlag
+                or FunctionType.ChangeActionRestriction or FunctionType.ChangeVariable or FunctionType.HeadMesh
+                or FunctionType.AddOffProc or FunctionType.AddDefProc;
 
         /// <summary>
         /// Repeated hits and child-nano casts use their data-defined count and interval (centiseconds).

@@ -1,0 +1,4 @@
+- Fixed: Monsters that blow themselves up now wait out their countdown, and the blast hits the players around them.
+- Fixed: Nano effects meant to happen a moment after landing now wait instead of happening at once.
+- Fixed: Monsters whose death calls in other monsters now bring them in when they die.
+- Changed: Being mind controlled stops your fight, and you can't attack until it wears off.

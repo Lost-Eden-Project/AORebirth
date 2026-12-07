@@ -22,6 +22,7 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.GameData;
     using ZoneEngine_New.Core.Inventory;
     using ZoneEngine_New.Core.Mobs;
+    using ZoneEngine_New.Core.Nanos;
     using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Playfield.Locality;
     using ZoneEngine_New.Core.WorldSimulation;
@@ -86,8 +87,164 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0, killer.Buffs.Count);
         }
 
+        const int SelfTerminationId = 288457;
+        const int BlastId = 288645;
+
+        /// <summary>
+        /// Retail Detonation Drone (capture 2026-12-05): it casts Self Termination 288457 on itself; health 0 comes 3.7 s
+        /// later (Set Health 0, TickCount 1, TickInterval 370), and the nano's OnTerminate AreaCastNano 288645 (radius 4)
+        /// hits the players around it. The delay used to be ignored (dead at the cast) and the blast caught nobody,
+        /// because the dying drone could no longer attack.
+        /// </summary>
+        [TestMethod]
+        public void SelfTerminationKillsTheDroneAfterItsDelayAndItsBlastCatchesThePlayersAround()
+        {
+            using var world = new World();
+            NpcCharacter drone = world.Monster(1001, x: 0);
+            Player near = world.Player(11, x: 3);
+            Player far = world.Player(12, x: 10);
+            NpcCharacter otherMonster = world.Monster(1002, x: 2);
+            DateTime cast = DateTime.UtcNow;
+
+            Assert.IsTrue(world.Land(drone, drone, SelfTerminationId, cast), "Self Termination lands on the drone");
+            Assert.IsFalse(drone.IsDead, "not at the cast: the Set is 3.7 s off");
+
+            NanoRuntime.Tick(drone, cast.AddSeconds(3.5));
+            Assert.IsFalse(drone.IsDead, "still standing at 3.5 s");
+
+            NanoRuntime.Tick(drone, cast.AddSeconds(3.8));
+            Assert.IsTrue(drone.IsDead, "health 0 at 3.7 s");
+            Assert.IsTrue(near.TryGetBuff(BlastId, out _), "a player 3 m away is caught by the 4 m blast");
+            Assert.IsFalse(far.TryGetBuff(BlastId, out _), "a player 10 m away is not");
+            Assert.IsFalse(otherMonster.TryGetBuff(BlastId, out _), "nor another monster");
+            Assert.IsFalse(drone.RunningDeathEffects, "the death-effects window closes with the death");
+        }
+
+        /// <summary>A delayed single tick of a buff's own modifier is not delayed; any other function is.</summary>
+        [TestMethod]
+        public void EveryLandFunctionButTheBuffsModifiersHonoursADelayedSingleTick()
+        {
+            static ItemSpell Spell(FunctionType function) => new() { FunctionType = (int)function, TickCount = 1, TickInterval = 370 };
+
+            Assert.IsTrue(Buff.IsDelayedOnce(Spell(FunctionType.Set)));
+            Assert.IsTrue(Buff.IsDelayedOnce(Spell(FunctionType.SpawnMonster2)));
+            Assert.IsTrue(Buff.IsDelayedOnce(Spell(FunctionType.Hit)));
+            Assert.IsFalse(Buff.IsDelayedOnce(Spell(FunctionType.Modify)));
+            Assert.IsFalse(Buff.IsDelayedOnce(Spell(FunctionType.ChangeVariable)));
+            Assert.IsFalse(Buff.IsDelayedOnce(new ItemSpell { FunctionType = (int)FunctionType.Set, TickCount = 1, TickInterval = 0 }));
+        }
+
+        /// <summary>
+        /// Retail Warped Mind (the Control Leech, capture 2026-12-05): StopFight goes to the player as Mind Control lands,
+        /// and while it runs the player attacks nobody. It ends with the nano.
+        /// </summary>
+        [TestMethod]
+        public void MindControlStopsThePlayersFightAndForbidsAttacksWhileItRuns()
+        {
+            using var world = new World();
+            Player player = world.Player(11, x: 0);
+            NpcCharacter monster = world.Monster(1001, x: 3);
+            player.StartFighting(monster.Identity, 0);
+            Assert.AreEqual(monster.Identity, player.FightingTarget);
+            DateTime now = DateTime.UtcNow;
+
+            Assert.IsTrue(world.Land(monster, player, WarpedMindId, now), "Warped Mind lands on the player");
+
+            Assert.IsTrue(player.IsMindControlled);
+            Assert.AreEqual(Identity.None, player.FightingTarget, "the fight stops as it lands");
+            Assert.IsFalse(Core.Helpers.CombatRules.CanAttack(player, monster), "no attacks while it runs");
+
+            NanoRuntime.Tick(player, now.AddSeconds(11));
+            Assert.IsFalse(player.IsMindControlled, "it ends with the nano");
+            Assert.IsTrue(Core.Helpers.CombatRules.CanAttack(player, monster));
+        }
+
+        const int WarpedMindId = 288048;
+
         static StubItemBuilder Catalog()
             => new StubItemBuilder()
+                .Add(new ItemTemplate
+                {
+                    Id = SelfTerminationId,
+                    Name = "Self Termination",
+                    Quality = 1,
+                    Flags = (int)NanoFlags.IsBuff,
+                    Stats = new Dictionary<CharacterStat, int>
+                    {
+                        [CharacterStat.TimeExist] = 1000,
+                        [CharacterStat.Level] = 1,
+                        [CharacterStat.MetaType] = 998,
+                    },
+                    SpellList = new Dictionary<EventType, List<ItemSpell>>
+                    {
+                        [EventType.OnUse] =
+                        [
+                            new ItemSpell
+                            {
+                                FunctionType = (int)FunctionType.Set,
+                                Target = (int)ItemTarget.Target,
+                                TickCount = 1,
+                                TickInterval = 370,
+                                Arguments = new List<object> { (int)CharacterStat.Health, 0 },
+                                Requirements = new List<ItemRequirement>(),
+                            },
+                        ],
+                        [EventType.OnTerminate] =
+                        [
+                            new ItemSpell
+                            {
+                                FunctionType = (int)FunctionType.AreaCastNano,
+                                Target = (int)ItemTarget.Wearer,
+                                TickCount = 1,
+                                Arguments = new List<object> { BlastId, 4 },
+                                Requirements = new List<ItemRequirement>(),
+                            },
+                        ],
+                    },
+                })
+                .Add(new ItemTemplate
+                {
+                    Id = BlastId,
+                    Name = "Self Termination blast",
+                    Quality = 1,
+                    Flags = (int)(NanoFlags.IsHostile | NanoFlags.IsBuff),
+                    Stats = new Dictionary<CharacterStat, int>
+                    {
+                        [CharacterStat.TimeExist] = 1000,
+                        [CharacterStat.Level] = 1,
+                        [CharacterStat.MetaType] = 998,
+                        [CharacterStat.Can] = 0,
+                    },
+                    SpellList = new Dictionary<EventType, List<ItemSpell>>(),
+                })
+                .Add(new ItemTemplate
+                {
+                    Id = WarpedMindId,
+                    Name = "Warped Mind",
+                    Quality = 1,
+                    Flags = (int)(NanoFlags.IsHostile | NanoFlags.IsBuff),
+                    Stats = new Dictionary<CharacterStat, int>
+                    {
+                        [CharacterStat.TimeExist] = 1000,
+                        [CharacterStat.Level] = 1,
+                        [CharacterStat.MetaType] = 998,
+                        [CharacterStat.Can] = 0,
+                    },
+                    SpellList = new Dictionary<EventType, List<ItemSpell>>
+                    {
+                        [EventType.OnUse] =
+                        [
+                            new ItemSpell
+                            {
+                                FunctionType = (int)FunctionType.MindControl,
+                                Target = (int)ItemTarget.Target,
+                                TickCount = 1,
+                                Arguments = new List<object>(),
+                                Requirements = new List<ItemRequirement>(),
+                            },
+                        ],
+                    },
+                })
                 .Add(new ItemTemplate
                 {
                     Id = ChillId,
@@ -182,6 +339,11 @@ namespace ZoneEngine_New.Tests
 
             void Set(string field, object value)
                 => typeof(Playfield).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_playfield, value);
+
+            /// <summary>Nano <paramref name="nanoId"/> from <paramref name="source"/> lands on <paramref name="target"/> at <paramref name="nowUtc"/>.</summary>
+            internal bool Land(Character source, Character target, int nanoId, DateTime nowUtc)
+                => NanoRuntime.TryApplyImmediate(source, target, nanoId, _services.GetRequiredService<IItemBuilder>(),
+                    _services.GetRequiredService<IInventoryRepository>(), nowUtc);
 
             internal NpcCharacter Golem(int instance)
             {

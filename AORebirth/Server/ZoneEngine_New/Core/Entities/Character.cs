@@ -521,6 +521,12 @@ namespace ZoneEngine_New.Core.Entities
         public bool IsDead => _deathNotified;
 
         /// <summary>
+        /// Dead, and its NCU entries' end effects are running (<see cref="OnDeath"/>): for those effects it still acts as an
+        /// attacker. False at every other time.
+        /// </summary>
+        public bool RunningDeathEffects { get; private set; }
+
+        /// <summary>
         /// Dead with none of a death's effects (no death action, corpse, XP loss or kill credit): a death that already
         /// happened (a character that left the world dead) and now waits only for its respawn.
         /// </summary>
@@ -546,7 +552,18 @@ namespace ZoneEngine_New.Core.Entities
             if (OwnedPets.Count > 0 && this is not Player)
                 Playfield?.GetService<Pets.PetService>()?.DismissAll(this, "owner died");
             SetFightingTarget(Identity.None);
-            NanoRuntime.ClearBuffsOnDeath(this);
+
+            // The NCU entries' end effects are the dying character's last act: a self-kill's OnTerminate blast (Self
+            // Termination 288457's AreaCastNano 288645) still catches those it could attack (CombatRules.CanAttack).
+            RunningDeathEffects = true;
+            try
+            {
+                NanoRuntime.ClearBuffsOnDeath(this);
+            }
+            finally
+            {
+                RunningDeathEffects = false;
+            }
 
             Cell?.Announce(
                 new CharacterActionMessage
@@ -3204,6 +3221,21 @@ namespace ZoneEngine_New.Core.Entities
             return null;
         }
 
+        /// <summary>
+        /// Retail's StopFight on a player Warped Mind lands on (capture 2026-12-05: Unknown 0, Unknown1 1, as every
+        /// StopFight), sent whether or not it was fighting, and the fight target cleared.
+        /// </summary>
+        void StopFightForMindControl()
+        {
+            Cell?.Announce(
+                new StopFightMessage
+                {
+                    Identity = Identity,
+                    Unknown1 = 1
+                });
+            SetFightingTarget(Identity.None);
+        }
+
         bool _applyingVitalFromPercent;
 
         bool _applyingDamage;
@@ -3505,6 +3537,13 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>A running Fear (53121) or Mind Control (53232) has taken the character's controls.</summary>
         public bool IsAiControlled => HasBuffFunction(FunctionType.Fear) || HasBuffFunction(FunctionType.MindControl);
+
+        /// <summary>
+        /// A running buff holds Mind Control (53232: the Control Leech's Warped Mind 288048-288050): the character's fight
+        /// stops as it lands (retail sends the player StopFight, capture 2026-12-05) and it attacks nobody while it runs.
+        /// Refreshed with <see cref="IsStunned"/>.
+        /// </summary>
+        public bool IsMindControlled { get; private set; }
 
         /// <summary>RestrictAction bit that forbids fighting (e.g. 304935 Immortal).</summary>
         public const int RestrictFightingBit = 2;
@@ -3934,6 +3973,11 @@ namespace ZoneEngine_New.Core.Entities
             // during the stun, and the client could stay in the cast animation after it.
             if (IsStunned && !wasStunned)
                 NanoRuntime.InterruptCast(this);
+            // Mind Control landing ends the fight there and then, as retail's StopFight does.
+            bool wasMindControlled = IsMindControlled;
+            IsMindControlled = HasBuffFunction(FunctionType.MindControl);
+            if (IsMindControlled && !wasMindControlled)
+                StopFightForMindControl();
             // A calm landing loses the attack that was charging, as a nano cast does: after the calm the weapons charge a
             // full attack again instead of releasing the held one with the next swing (bug #512).
             bool wasPacified = _pacified;
@@ -4095,6 +4139,7 @@ namespace ZoneEngine_New.Core.Entities
 
             CombatRestricted = HasCombatRestriction;
             IsStunned = HasBuffFunction(FunctionType.Stun);
+            IsMindControlled = HasBuffFunction(FunctionType.MindControl);
             ActionRestrictionFlags = CombatRules.CollectActionRestrictions(_buffs, Stats);
 
             // Every buff change rebases, so a root landing stops the character here.

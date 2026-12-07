@@ -46,7 +46,12 @@ namespace ZoneEngine_New.Core.Helpers
             ArgumentNullException.ThrowIfNull(attacker);
             ArgumentNullException.ThrowIfNull(target);
 
-            if (attacker.IsDead || target.IsDead || ReferenceEquals(attacker, target))
+            // A dying character's own end effects (a self-kill's OnTerminate blast) still attack; nothing else of a dead one does.
+            if ((attacker.IsDead && !attacker.RunningDeathEffects) || target.IsDead || ReferenceEquals(attacker, target))
+                return false;
+
+            // Mind Control (Warped Mind) takes the fight away for as long as it runs.
+            if (attacker.IsMindControlled)
                 return false;
 
             // Notum Wars towers have their own rules: the site's gas, side, organization, level range and defense shield

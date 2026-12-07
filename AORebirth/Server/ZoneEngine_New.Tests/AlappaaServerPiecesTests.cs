@@ -923,6 +923,60 @@ public sealed class AlappaaServerPiecesTests
         Assert.AreEqual(fighter.Sheila.Identity, oldMan.FightingTarget);
     }
 
+    // ----------------------------------------------------------------------------------------------------------------
+    // Death item SpawnMonster2
+    // ----------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Retail Sector 7 (capture 2026-12-05): the Kyr'Ozch Technician's Death Item 287997 spawns TCDA when it dies, the
+    /// Maid's 287564 LE20, by OnTerminate SpawnMonster2 at a world position (Flags 1). Only cast functions used to run on
+    /// an NPC's death, so nothing came. One spawn per death: a second death call spawns nothing more.
+    /// </summary>
+    [TestMethod]
+    public void AnNpcsDeathItemSpawnsItsMonsterAtTheItemsWorldPositionOnce()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        NpcCharacter dying = world.Spawn("THOL", 0);
+        var deathItem = new Item
+        {
+            LowId = 287997, HighId = 287997, Quality = 1, StackCount = 1, Source = ItemSource.Command,
+            Definition = new ItemTemplate
+            {
+                Id = 287997,
+                Name = "Technician Death Item",
+                Quality = 1,
+                Stats = new Dictionary<CharacterStat, int>(),
+                SpellList = new Dictionary<EventType, List<ItemSpell>>
+                {
+                    [EventType.OnTerminate] =
+                    [
+                        new ItemSpell
+                        {
+                            FunctionType = (int)FunctionType.SpawnMonster2,
+                            Target = (int)ItemTarget.Wearer,
+                            TickCount = 1,
+                            Arguments = new List<object> { "BLSH", 200, -1, 1, 230, 31, 290 },
+                            Requirements = new List<ItemRequirement>(),
+                        },
+                    ],
+                },
+            },
+        };
+        Assert.IsTrue(dying.Equipment.Add(10, deathItem), "the death item goes on the NPC");
+        int before = world.Npcs("BLSH").Count;
+
+        dying.OnDeath();
+
+        List<NpcCharacter> spawned = world.Npcs("BLSH");
+        Assert.AreEqual(before + 1, spawned.Count, "its death spawns one");
+        NpcCharacter add = spawned.Last();
+        Assert.AreEqual(230, add.Position.x, 0.01);
+        Assert.AreEqual(290, add.Position.z, 0.01);
+
+        dying.OnDeath();
+        Assert.AreEqual(before + 1, world.Npcs("BLSH").Count, "a second death call spawns nothing more");
+    }
+
     /// <summary>
     /// Sheila (SHML), a Bleeding Shadow (BLSH) and the Old Man (THOL) on a fixture playfield, spawned the engine's way.
     /// </summary>
@@ -1039,6 +1093,10 @@ public sealed class AlappaaServerPiecesTests
                 _runner.Tick(now + (i * 100));
             return _registry.Dynels().OfType<NpcCharacter>().Single(npc => npc.SpawnHash == "BLSH");
         }
+
+        /// <summary>The living NPCs spawned with <paramref name="hash"/>.</summary>
+        internal List<NpcCharacter> Npcs(string hash)
+            => _registry.Dynels().OfType<NpcCharacter>().Where(npc => npc.SpawnHash == hash && !npc.IsDead).ToList();
 
         /// <summary>A hit landing on <paramref name="victim"/>, as Character.ApplyDamage reports it.</summary>
         internal void Hit(NpcCharacter victim, Character attacker)
