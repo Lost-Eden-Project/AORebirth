@@ -1,0 +1,1 @@
+- Changed: Boss loot is spread evenly across every item that can drop at the boss's level, instead of mostly the same few high-quality items.

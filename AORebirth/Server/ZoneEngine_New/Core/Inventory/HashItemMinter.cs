@@ -172,6 +172,54 @@ namespace ZoneEngine_New.Core.Inventory
             return true;
         }
 
+        /// <summary>
+        /// Equipment loot's pick: one leaf family under <paramref name="hash"/>, equally likely among every family whose QL
+        /// range overlaps <paramref name="minQuality"/>..<paramref name="maxQuality"/>, at <paramref name="rolledQuality"/>
+        /// clamped into its range. When no family overlaps the window, the family reaching the highest QL at or below the
+        /// roll (<see cref="TryRollHighestUpTo"/>).
+        /// </summary>
+        public bool TryRollInWindow(
+            string hash,
+            int minQuality,
+            int maxQuality,
+            int rolledQuality,
+            out int lowId,
+            out int highId,
+            out int quality)
+        {
+            lowId = 0;
+            highId = 0;
+            quality = 0;
+            if (string.IsNullOrEmpty(hash))
+                return false;
+
+            int min = Math.Max(1, minQuality);
+            int max = Math.Max(min, maxQuality);
+            int roll = Math.Clamp(rolledQuality, min, max);
+            LeafRange[] leaves = _leafRanges.GetOrAdd(hash, BuildLeafRanges);
+            int inWindow = 0;
+            LeafRange picked = default;
+            for (int i = 0; i < leaves.Length; i++)
+            {
+                LeafRange leaf = leaves[i];
+                if (leaf.Max < min || leaf.Min > max)
+                    continue;
+
+                if (Random.Shared.Next(++inWindow) == 0)
+                    picked = leaf;
+            }
+
+            if (inWindow == 0)
+                return TryRollHighestUpTo(hash, roll, out lowId, out highId, out quality);
+
+            int reached = Math.Clamp(roll, picked.Min, picked.Max);
+            if (!HashItemCatalog.TrySelectIds(picked.Instance, reached, CatalogQuality, out lowId, out highId))
+                return false;
+
+            quality = reached;
+            return true;
+        }
+
         LeafRange[] BuildLeafRanges(string hash)
         {
             var instances = new List<HashInstance>();

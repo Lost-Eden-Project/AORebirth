@@ -10,8 +10,10 @@ namespace ZoneEngine_New.Core.Entities
     /// <summary>
     /// What an NPC's equipment drops: every OnWear SpawnItem on an equipped item (a boss's "Lootgiver" and Boss
     /// Modifier items) spawns its hash. The function's QL, which the item's own QL (the NPC's level) scales, is the
-    /// centre: the drop rolls a QL within Gameplay.json loot.qualityVariancePercent of it and takes the hash's highest QL
-    /// up to that. Rolled when the corpse is made, not when the NPC spawns, so the GM loot simulation rolls the same way.
+    /// centre of a window Gameplay.json loot.qualityVariancePercent wide: every item family of the hash whose QL range
+    /// overlaps the window is equally likely, at a QL rolled in the window and clamped into the family's range
+    /// (<see cref="HashItemMinter.TryRollInWindow"/>). Rolled when the corpse is made, not when the NPC spawns, so the GM
+    /// loot simulation rolls the same way.
     /// </summary>
     public static class EquipmentLoot
     {
@@ -42,7 +44,7 @@ namespace ZoneEngine_New.Core.Entities
                         continue;
 
                     (int min, int max) = LootableDynel.QualityWindow(quality, qualityVariancePercent);
-                    if (!minter.TryRollHighestUpTo(hash, Random.Shared.Next(min, max + 1), out int lowId, out int highId, out int rolledQuality))
+                    if (!minter.TryRollInWindow(hash, min, max, Random.Shared.Next(min, max + 1), out int lowId, out int highId, out int rolledQuality))
                         continue;
 
                     into.Add((lowId, highId, rolledQuality));
