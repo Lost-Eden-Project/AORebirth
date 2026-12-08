@@ -133,7 +133,11 @@ namespace ZoneEngine_New.Core.LandControl
             // A control tower is not one of the planter's permanent towers: it neither counts toward nor meets the limit.
             if (!controller && planterTowers.Count(t => !t.IsController) >= rules.PersonalTowerLimitFor(request.CharacterLevel))
                 refusals |= TowerBuildRefusal.PersonalLimit;
-            if (planterTowers.Any(t => string.Equals(familyOf(t.ItemLowId), request.Family, StringComparison.Ordinal)))
+            // Nor is it unique to the planter: every control tower of a side shares one name, so a planter who stood one
+            // (QL 215, Type VI) was refused the next (QL 200, Type V) as "a tower of this kind" (bug #959). How many sites
+            // and which field types an organization holds is the controller limits' business below.
+            if (!controller && planterTowers.Any(t => !t.IsController
+                    && string.Equals(familyOf(t.ItemLowId), request.Family, StringComparison.Ordinal)))
                 refusals |= TowerBuildRefusal.UniqueTower;
 
             if (controller)

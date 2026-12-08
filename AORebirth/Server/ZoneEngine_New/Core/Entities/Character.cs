@@ -2554,9 +2554,11 @@ namespace ZoneEngine_New.Core.Entities
                         sitting),
                     IsRestingPet
                         ? PetRestHealIntervalSeconds
-                        : PassiveRegenCalculator.ComputeHealthIntervalSeconds(
-                            Stats.GetOrZero(CharacterStat.Stamina),
-                            sitting),
+                        : MonsterHealIntervalSeconds is > 0 and var monsterInterval
+                            ? monsterInterval
+                            : PassiveRegenCalculator.ComputeHealthIntervalSeconds(
+                                Stats.GetOrZero(CharacterStat.Stamina),
+                                sitting),
                     CharacterStat.Health,
                     CharacterStat.MaxHealth);
             }
@@ -2578,6 +2580,15 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>Seconds between health ticks for a pet that is not attacking.</summary>
         const double PetRestHealIntervalSeconds = 1;
+
+        /// <summary>
+        /// A monster's own seconds between health ticks: its template's HealInterval (1 on 15115 of the NpcTemplates.json
+        /// templates, beside a HealDelta of MaxHealth/120). The players' Stamina interval (29 s under 30 Stamina) left a
+        /// calmed or wounded monster healing a 120th of its health every half minute, so it never seemed to regenerate
+        /// (bug #829). 0 for players and for an NPC whose template names none, which keep the Stamina interval.
+        /// </summary>
+        int MonsterHealIntervalSeconds
+            => this is NpcCharacter { PetOwner: null } ? Math.Max(0, Stats.GetOrZero(CharacterStat.HealInterval)) : 0;
 
         /// <summary>
         /// Attacking something (a fighting target) or being attacked (on someone's attacker list). A pacified character

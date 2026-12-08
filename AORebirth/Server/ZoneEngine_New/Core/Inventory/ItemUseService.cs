@@ -196,6 +196,16 @@ namespace ZoneEngine_New.Core.Inventory
                     noFightingTarget ? ActionRefusal.Target : ActionRefusal.Requirements, "use requirements", useTarget.Identity);
             }
 
+            // A use that would use up the item it is used from cannot run while that item is worn: the worn item is never
+            // destroyed where it is, so the rest of the use would pay out and leave it (newcomer armor, bug #927).
+            if (item.Definition.WouldDestroyWornSubject(EventType.OnUse, useTarget, player,
+                    new SpellCriteria { Subject = item, SubjectSlot = slot, SelectedDynel = selectedDynel }))
+            {
+                Tell(player, "You must remove that item before you can use it.");
+                return Refused(player, kind, item.LowId, item, ActionRefusal.Requirements, "worn item would be used up",
+                    useTarget.Identity);
+            }
+
             // A friendly use whose functions all land on the user (a nano crystal upload, an Information Tool) reads the
             // selection only in its criteria: it does not flag the user for PvP, and the selection must be in reach only
             // when the item names its own AttackRange (Personal Grid Converter 205224: 3 m from the controller).

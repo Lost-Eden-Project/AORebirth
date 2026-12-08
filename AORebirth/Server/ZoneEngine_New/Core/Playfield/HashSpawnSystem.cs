@@ -1840,7 +1840,9 @@ namespace ZoneEngine_New.Core.Playfield
                     return;
                 if (members[i] is NpcCharacter { IsDead: false } persistent && persistent.HasFeature(NpcFeature.Persistent))
                     return;
-                if (members[i] is NpcCharacter { IsDead: false } npc && (npc.IsInCombat || npc.IsEvading))
+                // Nor is a calmed one: it is out of combat by design (IsInCombat), and despawning it respawned it fresh, so
+                // a room calmed before a player zoned away and back stood uncalmed again (Foremans golfballs, bug #906).
+                if (members[i] is NpcCharacter { IsDead: false } npc && (npc.IsInCombat || npc.IsEvading || npc.IsPacified))
                     return;
                 // Nor is a member standing in a cell that is still awake: a rotation spawn can roll a site cells from
                 // its point, right next to a player, and vanished when the point's own empty cell slept (Mooching

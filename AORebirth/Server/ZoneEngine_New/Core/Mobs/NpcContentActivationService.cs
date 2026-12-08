@@ -166,8 +166,12 @@ internal sealed class NpcContentActivationService(Playfield playfield, DynelRegi
                 continue;
             }
 
-            machine.Stats.Set(CharacterStat.BuyModifier, (int)(vendor.BuyModifier * 100.0f));
-            machine.Stats.Set(CharacterStat.SellModifier, (int)(vendor.SellModifier * 100.0f));
+            // The shop's own record prices it: Clan Specialist Commerce 99538 buys at 7 where an ordinary Clan shop
+            // (Clan Advanced Cars 99541) buys at 4, the Trader's 75% better sell price. Every database vendor row carries
+            // 0.05 / 1.00, which flattened that bonus away (bug #644); a row's modifiers stand in only for a shop whose
+            // record names none.
+            ApplyVendorModifier(machine, CharacterStat.BuyModifier, vendor.BuyModifier);
+            ApplyVendorModifier(machine, CharacterStat.SellModifier, vendor.SellModifier);
             machine.Stock.SetConfiguredRanges(ranges, Random.Shared);
             _standaloneShops.Add(machine, new ShopContentBinding(
                 key,
@@ -175,6 +179,15 @@ internal sealed class NpcContentActivationService(Playfield playfield, DynelRegi
                     + ";shopInvHash=" + vendor.StockGroupHash,
                 playfieldId));
         }
+    }
+
+    /// <summary>A database vendor row's price modifier (a fraction: 0.05) for a shop whose own record has none.</summary>
+    internal static void ApplyVendorModifier(VendingMachine machine, CharacterStat stat, float rowModifier)
+    {
+        if (machine.Template.Stats.TryGetValue(stat, out int own) && own > 0)
+            return;
+
+        machine.Stats.Set(stat, (int)(rowModifier * 100.0f));
     }
 
     /// <summary>

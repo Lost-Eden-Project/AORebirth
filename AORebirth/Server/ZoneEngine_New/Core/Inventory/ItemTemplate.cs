@@ -505,20 +505,20 @@ namespace ZoneEngine_New.Core.Inventory
 
             criteria ??= new SpellCriteria();
             bool executed = false;
+            // A worn item is never destroyed where it is (Item.DestroyOne refuses wear pages): a use that would use it up
+            // does nothing, or it would pay out and leave the item worn. Newcomer armor used where it was worn (SpawnItem
+            // QL+1, DestroyItem, Hit Cash -50) handed out an upgraded copy, kept the worn piece and took the credits
+            // (bug #927). One that keeps it (a garden key worn in a HUD slot on its statue: teleport, no DestroyItem for
+            // the key) runs.
+            if (eventType is EventType.OnUse or EventType.OnUseItemOn && WouldDestroyWornSubject(target, source, criteria, spells))
+                return false;
+
             // An item used on a target is used up before anything it pays out: a reward or teleport that ran first could
             // otherwise land while the DestroyItem after it found the item gone or moved, keeping both. The caller has
             // checked the item is still in its slot and unlocked, so a DestroyItem that runs first only fails on its criteria.
             bool consumeFirst = eventType == EventType.OnUseItemOn && criteria.Subject != null;
             if (consumeFirst)
             {
-                // A worn item is never destroyed where it is (Item.DestroyOne refuses wear pages): a use that would use it
-                // up does nothing, or it would pay out and leave the item worn. One that keeps it (a garden key worn in a
-                // HUD slot on its statue: teleport, no DestroyItem for the key) runs.
-                if (criteria.SubjectSlot.Type is IdentityType.WeaponPage or IdentityType.ArmorPage or IdentityType.ImplantPage
-                        or IdentityType.SocialPage
-                    && spells.Exists(spell => spell.Is(FunctionType.DestroyItem) && SpellRequirementsMet(target, source, spell, criteria)))
-                    return false;
-
                 foreach (ItemSpell spell in spells)
                 {
                     if (spell.Is(FunctionType.DestroyItem))
@@ -537,6 +537,27 @@ namespace ZoneEngine_New.Core.Inventory
 
             return executed;
         }
+
+        /// <summary>True for the wear pages: weapons, armor, implants and the social tab.</summary>
+        internal static bool IsWearSlot(Identity slot)
+            => slot.Type is IdentityType.WeaponPage or IdentityType.ArmorPage or IdentityType.ImplantPage or IdentityType.SocialPage;
+
+        /// <summary>
+        /// True when <paramref name="eventType"/> would destroy the item it is used from while that item is worn: a
+        /// DestroyItem whose criteria pass, on a subject in a wear slot. Such a use is refused, since the worn item stays.
+        /// </summary>
+        public bool WouldDestroyWornSubject(EventType eventType, Character target, Character? source, SpellCriteria criteria)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            ArgumentNullException.ThrowIfNull(criteria);
+            return SpellList.TryGetValue(eventType, out List<ItemSpell>? spells)
+                && WouldDestroyWornSubject(target, source, criteria, spells);
+        }
+
+        bool WouldDestroyWornSubject(Character target, Character? source, SpellCriteria criteria, List<ItemSpell> spells)
+            => criteria.Subject != null
+                && IsWearSlot(criteria.SubjectSlot)
+                && spells.Exists(spell => spell.Is(FunctionType.DestroyItem) && SpellRequirementsMet(target, source, spell, criteria));
 
         /// <summary>
         /// A LockSkill in <paramref name="eventType"/> whose stat is still locked on the character it

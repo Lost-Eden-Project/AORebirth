@@ -1,0 +1,1 @@
+- Fixed: Monsters above level 220 give the full experience and Shadow Knowledge for their level.

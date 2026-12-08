@@ -1102,5 +1102,905 @@
        "KillAward": 204137,
        "NextLevelXp": 3067008,
        "XPKillRange": 25
+    },
+    "221": {
+       "KillAward": 207477,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 56
+    },
+    "222": {
+       "KillAward": 210843,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 57
+    },
+    "223": {
+       "KillAward": 214271,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 57
+    },
+    "224": {
+       "KillAward": 217730,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 57
+    },
+    "225": {
+       "KillAward": 221232,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 57
+    },
+    "226": {
+       "KillAward": 224788,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 58
+    },
+    "227": {
+       "KillAward": 228379,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 58
+    },
+    "228": {
+       "KillAward": 232030,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 58
+    },
+    "229": {
+       "KillAward": 235715,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 58
+    },
+    "230": {
+       "KillAward": 239458,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 59
+    },
+    "231": {
+       "KillAward": 243247,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 59
+    },
+    "232": {
+       "KillAward": 247084,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 59
+    },
+    "233": {
+       "KillAward": 250968,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 59
+    },
+    "234": {
+       "KillAward": 254904,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 60
+    },
+    "235": {
+       "KillAward": 258882,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 60
+    },
+    "236": {
+       "KillAward": 262906,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 60
+    },
+    "237": {
+       "KillAward": 266985,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 60
+    },
+    "238": {
+       "KillAward": 271128,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 61
+    },
+    "239": {
+       "KillAward": 275302,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 61
+    },
+    "240": {
+       "KillAward": 279538,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 61
+    },
+    "241": {
+       "KillAward": 283828,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 61
+    },
+    "242": {
+       "KillAward": 288169,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 62
+    },
+    "243": {
+       "KillAward": 292559,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 62
+    },
+    "244": {
+       "KillAward": 297012,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 62
+    },
+    "245": {
+       "KillAward": 301507,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 62
+    },
+    "246": {
+       "KillAward": 306059,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 63
+    },
+    "247": {
+       "KillAward": 310674,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 63
+    },
+    "248": {
+       "KillAward": 315346,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 63
+    },
+    "249": {
+       "KillAward": 320064,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 63
+    },
+    "250": {
+       "KillAward": 324782,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 64
+    },
+    "251": {
+       "KillAward": 329500,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 64
+    },
+    "252": {
+       "KillAward": 334218,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 64
+    },
+    "253": {
+       "KillAward": 338935,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 64
+    },
+    "254": {
+       "KillAward": 343653,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 65
+    },
+    "255": {
+       "KillAward": 348371,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 65
+    },
+    "256": {
+       "KillAward": 353089,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 65
+    },
+    "257": {
+       "KillAward": 357806,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 65
+    },
+    "258": {
+       "KillAward": 362524,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 66
+    },
+    "259": {
+       "KillAward": 367242,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 66
+    },
+    "260": {
+       "KillAward": 371960,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 66
+    },
+    "261": {
+       "KillAward": 376677,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 66
+    },
+    "262": {
+       "KillAward": 381395,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 67
+    },
+    "263": {
+       "KillAward": 386113,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 67
+    },
+    "264": {
+       "KillAward": 390831,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 67
+    },
+    "265": {
+       "KillAward": 395549,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 67
+    },
+    "266": {
+       "KillAward": 400266,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 68
+    },
+    "267": {
+       "KillAward": 404984,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 68
+    },
+    "268": {
+       "KillAward": 409702,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 68
+    },
+    "269": {
+       "KillAward": 414420,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 68
+    },
+    "270": {
+       "KillAward": 419137,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 69
+    },
+    "271": {
+       "KillAward": 423855,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 69
+    },
+    "272": {
+       "KillAward": 428573,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 69
+    },
+    "273": {
+       "KillAward": 433291,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 69
+    },
+    "274": {
+       "KillAward": 438009,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 70
+    },
+    "275": {
+       "KillAward": 442726,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 70
+    },
+    "276": {
+       "KillAward": 447444,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 70
+    },
+    "277": {
+       "KillAward": 452162,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 70
+    },
+    "278": {
+       "KillAward": 456880,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 71
+    },
+    "279": {
+       "KillAward": 461597,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 71
+    },
+    "280": {
+       "KillAward": 466315,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 71
+    },
+    "281": {
+       "KillAward": 471033,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 71
+    },
+    "282": {
+       "KillAward": 475751,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 72
+    },
+    "283": {
+       "KillAward": 480468,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 72
+    },
+    "284": {
+       "KillAward": 485186,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 72
+    },
+    "285": {
+       "KillAward": 489904,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 72
+    },
+    "286": {
+       "KillAward": 494622,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 73
+    },
+    "287": {
+       "KillAward": 499340,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 73
+    },
+    "288": {
+       "KillAward": 504057,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 73
+    },
+    "289": {
+       "KillAward": 508775,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 73
+    },
+    "290": {
+       "KillAward": 513493,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 74
+    },
+    "291": {
+       "KillAward": 518211,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 74
+    },
+    "292": {
+       "KillAward": 522928,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 74
+    },
+    "293": {
+       "KillAward": 527646,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 74
+    },
+    "294": {
+       "KillAward": 532364,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 75
+    },
+    "295": {
+       "KillAward": 537082,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 75
+    },
+    "296": {
+       "KillAward": 541799,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 75
+    },
+    "297": {
+       "KillAward": 546517,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 75
+    },
+    "298": {
+       "KillAward": 551235,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 76
+    },
+    "299": {
+       "KillAward": 555953,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 76
+    },
+    "300": {
+       "KillAward": 560671,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 76
+    },
+    "301": {
+       "KillAward": 565388,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 76
+    },
+    "302": {
+       "KillAward": 570106,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 77
+    },
+    "303": {
+       "KillAward": 574824,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 77
+    },
+    "304": {
+       "KillAward": 579542,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 77
+    },
+    "305": {
+       "KillAward": 584259,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 77
+    },
+    "306": {
+       "KillAward": 588977,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 78
+    },
+    "307": {
+       "KillAward": 593695,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 78
+    },
+    "308": {
+       "KillAward": 598413,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 78
+    },
+    "309": {
+       "KillAward": 603131,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 78
+    },
+    "310": {
+       "KillAward": 607848,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 79
+    },
+    "311": {
+       "KillAward": 612566,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 79
+    },
+    "312": {
+       "KillAward": 617284,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 79
+    },
+    "313": {
+       "KillAward": 622002,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 79
+    },
+    "314": {
+       "KillAward": 626719,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 80
+    },
+    "315": {
+       "KillAward": 631437,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 80
+    },
+    "316": {
+       "KillAward": 636155,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 80
+    },
+    "317": {
+       "KillAward": 640873,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 80
+    },
+    "318": {
+       "KillAward": 645590,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 81
+    },
+    "319": {
+       "KillAward": 650308,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 81
+    },
+    "320": {
+       "KillAward": 655026,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 81
+    },
+    "321": {
+       "KillAward": 659744,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 81
+    },
+    "322": {
+       "KillAward": 664462,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 82
+    },
+    "323": {
+       "KillAward": 669179,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 82
+    },
+    "324": {
+       "KillAward": 673897,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 82
+    },
+    "325": {
+       "KillAward": 678615,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 82
+    },
+    "326": {
+       "KillAward": 683333,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 83
+    },
+    "327": {
+       "KillAward": 688050,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 83
+    },
+    "328": {
+       "KillAward": 692768,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 83
+    },
+    "329": {
+       "KillAward": 697486,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 83
+    },
+    "330": {
+       "KillAward": 702204,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 84
+    },
+    "331": {
+       "KillAward": 706921,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 84
+    },
+    "332": {
+       "KillAward": 711639,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 84
+    },
+    "333": {
+       "KillAward": 716357,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 84
+    },
+    "334": {
+       "KillAward": 721075,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 85
+    },
+    "335": {
+       "KillAward": 725793,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 85
+    },
+    "336": {
+       "KillAward": 730510,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 85
+    },
+    "337": {
+       "KillAward": 735228,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 85
+    },
+    "338": {
+       "KillAward": 739946,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 86
+    },
+    "339": {
+       "KillAward": 744664,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 86
+    },
+    "340": {
+       "KillAward": 749381,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 86
+    },
+    "341": {
+       "KillAward": 754099,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 86
+    },
+    "342": {
+       "KillAward": 758817,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 87
+    },
+    "343": {
+       "KillAward": 763535,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 87
+    },
+    "344": {
+       "KillAward": 768253,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 87
+    },
+    "345": {
+       "KillAward": 772970,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 87
+    },
+    "346": {
+       "KillAward": 777688,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 88
+    },
+    "347": {
+       "KillAward": 782406,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 88
+    },
+    "348": {
+       "KillAward": 787124,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 88
+    },
+    "349": {
+       "KillAward": 791841,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 88
+    },
+    "350": {
+       "KillAward": 796559,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 89
+    },
+    "351": {
+       "KillAward": 801277,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 89
+    },
+    "352": {
+       "KillAward": 805995,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 89
+    },
+    "353": {
+       "KillAward": 810712,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 89
+    },
+    "354": {
+       "KillAward": 815430,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 90
+    },
+    "355": {
+       "KillAward": 820148,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 90
+    },
+    "356": {
+       "KillAward": 824866,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 90
+    },
+    "357": {
+       "KillAward": 829584,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 90
+    },
+    "358": {
+       "KillAward": 834301,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 91
+    },
+    "359": {
+       "KillAward": 839019,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 91
+    },
+    "360": {
+       "KillAward": 843737,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 91
+    },
+    "361": {
+       "KillAward": 848455,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 91
+    },
+    "362": {
+       "KillAward": 853172,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 92
+    },
+    "363": {
+       "KillAward": 857890,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 92
+    },
+    "364": {
+       "KillAward": 862608,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 92
+    },
+    "365": {
+       "KillAward": 867326,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 92
+    },
+    "366": {
+       "KillAward": 872044,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 93
+    },
+    "367": {
+       "KillAward": 876761,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 93
+    },
+    "368": {
+       "KillAward": 881479,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 93
+    },
+    "369": {
+       "KillAward": 886197,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 93
+    },
+    "370": {
+       "KillAward": 890915,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 94
+    },
+    "371": {
+       "KillAward": 895632,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 94
+    },
+    "372": {
+       "KillAward": 900350,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 94
+    },
+    "373": {
+       "KillAward": 905068,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 94
+    },
+    "374": {
+       "KillAward": 909786,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 95
+    },
+    "375": {
+       "KillAward": 914503,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 95
+    },
+    "376": {
+       "KillAward": 919221,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 95
+    },
+    "377": {
+       "KillAward": 923939,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 95
+    },
+    "378": {
+       "KillAward": 928657,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 96
+    },
+    "379": {
+       "KillAward": 933375,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 96
+    },
+    "380": {
+       "KillAward": 938092,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 96
+    },
+    "381": {
+       "KillAward": 942810,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 96
+    },
+    "382": {
+       "KillAward": 947528,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 97
+    },
+    "383": {
+       "KillAward": 952246,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 97
+    },
+    "384": {
+       "KillAward": 956963,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 97
+    },
+    "385": {
+       "KillAward": 961681,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 97
+    },
+    "386": {
+       "KillAward": 966399,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 98
+    },
+    "387": {
+       "KillAward": 971117,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 98
+    },
+    "388": {
+       "KillAward": 975834,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 98
+    },
+    "389": {
+       "KillAward": 980552,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 98
+    },
+    "390": {
+       "KillAward": 985270,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 99
+    },
+    "391": {
+       "KillAward": 989988,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 99
+    },
+    "392": {
+       "KillAward": 994706,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 99
+    },
+    "393": {
+       "KillAward": 999423,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 99
+    },
+    "394": {
+       "KillAward": 1004141,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 100
+    },
+    "395": {
+       "KillAward": 1008859,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 100
+    },
+    "396": {
+       "KillAward": 1013577,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 100
+    },
+    "397": {
+       "KillAward": 1018294,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 100
+    },
+    "398": {
+       "KillAward": 1023012,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 101
+    },
+    "399": {
+       "KillAward": 1027730,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 101
+    },
+    "400": {
+       "KillAward": 1032448,
+       "NextLevelXp": 75920900,
+       "XPKillRange": 101
     }
  }

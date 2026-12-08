@@ -951,8 +951,10 @@ namespace ZoneEngine_New.Core.GameData
                         continue;
                     }
 
+                    // The floor stops at int.MaxValue: the rows past 220 (monster kill awards up to 400) carry level bars
+                    // whose sum passes it from 222 on, and a wrapped, negative floor must never reach a reader.
                     if (row.NextLevelXp > 0)
-                        floorXp += row.NextLevelXp;
+                        floorXp = (int)Math.Min(int.MaxValue, (long)floorXp + row.NextLevelXp);
                 }
 
                 _xpLevels = levels;

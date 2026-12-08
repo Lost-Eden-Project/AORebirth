@@ -1,0 +1,1 @@
+- Fixed: An organization that holds a Type VI field can plant a Type V control tower, and the reverse.

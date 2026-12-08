@@ -1,0 +1,1 @@
+- Fixed: Calmed monsters regenerate health at their normal rate again.

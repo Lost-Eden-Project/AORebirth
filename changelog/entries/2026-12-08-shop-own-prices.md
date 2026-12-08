@@ -1,0 +1,2 @@
+- Fixed: Shops with their own better prices, such as the Clan and Omni-Tek specialist traders, use them again instead of ordinary shop prices.
+- Changed: Ordinary shops buy and sell at their standard rates.

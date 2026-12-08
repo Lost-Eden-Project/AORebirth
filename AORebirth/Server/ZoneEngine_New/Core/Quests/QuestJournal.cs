@@ -193,6 +193,12 @@ namespace ZoneEngine_New.Core.Quests
             if (layout == null && template.Waypoint is { Playfield: > 0 })
                 WaypointLayouts.TryGetValue(template.Action, out layout);
 
+            // So does one that expires: the expiry travels only in an action. The Full Perk Points Reset Service
+            // cooldown BVLG (ReturnToQuestGiver, ExpiresAfterHours 48, no waypoint) went out with none, and the journal
+            // showed it with no time left, as if it never ran out (bug #870).
+            if (layout == null && quest.ExpiresAtUtc != null)
+                WaypointLayouts.TryGetValue(template.Action, out layout);
+
             // Dungeon quests (accepted terminal missions): the terminal's icon, and an action whatever the objective,
             // because the action carries the waypoint to the dungeon entrance.
             bool isDungeon = Dungeons.QuestDungeonParameters.TryParse(quest.AcgBuildingGeneratorJson, out Dungeons.QuestDungeonParameters dungeon);

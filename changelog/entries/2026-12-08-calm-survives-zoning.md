@@ -1,0 +1,1 @@
+- Fixed: Calmed monsters stay calmed when you leave the area and come back, instead of respawning uncalmed.

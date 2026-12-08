@@ -1,0 +1,1 @@
+- Fixed: The Full Perk Points Reset Service cooldown shows how much time it has left in your mission journal.

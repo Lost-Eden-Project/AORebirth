@@ -1,0 +1,1 @@
+- Fixed: Using a newcomer armor piece while you are wearing it no longer duplicates it. Remove it first, then use it to upgrade it.
