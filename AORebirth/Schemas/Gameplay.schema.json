@@ -92,6 +92,9 @@
         "shadowlandsModifier": {
           "type": "number"
         },
+        "alienRegularXpModifier": {
+          "type": "number"
+        },
         "sideBonusPercent": {
           "type": "number"
         },

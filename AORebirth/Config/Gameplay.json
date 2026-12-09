@@ -25,6 +25,7 @@
     "shadowlandsModifier": 1.85,
     "killPercentPerLevelDifference": 2.5,
     "alienMinimumXp": 150,
+    "alienRegularXpModifier": 0.05,
     "sideBonusPercent": 10,
     "noKillXpNpcFamilies": [0],
     "deathXpLossGraceLevel": 20,

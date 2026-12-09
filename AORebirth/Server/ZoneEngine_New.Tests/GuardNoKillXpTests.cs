@@ -45,6 +45,7 @@ public sealed class GuardNoKillXpTests
     const string CocoonHash = "COCX";
     const string NoXpHash = "NOXX";
     const string LesserHash = "LESX";
+    const string AlienHash = "ALNX";
     const int MobLevel = 10;
 
     [TestMethod]
@@ -115,6 +116,67 @@ public sealed class GuardNoKillXpTests
         Assert.IsTrue(reduced > 0 && reduced < full, "A small negative stat lowers the award (got " + reduced + " of " + full + ").");
     }
 
+    /// <summary>
+    /// Gameplay.json xp.alienRegularXpModifier: an alien (NPCFamily 220) pays that fraction of the regular XP the same mob
+    /// would as any other family. Its alien XP is separate and unaffected.
+    /// </summary>
+    [TestMethod]
+    public void AnAlienPaysTheConfiguredFractionOfRegularXp()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root, new GameplayXp { AlienRegularXpModifier = 0.05 });
+        NpcCharacter alien = world.Spawn(AlienHash);
+        NpcCharacter mob = world.Spawn(MobHash);
+        Player player = world.Player(1, MobLevel);
+
+        Assert.AreEqual(220, alien.Stats.GetOrZero(CharacterStat.NPCFamily));
+        int before = Xp(player);
+        Assert.IsTrue(world.Kill(player, mob));
+        int full = Xp(player) - before;
+        Assert.IsTrue(world.Kill(player, alien));
+        int alienXp = Xp(player) - before - full;
+
+        // Level 10 kill award 200 + XP stat 500 = 700; 5% is 35.
+        Assert.AreEqual(700, full);
+        Assert.AreEqual(35, alienXp, "An alien pays 5% of the regular XP the same mob would.");
+    }
+
+    [TestMethod]
+    public void AZeroAlienModifierPaysNoRegularXpNotEvenGrey()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root, new GameplayXp { AlienRegularXpModifier = 0 });
+        NpcCharacter alien = world.Spawn(AlienHash);
+        NpcCharacter mob = world.Spawn(MobHash);
+        Player player = world.Player(1, 30);
+
+        int before = Xp(player);
+        Assert.IsTrue(world.Kill(player, alien));
+        Assert.AreEqual(before, Xp(player), "A 0 modifier leaves an alien worth no regular XP, grey included.");
+        Assert.IsTrue(world.Kill(player, mob));
+        Assert.AreEqual(before + 1, Xp(player), "Other families keep the grey 1 XP.");
+    }
+
+    [TestMethod]
+    public void ANegativeAlienModifierFailsGameplayValidation()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "aorebirth-alien-xp-" + Guid.NewGuid().ToString("N") + ".json");
+        string source = File.ReadAllText(Path.Combine(RepoConfigDirectory(), "Gameplay.json"));
+        File.WriteAllText(path, source.Replace("\"alienRegularXpModifier\": 0.05", "\"alienRegularXpModifier\": -1"));
+        try
+        {
+            Assert.ThrowsExactly<InvalidDataException>(() => GameplaySettings.Load(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>AORebirth/Config, two folders up from this source file (AORebirth/Server/ZoneEngine_New.Tests).</summary>
+    static string RepoConfigDirectory([CallerFilePath] string sourceFile = "")
+        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, "..", "..", "Config"));
+
     static int Xp(Player player) => player.Stats.GetOrZero(CharacterStat.XP);
 
     static T Blank<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
@@ -133,7 +195,7 @@ public sealed class GuardNoKillXpTests
             Directory.CreateDirectory(Path.GetDirectoryName(spawns)!);
             File.WriteAllText(Path.Combine(Root, "NpcTemplates.json"),
                 "{" + Template(GuardHash) + "," + Template(MobHash) + "," + Template(CocoonHash, xp: -5000) + ","
-                + Template(NoXpHash) + "," + Template(LesserHash, xp: -100) + ","
+                + Template(NoXpHash) + "," + Template(LesserHash, xp: -100) + "," + Template(AlienHash, family: 220) + ","
                 + "\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]}}");
             File.WriteAllText(Path.Combine(Root, MonsterCombatRulesCatalog.FileName),
                 "{\"" + GuardHash + "\":{\"Features\":[\"Guard\"]},\"" + NoXpHash + "\":{\"Features\":[\"NoXp\"]}}");
@@ -145,16 +207,16 @@ public sealed class GuardNoKillXpTests
                 Spawns =
                 [
                     Entry(GuardHash, [4, 5, 6]), Entry(MobHash, [5, 5, 6]), Entry(CocoonHash, [6, 5, 6]),
-                    Entry(NoXpHash, [4, 5, 7]), Entry(LesserHash, [5, 5, 7])
+                    Entry(NoXpHash, [4, 5, 7]), Entry(LesserHash, [5, 5, 7]), Entry(AlienHash, [6, 5, 7])
                 ]
             }));
         }
 
         // A Clan (Side 1, NPCFamily 1) level 10 mob with 100 health and its own 500 XP stat, as Urban Guard Patroller.
         // The level's kill award is 200; a negative XP stat takes from it (a cocoon's takes it all).
-        static string Template(string hash, int xp = 500)
+        static string Template(string hash, int xp = 500, int family = 1)
             => "\"" + hash + "\":{\"Templates\":[{\"Name\":\"" + hash + " fixture\",\"Level\":" + MobLevel + ",\"Stats\":{\"54\":"
-               + MobLevel + ",\"33\":1,\"455\":1,\"52\":" + xp + ",\"1\":100,\"27\":100}}]}";
+               + MobLevel + ",\"33\":1,\"455\":" + family + ",\"52\":" + xp + ",\"1\":100,\"27\":100}}]}";
 
         static string XpRows()
         {
@@ -180,10 +242,13 @@ public sealed class GuardNoKillXpTests
         readonly ServiceProvider _services;
         readonly Items _items = new();
 
-        internal World(string root)
+        internal World(string root, GameplayXp? xp = null)
         {
             const int id = Content.PlayfieldId;
-            var settings = new GameplaySettings { StuckLocation = new GameplayLocation { Playfield = 566, X = 1, Y = 2, Z = 3 } };
+            var settings = new GameplaySettings
+            {
+                StuckLocation = new GameplayLocation { Playfield = 566, X = 1, Y = 2, Z = 3 }, Xp = xp ?? new GameplayXp()
+            };
             Field(Playfield, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = id });
             Field(Playfield, "<ResourceId>k__BackingField", id);
             Field(Playfield, "<FightModes>k__BackingField", DistrictFightModes.None);
@@ -221,7 +286,8 @@ public sealed class GuardNoKillXpTests
             var points = (List<HashSpawnPoint>)typeof(HashSpawnSystem)
                 .GetField("_allPoints", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(System)!;
             HashSpawnPoint point = points.Single(p => p.HashText == hash);
-            for (int i = 0; i < 4 && point.MemberCount == 0; i++)
+            // The cell spawns a few points per tick; tick until this one's turn comes.
+            for (int i = 0; i < points.Count && point.MemberCount == 0; i++)
                 typeof(HashSpawnSystem).GetMethod("OnCellTick", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(System, [point.CellId]);
             return point.MembersSnapshot().OfType<NpcCharacter>().Single();

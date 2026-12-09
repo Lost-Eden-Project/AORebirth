@@ -1450,6 +1450,9 @@ namespace ZoneEngine_New.Core.Entities
             // level 150 against a 22762 award) are worth nothing, so a cocoon room is no XP farm (bug #476).
             long pool = gameData.TryGetXpLevel(victimLevel, out XpLevelEntry extract) ? Math.Max(0, extract.KillAward) : 0;
             pool += Stats.GetOrZero(CharacterStat.XP);
+            // Aliens pay mostly alien XP: Gameplay.json xp.alienRegularXpModifier scales their regular XP pool.
+            if (pool > 0 && Stats.GetOrZero(CharacterStat.NPCFamily) == AlienNpcFamily)
+                pool = (long)Math.Round(pool * xpRules.AlienRegularXpModifier, MidpointRounding.AwayFromZero);
             if (pool <= 0)
                 return;
 

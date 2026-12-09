@@ -203,6 +203,8 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": xp.globalModifier must be a finite, non-negative multiplier.");
             if (!double.IsFinite(Xp.ShadowlandsModifier) || Xp.ShadowlandsModifier < 0)
                 throw new InvalidDataException(path + ": xp.shadowlandsModifier must be a finite, non-negative multiplier.");
+            if (!double.IsFinite(Xp.AlienRegularXpModifier) || Xp.AlienRegularXpModifier < 0)
+                throw new InvalidDataException(path + ": xp.alienRegularXpModifier must be a finite, non-negative multiplier.");
             if (!double.IsFinite(Xp.SideBonusPercent) || Xp.SideBonusPercent < 0 || Xp.SideBonusPercent > short.MaxValue / 100d)
                 throw new InvalidDataException(path + ": xp.sideBonusPercent must fit the non-negative, hundredths-of-percent InfoPacket field.");
             if (Xp.Caps == null || !Xp.Caps.IsValid)
@@ -1112,6 +1114,13 @@ namespace ZoneEngine_New.Core.Configuration
 
         /// <summary>The regular XP multiplier on a playfield that is (or is not) in the Shadowlands.</summary>
         public double RateMultiplier(bool shadowlands) => GlobalModifier * (shadowlands ? ShadowlandsModifier : 1.0);
+
+        /// <summary>
+        /// Fraction of the regular kill XP an alien (NPCFamily 220) is worth: it scales the kill's pool (the level's
+        /// KillAward plus the alien's XP stat) before it is shared. Alien XP is not affected. 1.0 leaves it unchanged; 0
+        /// makes aliens worth no regular XP at all, the grey 1 XP included.
+        /// </summary>
+        public double AlienRegularXpModifier { get; init; } = 1.0;
 
         /// <summary>Flat Side XP bonus for every player's regular kill and quest XP. 0 disables it.</summary>
         public double SideBonusPercent { get; init; }

@@ -1,0 +1,1 @@
+- Changed: Aliens now give only 5% of the regular XP they used to. Their alien XP is unchanged.
