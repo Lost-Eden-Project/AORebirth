@@ -30,9 +30,11 @@ using MovementAction = ZoneEngine_New.Core.Movement.MovementAction;
 using Vector3 = AORebirth.Core.Vector.Vector3;
 
 /// <summary>
-/// Leaving sneak, however it ends, tells the sneaker's own client (StopSneaking), locks Concealment for
-/// <see cref="Character.SneakExitLockSeconds"/> and shows that lock on the client (SpecialUsed). StartSneak is refused
-/// while the lock runs, and a raw SwitchToSneak move cannot start sneak around those checks.
+/// Leaving sneak, however it ends, locks Concealment for <see cref="Character.SneakExitLockSeconds"/>, shows that lock
+/// on the client (SpecialUsed) and tells those near (StopSneaking). A mode switch the sneaker's client made itself (a
+/// sit, crawl or walk/run toggle) is not told back to it: retail sends it only SpecialUsed (bug #962). StartSneak is
+/// refused while the lock runs, as retail does (SpecialUnavailable with the seconds left), and a raw SwitchToSneak move
+/// cannot start sneak around those checks.
 /// </summary>
 [TestClass]
 public sealed class SneakExitConcealmentLockTests
@@ -40,7 +42,7 @@ public sealed class SneakExitConcealmentLockTests
     const int Concealment = (int)CharacterStat.Concealment;
 
     [TestMethod]
-    public void WalkToggleWhileSneakingTellsTheClientAndLocksConcealment()
+    public void WalkToggleWhileSneakingShowsTheLockAndLocksConcealment()
     {
         var rig = new Rig();
         rig.StartSneak();
@@ -51,8 +53,8 @@ public sealed class SneakExitConcealmentLockTests
 
         Assert.AreEqual(MovementState.Walk, rig.Player.Motor.State, "the walk toggle leaves sneak");
         List<CharacterActionMessage> actions = rig.Session.Sent.OfType<CharacterActionMessage>().ToList();
-        Assert.IsTrue(actions.Any(a => a.Action == CharacterActionType.StopSneaking && a.Identity == rig.Player.Identity),
-            "the sneaker's own client is told sneak ended");
+        Assert.IsFalse(actions.Any(a => a.Action == CharacterActionType.StopSneaking),
+            "the client switched itself: retail does not tell it sneak ended");
         CharacterActionMessage? used = actions.FirstOrDefault(a => a.Action == CharacterActionType.SpecialUsed);
         Assert.IsNotNull(used, "the client is shown the Concealment lock");
         Assert.AreEqual(Concealment, used!.Parameter1);
@@ -66,25 +68,72 @@ public sealed class SneakExitConcealmentLockTests
     [TestMethod]
     public void EveryWayOutOfSneakLocksConcealment()
     {
-        foreach (Action<Rig> leave in new Action<Rig>[]
+        foreach ((string name, Action<Rig> leave, bool clientSwitched) in new (string, Action<Rig>, bool)[]
                  {
-                     r => r.StopSneakRequest(),
-                     r => r.Move(MovementAction.SwitchToRun),
-                     r => r.Move(MovementAction.LeaveSneak),
-                     r => r.Player.BreakSneak()
+                     ("StopSneaking request", r => r.StopSneakRequest(), false),
+                     ("BreakSneak", r => r.Player.BreakSneak(), false),
+                     ("SwitchToRun move", r => r.Move(MovementAction.SwitchToRun), true),
+                     ("LeaveSneak move", r => r.Move(MovementAction.LeaveSneak), true),
+                     ("SwitchToSit move", r => r.Move(MovementAction.SwitchToSit), true),
+                     ("SwitchToCrawl move", r => r.Move(MovementAction.SwitchToCrawl), true)
                  })
         {
             var rig = new Rig();
             rig.StartSneak();
             Assert.AreEqual(MovementState.Sneak, rig.Player.Motor.State);
+            rig.Session.Sent.Clear();
+            rig.ObserverSession.Sent.Clear();
 
             leave(rig);
 
-            Assert.AreNotEqual(MovementState.Sneak, rig.Player.Motor.State);
-            Assert.IsTrue(rig.Player.SkillLocks.IsLocked(Concealment, DateTime.UtcNow), "Concealment locks on leaving sneak");
+            Assert.AreNotEqual(MovementState.Sneak, rig.Player.Motor.State, name);
+            Assert.IsTrue(rig.Player.SkillLocks.IsLocked(Concealment, DateTime.UtcNow), name + ": Concealment locks");
             Assert.IsTrue(rig.Session.Sent.OfType<CharacterActionMessage>()
-                .Any(a => a.Action == CharacterActionType.StopSneaking), "the client is told sneak ended");
+                .Any(a => a.Action == CharacterActionType.SpecialUsed && a.Parameter1 == Concealment), name + ": the lock is shown");
+            Assert.AreEqual(!clientSwitched, rig.Session.Sent.OfType<CharacterActionMessage>()
+                .Any(a => a.Action == CharacterActionType.StopSneaking),
+                name + ": only a sneak the server ended is told back to the sneaker's client");
+            Assert.IsTrue(rig.ObserverSession.Sent.OfType<CharacterActionMessage>()
+                .Any(a => a.Action == CharacterActionType.StopSneaking && a.Identity == rig.Player.Identity),
+                name + ": those near are told sneak ended");
         }
+    }
+
+    [TestMethod]
+    public void SittingDownWhileSneakingSitsAndTellsTheSneakerOnlyTheLock()
+    {
+        // Bug #962: sneak, then sit. Retail (capture 2026-12-09) answers the sit with SpecialUsed (Concealment, 10 s)
+        // and no StopSneaking; a StopSneaking after the client sat left the sneak effect on the seated character.
+        var rig = new Rig();
+        rig.StartSneak();
+        rig.Session.Sent.Clear();
+
+        rig.Move(MovementAction.SwitchToSit);
+
+        Assert.AreEqual(MovementState.Sit, rig.Player.Motor.State, "the sneaker sits, as its client did");
+        List<CharacterActionMessage> actions = rig.Session.Sent.OfType<CharacterActionMessage>().ToList();
+        Assert.IsFalse(actions.Any(a => a.Action == CharacterActionType.StopSneaking), "no StopSneaking after the sit");
+        CharacterActionMessage? used = actions.SingleOrDefault(a => a.Action == CharacterActionType.SpecialUsed);
+        Assert.IsNotNull(used, "the Concealment lock is shown");
+        Assert.AreEqual(Concealment, used!.Parameter1);
+        Assert.AreEqual(Character.SneakExitLockSeconds, used.Parameter2);
+    }
+
+    [TestMethod]
+    public void AServerBreakDuringAClientMoveStillTellsTheSneaker()
+    {
+        // A client move the rules take in sneak without leaving it (anything but walking, turning, jumping, stopping)
+        // breaks sneak on the server: the client did not switch itself, so it is told.
+        var rig = new Rig();
+        rig.StartSneak();
+        rig.Session.Sent.Clear();
+
+        rig.Move(MovementAction.ElevateUpStart);
+
+        Assert.AreNotEqual(MovementState.Sneak, rig.Player.Motor.State, "the server broke sneak");
+        Assert.IsTrue(rig.Session.Sent.OfType<CharacterActionMessage>()
+            .Any(a => a.Action == CharacterActionType.StopSneaking && a.Identity == rig.Player.Identity),
+            "the sneaker's client did not switch itself, so it is told");
     }
 
     [TestMethod]
@@ -98,11 +147,16 @@ public sealed class SneakExitConcealmentLockTests
         rig.StartSneak();
 
         Assert.AreEqual(MovementState.Walk, rig.Player.Motor.State, "no new sneak while Concealment is locked");
-        Assert.IsFalse(rig.Session.Sent.OfType<CharacterActionMessage>()
-            .Any(a => a.Action == CharacterActionType.StartedSneaking), "the client is not told it started sneaking");
-        ChatTextMessage? text = rig.Session.Sent.OfType<ChatTextMessage>().LastOrDefault();
-        Assert.IsNotNull(text, "the player is told the skill is locked");
-        StringAssert.StartsWith(text!.Text, "Unable to perform action, Concealment skill is locked, able in 00:00:");
+        List<CharacterActionMessage> actions = rig.Session.Sent.OfType<CharacterActionMessage>().ToList();
+        Assert.IsFalse(actions.Any(a => a.Action == CharacterActionType.StartedSneaking),
+            "the client is not told it started sneaking");
+        // Retail: SpecialUnavailable, Concealment, seconds left rounded up; no chat line.
+        CharacterActionMessage? unavailable = actions.SingleOrDefault(a => a.Action == CharacterActionType.SpecialUnavailable);
+        Assert.IsNotNull(unavailable, "the refusal is SpecialUnavailable");
+        Assert.AreEqual(Concealment, unavailable!.Parameter1);
+        Assert.IsTrue(unavailable.Parameter2 is >= 9 and <= Character.SneakExitLockSeconds,
+            "seconds left rounded up, was " + unavailable.Parameter2);
+        Assert.IsFalse(rig.Session.Sent.OfType<ChatTextMessage>().Any(), "no chat line");
     }
 
     [TestMethod]
@@ -158,7 +212,9 @@ public sealed class SneakExitConcealmentLockTests
     sealed class Rig
     {
         internal readonly Session Session = new();
+        internal readonly Session ObserverSession = new();
         internal readonly Player Player;
+        internal readonly Player Observer;
         readonly CharacterActionMessageHandler _actions;
         readonly CharDCMoveMessageHandler _moves = new();
 
@@ -171,10 +227,21 @@ public sealed class SneakExitConcealmentLockTests
             Player.Inventory.Apply(new CharacterHydrationResult(), 4100, new Items());
             Player.Stats.Set(CharacterStat.Level, 60);
             Player.Stats.Set(CharacterStat.Concealment, 300);
+            // Hydration gives the rules their stats; without it the body cannot move, and so cannot sit.
+            Player.Motor.RefreshFromStats();
             Player.EnterOnline(Session);
             Player.MarkClientInPlay(DateTime.UtcNow);
+            Observer = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = 4101 }, new Logger(), new Items())
+            {
+                FirstName = "Onlooker"
+            };
+            Observer.Inventory.Apply(new CharacterHydrationResult(), 4101, new Items());
+            Observer.Stats.Set(CharacterStat.Level, 60);
+            Observer.EnterOnline(ObserverSession);
+            Observer.MarkClientInPlay(DateTime.UtcNow);
             var locality = new PlayfieldLocality(0x160001, null);
             locality.RegisterDynel(Player);
+            locality.RegisterDynel(Observer);
             Assert.IsNotNull(Player.Cell, "the player stands in a cell, so announcements reach its client");
 
             _actions = new CharacterActionMessageHandler(

@@ -800,9 +800,28 @@ namespace ZoneEngine_New.Core.Movement
             }
 
             // A position update carries no transition, so it never goes through the state machine.
-            bool accepted = action == MovementAction.Update || ApplyAction(action);
+            bool accepted = action == MovementAction.Update || ApplyClientAction(action);
             ApplyClientHeading(message);
             return accepted;
+        }
+
+        /// <summary>
+        /// True only while the client's own move is going through <see cref="ActPlayer"/>, which takes it at once, so a
+        /// LeaveSneak a client move triggers on the server (BreakSneak) does not count as the client's own switch.
+        /// </summary>
+        bool _clientSwitching;
+
+        bool ApplyClientAction(MovementAction action)
+        {
+            _clientSwitching = true;
+            try
+            {
+                return ApplyAction(action);
+            }
+            finally
+            {
+                _clientSwitching = false;
+            }
         }
 
         /// <summary>A rooted client that reported a position this far off gets pulled back.</summary>
@@ -1688,6 +1707,8 @@ namespace ZoneEngine_New.Core.Movement
 
         bool ActPlayer(MovementAction action)
         {
+            bool fromClient = _clientSwitching;
+            _clientSwitching = false;
             RefreshFlightAuthority();
             RefreshAiControl();
             switch (action)
@@ -1751,7 +1772,7 @@ namespace ZoneEngine_New.Core.Movement
                     break;
             }
 
-            SyncModeStats();
+            SyncModeStats(clientSwitched: fromClient);
             // Only translation and jumping keep a sneaker sneaking (bug #545). A mode switch (walk/run, fly, sit, ...)
             // already left sneak in the rules and SyncModeStats announced it; anything else the rules take in sneak breaks it.
             if (wasSneaking && _move.State == (int)MovementState.Sneak && !KeepsSneak(action))
@@ -1891,7 +1912,8 @@ namespace ZoneEngine_New.Core.Movement
         /// Health and Nano Recharger's [WaitState EqualTo 2] ("You must be sitting") read it. The flying flag is the
         /// rules' own; one left over (a stored Flags stat) is cleared outside Fly.
         /// </summary>
-        void SyncModeStats()
+        /// <param name="clientSwitched">The client's own move made this change, so its client has already left sneak.</param>
+        void SyncModeStats(bool clientSwitched = false)
         {
             int mode = _move.State;
             int previous = _character.Stats.GetOrZero(CharacterStat.CurrentMovementMode);
@@ -1899,10 +1921,11 @@ namespace ZoneEngine_New.Core.Movement
             {
                 _character.Stats.Set(CharacterStat.CurrentMovementMode, mode, StatDetail.Base, dirty: true);
                 _character.Stats.Set(CharacterStat.WaitState, mode == (int)MovementState.Sit ? 2 : 0, StatDetail.Base);
-                // Every way out of sneak tells the sneaker's client and those near (StopSneaking) and locks Concealment:
-                // a LeaveSneak, a walk/run toggle, a yalm switching the player into Fly, water into Swim (bug #545).
+                // Every way out of sneak locks Concealment and tells those near (StopSneaking): a LeaveSneak, a walk/run
+                // toggle, a sit, a yalm switching the player into Fly, water into Swim (bug #545). A switch the client
+                // made itself is not told back to it (bug #962).
                 if (previous == (int)MovementState.Sneak)
-                    _character.OnLeftSneak();
+                    _character.OnLeftSneak(clientSwitched);
             }
 
             if (mode != (int)MovementState.Fly)

@@ -236,11 +236,12 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     if (player.IsCastingNano)
                         break;
 
-                    // Leaving sneak locks Concealment (Character.OnLeftSneak); no new sneak until it runs out.
+                    // Leaving sneak locks Concealment (Character.OnLeftSneak); no new sneak until it runs out. Retail
+                    // answers with SpecialUnavailable and the seconds left.
                     TimeSpan concealmentLock = player.SkillLocks.Remaining((int)CharacterStat.Concealment, DateTime.UtcNow);
                     if (concealmentLock > TimeSpan.Zero)
                     {
-                        player.SendSkillLocked((int)CharacterStat.Concealment, concealmentLock);
+                        player.ShowSkillUnavailable((int)CharacterStat.Concealment, concealmentLock);
                         break;
                     }
 
@@ -370,9 +371,15 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         || dynel is not Character target)
                         break;
 
-                    session.Send(target.BuildInfoPacket());
+                    session.Send(target.BuildInfoPacketFor(player));
                     break;
                 }
+
+                case CharacterActionType.Inspect:
+                    // Character Info → Inspect (retail 2026-12-09): Target = the inspected character.
+                    if (message.Identity == player.Identity)
+                        Inspection.Inspect(player, message.Target);
+                    break;
 
                 case CharacterActionType.Logout:
                 {

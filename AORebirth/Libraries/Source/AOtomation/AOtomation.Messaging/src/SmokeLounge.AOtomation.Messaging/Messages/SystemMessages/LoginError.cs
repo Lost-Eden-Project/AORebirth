@@ -20,6 +20,12 @@ namespace SmokeLounge.AOtomation.Messaging.Messages.SystemMessages
 
         InvalidUserNamePassword = 0x0000006A, 
 
-        PlayerBannedOrNotPaid = 0x0000006C
+        PlayerBannedOrNotPaid = 0x0000006C,
+
+        /// <summary>
+        /// AORebirth: the login was refused, before the password was checked, because the address or the account is
+        /// locked out after repeated failed logins. Not a retail value.
+        /// </summary>
+        TooManyFailedLogins = 0x0000006D
     }
 }

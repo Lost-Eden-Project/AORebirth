@@ -1,0 +1,1 @@
+- Fixed: Team chat works again after you /camp and log straight back in, or after your chat connection drops and reconnects.

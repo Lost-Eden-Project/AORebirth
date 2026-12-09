@@ -1328,24 +1328,68 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>FullCharacter slot flag of an entry whose object was announced on its own (retail weapons and bags).</summary>
         const short AnnouncedInstanceFlag = 0x0002;
 
+        /// <summary>
+        /// The worn pages (Weapons, Armor, Implants, Social) for an Inspect reply, in placement order. Retail
+        /// (capture 2026-12-09, 52 slots): the Inventory slot layout, with the slot flags and count as FullCharacter sends
+        /// them, and a zero identity except on a hand weapon announced under its own (flags 0x02, C74A instance).
+        /// </summary>
+        public InspectSlotInfo[] BuildInspectSlots()
+        {
+            if (!IsHydrated)
+                return [];
+
+            var slots = new List<InspectSlotInfo>();
+            AddInspectSlots(slots, IdentityType.WeaponPage, Equipment);
+            AddInspectSlots(slots, IdentityType.ArmorPage, Armor);
+            AddInspectSlots(slots, IdentityType.ImplantPage, Implant);
+            AddInspectSlots(slots, IdentityType.SocialPage, Social);
+            return slots.ToArray();
+        }
+
+        static void AddInspectSlots(List<InspectSlotInfo> slots, IdentityType pageType, Container page)
+        {
+            foreach (KeyValuePair<int, Item> slotEntry in page.Content.OrderBy(static pair => pair.Key))
+            {
+                Item item = slotEntry.Value;
+                short flags = SlotFlags(pageType, slotEntry.Key, item);
+                slots.Add(new InspectSlotInfo
+                {
+                    EquipSlot = (LostEden.Protocol.GameData.EquipSlot)slotEntry.Key,
+                    Unknown1 = flags,
+                    Unknown2 = InventoryStacking.WireCount(item.StackCount),
+                    UniqueIdentity = (flags & AnnouncedInstanceFlag) != 0 ? item.Identity : Identity.None,
+                    LowId = item.LowId,
+                    HighId = item.HighId,
+                    Ql = item.Quality,
+                    Unknown3 = 0
+                });
+            }
+        }
+
+        static short SlotFlags(IdentityType pageType, int placement, Item item)
+        {
+            short flags = item.ToInventoryPacketFlags();
+            // A hand weapon already announced under its own identity (WeaponItemFullUpdate, before FullCharacter)
+            // carries 0x02: the client then binds the slot to that weapon object and its Energy (the clip) instead of
+            // building one from the template with the slot count as its ammo ("1/30"). Retail zone-in 2026-10-23:
+            // the Bolter Cannon slot is flags 0x0002 with C74A:25ED9085, as is every entry announced on its own.
+            // Same test as the hand WeaponItemFullUpdate (Character.TryBuildWeaponItemFullUpdate), which is built after
+            // FullCharacter at login, so this cannot wait for it to have run.
+            if (pageType == IdentityType.WeaponPage
+                && placement is (int)WeaponSlots.Righthand or (int)WeaponSlots.LeftHand
+                && item.Identity.Type == IdentityType.WeaponInstance && item.Identity.Instance > 0
+                && AttackInfoRules.HasVisibleWeaponMesh(item, placement)
+                && AttackInfoRules.ShouldAnnounceWeaponItemFullUpdate(item))
+                flags |= AnnouncedInstanceFlag;
+            return flags;
+        }
+
         static IEnumerable<InventorySlot> BuildPageSlots(IdentityType pageType, Container page)
         {
             foreach (KeyValuePair<int, Item> slotEntry in page.Content)
             {
                 Item item = slotEntry.Value;
-                short flags = item.ToInventoryPacketFlags();
-                // A hand weapon already announced under its own identity (WeaponItemFullUpdate, before FullCharacter)
-                // carries 0x02: the client then binds the slot to that weapon object and its Energy (the clip) instead of
-                // building one from the template with the slot count as its ammo ("1/30"). Retail zone-in 2026-10-23:
-                // the Bolter Cannon slot is flags 0x0002 with C74A:25ED9085, as is every entry announced on its own.
-                // Same test as the hand WeaponItemFullUpdate (Character.TryBuildWeaponItemFullUpdate), which is built after
-                // FullCharacter at login, so this cannot wait for it to have run.
-                if (pageType == IdentityType.WeaponPage
-                    && slotEntry.Key is (int)WeaponSlots.Righthand or (int)WeaponSlots.LeftHand
-                    && item.Identity.Type == IdentityType.WeaponInstance && item.Identity.Instance > 0
-                    && AttackInfoRules.HasVisibleWeaponMesh(item, slotEntry.Key)
-                    && AttackInfoRules.ShouldAnnounceWeaponItemFullUpdate(item))
-                    flags |= AnnouncedInstanceFlag;
+                short flags = SlotFlags(pageType, slotEntry.Key, item);
 
                 yield return new InventorySlot
                 {

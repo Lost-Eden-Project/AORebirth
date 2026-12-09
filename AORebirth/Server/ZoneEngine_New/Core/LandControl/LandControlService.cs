@@ -67,8 +67,12 @@ namespace ZoneEngine_New.Core.LandControl
         /// <summary>A playfield's tower gas entries are sent in groups this big (the client's reader limits a list to 8).</summary>
         const int FightModeBatch = 8;
 
-        /// <summary>FightModeChange_t flags: bit0 the value is absolute, bit2 the change is added (clear removes it). Gamecode.dll 0x1011f8cd.</summary>
-        const byte FightModeAbsoluteAdd = 0x01 | 0x04, FightModeRemove = 0;
+        /// <summary>
+        /// FightModeChange_t flags (read at Gamecode.dll 0x1011f8cd): bit0 the value is absolute, bit2 the change removes the
+        /// entry with its id (0x1011fc3d, "unable to remove fight mode change with id"); clear adds it to its district
+        /// (0x1011fcaa). Adds with one id stack and a remove takes only the first, so every add is sent behind a remove.
+        /// </summary>
+        const byte FightModeAbsoluteAdd = 0x01, FightModeRemove = 0x04;
 
         readonly ILandControlStore _store;
         readonly LandControlCatalog _catalog;
@@ -520,7 +524,7 @@ namespace ZoneEngine_New.Core.LandControl
                     fixtures.Gas[district] = set;
                 else
                     fixtures.Gas.Remove(district);
-                changes.Add(GasEntry(site, wanted));
+                AddGasEntries(changes, site, wanted);
             }
 
             if (changes.Count == 0)
@@ -532,10 +536,22 @@ namespace ZoneEngine_New.Core.LandControl
         }
 
         /// <summary>
+        /// A site's FightModeChange_t entries: the remove of its id, then (unless <paramref name="mode"/> is null) the add of
+        /// its absolute value 0..4. The client keeps one entry per site that way: a remove of an id it does not hold only
+        /// prints an error, and an add alone would stack on an earlier one.
+        /// </summary>
+        internal static void AddGasEntries(List<FightModeName> entries, LandControlSite site, FightMode? mode)
+        {
+            entries.Add(GasEntry(site, null));
+            if (mode != null)
+                entries.Add(GasEntry(site, mode));
+        }
+
+        /// <summary>
         /// A FightModeChange_t for a site: keyed by a non-zero id per site, by the district's name (the client applies it
         /// only to a district of that name in the playfield), an absolute value 0..4, or removed.
         /// </summary>
-        static FightModeName GasEntry(LandControlSite site, FightMode? mode) => new()
+        internal static FightModeName GasEntry(LandControlSite site, FightMode? mode) => new()
         {
             Unknown1 = site.PlayfieldId * 1000 + site.Site,
             Text = site.District,
@@ -686,7 +702,7 @@ namespace ZoneEngine_New.Core.LandControl
             var entries = new List<FightModeName>();
             foreach (LandControlSite site in _catalog.SitesOn(playfield.ResourceId))
                 if (playfield.FightModes.TryGetDistrict(site.District, out int district) && fixtures.Gas.TryGetValue(district, out FightMode mode))
-                    entries.Add(GasEntry(site, mode));
+                    AddGasEntries(entries, site, mode);
             return GasMessages(playfield, entries).ToArray();
         }
 

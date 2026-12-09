@@ -15,7 +15,12 @@
   "InteractionRange": 15.0,
   "PendingTimeoutMinutes": 30,
   "InsideEntryDoors": {
+    "4341": "C00110F5",
     "4342": "C00110F6",
+    "4343": "C00010F7",
+    "4347": "C00110FB",
+    "4348": "C00110FC",
+    "4349": "C00010FD",
     "4357": "C0011105"
   },
   "Raid": {

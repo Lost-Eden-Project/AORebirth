@@ -1,4 +1,4 @@
-namespace ZoneEngine_New.Tests;
+﻿namespace ZoneEngine_New.Tests;
 
 using System;
 using System.Collections.Concurrent;
@@ -540,7 +540,7 @@ public sealed partial class CityPlotTests
             Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = standingController.TowerId,
             TowerType = TowerTypes.Controller, Quality = 200, ItemLowId = ControllerItem, ItemHighId = ControllerItem, PlantedBy = LcLeaderId,
         };
-        InfoPacket memberBefore = rig.Member.BuildInfoPacket().Info;
+        InfoPacket memberBefore = rig.Member.BuildInfoPacketFor(rig.Member).Info;
         Assert.AreEqual((byte)InfoPacketType.CharacterOrg, memberBefore.Flags, "no tower planted, no items block");
 
         Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 200);
@@ -550,15 +550,23 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(1, rig.Member.LandControlPersonal.Count, "the planter carries the tower's personal modifier");
 
         // The planter's own inspect carries the tower (the client prints its PersonalModifier under PersonalTowerModifiers).
-        InfoPacket member = rig.Member.BuildInfoPacket().Info;
+        InfoPacket member = rig.Member.BuildInfoPacketFor(rig.Member).Info;
         Assert.AreEqual((byte)InfoPacketType.CharacterOrgTower, member.Flags, "org member with towers");
         Assert.AreEqual(InfoPacket.ItemsFlag, member.Flags & InfoPacket.ItemsFlag, "the client reads the items block on bit 0x04");
         AcgItem listed = member.Items.Single();
         Assert.AreEqual((TurretItem, TurretItem, 200), (listed.LowId, listed.HighId, listed.Quality), "the planted turret at its QL");
         Assert.AreEqual("Member", member.ClanLevel, "the org rank still follows");
 
+        // Another player inspecting the planter sees the rank but not the personal tower modifiers.
+        InfoPacket seenByLeader = rig.Member.BuildInfoPacketFor(rig.Leader).Info;
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, seenByLeader.Flags, "only the planter's own info lists their towers");
+        Assert.AreEqual(0, seenByLeader.Flags & InfoPacket.ItemsFlag, "no items block for another viewer");
+        Assert.IsFalse(seenByLeader.Items?.Any() ?? false, "no tower items for another viewer");
+        Assert.AreEqual("Member", seenByLeader.ClanLevel, "the org rank still shows to others");
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, rig.Member.BuildInfoPacket().Info.Flags, "the viewer-less info is the others' view");
+
         // The leader planted the controller only: it has no PersonalModifier, so nothing is listed.
-        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, rig.Leader.BuildInfoPacket().Info.Flags, "a controller is not sent");
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, rig.Leader.BuildInfoPacketFor(rig.Leader).Info.Flags, "a controller is not sent");
 
         // The towers' own inspect windows carry no personal benefits text; the controller's ends on a break before the gas line.
         string controllerInfo = controllerNpc.BuildInfoPacket().Info.Info;
@@ -578,7 +586,7 @@ public sealed partial class CityPlotTests
         rig.Store.Put(Planted(LcSite, 200, DateTime.UtcNow, [], version: 90));
         rig.LandControl.SyncNow();
         rig.Settle();
-        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, rig.Member.BuildInfoPacket().Info.Flags, "the turret is gone from the member's inspect");
+        Assert.AreEqual((byte)InfoPacketType.CharacterOrg, rig.Member.BuildInfoPacketFor(rig.Member).Info.Flags, "the turret is gone from the member's inspect");
     }
 
     [TestMethod]
@@ -617,6 +625,73 @@ public sealed partial class CityPlotTests
         var org =controllerNpc.BuildInfoPacket().Info;
         Assert.AreEqual(0, org.Gas, "5% changes to 75%");
         Assert.IsTrue(org.GasSeconds is > 1790 and <= 1800, "got " + org.GasSeconds);
+    }
+
+    [TestMethod]
+    public void APlantedSitesGasReachesTheClientAsOneAddedEntryThatFollowsEachChange()
+    {
+        // Gamecode.dll reads FightModeChange_t flags as bit0 absolute and bit2 REMOVE by id (0x1011fc3d); clear adds the
+        // entry to its district (0x1011fcaa), and adds of one id stack. Retail capture 2026-12-09 zone-in: flags 0x01 with
+        // the value 1/2/3 (75/25/5%). The server sent 0x05, so every planted site's gas reached the client as a remove and
+        // the district stayed at its own 75% (a 5% site showed 75% on the stock client too).
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        int siteId = LcPlayfield * 1000 + LcSite;
+
+        // A fresh plant is 25% for its first hour: the clients in the playfield hold that one entry.
+        CollectionAssert.AreEqual(new[] { (int)FightMode.Side }, ClientGas(SessionOf(rig.Leader).Sent, siteId), "the plant's 25% is shown");
+
+        // Zone-in starts a client with its districts' own modes; the zone-in list gives it the same one entry.
+        CollectionAssert.AreEqual(new[] { (int)FightMode.Side }, ClientGas(rig.LandControl.GasFor(rig.World), siteId), "zone-in shows the 25%");
+
+        // 23 h 30 min into the cycle: 5%. The change replaces the entry rather than stacking a second one.
+        rig.Store.Put(Planted(LcSite, 150, DateTime.UtcNow.AddHours(-23.5), [], version: 60));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        CollectionAssert.AreEqual(new[] { (int)FightMode.Organization }, ClientGas(SessionOf(rig.Leader).Sent, siteId), "the 5% replaces the 25%");
+        CollectionAssert.AreEqual(new[] { (int)FightMode.Organization }, ClientGas(SessionOf(rig.Member).Sent, siteId), "every client in the playfield sees it");
+
+        // The site freed: the district is back to its own mode (no entry left).
+        rig.Store.Put(new LandControlSiteState(LcPlayfield, LcSite) { Version = 61 });
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        Assert.AreEqual(0, ClientGas(SessionOf(rig.Leader).Sent, siteId).Length, "a freed site leaves no gas on the client");
+    }
+
+    static Session SessionOf(Player player) => (Session)player.Session!;
+
+    /// <summary>
+    /// The values a stock client holds for <paramref name="id"/> after the FightModeUpdates in <paramref name="messages"/>,
+    /// applied as Gamecode.dll does: the reader's checks (0x1011f8cd), bit2 removes the first entry of the id, else adds.
+    /// </summary>
+    static int[] ClientGas(IEnumerable<MessageBody> messages, int id)
+    {
+        var held = new List<int>();
+        foreach (LostEden.Protocol.Messages.N3Messages.FightModeUpdate update in messages.OfType<LostEden.Protocol.Messages.N3Messages.FightModeUpdate>())
+            foreach (FightModeName entry in update.Name)
+            {
+                byte flags = entry.Unknown2, value = entry.Unknown3;
+                Assert.AreNotEqual(0, entry.Unknown1, "the client refuses an id of 0");
+                Assert.AreEqual(0, value & 0xF8, "the client refuses a value above 7");
+                if ((flags & 1) != 0)
+                    Assert.IsTrue(value < 5, "an absolute value is 0..4");
+                if (entry.Unknown1 != id)
+                    continue;
+                if ((flags & 4) != 0)
+                {
+                    if (held.Count > 0)
+                        held.RemoveAt(0);
+                }
+                else
+                {
+                    Assert.AreEqual(1, flags & 1, "the site's gas is an absolute value");
+                    held.Add(value);
+                }
+            }
+
+        return held.ToArray();
     }
 
     [TestMethod]
@@ -759,6 +834,8 @@ public sealed partial class CityPlotTests
         readonly OrganizationService _organizations;
         readonly string _root;
         int _nextInstance = 910000;
+
+        internal ZoneEngine_New.Core.Playfield.Playfield World => _world;
 
         /// <summary>Every line the service posted on a chat channel: (type, id, text).</summary>
         internal readonly List<(int Type, uint Id, string Text)> ChannelLines = [];

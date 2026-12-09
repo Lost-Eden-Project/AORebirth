@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Tests
 {
     using System;
     using System.Collections.Concurrent;
+    using System.Collections.Generic;
     using System.IO;
     using System.Reflection;
     using System.Runtime.CompilerServices;
@@ -15,6 +16,7 @@ namespace ZoneEngine_New.Tests
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
     using ZoneEngine_New.Core.Characters;
+    using ZoneEngine_New.Core.Chat;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
@@ -39,6 +41,8 @@ namespace ZoneEngine_New.Tests
         const string EngineerPet = "PRM0";
         const string MezzPet = "DEMD";
         const string ServiceTower = "PWZQ";
+        const string HealPet = "HLPT";
+        const string GuardLine = "I will guard you with my life, master!";
 
         [TestMethod]
         public void TowerCommandsReachOnlyServiceTowersAndPetCommandsNeverThem()
@@ -84,6 +88,41 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(PetMode.Follow, pet.Mode, "a mezz pet's guard is follow: it only fights when sent");
         }
 
+        /// <summary>
+        /// Bug #899 (team request #91): /pet guard put the pet on guard but it said nothing, while follow, wait,
+        /// attack and terminate each answer. Every kind of pet that takes the order (a guarding pet, a heal pet, a
+        /// mezz pet) now answers its owner with a Guard line from PetReplies.json, like the other orders.
+        /// </summary>
+        [TestMethod]
+        public void EveryPetAnswersItsOwnerWhenToldToGuard()
+        {
+            foreach (string hash in new[] { EngineerPet, MezzPet, HealPet })
+            {
+                using var world = new PetWorld();
+                world.Pet(hash, hash == HealPet ? PetTypes.Heal : null);
+
+                world.Pets.Command(world.Owner, PetCommandCode.Guard, []);
+
+                Assert.AreEqual(1, world.Chat.Lines.Count, hash + ": the pet answers /pet guard once");
+                (string text, IReadOnlyList<int> recipients, byte[]? blob) = world.Chat.Lines[0];
+                StringAssert.EndsWith(text, ": " + GuardLine, hash + ": the Guard line from PetReplies.json");
+                StringAssert.Contains(text, "'s pet, ", hash + ": the answer is the owner's pet speaking");
+                CollectionAssert.AreEqual(new[] { world.Owner.Identity.Instance }, (System.Collections.ICollection)recipients,
+                    hash + ": only the owner hears it");
+                CollectionAssert.AreEqual(VicinityChatRelay.PetAnswerBlob, blob, hash + ": sent as a pet answer");
+            }
+        }
+
+        [TestMethod]
+        public void ShippedPetRepliesHaveAGuardLine()
+        {
+            string root = GameDataPaths.ResolveRuntimeRoot();
+            if (!File.Exists(Path.Combine(root, PetReplyCatalog.FileName)))
+                Assert.Inconclusive("No PetReplies.json in the resolved GameData root.");
+
+            Assert.IsNotNull(PetReplyCatalog.For(root).Pick(PetCommandCode.Guard), "a pet has something to say to /pet guard");
+        }
+
         [TestMethod]
         public void ShippedCatalogKeepsEngineerPetsOffTheMezzList()
         {
@@ -117,7 +156,9 @@ namespace ZoneEngine_New.Tests
                 Directory.CreateDirectory(_root);
                 File.WriteAllText(Path.Combine(_root, PetTypeCatalog.FileName),
                     "{\"DefaultType\":1,\"MezzPets\":[\"" + MezzPet + "\"],\"Types\":{\"" + EngineerPet + "\":2001,\""
-                    + MezzPet + "\":2001,\"" + ServiceTower + "\":5001}}");
+                    + MezzPet + "\":2001,\"" + ServiceTower + "\":5001,\"" + HealPet + "\":" + PetTypes.Heal + "}}");
+                File.WriteAllText(Path.Combine(_root, PetReplyCatalog.FileName),
+                    "{\"Guard\":[\"" + GuardLine + "\"],\"Follow\":[\"I shall follow you, master!\"]}");
 
                 IGameData data = RootOnlyGameData.For(_root);
                 _services = new ServiceCollection()
@@ -125,6 +166,7 @@ namespace ZoneEngine_New.Tests
                     .AddSingleton(data)
                     .AddSingleton(new PlayfieldLocality(PlayfieldId, null))
                     .AddSingleton(new WorldSimulationAccess())
+                    .AddSingleton(new VicinityChatRelay(Chat, new Logger()))
                     .BuildServiceProvider();
                 _playfield = CreatePlayfield(PlayfieldId, _services);
                 Pets = new PetService(_playfield, data, new Logger());
@@ -144,6 +186,8 @@ namespace ZoneEngine_New.Tests
             }
 
             public PetService Pets { get; }
+
+            public CapturingChatLink Chat { get; } = new();
 
             public Player Owner { get; }
 
@@ -197,6 +241,23 @@ namespace ZoneEngine_New.Tests
                 {
                 }
             }
+        }
+
+        /// <summary>The chat-server link: keeps every anonymous vicinity line it is asked to send.</summary>
+        sealed class CapturingChatLink : IChatEngineLink
+        {
+            public List<(string Text, IReadOnlyList<int> Recipients, byte[]? Blob)> Lines { get; } = [];
+
+            public void Start() { }
+            public bool SendChatCommand(int characterId, string command) => true;
+            public bool SendVicinity(int senderId, string? senderName, byte messageType, string text, IReadOnlyList<int> recipients) => true;
+            public bool SendAnonymousVicinity(string text, IReadOnlyList<int> recipients, byte[]? blob = null)
+            {
+                Lines.Add((text, recipients, blob));
+                return true;
+            }
+            public bool SendOrganizationMessage(int organizationId, string text) => true;
+            public void Dispose() { }
         }
 
         /// <summary>An IGameData that only knows its root: PetService reads its catalogs from there.</summary>

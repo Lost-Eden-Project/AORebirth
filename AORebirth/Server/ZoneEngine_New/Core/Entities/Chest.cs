@@ -246,7 +246,7 @@ namespace ZoneEngine_New.Core.Entities
                 // Only the opener's own fight stops it: a teammate's fight or the opener's pets fighting do not.
                 if (!IsOpen && player.IsInCombat)
                 {
-                    ClientFeedback.SendFormattedInCategory(player, ClientFeedback.ChestTextCategory, ClientFeedback.ChestInFight);
+                    ClientFeedback.Send(player, ClientFeedback.ChestInFight);
                     return false;
                 }
                 if (!IsOpen && (!CanOpenLoot(player) || RefreshLoot?.Invoke(this) == false))

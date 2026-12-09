@@ -1,0 +1,1 @@
+- Fixed: Using an item that needs your profession's Nanodeck without wearing it now says "This action requires that you are wielding your profession's Nanodeck!" instead of a raw stat line.

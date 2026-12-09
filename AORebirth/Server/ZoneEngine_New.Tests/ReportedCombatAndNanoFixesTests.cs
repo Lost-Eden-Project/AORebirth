@@ -43,6 +43,7 @@ public sealed class ReportedCombatAndNanoFixesTests
     const int ParentId = 31004;
     const int ChildId = 31005;
     const int InstantId = 31006;
+    const int HostileId = 31007;
 
     static readonly DateTime Start = new(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
 
@@ -152,6 +153,73 @@ public sealed class ReportedCombatAndNanoFixesTests
         Assert.AreEqual(1, caster.Buffs.Count);
         Assert.IsFalse(world.Session(caster).Sent.OfType<FormatFeedbackMessage>().Any(m => m.Message.Contains("Buffer")),
             "a self cast gets no second line");
+    }
+
+    [TestMethod]
+    public void AHostileNanoAMonsterCastsTellsThePlayerItForcesTheirNcuToRunIt()
+    {
+        NanoSpell debuff = TestNanos.Create(HostileId, can: CanFlags.ApplyOnHostile, attackDelay: 100);
+        Assert.IsTrue(debuff.IsHostile);
+        using var world = new World(new StubItemBuilder().Add(debuff));
+        Player victim = world.Player(1);
+        NpcCharacter caster = world.Npc(2);
+        caster.Name = "Baffix";
+        caster.Stats.Set(CharacterStat.Side, 3);
+        string forced = ClientFeedback.FormatText(ClientFeedback.ForcesYourNcuToRun, "Baffix", debuff.Name);
+        string executed = ClientFeedback.FormatText(ClientFeedback.ExecutesWithinYourNcu, "Baffix", debuff.Name);
+
+        caster.BeginNanoCast(new PendingNanoCast(debuff, victim.Identity, 0, 100, Start));
+        NanoRuntime.Tick(caster, Start.AddSeconds(2));
+
+        Assert.AreEqual(1, victim.Buffs.Count, "the debuff landed");
+        List<string> lines = world.Session(victim).Sent.OfType<FormatFeedbackMessage>().Select(m => m.Message).ToList();
+        CollectionAssert.Contains(lines, forced, "the victim reads who forced what into their NCU");
+        CollectionAssert.DoesNotContain(lines, executed, "a hostile nano is not announced as executed within the NCU");
+    }
+
+    [TestMethod]
+    public void AHostileNanoThatIsNotACharactersCastPrintsNoNcuLine()
+    {
+        NanoSpell debuff = TestNanos.Create(HostileId, can: CanFlags.ApplyOnHostile);
+        using var world = new World(new StubItemBuilder().Add(debuff));
+        Player victim = world.Player(1);
+        NpcCharacter source = world.Npc(2);
+        source.Name = "Baffix";
+        source.Stats.Set(CharacterStat.Side, 3);
+
+        // A proc, an item use or a nano's own child lands through the immediate path, not a character's cast.
+        Assert.IsTrue(NanoRuntime.TryApplyImmediate(source, victim, HostileId, new StubItemBuilder().Add(debuff),
+            new StubInventoryRepository(), Start, fromProc: true));
+
+        Assert.AreEqual(1, victim.Buffs.Count, "the debuff landed");
+        string forced = ClientFeedback.FormatText(ClientFeedback.ForcesYourNcuToRun, "Baffix", debuff.Name);
+        string executed = ClientFeedback.FormatText(ClientFeedback.ExecutesWithinYourNcu, "Baffix", debuff.Name);
+        Assert.IsFalse(world.Session(victim).Sent.OfType<FormatFeedbackMessage>().Any(m => m.Message == forced || m.Message == executed),
+            "no NCU line for a nano no character cast");
+    }
+
+    [TestMethod]
+    public void ANanoAGmGivesReadsAsExecutedWithinTheNcuEvenAHostileOne()
+    {
+        NanoSpell debuff = TestNanos.Create(HostileId, can: CanFlags.ApplyOnHostile);
+        var items = new StubItemBuilder().Add(debuff);
+        using var world = new World(items);
+        Player gm = world.Player(1);
+        gm.Name = "GameMaster";
+        Player subject = world.Player(2, x: 3);
+        string executed = ClientFeedback.FormatText(ClientFeedback.ExecutesWithinYourNcu, "GameMaster", debuff.Name);
+        string forced = ClientFeedback.FormatText(ClientFeedback.ForcesYourNcuToRun, "GameMaster", debuff.Name);
+
+        // The .give nano path: no cast, no land announce, combat legality waived.
+        Assert.IsTrue(NanoRuntime.TryApplyImmediate(gm, subject, HostileId, items, new StubInventoryRepository(), Start,
+            gmApply: true, announceLand: false));
+
+        Assert.AreEqual(1, subject.Buffs.Count, "the nano landed");
+        List<string> lines = world.Session(subject).Sent.OfType<FormatFeedbackMessage>().Select(m => m.Message).ToList();
+        CollectionAssert.Contains(lines, executed, "the subject reads that the GM executed it within their NCU");
+        CollectionAssert.DoesNotContain(lines, forced, "a GM's give is not a forced run");
+        Assert.IsFalse(world.Session(gm).Sent.OfType<FormatFeedbackMessage>().Any(m => m.Message == executed),
+            "the GM gets no NCU line");
     }
 
     [TestMethod]

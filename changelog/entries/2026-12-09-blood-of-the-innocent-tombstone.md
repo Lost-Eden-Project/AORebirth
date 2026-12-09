@@ -1,0 +1,1 @@
+- Fixed: Using Blood Of The Innocent on the right Ancient Tombstone in Inferno now calls up the Spirit of Malice, so "Chasing legends" can be finished. The wrong tombstones give their own replies again.

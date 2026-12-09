@@ -674,7 +674,13 @@ namespace ChatEngine.CoreServer
 
             // Team and raid channels are joined only on the zone's #aorebirth-team-join / raid-convert for that
             // character (TeamChatBridge); joining every existing team channel here put each new login into every
-            // team's chat.
+            // team's chat. The zone may have sent that join before this connection logged in (a fresh login whose
+            // roster went out first, a /camp relog the server takes as a reconnect, a chat-only reconnect): ask it
+            // to resend. Both the game client's login (message 0) and LoginCharacter (message 3) end here.
+            if (!client.IsBot)
+            {
+                this.SendZoneCommand(unchecked((int)client.Character.CharacterId), TeamChatBridge.ChatOnlineCommand);
+            }
 
             // org_members is the authority for organization membership (not the Clan stat).
             (int orgId, string orgName) = OrganizationChannel.MembershipOf((int)client.Character.CharacterId);
@@ -886,6 +892,12 @@ namespace ChatEngine.CoreServer
             ChannelBase channel = this.Channels.FirstOrDefault(
                 x => x is OrganizationChannel && x.ChannelId == (uint)organizationId);
             channel?.BotMessage(0, "Org Msg", text, ChannelType.OrgMsg, 1);
+        }
+
+        /// <summary>A command for the zone instance that runs <paramref name="characterId"/>, from this server.</summary>
+        protected virtual void SendZoneCommand(int characterId, string command)
+        {
+            SendToZone(characterId, command);
         }
 
         /// <summary>A command for the zone instance that runs <paramref name="characterId"/> (World routes it).</summary>

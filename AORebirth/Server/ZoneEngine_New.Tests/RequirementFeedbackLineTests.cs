@@ -41,11 +41,16 @@ public sealed class RequirementFeedbackLineTests
 {
     const int HealthAndNanoStim = 291043;
     const int HealthAndNanoRecharger = 291082;
+    const int ImprovedAnticipationOfRetaliationCrystal = 302189;
+    const int MetaPhysicistNanodeck = 270763;
+    const int ProfessionNanodeckFlag = 0x40;
+    const int MetaPhysicistProfession = 12;
 
     // Category 110 lines (text.mdb).
     const int TargetMustBePlayerCharacter = 37657666;   // "Target must be player character."
     const int TargetMustBeSitting = 248158311;          // "Target must be sitting on ground in order to perform this action."
     const int TargetIsNotYourPet = 90448100;            // "Target is not your pet."
+    const int ProfessionNanodeckRequired = 227798683;   // "This action requires that you are wielding your profession's Nanodeck!"
 
     /// <summary>#890: a stim used on a monster gets the client's "Target must be player character." and no raw stat line.</summary>
     [TestMethod]
@@ -142,6 +147,53 @@ public sealed class RequirementFeedbackLineTests
         ]);
         CollectionAssert.AreEqual(new[] { TargetIsNotYourPet }, world.FeedbackIds(user), "alone, the pet check is what stopped the use");
         Assert.AreEqual(0, world.PlainLines(user).Length);
+    }
+
+    /// <summary>
+    /// #990: a Meta-Physicist with the skills but no profession nanodeck uploads Improved Anticipation of Retaliation
+    /// 302189 ([NanoFocusLevel BitAnd 0x40]). The client's own nanodeck line goes out, not "NanoFocusLevel 0 (needs flag 0x40)".
+    /// </summary>
+    [TestMethod]
+    public void ACrystalUploadWithoutTheProfessionNanodeckSaysToWieldIt()
+    {
+        ItemTemplate crystal = RealTemplate(ImprovedAnticipationOfRetaliationCrystal);
+        using var world = new World();
+        Player user = MetaPhysicist(world);
+
+        Assert.IsFalse(UseIsAllowed(crystal, user, user), "the crystal needs the worn profession nanodeck");
+        Use(crystal, user, user);
+
+        CollectionAssert.AreEqual(new[] { ProfessionNanodeckRequired }, world.FeedbackIds(user));
+        Assert.AreEqual(0, world.PlainLines(user).Length, "no raw stat line: " + string.Join(" | ", world.PlainLines(user)));
+    }
+
+    /// <summary>Wearing the Meta-Physicist Nanodeck 270763 (OnWear SetFlag NanoFocusLevel bit 6), the same upload passes.</summary>
+    [TestMethod]
+    public void ACrystalUploadWithTheProfessionNanodeckWornPasses()
+    {
+        ItemTemplate crystal = RealTemplate(ImprovedAnticipationOfRetaliationCrystal);
+        ItemTemplate deck = RealTemplate(MetaPhysicistNanodeck);
+        using var world = new World();
+        Player user = MetaPhysicist(world);
+
+        WearBonusApplier.ApplyItem(new Item { LowId = deck.Id, HighId = deck.Id, Quality = 1, Definition = deck }, includeWield: true,
+            user.Stats);
+
+        Assert.AreEqual(ProfessionNanodeckFlag, user.Stats.Get(CharacterStat.NanoFocusLevel) & ProfessionNanodeckFlag);
+        Assert.IsTrue(UseIsAllowed(crystal, user, user));
+        Use(crystal, user, user);
+
+        Assert.AreEqual(0, world.Session(user).Sent.Count);
+    }
+
+    /// <summary>A Meta-Physicist with the crystal's skills (Psychological Modification and Sensory Improvement 1150).</summary>
+    static Player MetaPhysicist(World world)
+    {
+        Player user = world.Player(1, firstAid: 0);
+        user.Stats.Set(CharacterStat.Profession, MetaPhysicistProfession, StatDetail.Base);
+        user.Stats.Set(CharacterStat.PsychologicalModification, 1150, StatDetail.Base);
+        user.Stats.Set(CharacterStat.SensoryImprovement, 1150, StatDetail.Base);
+        return user;
     }
 
     /// <summary>What ItemUseService checks before it sends feedback (Item.CanBeginUse's requirement test).</summary>
@@ -246,7 +298,7 @@ public sealed class RequirementFeedbackLineTests
         /// <summary>The message id of a "~&amp;" formatted text, among the lines these tests expect.</summary>
         static bool TryFormattedId(string message, out int id)
         {
-            foreach (int candidate in new[] { TargetMustBePlayerCharacter, TargetMustBeSitting, TargetIsNotYourPet, ClientFeedback.PlainText,
+            foreach (int candidate in new[] { TargetMustBePlayerCharacter, TargetMustBeSitting, TargetIsNotYourPet, ProfessionNanodeckRequired, ClientFeedback.PlainText,
                          ClientFeedback.CheckItemRequirements })
             {
                 if (message.StartsWith(Head(candidate), StringComparison.Ordinal))

@@ -98,13 +98,8 @@ namespace ChatEngine.PacketHandlers
 
             client.MarkChatReady();
             client.Send(LoginOk.Create());
+            // Also asks the zone to resend this character's team/raid channel join.
             client.ChatServer().AddClientToChannels(client);
-
-            // The zone may have sent this character's team join before chat was connected; ask it to resend.
-            if (!client.IsBot)
-            {
-                ChatEngine.CoreServer.ChatServer.SendToZone(unchecked((int)playerId), TeamChatBridge.ChatOnlineCommand);
-            }
 
             if (client.IsBot)
             {

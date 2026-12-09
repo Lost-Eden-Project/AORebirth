@@ -1,0 +1,1 @@
+- Fixed: A hostile nano another player or a monster casts on you now reads "<name> forces your NCU to run <nano>..." instead of saying it executes within your NCU.

@@ -1,0 +1,1 @@
+- Fixed: Control towers and other fixed turrets no longer swing round to face the player they are fighting.

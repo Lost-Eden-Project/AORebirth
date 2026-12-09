@@ -149,6 +149,32 @@ namespace ZoneEngine_New.Tests
             Assert.IsTrue(SpecialAttacks.IsBehind(rogue, tower), "its back is where it spawned facing away from");
         }
 
+        /// <summary>
+        /// The client turns a character to face its fight target unless its Flags (stat 0) hold 0x40000, as the Punching
+        /// Bag's do. A Control Tower - Clan (NoRotate, no stat 0 in its template) is sent that bit so the client keeps it
+        /// still too, on top of whatever Flags its template holds; an NPC without NoRotate is not.
+        /// </summary>
+        [TestMethod]
+        public void NoRotateNpcSpawnsWithTheClientNoTurnFlag()
+        {
+            using ServiceProvider services = new ServiceCollection().AddSingleton(new DynelRegistry()).BuildServiceProvider();
+            Playfield playfield = Playfield(services);
+            NpcCharacter tower = Npc(1);
+            tower.MobTemplate = new ZoneEngine_New.Core.Mobs.MobTemplate { Features = { ZoneEngine_New.Core.Mobs.NpcFeature.NoRotate } };
+            NpcCharacter flagged = Npc(2);
+            flagged.MobTemplate = new ZoneEngine_New.Core.Mobs.MobTemplate { Features = { ZoneEngine_New.Core.Mobs.NpcFeature.NoRotate } };
+            flagged.Stats.Set(CharacterStat.Flags, 0x10081201);
+            NpcCharacter turning = Npc(3);
+            Place(playfield, services, tower, flagged, turning);
+
+            int towerFlags = (int)tower.BuildSpawnMessage().CharacterFlags;
+            Assert.AreEqual(Character.ClientNoTurnFlag, towerFlags & Character.ClientNoTurnFlag, "the tower stays still in the client");
+            Assert.AreEqual(0x10081201 | Character.ClientNoTurnFlag, (int)flagged.BuildSpawnMessage().CharacterFlags,
+                "OR'd into the template's own Flags");
+            Assert.AreEqual(0, (int)turning.BuildSpawnMessage().CharacterFlags & Character.ClientNoTurnFlag,
+                "an NPC without NoRotate still turns in the client");
+        }
+
         [TestMethod]
         public void PlayerFightingAnotherPlayerTurnsSoABackstabFromTheOtherSideLands()
         {

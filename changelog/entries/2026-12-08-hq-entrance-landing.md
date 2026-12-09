@@ -1,0 +1,1 @@
+- Fixed: Entering a Neutral or Omni Small HQ, or any Large HQ, in an organization city puts you at the entrance instead of in the bar.

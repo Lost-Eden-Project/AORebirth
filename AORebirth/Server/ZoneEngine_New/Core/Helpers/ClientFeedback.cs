@@ -9,12 +9,31 @@ namespace ZoneEngine_New.Core.Helpers
 
     /// <summary>
     /// Unformatted client feedback. The client looks the line up with
-    /// GetText(category 110, ELF hash of the Feedback_* key). Retail Feedback body: Unknown1 0, category, message id
-    /// (capture 2026-09-29: 00000000 0000006E 0BCBE074); the client picks the feedback channel itself.
+    /// GetText(category 110, ELF hash of the Feedback_* key). Retail Feedback body: Unknown1, category, message id
+    /// (capture 2026-09-29: 00000000 0000006E 0BCBE074). Unknown1 is the chat group the client prints the line on
+    /// (Gamecode 100733ca): 0 for most lines, <see cref="NanoChannel"/> for a nano cast's.
     /// </summary>
     internal static class ClientFeedback
     {
         public const int CategoryId = 110;
+
+        /// <summary>
+        /// Chat group of a nano cast's lines: the client prints its own "Executing Nano Program: %s." there (Gamecode
+        /// 10014b7f), and live sends "Nano program executed successfully." and the cast refusals on it (team request #122).
+        /// </summary>
+        public const int NanoChannel = 0x42000018;
+
+        /// <summary>"Not enough nano energy to execute nanoprogram." (category 110): live's line for a cast without the nano for it.</summary>
+        public const int NotEnoughNanoToExecute = 206104233;
+
+        /// <summary>"You countered %s's attempt to run %s within your NCU." (category 110): to a player who resisted another's hostile nano.</summary>
+        public const int CounteredAttemptToRun = 227119501;
+
+        /// <summary>"You can't open a chest while you're in a fight." (category 110). Live, group 0.</summary>
+        public const int ChestInFight = 131926324;
+
+        /// <summary>"You have assigned XP to research, but do not currently have a research goal." (category 110, research group).</summary>
+        public const int ResearchWithoutGoal = 25405660;
 
         /// <summary>"You're unable to perform this action; please check the requirements of the item." Key name unknown.</summary>
         public const int CheckItemRequirements = 141178878;
@@ -28,17 +47,14 @@ namespace ZoneEngine_New.Core.Helpers
         /// </summary>
         public const int NanoExecutedSuccessfully = 124550313;
 
-        /// <summary>Client text category of <see cref="ChestInFight"/> (the text.mdb's category 100, plain ids).</summary>
-        public const int ChestTextCategory = 100;
-
-        /// <summary>"You can't open a chest while you're in a fight." (text.mdb category 100, id 282).</summary>
-        public const int ChestInFight = 282;
-
         /// <summary>"Target resisted." (category 110).</summary>
         public const int TargetResisted = 205237300;
 
         /// <summary>"%s executes %s within your NCU..." (category 110): to a player another character's nano landed on.</summary>
         public const int ExecutesWithinYourNcu = 178697301;
+
+        /// <summary>"%s forces your NCU to run %s..." (category 110): to a player another character's hostile nano landed on.</summary>
+        public const int ForcesYourNcuToRun = 137573278;
 
         /// <summary>"Your attack was blocked by an attack shield!" (category 110): to the attacker a Keeper Ward stopped.</summary>
         public const int AttackBlockedByAttackShield = 25272340;
@@ -343,11 +359,19 @@ namespace ZoneEngine_New.Core.Helpers
             => Send(character, unchecked((int)ElfHash(key)));
 
         public static void Send(Character character, int messageId)
+            => SendOnChannel(character, 0, messageId);
+
+        /// <summary><see cref="Send(Character, string)"/> on chat group <paramref name="channel"/>.</summary>
+        public static void SendOnChannel(Character character, int channel, string key)
+            => SendOnChannel(character, channel, unchecked((int)ElfHash(key)));
+
+        /// <summary><see cref="Send(Character, int)"/> on chat group <paramref name="channel"/> (Feedback Unknown1).</summary>
+        public static void SendOnChannel(Character character, int channel, int messageId)
         {
             if (character is not Player player || player.Session == null)
                 return;
 
-            player.Session.Send(Create(player.Identity, messageId));
+            player.Session.Send(Create(player.Identity, messageId, channel));
         }
 
         /// <summary>
@@ -432,12 +456,12 @@ namespace ZoneEngine_New.Core.Helpers
         public static FeedbackMessage Create(Identity identity, string key)
             => Create(identity, unchecked((int)ElfHash(key)));
 
-        static FeedbackMessage Create(Identity identity, int messageId)
+        static FeedbackMessage Create(Identity identity, int messageId, int channel = 0)
             => new()
             {
                 Identity = identity,
                 Unknown = 1,
-                Unknown1 = 0,
+                Unknown1 = channel,
                 CategoryId = CategoryId,
                 MessageId = messageId
             };

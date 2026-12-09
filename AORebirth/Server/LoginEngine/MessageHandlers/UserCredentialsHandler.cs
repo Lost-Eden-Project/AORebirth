@@ -67,6 +67,19 @@ namespace LoginEngine.MessageHandlers
         #region Public Methods and Operators
 
         /// <summary>
+        /// The error a login gets when the failed-login throttle refuses it, or null when the throttle lets it through.
+        /// A locked-out player is told so, not that the password was wrong: the lockout is checked before the password,
+        /// so the password they typed may well be right.
+        /// </summary>
+        internal static LoginError? ThrottleRefusal(
+            Func<System.Net.IPAddress, string, bool> allow,
+            System.Net.IPAddress address,
+            string account)
+        {
+            return allow(address, account) ? (LoginError?)null : LoginError.TooManyFailedLogins;
+        }
+
+        /// <summary>
         /// </summary>
         /// <param name="sender">
         /// </param>
@@ -103,7 +116,8 @@ namespace LoginEngine.MessageHandlers
 
             // Repeated wrong passwords lock the address and the account out for a while, before the hash is computed.
             LoginAttemptThrottle throttle = LoginAttemptThrottle.Shared;
-            if (!throttle.Allow(client.ClientAddress, challengedAccount))
+            LoginError? lockedOut = ThrottleRefusal(throttle.Allow, client.ClientAddress, challengedAccount);
+            if (lockedOut.HasValue)
             {
                 Colouring.Push(ConsoleColor.Green);
                 Console.WriteLine(
@@ -111,7 +125,7 @@ namespace LoginEngine.MessageHandlers
                     + throttle.Describe(challengedAccount) + ").");
                 Colouring.Pop();
 
-                client.RejectAuthentication();
+                client.RejectAuthentication(lockedOut.Value);
                 return;
             }
 

@@ -1,0 +1,2 @@
+- Fixed: Sitting down, crawling or switching between walk and run while sneaking no longer leaves the sneak effect on your character.
+- Changed: Trying to sneak again before Concealment unlocks now gets the same response as the original game.

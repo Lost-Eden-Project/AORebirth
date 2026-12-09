@@ -146,11 +146,13 @@
     <Compile Remove="@(Compile)" />
     <Compile Include="CharacterCreationTests.cs" />
     <Compile Include="CharacterListTests.cs" />
+    <Compile Include="LoginLockoutErrorTests.cs" />
     <None Include="../../GameData/NewCharacter.json" Link="GameData/NewCharacter.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(LoginCharacterCreationFocusedTests)' != 'true'">
     <Compile Remove="CharacterCreationTests.cs" />
     <Compile Remove="CharacterListTests.cs" />
+    <Compile Remove="LoginLockoutErrorTests.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(MissionChestFocusedTests)' == 'true'">
     <Compile Remove="@(Compile)" />

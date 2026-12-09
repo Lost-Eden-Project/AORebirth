@@ -858,7 +858,7 @@ namespace ZoneEngine_New.Core.Teams
 
         void WireInvitePresence(Player viewer, Player subject, int subjectLevel)
         {
-            Send(viewer, subject.BuildInfoPacket());
+            Send(viewer, subject.BuildInfoPacketFor(viewer));
             Send(viewer, new StatMessage
             {
                 Identity = subject.Identity,

@@ -88,7 +88,7 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>Server bookkeeping stats the client never receives.</summary>
         public static bool IsServerOnly(CharacterStat stat)
             => stat is CharacterStat.UsedIP or CharacterStat.MissionBits19 or CharacterStat.MissionBits20
-                or CharacterStat.DebugFlags or CharacterStat.DeathXpPool
+                or CharacterStat.DebugFlags or CharacterStat.DeathXpPool or CharacterStat.PrivacyFlags
                 // The save point (Player.StoreSavePoint): live never sends these (ResurrectDest stays unset).
                 or CharacterStat.ResurrectDest or CharacterStat.SavePointY or CharacterStat.SavePointX
                 or CharacterStat.SavePointZ;

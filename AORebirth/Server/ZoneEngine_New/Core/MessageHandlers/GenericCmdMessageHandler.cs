@@ -448,7 +448,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     ClientFeedback.Send(player, "Feedback_AmmoMismatch");
                     break;
                 case WeaponAmmo.ReloadResult.AlreadyFull:
-                    ClientFeedback.Send(player, "Feedback_WeaponIsAlreadyFullyLoaded");
+                    // "%s is already fully loaded." takes the weapon's name: a plain Feedback prints a literal "%s".
+                    ClientFeedback.SendFormatted(player, ClientFeedback.AlreadyFullyLoaded, weapon.Item.Name ?? string.Empty);
                     break;
             }
 

@@ -1,0 +1,2 @@
+- Added: Inspect in another player's Character Info now shows the weapons, armor, implants and social clothing they wear.
+- Added: Players can choose not to be inspected; anyone who tries is told so.

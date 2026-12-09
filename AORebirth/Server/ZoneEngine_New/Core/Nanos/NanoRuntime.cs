@@ -931,6 +931,9 @@ namespace ZoneEngine_New.Core.Nanos
 
             AnnounceReplaced(target, replaced, spell);
 
+            // A GM's .give nano reads as one the GM executed, even a hostile-flagged one such as PvP Enabled.
+            if (gmApply)
+                TellRecipientExecuted(source, target, spell, asExecuted: true);
             SendNanoDuration(source, target, applied);
             ExecuteOnUseEffects(source, target, spell, skipPassiveModifiers: true, inventory, items);
             // A pet given its owner's hostile-flagged buff does not turn on its owner.
@@ -943,15 +946,16 @@ namespace ZoneEngine_New.Core.Nanos
             => target is NpcCharacter { PetOwner: Character owner } && ReferenceEquals(owner, source);
 
         /// <summary>
-        /// "X executes Y within your NCU..." to another player a cast landed on: the line live prints for a buff or a
-        /// debuff someone else puts on you (bugs #625 and #318). The caster keeps its own "Nano program executed
-        /// successfully."; a self cast gets no second line.
+        /// "X executes Y within your NCU..." to another player a buff landed on, "X forces your NCU to run Y..." for a
+        /// hostile nano (bugs #625 and #318). The caster keeps its own "Nano program executed successfully."; a self
+        /// cast gets no second line. <paramref name="asExecuted"/> gives the executes line whatever the nano (a GM's give).
         /// </summary>
-        static void TellRecipientExecuted(Character caster, Character recipient, NanoSpell spell)
+        static void TellRecipientExecuted(Character caster, Character recipient, NanoSpell spell, bool asExecuted = false)
         {
             if (recipient is not Player other || ReferenceEquals(other, caster))
                 return;
-            ClientFeedback.SendFormatted(other, ClientFeedback.ExecutesWithinYourNcu, caster.Name ?? string.Empty, spell.Name);
+            int line = spell.IsHostile && !asExecuted ? ClientFeedback.ForcesYourNcuToRun : ClientFeedback.ExecutesWithinYourNcu;
+            ClientFeedback.SendFormatted(other, line, caster.Name ?? string.Empty, spell.Name);
         }
 
         static void Complete(Character caster, PendingNanoCast cast, DateTime nowUtc)
@@ -1057,7 +1061,9 @@ namespace ZoneEngine_New.Core.Nanos
             // school locks only for a landed cast (Gamecode 0x1005060e), so the server does not lock the line either.
             if (!landed)
             {
-                ClientFeedback.Send(caster, ClientFeedback.TargetResisted);
+                ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, ClientFeedback.TargetResisted);
+                // The player who resisted hears whose nano it countered, the "forces your NCU to run" line's other end.
+                ClientFeedback.SendFormatted(recipient!, ClientFeedback.CounteredAttemptToRun, caster.Name ?? string.Empty, spell.Name);
                 CastResolved(caster, cast, PlayerActionOutcome.Resisted, detail: resisted);
                 return;
             }
@@ -1081,7 +1087,7 @@ namespace ZoneEngine_New.Core.Nanos
 
             if (!spell.IsBuff)
             {
-                ClientFeedback.Send(caster, ClientFeedback.NanoExecutedSuccessfully);
+                ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, ClientFeedback.NanoExecutedSuccessfully);
                 TellRecipientExecuted(caster, recipient!, spell);
                 ExecuteOnUseEffects(caster, recipient!, spell, skipPassiveModifiers: false);
                 (caster as NpcCharacter)?.Scripts?.OnCastLanded(spell.Id, recipient!);
@@ -1123,7 +1129,7 @@ namespace ZoneEngine_New.Core.Nanos
             // Buff remove is only for a different nano leaving a shared nano line.
             AnnounceReplaced(recipient, replaced, spell);
 
-            ClientFeedback.Send(caster, ClientFeedback.NanoExecutedSuccessfully);
+            ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, ClientFeedback.NanoExecutedSuccessfully);
             TellRecipientExecuted(caster, recipient, spell);
             SendNanoDuration(caster, recipient, applied);
             ExecuteOnUseEffects(caster, recipient, spell, skipPassiveModifiers: true);
@@ -1565,16 +1571,16 @@ namespace ZoneEngine_New.Core.Nanos
                     ClientFeedback.Send(caster, ClientFeedback.CheckItemRequirements);
                     return;
                 case NanoCastRefusal.AlreadyCasting:
-                    ClientFeedback.Send(caster, "Feedback_WaitForCurrentNanoprogram");
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, "Feedback_WaitForCurrentNanoprogram");
                     return;
                 case NanoCastRefusal.Recharging:
                     ClientFeedback.Send(caster, "Feedback_NanobotsAreRecharging");
                     return;
                 case NanoCastRefusal.NotEnoughNano:
-                    ClientFeedback.Send(caster, "Feedback_NanoprogramDidNotActivateNotEnoughNanoenergy");
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, ClientFeedback.NotEnoughNanoToExecute);
                     return;
                 case NanoCastRefusal.NotEnoughNcu:
-                    ClientFeedback.Send(caster, ClientFeedback.TargetNotEnoughNcu);
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, ClientFeedback.TargetNotEnoughNcu);
                     return;
                 case NanoCastRefusal.InvalidTarget:
                     ClientFeedback.Send(caster, "Feedback_UnableToExecuteOnThisTarget");
@@ -1595,7 +1601,7 @@ namespace ZoneEngine_New.Core.Nanos
                     ClientFeedback.Send(caster, "Feedback_YouCantExecuteNanoprogramsWhileCrawling");
                     return;
                 case NanoCastRefusal.Falling:
-                    ClientFeedback.Send(caster, "Feedback_YouCantExecuteNanoprogramsWhileFalling");
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, "Feedback_YouCantExecuteNanoprogramsWhileFalling");
                     return;
                 case NanoCastRefusal.MustStandUp:
                     ClientFeedback.Send(caster, "Feedback_YouMustBeStandingUpToExecuteNanoprogram");
@@ -1607,10 +1613,10 @@ namespace ZoneEngine_New.Core.Nanos
                     ClientFeedback.Send(caster, "Feedback_NCUErrorNanoprogramCantReplaceOther");
                     return;
                 case NanoCastRefusal.OutOfRange:
-                    ClientFeedback.Send(caster, "Feedback_TargetOutOfRangeForNanoprogram");
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, "Feedback_TargetOutOfRangeForNanoprogram");
                     return;
                 case NanoCastRefusal.NoLineOfSight:
-                    ClientFeedback.Send(caster, "Feedback_TargetNotInLineOfSight");
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, "Feedback_TargetNotInLineOfSight");
                     return;
                 case NanoCastRefusal.FriendlyOnNpc:
                     ClientFeedback.Send(caster, "Feedback_MolecularStructurePreventsUse");
@@ -1621,7 +1627,7 @@ namespace ZoneEngine_New.Core.Nanos
                 case NanoCastRefusal.BetterNanoRunning:
                     // "NCU error: Better nano program already running." then "Unable to execute nano program. You can't
                     // execute this nano on the target." (110/101968183, 110/184471956).
-                    ClientFeedback.Send(caster, "Feedback_NCUErrorBetterProgramRunning");
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, "Feedback_NCUErrorBetterProgramRunning");
                     ClientFeedback.Send(caster, "Feedback_UnableToExecuteOnThisTarget");
                     return;
                 default:
@@ -1635,10 +1641,10 @@ namespace ZoneEngine_New.Core.Nanos
             switch (decision)
             {
                 case BuffApplyDecision.RefusedNotEnoughNcu:
-                    ClientFeedback.Send(caster, ClientFeedback.TargetNotEnoughNcu);
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, ClientFeedback.TargetNotEnoughNcu);
                     return;
                 case BuffApplyDecision.RefusedStrainStronger:
-                    ClientFeedback.Send(caster, "Feedback_NCUErrorBetterProgramRunning");
+                    ClientFeedback.SendOnChannel(caster, ClientFeedback.NanoChannel, "Feedback_NCUErrorBetterProgramRunning");
                     return;
                 default:
                     Refuse(caster, "That nano program had no effect.");

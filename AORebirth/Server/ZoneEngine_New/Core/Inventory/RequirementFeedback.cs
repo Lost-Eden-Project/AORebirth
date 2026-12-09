@@ -67,6 +67,13 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>"Target is not your pet.": MustBeCastersPet.</summary>
         const int TargetIsNotYourPet = 90448100;
 
+        /// <summary>"This action requires that you are wielding your profession's Nanodeck!": [NanoFocusLevel BitAnd 0x40]
+        /// (bug #990: the Meta-Physicist crystal 302189).</summary>
+        const int ProfessionNanodeckRequired = 227798683;
+
+        /// <summary>NanoFocusLevel bit a worn profession nanodeck sets (Meta-Physicist Nanodeck 270763: OnWear SetFlag 355, 6).</summary>
+        const int ProfessionNanodeckFlag = 1 << 6;
+
         /// <summary>SelectedTargetType bit set while the selection is an NPC (see Player's look-at update).</summary>
         const int SelectedNpcFlag = 16;
 
@@ -180,7 +187,7 @@ namespace ZoneEngine_New.Core.Inventory
                     : null;
 
         /// <summary>The client's own line for a check it has one for: stat minimums and limits, running nanos, profession,
-        /// and the target's side, sex and breed.</summary>
+        /// the profession nanodeck, and the target's side, sex and breed.</summary>
         static bool TryClientLine(UnmetRequirement entry, Func<int, string?> nameOf, out int messageId, out object[] args)
         {
             ItemRequirement requirement = entry.Requirement;
@@ -225,6 +232,10 @@ namespace ZoneEngine_New.Core.Inventory
                 case Operator.BitAnd when !entry.OnTarget && stat == CharacterStat.Specialization
                     && SpecializationLine(requirement.Value) is int specialization:
                     messageId = specialization;
+                    return true;
+                case Operator.BitAnd when !entry.OnTarget && stat == CharacterStat.NanoFocusLevel
+                    && requirement.Value == ProfessionNanodeckFlag:
+                    messageId = ProfessionNanodeckRequired;
                     return true;
                 case Operator.GreaterThan:
                     (messageId, args) = (StatAtLeast,

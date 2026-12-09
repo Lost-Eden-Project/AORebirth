@@ -15,7 +15,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
     /// clamped to <see cref="NanoDelayCalculator.AggDefMin"/>..<see cref="NanoDelayCalculator.AggDefMax"/>; only item
     /// bonuses take the full stat past that) and the personal
     /// research slider and goal (<see cref="CharacterStat.PersonalResearchLevel"/>, <see cref="CharacterStat.PersonalResearchGoal"/>),
-    /// which the player validates.
+    /// which the player validates, and the Lost Eden client's privacy settings (<see cref="CharacterStat.PrivacyFlags"/>).
     /// </summary>
     public sealed class SetStatMessageHandler : IMessageHandler<SetStatMessage>
     {
@@ -46,6 +46,15 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     return;
                 case CharacterStat.PersonalResearchGoal:
                     player.TrySelectPersonalResearch(message.Value);
+                    return;
+                case CharacterStat.PrivacyFlags:
+                    // Server-only stat: never broadcast, so the owner alone hears the stored word back, and only
+                    // because its own client asked (a client without the setting never sees this stat id).
+                    session.Send(new StatMessage
+                    {
+                        Identity = player.Identity,
+                        Stats = { StatMessages.Pair(CharacterStat.PrivacyFlags, player.SetPrivacyFlags(message.Value)) }
+                    });
                     return;
                 case CharacterStat.AggDef:
                     break;

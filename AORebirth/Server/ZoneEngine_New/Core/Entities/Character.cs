@@ -746,6 +746,8 @@ namespace ZoneEngine_New.Core.Entities
                 long research = researcher.ResearchShareOf(amount);
                 if (research > 0)
                     amount = (int)Math.Clamp(amount - research + researcher.ApplyResearchXp(research), 0, amount);
+                else
+                    researcher.TellResearchWithoutGoal();
                 if (amount <= 0)
                     return;
                 if (researcher.IsNormalXpSuppressed)
@@ -2365,13 +2367,18 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// The motor calls it whenever the mode leaves sneak, whatever took it out (a stop request, a walk/run toggle,
-        /// a fight, flight, water). Everyone near, the sneaker's own client included, is told (StopSneaking), and a
-        /// player's Concealment locks for <see cref="SneakExitLockSeconds"/>: their client shows the lock on its sneak
-        /// button (SpecialUsed) and StartSneak is refused until it runs out.
+        /// a sit, a fight, flight, water). Everyone near is told (StopSneaking), and a player's Concealment locks for
+        /// <see cref="SneakExitLockSeconds"/>: their client shows the lock on its sneak button (SpecialUsed) and
+        /// StartSneak is refused until it runs out. When the sneaker's own move left sneak
+        /// (<paramref name="clientSwitched"/>) its client has already switched, and retail sends it only SpecialUsed:
+        /// a StopSneaking after a sit left the sneak effect on the seated character (bug #962).
         /// </summary>
-        internal void OnLeftSneak()
+        internal void OnLeftSneak(bool clientSwitched = false)
         {
-            AnnounceStopSneaking();
+            if (clientSwitched)
+                Cell?.Announce(StopSneakingMessage(), exclude: this);
+            else
+                AnnounceStopSneaking();
             if (this is not Player player)
                 return;
 
@@ -2381,13 +2388,14 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>Tells everyone near, the sneaker's own client included, that sneak ended (StopSneaking).</summary>
-        internal void AnnounceStopSneaking() =>
-            Cell?.Announce(new CharacterActionMessage
-            {
-                Identity = Identity,
-                Action = CharacterActionType.StopSneaking,
-                Target = Identity.None
-            });
+        internal void AnnounceStopSneaking() => Cell?.Announce(StopSneakingMessage());
+
+        CharacterActionMessage StopSneakingMessage() => new()
+        {
+            Identity = Identity,
+            Action = CharacterActionType.StopSneaking,
+            Target = Identity.None
+        };
 
         public void ResetAllWeaponAttacks()
         {
@@ -5290,6 +5298,12 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         public abstract InfoPacketMessage BuildInfoPacket();
 
+        /// <summary>
+        /// The InfoRequest response as <paramref name="viewer"/> sees it: a player's own info carries what only they see
+        /// (their personal tower modifiers); everyone else gets <see cref="BuildInfoPacket()"/>.
+        /// </summary>
+        public virtual InfoPacketMessage BuildInfoPacketFor(Character viewer) => BuildInfoPacket();
+
         protected InfoPacketMessage BuildCharacterInfoPacket(byte n3Unknown, InfoPacketType type, string firstName, string lastName)
         {
             int level = Stats.GetOrOne(CharacterStat.Level);
@@ -5345,8 +5359,15 @@ namespace ZoneEngine_New.Core.Entities
             | AORebirth.Enums.ItemFlags.Stationary
             | AORebirth.Enums.ItemFlags.WantCollision);
 
+        /// <summary>
+        /// Flags (stat 0) bit the client reads as "never turn to face the fight target": its fight state holds the facing
+        /// timer at 0 while the bit is set (Gamecode 1007be77, flag test 10003d5b). The Punching Bag's template Flags
+        /// 0x100e1201 carry it; a NoRotate NPC (<see cref="KeepsHeading"/>) gets it so the client keeps its heading too.
+        /// </summary>
+        internal const int ClientNoTurnFlag = 0x00040000;
+
         /// <summary>The complete Flags stat sent to clients, including the NPC spawn defaults.</summary>
-        protected int GetClientCharacterFlags()
+        protected internal int GetClientCharacterFlags()
         {
             int flags = Stats.Get(CharacterStat.Flags);
             if (this is NpcCharacter npc)
@@ -5354,6 +5375,8 @@ namespace ZoneEngine_New.Core.Entities
                 flags = (StatCollection.IsUnset(flags) ? 0 : flags) | RetailNpcCharacterFlags;
                 if (npc.Attackable)
                     flags |= (int)AORebirth.Enums.ItemFlags.CanBeAttacked;
+                if (npc.KeepsHeading)
+                    flags |= ClientNoTurnFlag;
             }
             if (Stats.TryGetValue(CharacterStat.GmLevel, out int gmLevel) && gmLevel > 0)
             {

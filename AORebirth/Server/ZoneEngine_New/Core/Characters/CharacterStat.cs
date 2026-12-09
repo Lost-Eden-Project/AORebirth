@@ -1393,6 +1393,13 @@ namespace ZoneEngine_New.Core.Characters
         /// </summary>
         DeathXpPool = 0x00002714,
 
+        /// <summary>
+        /// AORebirth server-only: the player's privacy options, which the Lost Eden client's settings set with SetStat
+        /// (<see cref="Entities.Player.SetPrivacyFlags"/>). Bit 0x1 refuses Inspect from other players; a GM inspects
+        /// anyway. Never broadcast; only the owner hears it back, as the answer to its own SetStat.
+        /// </summary>
+        PrivacyFlags = 0x00002715,
+
         /// <summary>Sentinel for missing / unset stat and item attribute values.</summary>
         Unset = 1234567890,
     }

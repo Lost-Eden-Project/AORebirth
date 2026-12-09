@@ -626,6 +626,7 @@ namespace ZoneEngine_New.Core.Pets
                         {
                             controller.Order(PetMode.Guard);
                         }
+                        Answer(owner, pet, command.ToString());
                         break;
                     case PetCommandCode.Wait:
                         controller.Order(PetMode.Wait, pet.Position);

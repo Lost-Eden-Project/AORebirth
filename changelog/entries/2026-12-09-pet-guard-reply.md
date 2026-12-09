@@ -1,0 +1,1 @@
+- Fixed: Pets now answer you when you tell them to guard.

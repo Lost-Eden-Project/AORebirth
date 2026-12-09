@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using Cell.Core;
 using ChatEngine;
+using ChatEngine.Channels;
 using ChatEngine.CoreServer;
 using ChatEngine.Lists;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -402,6 +403,103 @@ public sealed class ChatNetworkTests
         writer.WriteString(text!);
 
         CollectionAssert.AreEqual(new byte[] { 0, 100, 0, 3, 0, 1, 0 }, writer.Finish());
+    }
+
+    /// <summary>
+    /// Team request #118: a /camp relog the server takes as a reconnect keeps the zone's team (its roster already sent
+    /// the team join), and the game client's chat login (message 0) never asked for it again, so Team chat stayed
+    /// "not available". Each login, the first and a reconnect, now asks the zone, and the zone's answer puts the new
+    /// connection in its team and raid channels.
+    /// </summary>
+    [TestMethod]
+    public void GameClientChatLoginAndReconnectRejoinTheTeamAndRaidChannels()
+    {
+        const uint characterId = 91003;
+        const int teamId = 41969561;
+        var server = new RecordingChatServer();
+        CapturingClient first = LoggedInGameClient(server, characterId);
+        CapturingClient? second = null;
+        try
+        {
+            CollectionAssert.AreEqual(new[] { (91003, "#aorebirth-chat-online") }, server.ZoneCommands);
+            ZoneAnswers(server, characterId, "#aorebirth-team-join " + teamId);
+            Assert.IsTrue(InChannel(first, ChannelType.Team, teamId));
+
+            // The relog: a new connection for the same character, while the zone keeps the team and sends no join.
+            server.ZoneCommands.Clear();
+            second = LoggedInGameClient(server, characterId);
+            Assert.IsFalse(InChannel(second, ChannelType.Team, teamId), "joined before the zone answered");
+            CollectionAssert.AreEqual(new[] { (91003, "#aorebirth-chat-online") }, server.ZoneCommands);
+
+            second.Sent.Clear();
+            ZoneAnswers(server, characterId, "#aorebirth-team-join " + teamId);
+            ZoneAnswers(server, characterId, "#aorebirth-raid-convert " + teamId);
+            Assert.IsTrue(InChannel(second, ChannelType.Team, teamId));
+            Assert.IsTrue(InChannel(second, ChannelType.Raid, teamId));
+            // Team and raid channel join packets (opcode 60) reach the new connection.
+            Assert.AreEqual(2, second.Sent.Count(p => p.Length > 1 && p[0] == 0 && p[1] == 60));
+        }
+        finally
+        {
+            first.Dispose();
+            second?.Dispose();
+        }
+    }
+
+    [TestMethod]
+    public void BotChatLoginDoesNotAskTheZoneForATeam()
+    {
+        var server = new RecordingChatServer();
+        var bot = new CapturingClient(server) { IsBot = true };
+        bot.Character.CharacterId = 91004;
+        try
+        {
+            InvokeChatServer(server, "AddClientToChannels", bot);
+            Assert.AreEqual(0, server.ZoneCommands.Count);
+        }
+        finally
+        {
+            bot.Dispose();
+        }
+    }
+
+    static CapturingClient LoggedInGameClient(ChatServer server, uint characterId)
+    {
+        var client = new CapturingClient(server);
+        client.Character.CharacterId = characterId;
+        client.Character.characterName = "Rejoiner";
+        Assert.IsTrue((bool)InvokeChatServer(server, "RegisterClient", client)!);
+        // The tail both chat logins share (Authenticate message 0, LoginCharacter message 3).
+        InvokeChatServer(server, "AddClientToChannels", client);
+        return client;
+    }
+
+    static void ZoneAnswers(ChatServer server, uint characterId, string command) =>
+        InvokeChatServer(server, "OnWorldMessage", new AORebirth.World.Contracts.V1.WorldToService
+        {
+            Chat = new AORebirth.World.Contracts.V1.ChatEvent
+            {
+                ToCharacter = new AORebirth.World.Contracts.V1.CharacterChatCommand
+                {
+                    CharacterId = unchecked((int)characterId),
+                    Command = command
+                }
+            }
+        });
+
+    static object? InvokeChatServer(ChatServer server, string method, object argument) =>
+        typeof(ChatServer).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(server, new[] { argument });
+
+    static bool InChannel(ChatClient client, ChannelType type, int channelId) =>
+        client.Channels.Any(c => c.channelType == type && c.ChannelId == unchecked((uint)channelId));
+
+    sealed class RecordingChatServer : ChatServer
+    {
+        public readonly List<(int, string)> ZoneCommands = new();
+
+        protected override void SendZoneCommand(int characterId, string command) =>
+            ZoneCommands.Add((characterId, command));
     }
 
     static string Html(int utf8Bytes)

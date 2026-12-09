@@ -22,6 +22,9 @@
   "Follow": [
     "I shall follow you, master!"
   ],
+  "Guard": [
+    "I will guard you with my life, master!"
+  ],
   "Terminate": [
     "Your wish is my command, master! Terminating..."
   ]

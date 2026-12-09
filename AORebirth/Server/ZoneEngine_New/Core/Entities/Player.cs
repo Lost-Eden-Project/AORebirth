@@ -594,6 +594,26 @@ namespace ZoneEngine_New.Core.Entities
             ScheduleSpecialAvailable(statId, DateTime.UtcNow.AddSeconds(lockedSeconds));
         }
 
+        /// <summary>
+        /// Refuses a special whose skill is still locked as retail does: SpecialUnavailable (CharacterAction 0x84,
+        /// Parameter1 = stat, Parameter2 = seconds left rounded up). Retail answers StartSneak this way while Concealment
+        /// is locked (5, 1, 6, 5, 2, 1 against the time left), with no chat line (retail capture 2026-12-09, bug #962).
+        /// </summary>
+        public void ShowSkillUnavailable(int statId, TimeSpan remaining)
+        {
+            if (remaining <= TimeSpan.Zero || Session == null)
+                return;
+
+            Session.Send(new CharacterActionMessage
+            {
+                Identity = Identity,
+                Action = CharacterActionType.SpecialUnavailable,
+                Target = Identity.None,
+                Parameter1 = statId,
+                Parameter2 = (int)Math.Ceiling(remaining.TotalSeconds)
+            });
+        }
+
         /// <summary>The character this player's client last had a /follow acknowledged for.</summary>
         Identity _followAckTarget = Identity.None;
 
@@ -851,6 +871,27 @@ namespace ZoneEngine_New.Core.Entities
             FlushDirtyStats();
         }
 
+        /// <summary><see cref="CharacterStat.PrivacyFlags"/> bit: other players' Inspect is refused (a GM inspects anyway).</summary>
+        public const int RefuseInspectPrivacyFlag = 0x1;
+
+        /// <summary>Every <see cref="CharacterStat.PrivacyFlags"/> bit the server knows; the rest are dropped.</summary>
+        public const int KnownPrivacyFlags = RefuseInspectPrivacyFlag;
+
+        /// <summary>This player refuses Inspect from other players (<see cref="RefuseInspectPrivacyFlag"/>).</summary>
+        public bool RefusesInspect
+            => (Stats.GetOrZero(CharacterStat.PrivacyFlags, StatDetail.Base) & RefuseInspectPrivacyFlag) != 0;
+
+        /// <summary>
+        /// The Lost Eden client's privacy settings (SetStat <see cref="CharacterStat.PrivacyFlags"/>, the whole word):
+        /// unknown bits are dropped and the rest saved with the character. Returns the stored word.
+        /// </summary>
+        public int SetPrivacyFlags(int flags)
+        {
+            int stored = flags & KnownPrivacyFlags;
+            Stats.Set(CharacterStat.PrivacyFlags, stored, StatDetail.Base);
+            return stored;
+        }
+
         /// <summary>Personal research tiers (Research.json).</summary>
         public ResearchCatalog ResearchCatalog { get; init; } = ResearchCatalog.Default;
 
@@ -939,6 +980,17 @@ namespace ZoneEngine_New.Core.Entities
             if (share > 0 && ResearchCatalog.TryGet(Stats.GetOrZero(CharacterStat.PersonalResearchGoal), out ResearchTier tier))
                 share = Math.Min(share, GameplayXpCaps.Of(XpCaps.Research, tier.Xp));
             return share;
+        }
+
+        /// <summary>
+        /// "You have assigned XP to research, but do not currently have a research goal." on the research group, for an XP
+        /// grant while the research slider is above 0 and no goal may be trained (team request #122).
+        /// </summary>
+        internal void TellResearchWithoutGoal()
+        {
+            if (Stats.GetOrZero(CharacterStat.PersonalResearchLevel) > 0
+                && !CanResearch(Stats.GetOrZero(CharacterStat.PersonalResearchGoal)))
+                ClientFeedback.SendOnChannel(this, ClientFeedback.ResearchAllocatedChannel, ClientFeedback.ResearchWithoutGoal);
         }
 
         /// <summary>
@@ -3636,7 +3688,13 @@ namespace ZoneEngine_New.Core.Entities
             "Absorb / NCU",
         ];
 
-        public override InfoPacketMessage BuildInfoPacket()
+        /// <summary>The info as another character sees it: no personal tower modifiers.</summary>
+        public override InfoPacketMessage BuildInfoPacket() => BuildInfoPacket(ownView: false);
+
+        /// <summary>A player's own info lists their personal tower modifiers; anyone else's view of them does not.</summary>
+        public override InfoPacketMessage BuildInfoPacketFor(Character viewer) => BuildInfoPacket(ownView: ReferenceEquals(viewer, this));
+
+        InfoPacketMessage BuildInfoPacket(bool ownView)
         {
             // Player inspect is Character (0x40). N3 Unknown=0 — Unknown=1 is the
             // monster path and stuck the official client on "Please wait".
@@ -3644,9 +3702,10 @@ namespace ZoneEngine_New.Core.Entities
             // strings (often empty). Unique name already arrives in SCFU.Name.
             // An organization member's info carries the org block: its rank name (retail captures 0x43 / 0x47: "Veteran",
             // "Applicant"), then the member's city (0 without one). Without it the info window shows no rank.
-            // A planter's info also lists the towers whose personal modifiers they carry (only an org member owns towers).
+            // A planter's own info also lists the towers whose personal modifiers they carry (only an org member owns
+            // towers); another player inspecting them does not see that list.
             Organizations.PlayerOrganization? organization = Organization;
-            AcgItem[] towers = organization == null ? []
+            AcgItem[] towers = organization == null || !ownView ? []
                 : Playfield?.GetService<LandControl.LandControlService>()?.PersonalTowerItems(Identity.Instance) ?? [];
             InfoPacketMessage message = BuildCharacterInfoPacket(
                 0,

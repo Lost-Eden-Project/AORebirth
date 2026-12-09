@@ -1,0 +1,1 @@
+- Fixed: A tower field's suppression gas now shows its real level (25%, 5% and so on) instead of always 75%.

@@ -1,0 +1,6 @@
+- Fixed: "Nano program executed successfully.", "Target resisted." and the nano refusal messages (already casting, out of range, line of sight, NCU, falling) now appear in the same chat window as "Executing Nano Program".
+- Fixed: Not having enough nano now says "Not enough nano energy to execute nanoprogram."
+- Fixed: Reloading a weapon that is already full names the weapon instead of showing "%s is already fully loaded."
+- Fixed: Trying to open a chest during a fight shows the correct "You can't open a chest while you're in a fight." message.
+- Added: Resisting another character's hostile nano now tells you "You countered ...'s attempt to run ... within your NCU."
+- Added: Gaining XP with research turned up but no research goal selected now tells you so.

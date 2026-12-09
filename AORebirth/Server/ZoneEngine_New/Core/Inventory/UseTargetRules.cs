@@ -71,6 +71,25 @@ namespace ZoneEngine_New.Core.Inventory
             return can;
         }
 
+        /// <summary>
+        /// <see cref="ItemUseCanOf(ItemTemplate)"/> for <paramref name="user"/>'s use right now. An item with no target
+        /// flags whose OnUse criteria test the target, used while a living character other than the user is selected,
+        /// is used on that character: its Target functions land there and its OnTarget checks read it. Blood Of The
+        /// Innocent 262642 (Can 553) on the family-229 Ancient Tombstone spawns the Spirit of Malice SMOI where the
+        /// tombstone stands (live capture 2026-12-08, team request #115). A selected world object keeps
+        /// <see cref="TryResolveSelectedDynel"/>; no selection keeps the user.
+        /// </summary>
+        public static CanFlags ItemUseCanOf(ItemTemplate template, Player user)
+        {
+            ArgumentNullException.ThrowIfNull(user);
+
+            CanFlags can = ItemUseCanOf(template);
+            if (!IsHostileTargeted(can) && !AppliesToFriendly(can) && OnUseCriteriaReadTarget(template)
+                && SelectedCharacter(user) != null)
+                can |= CanFlags.ApplyOnFriendly;
+            return can;
+        }
+
         public static bool NeedsFightingTarget(CanFlags can) => (can & CanFlags.ApplyOnFightingTarget) != 0;
 
         public static bool AppliesToHostile(CanFlags can) => !NeedsFightingTarget(can) && (can & CanFlags.ApplyOnHostile) != 0;

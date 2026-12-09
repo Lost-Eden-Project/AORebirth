@@ -1444,13 +1444,7 @@ namespace ZoneEngine_New.Core.Cities
                 return;
 
             PlayfieldGeometryData geometry = _gameData.GetPlayfieldGeometry(inside.ResourceId);
-            // The inside's way out: the door its placement marks as an exit (ExitInstance), as the client registers it;
-            // the first door when none is marked.
-            List<AODB.Common.RDBObjects.PlayfieldDynel> doors = geometry.Dynels?.Dynels?.Where(d => d.IdentityType == (int)IdentityType.Door).ToList() ?? [];
-            AODB.Common.RDBObjects.PlayfieldDynel? entry =
-                (Rules.InsideEntryDoors.TryGetValue(inside.ResourceId, out int configured) ? doors.FirstOrDefault(d => d.IdentityInstance == configured) : null)
-                ?? doors.FirstOrDefault(d => WorldSimulation.PlayfieldWorldSimulation.ExitInstanceOf(d) > 0)
-                ?? doors.FirstOrDefault();
+            AODB.Common.RDBObjects.PlayfieldDynel? entry = InsideEntryDoor(Rules, inside.ResourceId, geometry);
             if (entry == null || !WorldSimulation.PortalDoorLandingResolver.TryResolveDoorLanding(geometry, entry.IdentityInstance,
                     WorldSimulation.PortalDoorLandingResolver.ProxyEntryDoorClearance, out AORebirth.Core.Vector.Vector3 landing,
                     out AORebirth.Core.Vector.Quaternion heading))
@@ -1472,6 +1466,18 @@ namespace ZoneEngine_New.Core.Cities
                     acg.World?.RegisterExitProxyDoor(entryDoor);
                 session.TransferToPlayfield(arrival, landing, heading);
             }, new World.RemoteArrival(landing, heading, AORebirth.World.Contracts.V1.ArrivalKind.ArrivalTeleport, entryDoor));
+        }
+
+        /// <summary>
+        /// The inside door a character entering a house lands in front of: CityRules' InsideEntryDoors entry for the inside,
+        /// else the door its placement marks as an exit (ExitInstance), as the client registers it, else the first door.
+        /// </summary>
+        internal static AODB.Common.RDBObjects.PlayfieldDynel? InsideEntryDoor(CityRules rules, int insideId, PlayfieldGeometryData geometry)
+        {
+            List<AODB.Common.RDBObjects.PlayfieldDynel> doors = geometry.Dynels?.Dynels?.Where(d => d.IdentityType == (int)IdentityType.Door).ToList() ?? [];
+            return (rules.InsideEntryDoors.TryGetValue(insideId, out int configured) ? doors.FirstOrDefault(d => d.IdentityInstance == configured) : null)
+                ?? doors.FirstOrDefault(d => WorldSimulation.PlayfieldWorldSimulation.ExitInstanceOf(d) > 0)
+                ?? doors.FirstOrDefault();
         }
 
         /// <summary>

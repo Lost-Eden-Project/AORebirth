@@ -456,6 +456,14 @@ namespace LoginEngine.CoreClient
         /// </param>
         internal void RejectAuthentication(bool invalidCredentials = true)
         {
+            this.RejectAuthentication(invalidCredentials ? LoginError.InvalidUserNamePassword : (LoginError?)null);
+        }
+
+        /// <summary>
+        /// Ends the login attempt and disconnects, telling the client <paramref name="error"/> first when there is one.
+        /// </summary>
+        internal void RejectAuthentication(LoginError? error)
+        {
             lock (this.authenticationSync)
             {
                 if (this.authenticationState == AuthenticationState.Closed)
@@ -476,8 +484,8 @@ namespace LoginEngine.CoreClient
 
             try
             {
-                if (invalidCredentials)
-                    this.Send(0x00001F83, new LoginErrorMessage { Error = LoginError.InvalidUserNamePassword });
+                if (error.HasValue)
+                    this.Send(0x00001F83, new LoginErrorMessage { Error = error.Value });
             }
             finally
             {

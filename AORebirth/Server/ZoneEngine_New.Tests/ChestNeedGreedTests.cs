@@ -45,6 +45,28 @@ public sealed class ChestNeedGreedTests
     const int MemberId = 52100002;
     const int ChestId = 52190001;
 
+    /// <summary>
+    /// Team request #122: a chest opened mid-fight is refused with live's "You can't open a chest while you're in a fight."
+    /// (Feedback 110/131926324, group 0), not the text.mdb category 100 line.
+    /// </summary>
+    [TestMethod]
+    public void AChestOpenedInAFightIsRefusedWithLivesLine()
+    {
+        using var rig = new Rig();
+        Item sword = rig.Stock(0, 51500001);
+        typeof(Character).GetProperty(nameof(Character.FightingTarget))!.SetValue(rig.Leader, rig.Member.Identity);
+        while (rig.LeaderSession.Sent.TryDequeue(out _)) { }
+
+        Assert.IsFalse(rig.Chest.TryUse(rig.Leader), "the chest stays shut in a fight");
+
+        FeedbackMessage line = rig.LeaderSession.Sent.OfType<FeedbackMessage>().Single();
+        Assert.AreEqual(110, line.CategoryId);
+        Assert.AreEqual(131926324, line.MessageId);
+        Assert.AreEqual(0, line.Unknown1, "live prints it on chat group 0");
+        Assert.IsFalse(rig.LeaderSession.Sent.OfType<FormatFeedbackMessage>().Any(), "no formatted category 100 line");
+        Assert.AreSame(sword, rig.Chest.Loot.Content[0], "nothing left the chest");
+    }
+
     [TestMethod]
     public void TeamOpeningAChestRollsItsItemsAndTheWinnerGetsTheStoredRow()
     {

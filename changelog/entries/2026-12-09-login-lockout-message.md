@@ -1,0 +1,1 @@
+- Fixed: A login refused after too many failed attempts no longer says the username or password is wrong; it now says the login is locked out for a short while.

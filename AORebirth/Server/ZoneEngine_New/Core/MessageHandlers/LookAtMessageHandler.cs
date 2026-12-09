@@ -77,7 +77,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (message.Unknown1 == 1)
                 return;
 
-            session.Send(target.BuildInfoPacket());
+            session.Send(target.BuildInfoPacketFor(player));
         }
     }
 }
