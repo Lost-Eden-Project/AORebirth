@@ -748,8 +748,8 @@ namespace ZoneEngine_New.Core.Ai
         /// </summary>
         public void AddThreat(Identity identity, float amount, ZoneEngine_New.Core.Configuration.SocialCall call)
         {
-            // Pacified NPCs keep no hate.
-            if (_evading || Npc.IsPacified)
+            // Pacified NPCs keep no hate, and a NoFightBack NPC (a Punching Bag) never does: no fight, no call for help.
+            if (_evading || Npc.IsPacified || NeverFights)
                 return;
             bool newAttacker = !Hate.Contains(identity);
             AddHate(identity, amount);
@@ -974,7 +974,7 @@ namespace ZoneEngine_New.Core.Ai
             {
                 NpcCharacter other = _nearbyNpcs[i];
                 if (ReferenceEquals(other, Npc) || other.IsDead || !other.Attackable || other.Brain is not NpcBrain brain
-                    || brain.Pet != null || brain._evading || other.IsPacified || brain.Hate.Contains(attacker))
+                    || brain.Pet != null || brain._evading || other.IsPacified || brain.NeverFights || brain.Hate.Contains(attacker))
                     continue;
                 bool guards = guardCall && other.MobTemplate?.Has(Mobs.NpcFeature.Guard) == true;
                 // A mob with no aggressiveness (BreedHostility 0) only fights what attacks it, unless it is Social; a
@@ -1024,10 +1024,16 @@ namespace ZoneEngine_New.Core.Ai
 
         int? _spawnAssistanceRadius;
 
+        /// <summary>
+        /// MonsterCombatRules.json <see cref="Mobs.NpcFeature.NoFightBack"/>: attackable, but nobody ever goes on its
+        /// hate list, so it never fights (a Punching Bag). Pets fight for their owner and are never this.
+        /// </summary>
+        bool NeverFights => Pet == null && Npc.HasFeature(Mobs.NpcFeature.NoFightBack);
+
         /// <summary>Answers a call for help: <paramref name="attacker"/> goes on the hate list with the proximity threat.</summary>
         void JoinFight(Identity attacker, bool chain)
         {
-            if (_evading || Npc.IsPacified || Hate.Contains(attacker))
+            if (_evading || Npc.IsPacified || NeverFights || Hate.Contains(attacker))
                 return;
 
             AddHate(attacker, NpcAiRules.ProximityHate);
@@ -1063,7 +1069,7 @@ namespace ZoneEngine_New.Core.Ai
 
         public void ScanProximity()
         {
-            if (!Npc.Attackable || Npc.Playfield == null || _evading || Npc.IsPacified)
+            if (!Npc.Attackable || Npc.Playfield == null || _evading || Npc.IsPacified || NeverFights)
                 return;
 
             bool hostile = NpcAiRules.IsProximityHostile(Npc.Stats.GetOrZero(CharacterStat.BreedHostility));
@@ -1205,7 +1211,8 @@ namespace ZoneEngine_New.Core.Ai
             if (player is Player zoning && zoning.InZoneInGrace(DateTime.UtcNow))
                 return;
             // Passive: never starts a fight with a player, whatever its aggressiveness, guard faction or AggroesAllSides.
-            if (!Npc.Attackable || _evading || Npc.IsPacified || Npc.HasFeature(Mobs.NpcFeature.Passive))
+            // NoFightBack: never fights at all.
+            if (!Npc.Attackable || _evading || Npc.IsPacified || NeverFights || Npc.HasFeature(Mobs.NpcFeature.Passive))
                 return;
             bool hostile = NpcAiRules.IsProximityHostile(Npc.Stats.GetOrZero(CharacterStat.BreedHostility));
             bool guard = Npc.MobTemplate?.Has(Mobs.NpcFeature.Guard) == true;

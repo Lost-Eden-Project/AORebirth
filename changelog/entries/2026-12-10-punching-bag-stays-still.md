@@ -1,0 +1,1 @@
+- Fixed: Punching Bags no longer fight back; hit them as long as you like.

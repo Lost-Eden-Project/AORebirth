@@ -133,5 +133,14 @@ namespace ZoneEngine_New.Core.Mobs
         /// For dungeons whose monsters guard the place from everyone (Foreman's).
         /// </summary>
         Aggressive,
+
+        /// <summary>
+        /// Can be attacked but never fights: nobody goes on its hate list, so it never attacks, turns to a target, casts
+        /// a hostile nano, aggroes on sight, defends players as a guard, goes for a family it Hates, calls for help or
+        /// answers a call. It still takes damage, dies, gives its kill rewards and respawns as usual. For training
+        /// targets (Punching Bag). Unlike <see cref="NoCombat"/> it keeps its brain, and unlike <see cref="Passive"/> it
+        /// does not fight back.
+        /// </summary>
+        NoFightBack,
     }
 }
