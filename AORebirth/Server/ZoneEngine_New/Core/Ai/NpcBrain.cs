@@ -98,14 +98,16 @@ namespace ZoneEngine_New.Core.Ai
         /// <summary>Combat pets from GameData MonsterCombatRules.json; null for NPCs without a pet rule.</summary>
         readonly NpcPetSummons? _petSummons;
 
-        // The hate-list AggDef climb (Gameplay.json monsterAggDef, MonsterCombatRules.json "HateAggDef"): the AggDef
-        // the NPC carries over its resting slider right now, that resting value (read before the first climb), and the
-        // step and cap read once from the playfield's settings and the mob's rules.
-        int _hateAggDefBonus;
-        int _hateAggDefBase;
-        bool _hateAggDefRuleLookedUp;
-        int _hateAggDefStep;
-        int _hateAggDefMax;
+        // The fight AggDef (Gameplay.json monsterAggDef): whether the NPC's slider carries a fight value right now in
+        // place of its template's, that template value (read before the first write), the value last written, the rule
+        // read once from the playfield, and the target the level term follows with how long it has been held.
+        bool _fightAggDefSet;
+        int _restingAggDef;
+        int _fightAggDef;
+        bool _fightAggDefRuleLookedUp;
+        ZoneEngine_New.Core.Configuration.GameplayMonsterAggDef? _fightAggDefRule;
+        Identity _fightAggDefTop = Identity.None;
+        double _fightAggDefTopHeldSeconds;
 
         /// <summary>A summoned pet's brain: the pet tree instead of the roaming-NPC one, and no home to leash to.</summary>
         NpcBrain(NpcCharacter npc, Pets.PetController pet)
@@ -638,7 +640,7 @@ namespace ZoneEngine_New.Core.Ai
         {
             if (Npc.IsDead)
             {
-                DropHateAggDef();
+                DropFightAggDef();
                 return;
             }
 
@@ -709,11 +711,13 @@ namespace ZoneEngine_New.Core.Ai
                 LeavePatrolPace();
             }
 
-            // Players who died, zoned or were calmed off the list take the slider back down within a think.
-            RefreshHateAggDef();
-
             TickStallWatch.Stage("brain.tree", Npc.Identity.Instance);
             _tree.Tick((float)deltaTime);
+
+            // After the tree has chosen whom to fight: targets who died, zoned or were calmed off the list, and the
+            // target just taken or held, move the slider within a think.
+            TrackFightAggDefTop(deltaTime);
+            RefreshFightAggDef();
             if (!_wanderedThisThink)
                 StopWandering();
             if (!_patrolledThisThink)
@@ -799,83 +803,116 @@ namespace ZoneEngine_New.Core.Ai
             Hate.Add(identity, amount);
             if (firstHate)
                 Npc.Scripts?.Raise(NpcScripts.NpcScriptTrigger.CombatStart);
-            // Another player joining the fight moves the slider at once, not on the next think.
-            RefreshHateAggDef();
+            // Another target joining the fight moves the slider at once, not on the next think.
+            RefreshFightAggDef();
         }
 
         /// <summary>
-        /// Moves the NPC's agg/def slider with the live players on its hate list: step x (players - 1) over its resting
-        /// AggDef, up to the cap (Gameplay.json monsterAggDef, <see cref="Configuration.GameplayMonsterAggDef"/>;
-        /// MonsterCombatRules.json "HateAggDef" for one mob hash). A mob fought by six players in the Shadowlands swings
-        /// 63% faster than against one (Reimagine, 2026-11-30); Rubi-Ka mobs keep their slider unless configured.
-        /// Writing the stat refreshes the weapon clocks and the hit curve through the character's stat hook.
+        /// Sets the NPC's agg/def slider from its fight (Gameplay.json monsterAggDef, <see
+        /// cref="Configuration.GameplayMonsterAggDef"/>): a step for every live target on its hate list, players' pets
+        /// and other NPCs included, and a step for every level it has over the target it is on, held between the
+        /// rule's min and max; the template's slider plays no part while it fights and is back once nobody is left
+        /// (Reimagine's live measurements, 2026-12-10). The level term waits for the target to settle (<see
+        /// cref="TrackFightAggDefTop"/>) and is dropped while a pet flicker has the NPC on the pet's owner. Writing the
+        /// stat refreshes the weapon clocks and the hit curve through the character's stat hook.
         /// </summary>
-        void RefreshHateAggDef()
+        void RefreshFightAggDef()
         {
-            if (Pet != null || (_hateAggDefBonus == 0 && Hate.IsEmpty))
+            if (Pet != null || (!_fightAggDefSet && Hate.IsEmpty))
                 return;
-            (int step, int max) = HateAggDefRule();
-            int players = step > 0 && !Hate.IsEmpty ? LivePlayersOnHateList() : 0;
-            int resting = _hateAggDefBonus == 0
-                ? Npc.Stats.GetOrZero(CharacterStat.AggDef, StatDetail.Base)
-                : _hateAggDefBase;
-            int bonus = players > 1 ? Math.Min(step * (players - 1), Math.Max(0, max - resting)) : 0;
-            if (bonus == _hateAggDefBonus)
+            if (FightAggDefRule() is not { } rule)
                 return;
-            _hateAggDefBase = resting;
-            _hateAggDefBonus = bonus;
-            Npc.Stats.Set(CharacterStat.AggDef, resting + bonus, StatDetail.Base, dirty: true);
+            int targets = Hate.IsEmpty ? 0 : LiveTargetsOnHateList();
+            if (targets == 0)
+            {
+                DropFightAggDef();
+                return;
+            }
+
+            int value = rule.For(targets, SettledTopLevelGap(rule));
+            if (_fightAggDefSet && value == _fightAggDef)
+                return;
+            if (!_fightAggDefSet)
+                _restingAggDef = Npc.Stats.GetOrZero(CharacterStat.AggDef, StatDetail.Base);
+            _fightAggDefSet = true;
+            _fightAggDef = value;
+            Npc.Stats.Set(CharacterStat.AggDef, value, StatDetail.Base, dirty: true);
         }
 
         /// <summary>Puts the slider back where the template left it: the fight is over (reset, death, calm).</summary>
-        void DropHateAggDef()
+        void DropFightAggDef()
         {
-            if (_hateAggDefBonus == 0)
+            _fightAggDefTop = Identity.None;
+            _fightAggDefTopHeldSeconds = 0;
+            if (!_fightAggDefSet)
                 return;
-            _hateAggDefBonus = 0;
-            Npc.Stats.Set(CharacterStat.AggDef, _hateAggDefBase, StatDetail.Base, dirty: true);
-        }
-
-        /// <summary>Live, visible players on the hate list; pets, other NPCs, corpses and hidden GMs do not count.</summary>
-        int LivePlayersOnHateList()
-        {
-            if (Npc.Playfield?.GetService<DynelRegistry>() is not DynelRegistry registry)
-                return 0;
-            int players = 0;
-            foreach (HateEntry entry in Hate.Entries)
-            {
-                if (registry.TryGet(entry.Identity, out Dynel? dynel) && dynel is Player { IsDead: false, HiddenFromPlayers: false })
-                    players++;
-            }
-
-            return players;
+            _fightAggDefSet = false;
+            Npc.Stats.Set(CharacterStat.AggDef, _restingAggDef, StatDetail.Base, dirty: true);
         }
 
         /// <summary>
-        /// The climb's step and cap, read once the NPC is on a playfield: the playfield's Shadowlands or Rubi-Ka default,
-        /// overridden by the mob's own MonsterCombatRules.json "HateAggDef". No settings: no climb.
+        /// Follows the target the level term uses: how long the NPC has held its current target, restarted at 0 on
+        /// every swap. Called once a think, after the tree has chosen.
         /// </summary>
-        (int Step, int Max) HateAggDefRule()
+        void TrackFightAggDefTop(double deltaTime)
         {
-            if (_hateAggDefRuleLookedUp)
-                return (_hateAggDefStep, _hateAggDefMax);
-            if (Npc.Playfield is not Playfield playfield)
-                return (0, 0);
-            _hateAggDefRuleLookedUp = true;
-            if (playfield.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.MonsterAggDef is not { } settings)
-                return (0, 0);
-            bool shadowlands = PlayfieldEntryFlags.ExpansionPlayfield(playfield.MetaData) == 1;
-            _hateAggDefStep = settings.StepFor(shadowlands);
-            _hateAggDefMax = settings.Max;
-            if (playfield.GetService<GameData.IGameData>()?.RootPath is string root && root.Length > 0
-                && Mobs.MonsterCombatRulesCatalog.For(root).TryGet(Npc.SpawnHash, out Mobs.MonsterCombatRules rules)
-                && rules.HateAggDef is { } rule)
+            if (_currentTarget != _fightAggDefTop)
             {
-                _hateAggDefStep = Math.Max(0, rule.PerPlayer);
-                _hateAggDefMax = rule.Max ?? settings.Max;
+                _fightAggDefTop = _currentTarget;
+                _fightAggDefTopHeldSeconds = 0;
+                return;
             }
 
-            return (_hateAggDefStep, _hateAggDefMax);
+            _fightAggDefTopHeldSeconds += deltaTime;
+        }
+
+        /// <summary>
+        /// The NPC's level over the target it is on, for the level term; null with no clear top of the hate list: no
+        /// target, one held for less than the rule's settle time, one the pet flicker put it on, or one gone from the
+        /// playfield.
+        /// </summary>
+        int? SettledTopLevelGap(ZoneEngine_New.Core.Configuration.GameplayMonsterAggDef rule)
+        {
+            if (_flickeredFromPet || _currentTarget.Instance == 0 || _currentTarget != _fightAggDefTop
+                || _fightAggDefTopHeldSeconds < rule.TopTargetSettleSeconds)
+                return null;
+            if (Npc.Playfield?.GetService<DynelRegistry>() is not DynelRegistry registry
+                || !registry.TryGet(_currentTarget, out Dynel? dynel) || dynel is not Character { IsDead: false } top)
+                return null;
+            return Npc.Stats.GetOrZero(CharacterStat.Level) - top.Stats.GetOrZero(CharacterStat.Level);
+        }
+
+        /// <summary>
+        /// Live targets on the hate list: players, their pets and other NPCs still on the playfield; corpses, hidden GMs
+        /// and NPCs leashing home do not count. Does not touch the list.
+        /// </summary>
+        int LiveTargetsOnHateList()
+        {
+            if (Npc.Playfield?.GetService<DynelRegistry>() is not DynelRegistry registry)
+                return 0;
+            int targets = 0;
+            foreach (HateEntry entry in Hate.Entries)
+            {
+                if (registry.TryGet(entry.Identity, out Dynel? dynel) && dynel is Character { IsDead: false } target
+                    && target is not Player { HiddenFromPlayers: true } && target is not NpcCharacter { IsEvading: true })
+                    targets++;
+            }
+
+            return targets;
+        }
+
+        /// <summary>The playfield's monsterAggDef rule, read once the NPC is on a playfield; null with none or turned off.</summary>
+        ZoneEngine_New.Core.Configuration.GameplayMonsterAggDef? FightAggDefRule()
+        {
+            if (_fightAggDefRuleLookedUp)
+                return _fightAggDefRule;
+            if (Npc.Playfield is not Playfield playfield)
+                return null;
+            _fightAggDefRuleLookedUp = true;
+            ZoneEngine_New.Core.Configuration.GameplayMonsterAggDef? rule
+                = playfield.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.MonsterAggDef;
+            _fightAggDefRule = rule is { Enabled: true } ? rule : null;
+            return _fightAggDefRule;
         }
 
         /// <summary>
@@ -1005,7 +1042,7 @@ namespace ZoneEngine_New.Core.Ai
         public void ClearHate()
         {
             Hate.Clear();
-            DropHateAggDef();
+            DropFightAggDef();
             _quietCalls.Clear();
             _currentTarget = Identity.None;
             _aggroHoldSeconds = 0;

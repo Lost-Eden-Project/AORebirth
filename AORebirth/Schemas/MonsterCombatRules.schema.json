@@ -70,24 +70,6 @@
         "items": {
           "type": "integer"
         }
-      },
-      "HateAggDef": {
-        "type": [
-          "object",
-          "null"
-        ],
-        "properties": {
-          "PerPlayer": {
-            "type": "integer"
-          },
-          "Max": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
       }
     },
     "additionalProperties": false

@@ -54,6 +54,7 @@ The current version is **1.21**.
 | 1.16 | `Events.PlayerStatChanged` (credits, experience, level, alien experience and alien level, with a `StatChangeReason`); `Events.GmCommandUsed`; `CombatResolvedEvent.AttackerOwner` and `TargetOwner` (a pet's owner); `ItemMovedEvent.Reason` |
 | 1.17 | `StatChangeSource`; `PlayerStatChangedEvent.Source` and `ItemMovedEvent.Source`: who or what caused the change (the monster killed, the vendor, the other trader, the quest, the GM, the module) |
 | 1.21 | The `player.announce` operation (chat line plus center-screen announcement) |
+| 1.23 | `PlayerStatChanged` also reports shadow knowledge (`SK`, 573), the level-bar progress from level 200 on |
 
 ## Context members
 
@@ -96,7 +97,7 @@ actions on it return false.
 | `PlayerSpoke` | A player spoke in chat the zone handles (1.6, `observe-chat`; the text needs `read-chat-text`). |
 | `CombatResolved` | A hit or miss involving at least one player was resolved (1.6). |
 | `MissionCompleted` | A player completed a mission and its reward was committed (1.12; see Mission completion). |
-| `PlayerStatChanged` | The stored credits, experience, level, alien experience or alien level of a player in play changed (1.16; see Audited stats). |
+| `PlayerStatChanged` | The stored credits, experience, level, alien experience, alien level or shadow knowledge of a player in play changed (1.16, SK from 1.23; see Audited stats). |
 | `GmCommandUsed` | A character ran a GM command (1.16; see GM command audit). |
 
 From 1.6 every event carries `Timestamp`, when the engine raised it on `Clock`. An event a client message caused
@@ -466,11 +467,13 @@ owns a pet attacker or target (empty otherwise), so a pet's damage counts toward
 ## Audited stats (1.16)
 
 `PlayerStatChanged` reports every change to the stored value of a player's `Cash` (61), `XP` (52), `Level` (54),
-`AlienXP` (40) and `AlienLevel` (169), whatever path changed it: `CharacterId`, `PlayfieldId`, `Stat`, `Before`,
+`AlienXP` (40), `AlienLevel` (169) and, from 1.23, `SK` (573), whatever path changed it: `CharacterId`, `PlayfieldId`, `Stat`, `Before`,
 `After`, `Delta`, `Reason`, `Timestamp` and `RequestTimestamp`. It is raised on the player's playfield tick as the value
 changes, so a module can keep running totals (credits gained per hour, experience per kill) and compare them with
 `CombatResolved` (damage done, largest hit), `ItemMoved` and `MissionCompleted` to flag a character for review. Loading a
-character raises nothing, and a buff never changes a stored value.
+character raises nothing, and a buff never changes a stored value. From level 200 a character's `XP` stops moving and its
+level bar is `SK` (shadow knowledge), so a kill, quest or daily reward past 200 raises an `SK` change, not an `XP` one; at
+the 220 cap neither moves.
 
 `Reason` (`StatChangeReason`) says what the engine was doing: `Kill`, `Quest`, `Daily`, `Tradeskill`, `Lockpick`,
 `Trade`, `Shop`, `Dialogue`, `Loot`, `OrgBank`, `Fee`, `Death`, `Gm` or `Module`. A GM command or a module operation

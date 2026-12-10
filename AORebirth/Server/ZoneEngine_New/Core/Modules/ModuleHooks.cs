@@ -347,10 +347,13 @@ namespace ZoneEngine_New.Core.Modules
 
         // ---- 1.16: audited stats ----
 
-        /// <summary>The stats <see cref="PlayerStatChanged"/> reports: credits, experience, level, alien experience, alien level.</summary>
+        /// <summary>
+        /// The stats <see cref="PlayerStatChanged"/> reports: credits, experience, level, alien experience, alien level and,
+        /// from 1.23, shadow knowledge (the level-bar progress from level 200, which XP stops recording at).
+        /// </summary>
         public static bool IsAuditedStat(CharacterStat stat)
             => stat is CharacterStat.Cash or CharacterStat.XP or CharacterStat.Level
-                or CharacterStat.AlienXP or CharacterStat.AlienLevel;
+                or CharacterStat.AlienXP or CharacterStat.AlienLevel or CharacterStat.SK;
 
         /// <summary>
         /// The stored value of an audited stat of <paramref name="player"/> changed. Loading a character (before the

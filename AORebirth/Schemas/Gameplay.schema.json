@@ -545,16 +545,25 @@
     "monsterAggDef": {
       "type": "object",
       "properties": {
-        "perPlayer": {
+        "perTarget": {
           "type": "integer"
         },
-        "shadowlandsPerPlayer": {
+        "perLevel": {
+          "type": "integer"
+        },
+        "min": {
           "type": "integer"
         },
         "max": {
           "type": "integer"
         },
+        "topTargetSettleSeconds": {
+          "type": "number"
+        },
         "isValid": {
+          "type": "boolean"
+        },
+        "enabled": {
           "type": "boolean"
         }
       },

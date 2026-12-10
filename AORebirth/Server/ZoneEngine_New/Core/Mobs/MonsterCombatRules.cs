@@ -137,31 +137,10 @@ namespace ZoneEngine_New.Core.Mobs
         /// </summary>
         public int[]? IgnoresWearers { get; set; }
 
-        /// <summary>
-        /// How this mob's agg/def slider climbs with the players on its hate list, in place of the Gameplay.json
-        /// monsterAggDef defaults for its playfield (<see cref="Configuration.GameplayMonsterAggDef"/>). Null: the
-        /// defaults.
-        /// </summary>
-        public MonsterHateAggDefRule? HateAggDef { get; set; }
-
         /// <summary><see cref="Hates"/> as a set; null when the NPC hates no family. Not part of the file.</summary>
         [System.Text.Json.Serialization.JsonIgnore]
         public IReadOnlySet<int>? HatedFamilies
             => Hates is not { Length: > 0 } ? null : _hatedFamilies ??= new HashSet<int>(Hates);
-    }
-
-    /// <summary>
-    /// One mob hash's hate-list AggDef climb: <see cref="PerPlayer"/> AggDef for every player on the hate list beyond
-    /// the first (Adonis Hecklers 10 where the Shadowlands default is 20; 0 turns the climb off for this mob), up to
-    /// <see cref="Max"/> (the Gameplay.json max when omitted).
-    /// </summary>
-    public sealed class MonsterHateAggDefRule
-    {
-        /// <summary>AggDef added per player beyond the first; 0 for none.</summary>
-        public int PerPlayer { get; set; }
-
-        /// <summary>The highest AggDef the climb reaches; null takes the Gameplay.json max.</summary>
-        public int? Max { get; set; }
     }
 
     /// <summary>

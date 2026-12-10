@@ -143,8 +143,9 @@ namespace AORebirth.Modules.Events
 
     /// <summary>
     /// The stored value of one of a player's audited stats changed while the player was in play (module API 1.16):
-    /// credits (Cash, 61), experience (XP, 52), level (Level, 54), alien experience (AlienXP, 40) and alien level
-    /// (AlienLevel, 169). Loading a character raises nothing; a buff never changes a stored value, so it raises nothing
+    /// credits (Cash, 61), experience (XP, 52), level (Level, 54), alien experience (AlienXP, 40), alien level
+    /// (AlienLevel, 169) and, from 1.23, shadow knowledge (SK, 573: the level-bar progress from level 200 on, when XP
+    /// stops moving). Loading a character raises nothing; a buff never changes a stored value, so it raises nothing
     /// either.
     /// </summary>
     public sealed class PlayerStatChangedEvent
