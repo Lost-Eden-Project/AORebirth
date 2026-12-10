@@ -58,6 +58,11 @@ Write("CityRaidLandings", "Where an alien raid lands, per city controller (CityR
 Write("LandControl", "Notum Wars land control: rules and tower sites (LandControl.json).",
     "LandControlCatalog.LandControlFile", typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog.LandControlFile),
     LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog)));
+// Playfields/<id>/LandControlMap.json: where towers may stand, and (schema 2, the site's playfield editor) each tile's site.
+// Written in camelCase by RDBDataExtractor and the site; the loader matches names case-insensitively.
+Write("LandControlMap", "Notum Wars land control map: the 4 m tiles where towers may stand and their sites (Playfields/<id>/LandControlMap.json).",
+    nameof(AORebirth.Core.GameData.LandControlMapData), typeof(AORebirth.Core.GameData.LandControlMapData),
+    LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog), JsonNamingPolicy.CamelCase));
 // Config/GmRoles.json: the staff roles (permissions and GM level); account_gm_roles holds which account has which. Written in
 // camelCase like Gameplay.json; the loader matches names case-insensitively. Read by ZoneEngine_New, ChatEngine, LoginEngine.
 Type gmRolesFile = typeof(AORebirth.Core.Security.StaffRoleCatalog).GetNestedType("FileModel", BindingFlags.NonPublic)
@@ -158,6 +163,12 @@ JsonSchemaExporterOptions Exporter()
                     || cityProperty.DeclaringType.DeclaringType == typeof(ZoneEngine_New.Core.Cities.CityRaidLandings))
                 && node is JsonObject cityNode)
                 RefineCityProperty(cityProperty.Name, cityNode);
+            if (context.PropertyInfo is { } mapProperty && mapProperty.DeclaringType == typeof(AORebirth.Core.GameData.LandControlMapData)
+                && node is JsonObject mapNode)
+                RefineLandControlMapProperty(mapProperty.Name, mapNode);
+            if (context.PropertyInfo == null && context.TypeInfo.Type == typeof(AORebirth.Core.GameData.LandControlMapData)
+                && node is JsonObject mapRoot)
+                mapRoot["required"] = new JsonArray("tilesX", "tilesZ", "bits");
             // Gameplay.json teamPlayfields: maxCopies GameplaySettings.Validate holds to 1..MaxCopiesLimit.
             if (context.PropertyInfo is { } copiesProperty && copiesProperty.DeclaringType == typeof(GameplayTeamPlayfield)
                 && string.Equals(copiesProperty.Name, nameof(GameplayTeamPlayfield.MaxCopies), StringComparison.OrdinalIgnoreCase)
@@ -306,6 +317,43 @@ static void RefineCityProperty(string name, JsonObject node)
         case "Layout":
             node["pattern"] = "^([0-9a-fA-F]{2})+$";
             node["description"] = "TilesX * TilesZ bits of hex, bit z * TilesX + x, lowest bit first.";
+            break;
+    }
+}
+
+// LandControlMap.json: what LandControlMapData.IsValid and LandControlCatalog.ApplyTileSites hold the file to.
+static void RefineLandControlMapProperty(string name, JsonObject node)
+{
+    switch (name)
+    {
+        case "schemaVersion":
+            node["enum"] = new JsonArray(AORebirth.Core.GameData.LandControlMapData.SupportedSchemaVersion,
+                AORebirth.Core.GameData.LandControlMapData.SiteTilesSchemaVersion);
+            node["description"] = "1: the client's map (bits only). 2: adds siteTiles.";
+            break;
+        case "tilesX":
+        case "tilesZ":
+            node["minimum"] = 1;
+            node["description"] = "Tiles along the axis; a new map uses metadata.json width - 1 (tilesX) and height - 1 (tilesZ).";
+            break;
+        case "tileSize":
+            node["const"] = AORebirth.Core.GameData.LandControlMapData.TileSizeMetres;
+            break;
+        case "bits":
+            node["type"] = "string";
+            node["contentEncoding"] = "base64";
+            node["description"] = "One bit per tile, row-major by z, each row padded to whole bytes, least significant bit first; "
+                + "1 is placeable. With siteTiles it must equal (siteTiles != 0).";
+            break;
+        case "siteTiles":
+            node["contentEncoding"] = "base64";
+            node["description"] = "Schema 2: base64 of gzip of tilesX * tilesZ bytes, row-major by z, no padding: the tile's site "
+                + "number (1-" + AORebirth.Core.GameData.LandControlMapData.MaxTileSite + ", a Sites row of LandControl.json for this "
+                + "playfield), 0 none.";
+            break;
+        case "rowBytes":
+        case "isValid":
+            node["description"] = "Written by RDBDataExtractor; not read.";
             break;
     }
 }

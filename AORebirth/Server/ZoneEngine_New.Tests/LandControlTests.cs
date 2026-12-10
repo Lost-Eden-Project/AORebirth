@@ -803,6 +803,132 @@ public sealed partial class CityPlotTests
     }
 
     [TestMethod]
+    public void APaintedTileDecidesWhichSiteATowerIsPlantedIn()
+    {
+        // Site 1 is the rig's district ("Test Field", the whole playfield); site 2 is painted on tile (25, 25) only.
+        byte[] tiles = new byte[50 * 50];
+        tiles[25 * 50 + 25] = 2;
+        string root = PaintedLandControl(tiles, PaintedSites);
+        try
+        {
+            var catalog = new LandControlCatalog(root);
+            CollectionAssert.AreEqual(Array.Empty<string>(), catalog.LoadProblems.ToArray());
+
+            using (var rig = new LandRig(loaded: catalog))
+            {
+                // On the painted tile: the controller stands on site 2, though the district is site 1's.
+                Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+                rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller))));
+                rig.Settle();
+                Assert.IsTrue(rig.Store.Load(LcPlayfield, 2).IsPlanted, "the painted site holds the controller");
+                Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned, "the district's site is untouched");
+                Assert.AreEqual(1, rig.Persistence.Retired(controller.InstanceId), "the tower item is spent once");
+            }
+
+            using (var rig = new LandRig(loaded: catalog))
+            {
+                // Off every painted tile: the district finds site 1, and the spot is refused; the item stays.
+                rig.Leader.Position = new Vector3(60, 10, 60);
+                Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+                rig.OnTick(() => Assert.IsFalse(rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller))));
+                rig.Settle();
+                Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsOwned);
+                Assert.IsFalse(rig.Store.Load(LcPlayfield, 2).IsOwned);
+                Assert.AreEqual(0, rig.Persistence.Retired(controller.InstanceId), "a refused tower keeps its item");
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void SiteTilesThatFailACheckAreNotTrusted()
+    {
+        byte[] tiles = new byte[50 * 50];
+        tiles[25 * 50 + 25] = 2;
+        tiles[10 * 50 + 10] = 7; // no Sites row has site 7
+
+        // A tile of a site with no row is unplaceable and names no site; the rest of the layer stands.
+        string root = PaintedLandControl(tiles, PaintedSites);
+        try
+        {
+            var catalog = new LandControlCatalog(root);
+            Assert.IsTrue(catalog.LoadProblems.Any(p => p.Contains("site 7", StringComparison.Ordinal)), string.Join(" | ", catalog.LoadProblems));
+            Assert.IsFalse(catalog.CanPlaceTowerAt(LcPlayfield, 42, 42), "a tile of an unknown site is not placeable");
+            Assert.IsFalse(catalog.TryGetSiteAt(LcPlayfield, 42, 42, out _));
+            Assert.IsTrue(catalog.TryGetSiteAt(LcPlayfield, 102, 101, out LandControlSite painted) && painted.Site == 2);
+            Assert.IsTrue(catalog.CanPlaceTowerAt(LcPlayfield, 102, 101));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+
+        tiles[10 * 50 + 10] = 0;
+        byte[] gzip = Gzip(tiles);
+        var broken = new (string Why, Func<string, string> Edit)[]
+        {
+            // bits says tile (0, 0) is placeable; siteTiles says it is no site's.
+            ("disagree", json => json.Replace("\"bits\":\"AAAA", "\"bits\":\"AQAA", StringComparison.Ordinal)),
+            ("not gzip", json => json.Replace(Convert.ToBase64String(gzip), Convert.ToBase64String(tiles), StringComparison.Ordinal)),
+            ("short", json => json.Replace(Convert.ToBase64String(gzip), Convert.ToBase64String(Gzip(tiles[..100])), StringComparison.Ordinal)),
+            ("long", json => json.Replace(Convert.ToBase64String(gzip), Convert.ToBase64String(Gzip(new byte[50 * 50 * 64])), StringComparison.Ordinal)),
+        };
+        foreach ((string why, Func<string, string> edit) in broken)
+        {
+            root = PaintedLandControl(tiles, PaintedSites, edit);
+            try
+            {
+                var catalog = new LandControlCatalog(root);
+                Assert.IsTrue(catalog.LoadProblems.Any(p => p.Contains("placed by district", StringComparison.Ordinal)),
+                    why + ": " + string.Join(" | ", catalog.LoadProblems));
+                Assert.IsFalse(catalog.TryGetSiteAt(LcPlayfield, 102, 101, out _), why + ": a dropped layer names no site");
+                Assert.IsTrue(catalog.CanPlaceTowerAt(LcPlayfield, 102, 101), why + ": bits still place");
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    const string PaintedSites = "[{\"PlayfieldId\":505,\"Site\":1,\"Name\":\"Test Field\",\"District\":\"Test Field\",\"MinLevel\":10,\"MaxLevel\":300,"
+        + "\"CentreX\":100,\"CentreZ\":100,\"Timing\":\"StaticEurope\"},"
+        + "{\"PlayfieldId\":505,\"Site\":2,\"Name\":\"Painted Field\",\"District\":\"Painted Field\",\"MinLevel\":10,\"MaxLevel\":300,"
+        + "\"CentreX\":100,\"CentreZ\":100,\"Timing\":\"StaticEurope\"}]";
+
+    /// <summary>
+    /// A GameData root with LandControl.json's <paramref name="sites"/> and the 50 x 50 schema 2 LandControlMap.json the
+    /// site's playfield editor writes for <paramref name="tiles"/> (bits = tiles != 0), optionally edited.
+    /// </summary>
+    static string PaintedLandControl(byte[] tiles, string sites, Func<string, string>? edit = null)
+    {
+        const int Size = 50, RowBytes = (Size + 7) >> 3;
+        var bits = new byte[RowBytes * Size];
+        for (int z = 0; z < Size; z++)
+            for (int x = 0; x < Size; x++)
+                if (tiles[z * Size + x] != 0)
+                    bits[z * RowBytes + (x >> 3)] |= (byte)(1 << (x & 7));
+        string root = Path.Combine(Path.GetTempPath(), "lc-map-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "Playfields", LcPlayfield.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        File.WriteAllText(Path.Combine(root, GameDataPaths.LandControlFileName), "{\"Sites\":" + sites + "}");
+        string json = "{\"schemaVersion\":2,\"recordType\":1000008,\"recordId\":" + LcPlayfield + ",\"tileSize\":4,\"tilesX\":50,\"tilesZ\":50,"
+            + "\"bits\":\"" + Convert.ToBase64String(bits) + "\",\"siteTiles\":\"" + Convert.ToBase64String(Gzip(tiles)) + "\"}";
+        File.WriteAllText(Path.Combine(root, GameDataPaths.PlayfieldLandControlMapRelativePath(LcPlayfield)), edit == null ? json : edit(json));
+        return root;
+    }
+
+    static byte[] Gzip(byte[] bytes)
+    {
+        using var output = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(output, System.IO.Compression.CompressionLevel.Optimal))
+            gzip.Write(bytes);
+        return output.ToArray();
+    }
+
+    [TestMethod]
     public void PulseTurretsDenyWhatTheirItemsSay()
     {
         Assert.AreEqual(TowerPulse.AntiAircraft, TowerPulses.ForTowerType(5), "Anti-Aircraft Pulse Turret");
@@ -840,7 +966,8 @@ public sealed partial class CityPlotTests
         /// <summary>Every line the service posted on a chat channel: (type, id, text).</summary>
         internal readonly List<(int Type, uint Id, string Text)> ChannelLines = [];
 
-        internal LandRig(SiteTiming timing = SiteTiming.StaticEurope, bool engineServices = false, LandControlMapData? map = null)
+        internal LandRig(SiteTiming timing = SiteTiming.StaticEurope, bool engineServices = false, LandControlMapData? map = null,
+            LandControlCatalog? loaded = null)
         {
             string gameData = GameDataPaths.ResolveRuntimeRoot();
             OrganizationRules rules = OrganizationRules.Load(gameData, Log);
@@ -859,7 +986,7 @@ public sealed partial class CityPlotTests
                 + "{\"districtIndex\":1,\"name\":\"Test Field\",\"landControlMinLevel\":10,\"landControlMaxLevel\":300,\"fightMode\":1}]}");
 
             Items items = ItemBuilder;
-            var catalog = new LandControlCatalog(new LandControlRules(), [TestSite(timing)],
+            var catalog = loaded ?? new LandControlCatalog(new LandControlRules(), [TestSite(timing)],
                 map == null ? null : new Dictionary<int, LandControlMapData> { [LcPlayfield] = map });
             Store = new MemoryLandControlStore((org, character) => org == LcOrganization && character == LcLeaderId ? (form.Id, 0, true)
                 : org == LcOrganization && character == LcMemberId ? (form.Id, form.LowestRank, false) : null);

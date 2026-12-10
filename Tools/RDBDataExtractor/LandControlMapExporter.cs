@@ -20,6 +20,8 @@ namespace AORebirth.Tools.RDBDataExtractor
         {
             WriteIndented = true,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            // The client's map has no siteTiles (schema 2, the site's playfield editor): leave the field out.
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
         };
 
         private readonly RdbController controller;

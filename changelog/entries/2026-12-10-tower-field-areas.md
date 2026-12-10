@@ -1,0 +1,1 @@
+- Changed: Tower fields can have their own drawn areas: a tower planted inside a field's drawn area belongs to that field, and nowhere outside a drawn area takes a tower.

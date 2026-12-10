@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Core.LandControl
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.IO.Compression;
     using System.Linq;
     using System.Text.Json;
     using System.Text.Json.Serialization;
@@ -426,8 +427,9 @@ namespace ZoneEngine_New.Core.LandControl
         }
 
         /// <summary>
-        /// Each site playfield's LandControlMap.json (RDBDataExtractor, RDB 1000008), where one exists. A playfield
-        /// without one places towers anywhere in its sites' districts.
+        /// Each site playfield's LandControlMap.json (RDBDataExtractor, RDB 1000008, or the site's playfield editor), where
+        /// one exists. A playfield without one places towers anywhere in its sites' districts; one with siteTiles (schema 2)
+        /// says which site each tile belongs to.
         /// </summary>
         static Dictionary<int, LandControlMapData> LoadMaps(string root, IEnumerable<LandControlSite> sites, List<string> problems)
         {
@@ -444,10 +446,67 @@ namespace ZoneEngine_New.Core.LandControl
                     continue;
                 }
 
+                if (map.SiteTiles != null)
+                    ApplyTileSites(path, map, sites.Where(s => s.PlayfieldId == playfieldId).Select(s => s.Site).ToHashSet(), problems);
                 maps[playfieldId] = map;
             }
 
             return maps;
+        }
+
+        /// <summary>
+        /// Schema 2's siteTiles: decoded (never more than one byte per tile), checked against Bits, and handed to the map. A
+        /// tile naming a site the playfield has no row for is made unplaceable. A layer that fails a check is dropped, so the
+        /// map places as schema 1 (sites by district).
+        /// </summary>
+        static void ApplyTileSites(string path, LandControlMapData map, IReadOnlySet<int> siteNumbers, List<string> problems)
+        {
+            int expected = map.TilesX * map.TilesZ;
+            var tiles = new byte[expected + 1];
+            int read = 0;
+            try
+            {
+                using var gzip = new GZipStream(new MemoryStream(map.SiteTiles!), CompressionMode.Decompress);
+                for (int n; read < tiles.Length && (n = gzip.Read(tiles, read, tiles.Length - read)) > 0;)
+                    read += n;
+            }
+            catch (Exception exception) when (exception is InvalidDataException or IOException)
+            {
+                problems.Add(path + ": siteTiles is not gzip (" + exception.Message + "); towers there are placed by district.");
+                return;
+            }
+
+            if (read != expected)
+            {
+                problems.Add(path + ": siteTiles holds " + (read > expected ? "more than " + expected : read.ToString(CultureInfo.InvariantCulture))
+                    + " bytes, not tilesX * tilesZ = " + expected + "; towers there are placed by district.");
+                return;
+            }
+
+            Array.Resize(ref tiles, expected);
+            int rowBytes = map.RowBytes;
+            for (int z = 0, i = 0; z < map.TilesZ; z++)
+                for (int x = 0; x < map.TilesX; x++, i++)
+                    if ((tiles[i] != 0) != ((map.Bits[z * rowBytes + (x >> 3)] & (1 << (x & 7))) != 0))
+                    {
+                        problems.Add(path + ": siteTiles and bits disagree at tile (" + x + ", " + z + "); towers there are placed by district.");
+                        return;
+                    }
+
+            var unknown = new SortedDictionary<int, int>();
+            for (int z = 0, i = 0; z < map.TilesZ; z++)
+                for (int x = 0; x < map.TilesX; x++, i++)
+                    if (tiles[i] != 0 && !siteNumbers.Contains(tiles[i]))
+                    {
+                        unknown[tiles[i]] = unknown.GetValueOrDefault(tiles[i]) + 1;
+                        tiles[i] = 0;
+                        map.Bits[z * rowBytes + (x >> 3)] &= (byte)~(1 << (x & 7));
+                    }
+
+            foreach ((int site, int count) in unknown)
+                problems.Add(path + ": " + count + " tiles name site " + site + ", which has no Sites row for playfield "
+                    + map.RecordId + "; no tower may stand on them.");
+            map.SetTileSites(tiles);
         }
 
         /// <summary>
@@ -456,6 +515,18 @@ namespace ZoneEngine_New.Core.LandControl
         /// </summary>
         public bool CanPlaceTowerAt(int playfieldId, float x, float z)
             => !_data.Maps.TryGetValue(playfieldId, out LandControlMapData? map) || map.CanPlaceAt(x, z);
+
+        /// <summary>
+        /// The site whose painted tiles (LandControlMap.json siteTiles) cover (<paramref name="x"/>, <paramref name="z"/>);
+        /// false where the playfield's map has no tile sites or the tile belongs to no site.
+        /// </summary>
+        public bool TryGetSiteAt(int playfieldId, float x, float z, out LandControlSite site)
+        {
+            site = null!;
+            Snapshot data = _data;
+            return data.Maps.TryGetValue(playfieldId, out LandControlMapData? map) && map.SiteAt(x, z) is int number and > 0
+                && data.Sites.TryGetValue((playfieldId, number), out site!);
+        }
 
         sealed record Snapshot(
             LandControlRules Rules,

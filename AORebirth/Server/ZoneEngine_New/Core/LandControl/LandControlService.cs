@@ -222,12 +222,18 @@ namespace ZoneEngine_New.Core.LandControl
         internal IReadOnlyList<LandControlTower> TowersOf(int characterId)
             => _sites.Values.SelectMany(s => s.Towers).Where(t => t.PlantedBy == characterId).ToArray();
 
-        /// <summary>The tower site <paramref name="dynel"/> stands in (its district's site), if any.</summary>
+        /// <summary>
+        /// The tower site <paramref name="dynel"/> stands in, if any: the site whose painted tiles cover it (LandControlMap.json
+        /// siteTiles), else its district's site. A tile of no site still finds the district's site, so a plant there is
+        /// refused for its position and the site's other actions (terminate, the shield, GM commands) work across the district.
+        /// </summary>
         internal bool TrySiteAt(PlayfieldInstance playfield, Dynel dynel, out LandControlSite site)
         {
             site = null!;
             if (!Enabled || playfield.IsProxyInstance)
                 return false;
+            if (_catalog.TryGetSiteAt(playfield.ResourceId, (float)dynel.Position.x, (float)dynel.Position.z, out site))
+                return true;
             int district = playfield.FightModes.DistrictAt(playfield.ZoneOf(dynel));
             if (district < 0)
                 return false;
