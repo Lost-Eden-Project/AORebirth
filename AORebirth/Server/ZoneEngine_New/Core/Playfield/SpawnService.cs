@@ -872,6 +872,8 @@ namespace ZoneEngine_New.Core.Playfield
                 if (snapshot[i] is not LootableDynel lootable || !IsLive(lootable) || !lootable.ShouldDespawnEmpty)
                     continue;
 
+                if (lootable is Chest chest)
+                    chest.DespawnedEmpty?.Invoke(chest);
                 DespawnLootable(lootable);
             }
         }

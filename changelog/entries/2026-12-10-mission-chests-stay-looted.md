@@ -1,0 +1,1 @@
+- Fixed: Mission chests you have opened and emptied no longer come back after you die or leave and re-enter the mission.

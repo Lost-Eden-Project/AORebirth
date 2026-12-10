@@ -693,12 +693,13 @@ namespace AORebirth.Database.Domain.Quests
             // Older quests cannot carry this capability's strictly positive accepted-run keys.
             if (assigned <= 0)
                 return;
-            // One flag lists the run's chest containers in placement order; its rows and the flag go together.
+            // One flag lists the run's chest containers in placement order; its rows and the flag go together, with the
+            // flag listing the chests that were emptied.
             string flagKey = MissionChestPopulationFlags.Key(assigned);
             var flags = new List<ChestCleanupFlag>();
             using (IDbCommand command = Prepare(c, t,
-                "SELECT Id,FlagKey,`Value` FROM missionflags WHERE CharacterId=@Owner AND QuestId=@Quest AND FlagKey=@Key FOR UPDATE",
-                new object[] { "@Owner", owner, "@Quest", questId, "@Key", flagKey }))
+                "SELECT Id,FlagKey,`Value` FROM missionflags WHERE CharacterId=@Owner AND QuestId=@Quest AND FlagKey IN (@Key,@Emptied) FOR UPDATE",
+                new object[] { "@Owner", owner, "@Quest", questId, "@Key", flagKey, "@Emptied", MissionChestPopulationFlags.EmptiedKey(assigned) }))
             using (IDataReader reader = command.ExecuteReader())
             {
                 while (reader.Read())
@@ -707,7 +708,8 @@ namespace AORebirth.Database.Domain.Quests
             if (flags.Count == 0)
                 return;
             var containers = new HashSet<int>();
-            foreach (string part in (flags[0].Value ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            ChestCleanupFlag population = flags.Find(flag => string.Equals(flag.Key, flagKey, StringComparison.Ordinal));
+            foreach (string part in (population?.Value ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 int container;
                 if (!int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out container) || container <= 0 || !containers.Add(container))

@@ -39,5 +39,15 @@ namespace AORebirth.Interfaces.Persistence.Missions
             if (assignedAtUtcTicks <= 0) throw new ArgumentOutOfRangeException(nameof(assignedAtUtcTicks));
             return "chests:" + assignedAtUtcTicks.ToString(CultureInfo.InvariantCulture);
         }
+
+        /// <summary>
+        /// The flag whose value is the run's chests that were opened and emptied, comma separated: a later build of the
+        /// dungeon places none of them that still has no stored item rows. Retired with <see cref="Key"/>.
+        /// </summary>
+        public static string EmptiedKey(long assignedAtUtcTicks)
+        {
+            if (assignedAtUtcTicks <= 0) throw new ArgumentOutOfRangeException(nameof(assignedAtUtcTicks));
+            return "chests-emptied:" + assignedAtUtcTicks.ToString(CultureInfo.InvariantCulture);
+        }
     }
 }

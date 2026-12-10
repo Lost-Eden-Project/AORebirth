@@ -20,7 +20,8 @@ using ZoneEngine_New.Core.Playfield.Locality;
 /// <summary>
 /// One accepted mission's chests. Where they stand comes from the layout seed every build; what they hold is rolled
 /// once, on the first build, from the mission's chest loot table and kept as ordinary container item rows. The only
-/// other durable record is one mission flag listing the chests' container identities in placement order.
+/// other durable records are one mission flag listing the chests' container identities in placement order and one
+/// listing those opened and emptied, which later builds leave out.
 /// </summary>
 public sealed class MissionChestPopulation
 {
@@ -138,6 +139,7 @@ public sealed class MissionChestPopulation
             _logger.Warn("Mission chest count differs from the stored population " + Context + " stored=" + stored.Length
                 + " planned=" + sites.Count + "; placing the first " + Math.Min(stored.Length, sites.Count));
         int count = Math.Min(stored.Length, sites.Count);
+        IReadOnlySet<int> emptied = ReadEmptied();
         IInventoryRepository inventory = world.GetRequiredService<IInventoryRepository>();
         IItemTemplateCatalog catalog = world.GetRequiredService<IItemTemplateCatalog>();
         var registry = world.GetRequiredService<DynelRegistry>();
@@ -175,13 +177,11 @@ public sealed class MissionChestPopulation
                 CollisionRadius = look.Radius,
                 RolledTable = LootFor(sites[index]),
                 RolledQuality = _parameters.Quality,
-                RolledFrom = "mission chest",
-                AccessValidator = player => !_retired,
-                RefreshLoot = target => Refresh(target, inventory, catalog)
+                RolledFrom = "mission chest"
             };
-            if (!Refresh(chest, inventory, catalog))
-                throw new InvalidDataException("The persisted chest contents cannot be reconstructed.");
-            // An emptied chest is placed too; its rows are gone and it stays empty.
+            // Placement, heading and lock above are drawn for every chest, so a chest left out moves no other one.
+            if (Prepare(chest, emptied, inventory, catalog) == null)
+                continue;
             if (!registry.TryRegister(chest))
                 throw new InvalidDataException("A persisted mission chest identity is already registered.");
             locality.RegisterDynel(chest);
@@ -222,13 +222,81 @@ public sealed class MissionChestPopulation
     string Context => "quest=" + _questId + " owner=" + _ownerId + " assigned=" + _assigned
         + " ql=" + _parameters.Quality + " seed=" + _parameters.Seed;
 
+    /// <summary>
+    /// Gives a chest of this run its access, reload and emptied hooks and loads its stored rows. Null when the chest was
+    /// opened and emptied on an earlier build of the dungeon and still has no rows: it stays gone, as it went when it was
+    /// emptied (bug #984). One listed as emptied whose rows are still stored (a take that never reached storage) is
+    /// placed again with them, so no item is lost with it.
+    /// </summary>
+    internal Chest? Prepare(Chest chest, IReadOnlySet<int> emptied, IInventoryRepository inventory, IItemTemplateCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(chest);
+        ArgumentNullException.ThrowIfNull(emptied);
+        chest.AccessValidator = player => !_retired;
+        chest.RefreshLoot = target => Refresh(target, inventory, catalog);
+        chest.DespawnedEmpty = MarkEmptied;
+        if (!Refresh(chest, inventory, catalog))
+            throw new InvalidDataException("The persisted chest contents cannot be reconstructed.");
+        return chest.Loot.Content.Count == 0 && emptied.Contains(chest.Identity.Instance) ? null : chest;
+    }
+
+    /// <summary>
+    /// Records a chest of this run that was opened and emptied (<see cref="Chest.DespawnedEmpty"/>). A write that fails
+    /// is logged; the chest then comes back, empty, on a later build.
+    /// </summary>
+    internal void MarkEmptied(Chest chest)
+    {
+        ArgumentNullException.ThrowIfNull(chest);
+        if (_retired)
+            return;
+        int container = chest.Identity.Instance;
+        try
+        {
+            _dao.Execute(_ownerId, transaction =>
+            {
+                var key = new MissionKeyData(_ownerId, _questId);
+                // Only while the run's population is stored: an ended mission's chests are already retired.
+                if (transaction.GetFlag(key, MissionChestPopulationFlags.Key(_assigned)) == null)
+                    return false;
+                string flagKey = MissionChestPopulationFlags.EmptiedKey(_assigned);
+                MissionFlagData? flag = transaction.GetFlag(key, flagKey);
+                List<int> ids = flag?.Value is { } value ? [.. ParseIds(value)] : [];
+                if (ids.Contains(container))
+                    return false;
+                ids.Add(container);
+                long now = DateTime.UtcNow.Ticks;
+                flag ??= new MissionFlagData { CharacterId = _ownerId, QuestId = _questId, FlagKey = flagKey, CreatedAtUtcTicks = now };
+                flag.Value = string.Join(",", ids.Select(id => id.ToString(CultureInfo.InvariantCulture)));
+                flag.UpdatedAtUtcTicks = now;
+                transaction.SaveFlag(key, flag);
+                return true;
+            });
+        }
+        catch (Exception exception)
+        {
+            _logger.Warn("Mission chest " + container.ToString(CultureInfo.InvariantCulture) + " was emptied but not recorded "
+                + Context + ": " + exception.Message);
+        }
+    }
+
     /// <summary>The stored chests' container identities in placement order; null when this run has not rolled chests yet.</summary>
     int[]? ReadStored()
     {
         string? value = _dao.Execute(_ownerId, transaction =>
             transaction.GetFlag(new MissionKeyData(_ownerId, _questId), MissionChestPopulationFlags.Key(_assigned))?.Value);
-        if (value == null)
-            return null;
+        return value == null ? null : ParseIds(value);
+    }
+
+    /// <summary>The run's chests that were opened and emptied on an earlier build.</summary>
+    internal IReadOnlySet<int> ReadEmptied()
+    {
+        string? value = _dao.Execute(_ownerId, transaction =>
+            transaction.GetFlag(new MissionKeyData(_ownerId, _questId), MissionChestPopulationFlags.EmptiedKey(_assigned))?.Value);
+        return value == null ? new HashSet<int>() : new HashSet<int>(ParseIds(value));
+    }
+
+    static int[] ParseIds(string value)
+    {
         if (value.Length == 0)
             return [];
         var ids = new List<int>();

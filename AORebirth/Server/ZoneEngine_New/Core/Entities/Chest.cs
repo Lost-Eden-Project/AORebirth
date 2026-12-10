@@ -131,6 +131,12 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>Reloads authoritative durable contents before each new open, never on a close toggle.</summary>
         public Func<Chest, bool>? RefreshLoot { get; set; }
 
+        /// <summary>
+        /// Called when the chest, opened and emptied, is despawned (<see cref="ZoneEngine_New.Core.Playfield.SpawnService"/>): a mission chest
+        /// records it so a later build of its dungeon leaves the chest out.
+        /// </summary>
+        public Action<Chest>? DespawnedEmpty { get; set; }
+
         /// <summary>Generated mission chests bind the current RK policy; generic containers retain their own rules.</summary>
         public Func<Item, bool>? LootItemValidator { get; set; }
 

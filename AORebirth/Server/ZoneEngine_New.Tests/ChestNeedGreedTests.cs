@@ -39,7 +39,7 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// by whoever holds it, whatever order the queued writes run in.
 /// </summary>
 [TestClass]
-public sealed class ChestNeedGreedTests
+public sealed partial class ChestNeedGreedTests
 {
     const int LeaderId = 52100001;
     const int MemberId = 52100002;
@@ -492,6 +492,9 @@ public sealed class ChestNeedGreedTests
             };
             Registry.Register(Chest);
         }
+
+        /// <summary>A service of the playfield's own graph.</summary>
+        internal T Service<T>() where T : notnull => _services.GetRequiredService<T>();
 
         void SetField(string name, object value) => SetOn(Playfield, name, value);
 
