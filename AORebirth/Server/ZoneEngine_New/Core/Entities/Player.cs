@@ -3770,7 +3770,8 @@ namespace ZoneEngine_New.Core.Entities
             message.Teams = [];
             Playfield?.GetService<Teams.TeamService>()?.FillFullCharacterTeam(this, message);
             message.UnknownIdentities = [];
-            message.Unknown12 = [];
+            // The planter's personal tower modifiers: the client adds their effects itself (retail capture 2026-12-10).
+            message.Unknown12 = Playfield?.GetService<LandControl.LandControlService>()?.FullCharacterPersonalModifiers(this) ?? [];
             message.Perks = BuildPerkMap();
 
             LogFullCharacterInventory(message);

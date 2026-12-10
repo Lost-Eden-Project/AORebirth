@@ -590,6 +590,127 @@ public sealed partial class CityPlotTests
     }
 
     [TestMethod]
+    public void APlantersPersonalModifierReachesTheirClientAsRetailSendsIt()
+    {
+        // Retail capture 2026-12-10 (TOWERS.log): planting a Guardian Conductor of Transfer QL 110 sends the planter an
+        // ApplySpells with its PersonalModifier (Modify stat 277 by 32) and byte 1; every FullCharacter after carries the
+        // same spell; terminating the tower sends the same ApplySpells with byte 0. Zoning in sends no ApplySpells.
+        using var rig = new LandRig();
+        var conductor = new ItemTemplate
+        {
+            Id = TurretItem, Name = "Guardian Conductor of Transfer", Quality = 110,
+            Stats = { [CharacterStat.TowerType] = TowerTypes.Turret, [CharacterStat.NpcHash] = 1195787091 },
+        };
+        // As items.dat has it: hits 1, delay 0, target 2, no stat 35, args stat and amount (at QL 110).
+        conductor.SpellList[EventType.PersonalModifier] =
+            [new ItemSpell { FunctionType = (int)SpellFunction.ModifyStat, TickCount = 1, Target = 2, Arguments = { (int)CharacterStat.DMSModifier, 32 } }];
+        rig.ItemBuilder.Defined[TurretItem] = conductor;
+        rig.Templates.Known[TurretItem] = conductor;
+
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 200);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        Assert.AreEqual(0, ModifierMessages(rig.Leader).Length, "a controller has no PersonalModifier: nothing is sent");
+
+        Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 110);
+        rig.Member.Position = new Vector3(140, 10, 100);
+        rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret))));
+        rig.Settle();
+        ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage planted = ModifierMessages(rig.Member).Single();
+        Assert.AreEqual((byte)1, planted.Execute, "the plant puts the modifier on");
+        int instance = rig.Member.Identity.Instance;
+        string member = "0000C350" + instance.ToString("X8", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.AreEqual(
+            "342C1D1D" + member + "01" + "000007E2"
+            + "0000CF35" + "00000000" + "00000004" + "00000000" + "00000001" + "00000000" + "00000002" + "00000009" + "00000115" + "00000020"
+            + member + "01",
+            Body(planted), "the capture's ApplySpells, byte for byte");
+
+        // Every FullCharacter from now on carries it, in the list after the team (retail: the same ten ints).
+        LostEden.Protocol.Messages.N3Messages.FullCharacterMessage.UnknownDataType4 entry = rig.Member.BuildFullCharacterMessage().Unknown12.Single();
+        // Function, instance, version, no criteria, Duration, Interval, ApplyOn, TargetList, Stat, Value.
+        CollectionAssert.AreEqual(new[] { (int)SpellFunction.ModifyStat, 0, SpellFormats.Version, 0, 1, 0, 2,
+                TowerModifierSpells.TowerTargetList, (int)CharacterStat.DMSModifier, 32 },
+            new[] { entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4, entry.Unknown5,
+                entry.Unknown6, entry.Unknown7, entry.Unknown8, entry.Unknown9, entry.Unknown10 });
+        Assert.AreEqual(0, rig.Leader.BuildFullCharacterMessage().Unknown12.Length, "the controller's planter carries none");
+
+        // Zoning in: the FullCharacter carried it, so no ApplySpells follows.
+        SessionOf(rig.Member).Sent.Clear();
+        rig.OnTick(() => rig.LandControl.ClientEntered(rig.Member));
+        rig.Settle();
+        Assert.AreEqual(0, ModifierMessages(rig.Member).Length, "nothing more at a zone-in");
+
+        // The tower comes down: the same spell goes off, once.
+        rig.Store.Put(Planted(LcSite, 200, DateTime.UtcNow, [], version: 90));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage terminated = ModifierMessages(rig.Member).Single();
+        Assert.AreEqual((byte)0, terminated.Execute, "the modifier comes off");
+        Assert.AreEqual(Body(planted)[..^2] + "00", Body(terminated), "the spells it was given, byte 0");
+        Assert.AreEqual(0, rig.Member.LandControlPersonal.Count, "the server drops it too");
+        Assert.AreEqual(0, rig.Member.BuildFullCharacterMessage().Unknown12.Length, "the next FullCharacter carries none");
+
+        rig.OnTick(() => rig.LandControl.ClientEntered(rig.Member));
+        rig.Settle();
+        Assert.AreEqual(1, ModifierMessages(rig.Member).Length, "nothing is taken off twice");
+    }
+
+    [TestMethod]
+    public void AModifierTheFullCharacterCannotHoldIsSentWhenTheClientIsIn()
+    {
+        // A FullCharacter entry holds a spell of ten ints (ModifyStat's two arguments); a tower whose modifier has three
+        // (ModifyNanoStat: Stat, Value, SkillType) goes in an ApplySpells after the zone-in instead, once.
+        using var rig = new LandRig();
+        var odd = new ItemTemplate
+        {
+            Id = TurretItem, Name = "Odd Conductor", Quality = 200,
+            Stats = { [CharacterStat.TowerType] = TowerTypes.Turret, [CharacterStat.NpcHash] = 1195787091 },
+        };
+        odd.SpellList[EventType.PersonalModifier] =
+            [new ItemSpell { FunctionType = (int)SpellFunction.ModifyNanoStat, TickCount = 1, Target = 2, Arguments = { (int)CharacterStat.DMSModifier, 32, 5 } }];
+        rig.ItemBuilder.Defined[TurretItem] = odd;
+        rig.Templates.Known[TurretItem] = odd;
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 200);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 200);
+        rig.Member.Position = new Vector3(140, 10, 100);
+        rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret))));
+        rig.Settle();
+        Assert.AreEqual(1, ModifierMessages(rig.Member).Length);
+
+        SessionOf(rig.Member).Sent.Clear();
+        Assert.AreEqual(0, rig.Member.BuildFullCharacterMessage().Unknown12.Length, "it does not fit the FullCharacter");
+        rig.OnTick(() => rig.LandControl.ClientEntered(rig.Member));
+        rig.Settle();
+        ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage sent = ModifierMessages(rig.Member).Single();
+        Assert.AreEqual((byte)1, sent.Execute);
+        SpellData spell = sent.Spells.Single();
+        Assert.AreEqual(SpellFunction.ModifyNanoStat, spell.Function);
+        CollectionAssert.AreEqual(new[] { (int)CharacterStat.DMSModifier, 32, 5 },
+            new[] { spell.Get(SpellPropertyOperator.Stat), spell.Get(SpellPropertyOperator.Value), spell.Get(SpellPropertyOperator.SkillType) });
+        rig.OnTick(() => rig.LandControl.ClientEntered(rig.Member));
+        rig.Settle();
+        Assert.AreEqual(1, ModifierMessages(rig.Member).Length, "sent once");
+    }
+
+    static ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage[] ModifierMessages(Player player)
+    {
+        List<MessageBody> sent = SessionOf(player).Sent;
+        lock (sent)
+            return sent.OfType<ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage>().ToArray();
+    }
+
+    /// <summary>The N3 message as written after the packet header, in hex.</summary>
+    static string Body(MessageBody message)
+    {
+        var writer = new LostEden.Protocol.PacketWriter(256);
+        message.Write(writer);
+        return Convert.ToHexString(writer.WrittenSpan);
+    }
+
+    [TestMethod]
     public void AControllersInspectNamesTheGasItChangesToAndWhen()
     {
         // The client prints the gas byte as the percent the field changes TO (0 75%, 1 25%, 2 5%), seconds as h:m:s.

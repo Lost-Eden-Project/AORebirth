@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Core.LandControl
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Runtime.CompilerServices;
 
     using AORebirth.Enums;
 
@@ -25,7 +26,78 @@ namespace ZoneEngine_New.Core.LandControl
         /// (Delmus: the planter, globally, while they own the tower).
         /// </summary>
         internal IReadOnlyList<ItemTemplate> PersonalTemplates(int characterId)
-            => PersonalTowers(characterId).Select(t => _items.CreateTemplate(t.ItemLowId, t.ItemHighId, t.Quality)).ToList();
+            => PersonalTowerTemplates(characterId).Select(t => t.Template).ToList();
+
+        List<(LandControlTower Tower, ItemTemplate Template)> PersonalTowerTemplates(int characterId)
+            => PersonalTowers(characterId).Select(t => (t, _items.CreateTemplate(t.ItemLowId, t.ItemHighId, t.Quality))).ToList();
+
+        /// <summary>
+        /// The personal tower modifiers each player's client was given, by tower id: the spells sent, so a tower that comes
+        /// down takes off exactly what was put on.
+        /// </summary>
+        readonly ConditionalWeakTable<Player, Dictionary<long, IReadOnlyList<SpellData>>> _personalOnClient = new();
+
+        /// <summary>
+        /// The FullCharacter's personal tower modifier list (retail: one entry per PersonalModifier spell of every standing
+        /// tower the character planted), and from now on what the client carries. A tower with a spell the list cannot hold
+        /// is left out and sent in an ApplySpells once the client is in (<see cref="ClientEntered"/>).
+        /// </summary>
+        internal FullCharacterMessage.UnknownDataType4[] FullCharacterPersonalModifiers(Player player)
+        {
+            var onClient = new Dictionary<long, IReadOnlyList<SpellData>>();
+            var entries = new List<FullCharacterMessage.UnknownDataType4>();
+            if (Enabled)
+                foreach ((LandControlTower tower, ItemTemplate template) in PersonalTowerTemplates(player.Identity.Instance))
+                {
+                    IReadOnlyList<SpellData> spells = TowerModifierSpells.Personal(template);
+                    var towerEntries = new List<FullCharacterMessage.UnknownDataType4>(spells.Count);
+                    foreach (SpellData spell in spells)
+                        if (TowerModifierSpells.TryFullCharacterEntry(spell, out FullCharacterMessage.UnknownDataType4 entry))
+                            towerEntries.Add(entry);
+                    if (spells.Count == 0 || towerEntries.Count != spells.Count)
+                        continue;
+                    entries.AddRange(towerEntries);
+                    onClient[tower.TowerId] = spells;
+                }
+
+            _personalOnClient.AddOrUpdate(player, onClient);
+            return [.. entries];
+        }
+
+        /// <summary>
+        /// Tells the client the personal tower modifiers it gained and lost since it was last told: one ApplySpells per
+        /// tower, Execute 1 on a new tower and 0 (with the spells it was given) on one that came down.
+        /// </summary>
+        void SyncPersonalOnClient(Player player, List<(LandControlTower Tower, ItemTemplate Template)> towers)
+        {
+            if (player.Session is not { } session)
+                return;
+            var wanted = new Dictionary<long, IReadOnlyList<SpellData>>();
+            foreach ((LandControlTower tower, ItemTemplate template) in towers)
+            {
+                IReadOnlyList<SpellData> spells = TowerModifierSpells.Personal(template);
+                if (spells.Count > 0)
+                    wanted[tower.TowerId] = spells;
+            }
+
+            Dictionary<long, IReadOnlyList<SpellData>> onClient = _personalOnClient.GetValue(player, _ => []);
+            lock (onClient)
+            {
+                foreach (long towerId in onClient.Keys.Where(id => !wanted.ContainsKey(id)).ToArray())
+                {
+                    session.Send(TowerModifierSpells.Build(player, onClient[towerId], apply: false));
+                    onClient.Remove(towerId);
+                }
+
+                foreach ((long towerId, IReadOnlyList<SpellData> spells) in wanted)
+                {
+                    if (onClient.ContainsKey(towerId))
+                        continue;
+                    session.Send(TowerModifierSpells.Build(player, spells, apply: true));
+                    onClient[towerId] = spells;
+                }
+            }
+        }
 
         /// <summary>
         /// The character's inspect window items (InfoPacket flag 4): the towers whose PersonalModifier they carry. The client
@@ -43,9 +115,13 @@ namespace ZoneEngine_New.Core.LandControl
             => _sites.Values.Where(s => s.IsPlanted).SelectMany(s => s.StandingTowers)
                 .Where(t => t.PlantedBy == characterId).OrderBy(t => t.TowerId);
 
-        /// <summary>On the player's tick: the planter's personal tower modifiers from the cache.</summary>
+        /// <summary>On the player's tick: the planter's personal tower modifiers from the cache, on the server and their client.</summary>
         void ApplyPersonal(Player player)
-            => player.SetLandControlPersonal(Enabled ? PersonalTemplates(player.Identity.Instance) : []);
+        {
+            List<(LandControlTower Tower, ItemTemplate Template)> towers = Enabled ? PersonalTowerTemplates(player.Identity.Instance) : [];
+            player.SetLandControlPersonal(towers.Select(t => t.Template).ToList());
+            SyncPersonalOnClient(player, towers);
+        }
 
         /// <summary>
         /// A site changed: the planters of its towers before and after get their personal modifiers again, and the side
@@ -90,7 +166,10 @@ namespace ZoneEngine_New.Core.LandControl
             ApplyContracts(player);
         }
 
-        /// <summary>On the player's tick, after its client got its FullCharacter: the land control layers again.</summary>
+        /// <summary>
+        /// On the player's tick, after its client got its FullCharacter: the land control layers again. The FullCharacter
+        /// carried the personal tower modifiers, so only a tower that changed since (or one it could not carry) is sent.
+        /// </summary>
         public void ClientEntered(Player player)
         {
             if (!Enabled)

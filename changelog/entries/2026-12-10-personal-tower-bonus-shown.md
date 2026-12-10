@@ -1,0 +1,1 @@
+- Fixed: The personal bonus from a tower you planted now shows in your skills and stats, stays shown after zoning, and goes away when the tower comes down.
