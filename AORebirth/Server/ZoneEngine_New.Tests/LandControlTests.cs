@@ -12,6 +12,7 @@ using AORebirth.Enums;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -430,6 +431,56 @@ public sealed partial class CityPlotTests
         rig.Store.DisableShield(LcPlayfield, LcSite, LcMemberId);
         rig.LandControl.SyncNow();
         Assert.AreEqual(TowerAttackRefusal.None, rig.LandControl.CanAttackTower(rig.Member, tower), "another side attacks in the plant hour");
+    }
+
+    [TestMethod]
+    public void ANeutralizerUnderTheControllersQualityDisablesNothingAndEndsItsUseAtTheRefusal()
+    {
+        // Live: a Neutralizer below the controller's QL was refused ("...at least the Quality Level of the controller...")
+        // and the player still read "You disable the defense shield." and lost Field Quantum Physics for five minutes: the
+        // item's later OnUse rows (GfxEffect, LockSkill, SystemText) ran after the refused DisableDefenseShield.
+        using var rig = new LandRig(SiteTiming.Dynamic, engineServices: true);
+        DateTime now = DateTime.UtcNow;
+        rig.Store.Put(Planted(LcSite, 200, now.AddHours(-23.5), [], version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        Player attacker = rig.Attacker(63003, "Breaker", 7003, "Shield Breakers", 1);
+
+        Item weak = rig.GiveNeutralizer(attacker, 150);
+        Identity weakSlot = rig.SlotOf(attacker, weak);
+        rig.OnTick(() => Assert.IsFalse(weak.ExecuteUse(attacker, weakSlot, Fake<IInventoryRepository>(), new Items()), "the use is refused"));
+        rig.Settle();
+
+        Assert.IsFalse(rig.Store.Load(LcPlayfield, LcSite).IsShieldDisabled(DateTime.UtcNow, SiteTiming.Dynamic, LcRules), "the shield stays up");
+        Assert.AreEqual(TimeSpan.Zero, attacker.SkillLocks.Remaining(NeutralizerLockedSkill, DateTime.UtcNow), "no skill lock for a disable that did not happen");
+        string[] told = Feedback(attacker);
+        CollectionAssert.AreEqual(
+            new[] { ZoneEngine_New.Core.Helpers.ClientFeedback.FormatCategoryText(LandControlService.BuildText.Category, LandControlService.BuildText.DisablerQuality) },
+            told, "the refusal is the only word the player gets: " + string.Join(" | ", told));
+        Assert.IsTrue(attacker.Inventory.Inventory.Content.Values.Any(i => i.InstanceId == weak.InstanceId), "the item is kept");
+
+        // One at the controller's QL takes the shield down and then says so.
+        SessionOf(attacker).Sent.Clear();
+        Item strong = rig.GiveNeutralizer(attacker, 200);
+        Identity strongSlot = rig.SlotOf(attacker, strong);
+        rig.OnTick(() => Assert.IsTrue(strong.ExecuteUse(attacker, strongSlot, Fake<IInventoryRepository>(), new Items())));
+        rig.Settle();
+
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsShieldDisabled(DateTime.UtcNow, SiteTiming.Dynamic, LcRules), "the shield is down");
+        Assert.IsTrue(attacker.SkillLocks.Remaining(NeutralizerLockedSkill, DateTime.UtcNow) > TimeSpan.FromMinutes(4), "Field Quantum Physics is locked");
+        told = Feedback(attacker);
+        Assert.IsTrue(told.Any(t => t.Contains("You disable the defense shield.", StringComparison.Ordinal)), "the item's own text follows a real disable: " + string.Join(" | ", told));
+    }
+
+    /// <summary>Field Quantum Physics (157): the skill the Emergency Defense Shield Neutralizer 204180 locks on use.</summary>
+    const int NeutralizerLockedSkill = 157;
+
+    /// <summary>Every FormatFeedback text the player's session was sent, in order.</summary>
+    static string[] Feedback(Player player)
+    {
+        List<MessageBody> sent = SessionOf(player).Sent;
+        lock (sent)
+            return sent.OfType<FormatFeedbackMessage>().Select(m => m.Message).ToArray();
     }
 
     // ------------------------------------------------------------------------------------------------ terminate
@@ -1273,6 +1324,25 @@ public sealed partial class CityPlotTests
             template.SpellList[EventType.OnUse] = [new ItemSpell { FunctionType = (int)FunctionType.ScalingModify, Arguments = { 111, 36 } }];
             return Give(player, itemId, quality, template);
         }
+
+        /// <summary>
+        /// An Emergency Defense Shield Neutralizer as RDB 204180 has it: OnUse DisableDefenseShield, GfxEffect, LockSkill Field
+        /// Quantum Physics 300 s, then SystemText "You disable the defense shield.", all on the user.
+        /// </summary>
+        internal Item GiveNeutralizer(Player player, int quality)
+        {
+            var template = new ItemTemplate { Id = NeutralizerItem, Quality = quality };
+            template.SpellList[EventType.OnUse] =
+            [
+                new ItemSpell { FunctionType = (int)FunctionType.DisableDefenseShield, Target = (int)ItemTarget.User },
+                new ItemSpell { FunctionType = (int)FunctionType.GfxEffect, Target = (int)ItemTarget.User, Arguments = { 13600, 100, 100, 255, 255, 255, 255 } },
+                new ItemSpell { FunctionType = (int)FunctionType.LockSkill, Target = (int)ItemTarget.User, Arguments = { NeutralizerLockedSkill, 300 } },
+                new ItemSpell { FunctionType = (int)FunctionType.SystemText, Target = (int)ItemTarget.User, Arguments = { "You disable the defense shield." } },
+            ];
+            return Give(player, NeutralizerItem, quality, template);
+        }
+
+        const int NeutralizerItem = 204180;
 
         Item Give(Player player, int itemId, int quality, ItemTemplate template)
         {

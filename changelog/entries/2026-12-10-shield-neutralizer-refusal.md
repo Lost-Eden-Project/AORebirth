@@ -1,0 +1,1 @@
+- Fixed: An Emergency Defense Shield Neutralizer that is refused (below the controller's quality level, or the controller is out of your level range) no longer says "You disable the defense shield." or locks your Field Quantum Physics. The shield stays up and only the refusal is shown.

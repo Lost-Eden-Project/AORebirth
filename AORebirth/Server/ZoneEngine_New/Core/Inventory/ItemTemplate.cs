@@ -531,8 +531,16 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 if (consumeFirst && spell.Is(FunctionType.DestroyItem))
                     continue;
-                executed |= ExecuteSpell(target, source, spell, inventoryRepository, items, skipPassiveModifiers, criteria,
+                bool ran = ExecuteSpell(target, source, spell, inventoryRepository, items, skipPassiveModifiers, criteria,
                     userIsRecipient: userIsRecipient);
+                executed |= ran;
+                // The Emergency Defense Shield Neutralizer 204180 lists DisableDefenseShield first and then what reports
+                // the disable: its GfxEffect, the Field Quantum Physics LockSkill and SystemText "You disable the defense
+                // shield." A refused disable (the item's QL under the controller's, the user out of the controller's level
+                // range) has told the user why; the rest of the use does not run, or the user is locked and told of a
+                // disable that never happened.
+                if (!ran && spell.Is(FunctionType.DisableDefenseShield))
+                    return false;
             }
 
             return executed;
