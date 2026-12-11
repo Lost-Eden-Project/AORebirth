@@ -365,32 +365,39 @@ namespace ZoneEngine_New.Core.Tradeskills
                 return CombineOutcome.Refused;
             }
 
+            // An auto-consumed result (item flag Null + Can Consume, e.g. 274728) is used on the crafter, never held, as loot,
+            // pickups and NPC gifts of one are: the combine retires the used items, takes no slot, and the result's OnUse runs
+            // once that retire is queued.
+            Item autoConsumed = _items.Create(low, high, quality, ItemSource.Other);
+            bool autoConsume = AutoConsumedItems.CanConsume(player, autoConsumed);
+
             // The client deletes the used items, then puts the overflow result in its first free slot. The result must fit in
             // the main inventory: with no room there (counting a slot a used item frees) the combine is refused, never parked
             // in overflow.
             Container page = player.Inventory.Inventory;
             // Only a used item's main-inventory slot can take the result; a bag slot it leaves stays in its bag.
             var freed = new HashSet<int>(consumed.Where(c => c.Slot.Type == IdentityType.Inventory).Select(c => c.Slot.Instance));
-            int resultSlot = Enumerable.Range(page.Offset, page.Capacity)
+            int resultSlot = autoConsume ? -1 : Enumerable.Range(page.Offset, page.Capacity)
                 .FirstOrDefault(slot => !page.Content.ContainsKey(slot) || freed.Contains(slot), -1);
-            if (resultSlot < 0)
+            if (!autoConsume && resultSlot < 0)
             {
                 Feedback(player, "Your inventory is full. Free a slot and try the combine again.");
                 return CombineOutcome.Refused;
             }
 
-            Item result = _items.CreateWithNewInstance(low, high, quality, ItemSource.Other);
+            Item result = autoConsume ? autoConsumed : _items.CreateWithNewInstance(low, high, quality, ItemSource.Other);
             var graveyard = new Identity { Type = IdentityType.None, Instance = player.Identity.Instance };
             var changes = consumed
                 .Select(c => new InventoryRowChange(c.Item, graveyard, c.Item.InstanceId, c.Item.StackCount, Retired: true))
-                .Append(new InventoryRowChange(result, page.Identity, resultSlot, result.StackCount))
                 .ToList();
+            if (!autoConsume)
+                changes.Add(new InventoryRowChange(result, page.Identity, resultSlot, result.StackCount));
             string sourceName = NameOf(source), targetName = NameOf(target);
 
             bool committed = _inventory.TryCommit(player, changes,
                 () => ReferenceEquals(InventoryItem(player, sourceSlot), source)
                     && ReferenceEquals(InventoryItem(player, targetSlot), target)
-                    && (!page.Content.ContainsKey(resultSlot) || freed.Contains(resultSlot)),
+                    && (autoConsume || !page.Content.ContainsKey(resultSlot) || freed.Contains(resultSlot)),
                 () =>
                 {
                     foreach ((Identity slot, Item _) in consumed)
@@ -404,12 +411,13 @@ namespace ZoneEngine_New.Core.Tradeskills
                             Identity = player.Identity, Action = CharacterActionType.DeleteItem, Target = slot
                         });
                     }
-                    if (!page.Add(resultSlot, result))
+                    if (!autoConsume && !page.Add(resultSlot, result))
                         throw new InvalidOperationException("Reserved tradeskill result slot changed.");
                     ClientFeedback.SendFormatted(player, ClientFeedback.CombinedResult, sourceName, targetName, result.Quality, NameOf(result));
                     // The client parks the result at its first empty overflow placement and moves it from there to its
                     // first free inventory slot; from placement 0 an older overflow item moved instead (team request 10).
-                    OverflowGrants.SendArrival(player, result, OverflowGrants.NextClientPlacement(player));
+                    if (!autoConsume)
+                        OverflowGrants.SendArrival(player, result, OverflowGrants.NextClientPlacement(player));
                 });
             if (!committed)
             {
@@ -427,8 +435,13 @@ namespace ZoneEngine_New.Core.Tradeskills
                 Detail = string.Format(CultureInfo.InvariantCulture, "{0}+{1}", source?.LowId ?? 0, target?.LowId ?? 0)
             };
             using (Modules.StatChangeScope.Begin(AORebirth.Modules.Events.StatChangeReason.Tradeskill, combined))
-                Modules.ModuleHooks.ItemMoved(player, result, Modules.ModuleHooks.Place(AORebirth.Modules.Events.ItemPlaceKind.None),
-                    Modules.ModuleHooks.Place(AORebirth.Modules.Events.ItemPlaceKind.Inventory));
+            {
+                if (!autoConsume)
+                    Modules.ModuleHooks.ItemMoved(player, result, Modules.ModuleHooks.Place(AORebirth.Modules.Events.ItemPlaceKind.None),
+                        Modules.ModuleHooks.Place(AORebirth.Modules.Events.ItemPlaceKind.Inventory));
+                else if (!AutoConsumedItems.TryConsume(player, result))
+                    _logger.Warn("Tradeskill auto-consumed result not used char=" + player.Identity.Instance + " item=" + result.LowId);
+            }
 
             int xp = Xp(player, result.Quality);
             if (xp > 0)
@@ -443,7 +456,8 @@ namespace ZoneEngine_New.Core.Tradeskills
             _logger.Info(string.Format(CultureInfo.InvariantCulture,
                 "Tradeskill char={0} recipe={1} ({2}) {3}/{4} ql{5} + {6}/{7} ql{8} -> {9}/{10} ql{11} slot={12} xp={13}",
                 player.Identity.Instance, recipe.Key, recipe.Origin, source.LowId, source.HighId, source.Quality,
-                target.LowId, target.HighId, target.Quality, result.LowId, result.HighId, result.Quality, resultSlot, xp));
+                target.LowId, target.HighId, target.Quality, result.LowId, result.HighId, result.Quality,
+                autoConsume ? "consumed" : resultSlot.ToString(CultureInfo.InvariantCulture), xp));
             return CombineOutcome.Combined;
         }
 

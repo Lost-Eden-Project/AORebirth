@@ -1,0 +1,1 @@
+- Fixed: Tradeskill combines that make an item meant to be used straight away now use it on you, the same as when you loot one, instead of leaving it in your inventory. A full inventory no longer blocks these combines.

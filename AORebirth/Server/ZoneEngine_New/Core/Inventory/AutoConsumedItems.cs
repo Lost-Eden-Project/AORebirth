@@ -29,6 +29,20 @@ namespace ZoneEngine_New.Core.Inventory
         public static bool IsAutoConsumed(Item? item) => IsAutoConsumed(item?.Definition);
 
         /// <summary>
+        /// <see cref="TryConsume"/> would use <paramref name="item"/> on <paramref name="player"/> now: it is auto-consumed and
+        /// the player's playfield has what using it needs. A grant that must decide before it commits (a tradeskill combine
+        /// retires its ingredients in the same transaction) asks this first.
+        /// </summary>
+        public static bool CanConsume(Player player, Item item)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            ArgumentNullException.ThrowIfNull(item);
+            Playfield.Playfield? playfield = player.Playfield;
+            return IsAutoConsumed(item) && playfield?.GetService<IInventoryRepository>() != null
+                && playfield.GetService<IItemBuilder>() != null;
+        }
+
+        /// <summary>
         /// Uses an auto-consumed <paramref name="item"/> the player is about to gain, before it is placed anywhere: true
         /// when it was used (the caller then places nothing), false for any other item or when the player has no
         /// playfield to use it in (the caller then gives it as usual).
