@@ -1,0 +1,1 @@
+- Fixed: After a crash and relog, backpacks open again right away instead of only after zoning.

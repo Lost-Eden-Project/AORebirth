@@ -1170,6 +1170,10 @@ namespace ZoneEngine_New.Core.Playfield
             // The reconnecting client starts with no keys held: whatever the old connection was doing (a crash never
             // sends its key releases) must not come back in the spawn's movement status.
             player.StopInPlace();
+            // A client that crashed and logged back in knows none of the bags the old one was shown: forget what was
+            // sent, so the next use of a bag introduces it again instead of only opening (or closing) a bag the new
+            // client never got. A zone change already did this in ArriveFromTransfer.
+            player.Inventory.ResetBackpackClientState();
 
             session.State = SessionState.SpawnReady;
             // A retained player still reconnects into a rebuilt client world. Restore authored door state
