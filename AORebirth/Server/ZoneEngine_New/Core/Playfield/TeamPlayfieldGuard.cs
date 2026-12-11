@@ -13,7 +13,7 @@ namespace ZoneEngine_New.Core.Playfield
     using Vector3 = AORebirth.Core.Vector.Vector3;
 
     /// <summary>
-    /// Keeps a team playfield (Gameplay.json teamPlayfields) to its team: every <see cref="CheckEvery"/> a copy's tick
+    /// Keeps a team playfield (TeamPlayfields.json) to its team: every <see cref="CheckEvery"/> a copy's tick
     /// puts out, at the rule's exit, each character who has been there <see cref="Grace"/> without being in the copy's
     /// team. That is whoever left or was removed from the team, whose team broke up, or who logged in there
     /// without it. The shared playfield itself is entered only as copies, so everyone in it is put out. GMs and the dead
@@ -30,8 +30,8 @@ namespace ZoneEngine_New.Core.Playfield
 
         static readonly ConcurrentDictionary<int, DateTime> s_nextCheck = new();
 
-        /// <summary>The playfield's teamPlayfields rule: a copy's, or the listed playfield's own.</summary>
-        public static bool TryGetRule(Playfield playfield, out GameplayTeamPlayfield rule, out bool isCopy)
+        /// <summary>The playfield's TeamPlayfields.json rule: a copy's, or the listed playfield's own.</summary>
+        public static bool TryGetRule(Playfield playfield, out TeamPlayfieldRule rule, out bool isCopy)
         {
             rule = null!;
             int id = playfield.Identity.Instance;
@@ -40,8 +40,7 @@ namespace ZoneEngine_New.Core.Playfield
             // entered only as copies too.
             if (!isCopy)
                 resource = playfield.ResourceId;
-            return playfield.GetService<GameplaySettings>()?.TeamPlayfields is { Count: > 0 } rules
-                && rules.TryGetValue(resource, out rule!) && rule != null;
+            return playfield.GetService<TeamPlayfieldCatalog>() is { Count: > 0 } rules && rules.TryGet(resource, out rule);
         }
 
         /// <summary>From the playfield's tick: checks its players at most every <see cref="CheckEvery"/>.</summary>
@@ -50,12 +49,12 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary><see cref="Tick(Playfield, IReadOnlyList{Player}, DateTime)"/> with the put-out step given (tests).</summary>
         internal static void Tick(Playfield playfield, IReadOnlyList<Player> players, DateTime nowUtc,
-            Action<Player, GameplayTeamPlayfield> eject)
+            Action<Player, TeamPlayfieldRule> eject)
         {
             int id = playfield.Identity.Instance;
-            if (!TeamPlayfieldCopies.IsTeamCopy(id) && playfield.GetService<GameplaySettings>()?.TeamPlayfields is not { Count: > 0 })
+            if (!TeamPlayfieldCopies.IsTeamCopy(id) && playfield.GetService<TeamPlayfieldCatalog>() is not { Count: > 0 })
                 return;
-            if (!TryGetRule(playfield, out GameplayTeamPlayfield rule, out bool isCopy))
+            if (!TryGetRule(playfield, out TeamPlayfieldRule rule, out bool isCopy))
                 return;
             if (s_nextCheck.TryGetValue(id, out DateTime next) && nowUtc < next)
                 return;
@@ -100,7 +99,7 @@ namespace ZoneEngine_New.Core.Playfield
             return holder == teamId || (holder == 0 && TeamPlayfieldCopies.TryAdopt(teamId, playfieldId, nowUtc));
         }
 
-        static void Eject(Player player, GameplayTeamPlayfield rule)
+        static void Eject(Player player, TeamPlayfieldRule rule)
         {
             if (rule.Exit is not { IsValid: true } exit)
                 return;

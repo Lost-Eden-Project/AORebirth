@@ -63,6 +63,10 @@ Write("LandControl", "Notum Wars land control: rules and tower sites (LandContro
 Write("LandControlMap", "Notum Wars land control map: the 4 m tiles where towers may stand and their sites (Playfields/<id>/LandControlMap.json).",
     nameof(AORebirth.Core.GameData.LandControlMapData), typeof(AORebirth.Core.GameData.LandControlMapData),
     LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog), JsonNamingPolicy.CamelCase));
+// TeamPlayfields.json: the playfields each team enters as a copy of its own, with the exit for whoever is there without the team.
+Write("TeamPlayfields", "Team playfields: playfield id to its team copy rule and exit (TeamPlayfields.json).",
+    "TeamPlayfieldCatalog.TeamPlayfieldsFile", typeof(ZoneEngine_New.Core.Playfield.TeamPlayfieldCatalog.TeamPlayfieldsFile),
+    LoaderOptions(typeof(ZoneEngine_New.Core.Playfield.TeamPlayfieldCatalog)));
 // Config/GmRoles.json: the staff roles (permissions and GM level); account_gm_roles holds which account has which. Written in
 // camelCase like Gameplay.json; the loader matches names case-insensitively. Read by ZoneEngine_New, ChatEngine, LoginEngine.
 Type gmRolesFile = typeof(AORebirth.Core.Security.StaffRoleCatalog).GetNestedType("FileModel", BindingFlags.NonPublic)
@@ -169,13 +173,14 @@ JsonSchemaExporterOptions Exporter()
             if (context.PropertyInfo == null && context.TypeInfo.Type == typeof(AORebirth.Core.GameData.LandControlMapData)
                 && node is JsonObject mapRoot)
                 mapRoot["required"] = new JsonArray("tilesX", "tilesZ", "bits");
-            // Gameplay.json teamPlayfields: maxCopies GameplaySettings.Validate holds to 1..MaxCopiesLimit.
-            if (context.PropertyInfo is { } copiesProperty && copiesProperty.DeclaringType == typeof(GameplayTeamPlayfield)
-                && string.Equals(copiesProperty.Name, nameof(GameplayTeamPlayfield.MaxCopies), StringComparison.OrdinalIgnoreCase)
+            // TeamPlayfields.json: MaxCopies TeamPlayfieldCatalog.Parse holds to 1..MaxCopiesLimit.
+            if (context.PropertyInfo is { } copiesProperty
+                && copiesProperty.DeclaringType == typeof(ZoneEngine_New.Core.Playfield.TeamPlayfieldRule)
+                && string.Equals(copiesProperty.Name, nameof(ZoneEngine_New.Core.Playfield.TeamPlayfieldRule.MaxCopies), StringComparison.OrdinalIgnoreCase)
                 && node is JsonObject copiesNode)
             {
                 copiesNode["minimum"] = 1;
-                copiesNode["maximum"] = GameplayTeamPlayfield.MaxCopiesLimit;
+                copiesNode["maximum"] = ZoneEngine_New.Core.Playfield.TeamPlayfieldRule.MaxCopiesLimit;
             }
             // Gameplay.json cities: multipliers GameplaySettings.Validate holds to 0..MaxModifier.
             if (context.PropertyInfo is { } priceProperty && priceProperty.DeclaringType == typeof(GameplayCities)

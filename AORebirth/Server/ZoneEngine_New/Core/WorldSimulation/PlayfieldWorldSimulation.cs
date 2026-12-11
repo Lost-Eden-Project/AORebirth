@@ -919,7 +919,7 @@
             if (session == null || session.IsTransferring)
                 return;
 
-            // A team playfield (Gameplay.json teamPlayfields: the Sector 7 ship behind its door) opens the team's copy, as
+            // A team playfield (TeamPlayfields.json: the Sector 7 ship behind its door) opens the team's copy, as
             // using the door does; a player it refuses stays. Otherwise walking into a door that records a way back opens
             // that door's own instance of the interior. The landing stays resolved on the interior's geometry, which the
             // copy or instance shares.

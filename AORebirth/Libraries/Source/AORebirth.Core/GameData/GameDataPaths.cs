@@ -88,6 +88,9 @@ namespace AORebirth.Core.GameData
 
         public const string XpFileName = "Xp.json";
 
+        /// <summary>Playfields each team enters as a copy of its own (ZoneEngine_New TeamPlayfieldCatalog).</summary>
+        public const string TeamPlayfieldsFileName = "TeamPlayfields.json";
+
         public const string NewCharacterFileName = "NewCharacter.json";
 
         public const string AlienXpFileName = "AlienXp.json";

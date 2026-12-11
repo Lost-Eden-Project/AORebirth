@@ -4,7 +4,7 @@ namespace ZoneEngine_New.Core.Playfield
     using System.Collections.Generic;
 
     /// <summary>
-    /// Team copies of an ordinary playfield (Gameplay.json teamPlayfields): live put each team entering Alappaa (4336)
+    /// Team copies of an ordinary playfield (TeamPlayfields.json): live put each team entering Alappaa (4336)
     /// through Penumbra's terminal into a Playfield2 copy of its own. A copy's id carries the playfield it copies and a
     /// slot: <see cref="First"/> + slot * 0x10000 + playfield, the block below the city insides
     /// (<see cref="Cities.CityInsides.FirstPlayfield"/>), which the dungeon ranges stop short of. The id alone says what

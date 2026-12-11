@@ -54,9 +54,9 @@ public sealed class AlbtraumTeamCopyTests
     [TestMethod]
     public void GameplayJsonListsAlbtraumAsATeamPlayfieldThatPutsYouOutWhereItsExitDoes()
     {
-        GameplaySettings shipped = GameplaySettings.Load(Path.Combine(RepositoryRoot(), "AORebirth", "Config", "Gameplay.json"));
-        Assert.IsTrue(shipped.TeamPlayfields.TryGetValue(Albtraum, out GameplayTeamPlayfield? rule), "Albtraum is a team playfield.");
-        Assert.AreEqual(GameplayTeamPlayfield.MaxCopiesLimit, rule!.MaxCopies);
+        var shipped = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        Assert.IsTrue(shipped.TryGet(Albtraum, out TeamPlayfieldRule rule), "Albtraum is a team playfield.");
+        Assert.AreEqual(TeamPlayfieldRule.MaxCopiesLimit, rule.MaxCopies);
         Assert.AreEqual(Inferno, rule.Exit?.Playfield);
 
         var data = new GameDataStore(new StubLogger());
@@ -137,7 +137,7 @@ public sealed class AlbtraumTeamCopyTests
             .Single(d => d.IdentityInstance == ExitTerminal && d.IdentityType == (int)IdentityType.Terminal);
         DoorSession session = WalkInto(copy, albtraum, friend, new Vector3(terminal.Position.X, terminal.Position.Y, terminal.Position.Z));
 
-        GameplayTeamPlayfield rule = world.Settings.TeamPlayfields[Albtraum];
+        Assert.IsTrue(world.TeamPlayfields.TryGet(Albtraum, out TeamPlayfieldRule rule));
         Assert.AreEqual(1, session.Transfers, "The exit terminal takes the character out once.");
         Assert.AreSame(world.Inferno, session.Destination, "Back to Inferno.");
         Assert.AreEqual(rule.Exit!.X, session.Landing.xf, 0.05f);
@@ -226,7 +226,7 @@ public sealed class AlbtraumTeamCopyTests
         return string.Empty;
     }
 
-    /// <summary>Inferno (4005) with the shipped teamPlayfields rules, a team service and a playfield manager.</summary>
+    /// <summary>Inferno (4005) with the shipped TeamPlayfields.json rules, a team service and a playfield manager.</summary>
     sealed class InfernoWorld : IDisposable
     {
         readonly ServiceProvider _services;
@@ -237,6 +237,7 @@ public sealed class AlbtraumTeamCopyTests
         internal readonly GameDataStore Data = new(new StubLogger());
         internal readonly WorldSimulationAccess Access = new();
         internal readonly GameplaySettings Settings;
+        internal readonly TeamPlayfieldCatalog TeamPlayfields = new(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
 
         internal InfernoWorld()
         {
@@ -251,6 +252,7 @@ public sealed class AlbtraumTeamCopyTests
                 .AddSingleton(_teams)
                 .AddSingleton(manager)
                 .AddSingleton(Settings)
+                .AddSingleton(TeamPlayfields)
                 .AddSingleton<IGameData>(Data)
                 .AddSingleton(Access)
                 .AddSingleton(new DynelRegistry())

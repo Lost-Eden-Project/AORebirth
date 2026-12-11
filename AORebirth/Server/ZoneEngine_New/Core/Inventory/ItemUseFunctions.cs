@@ -1369,7 +1369,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (destPlayfield == source.Identity.Instance)
                 return false;
 
-            // A team playfield behind the door (Gameplay.json teamPlayfields: the Sector 7 ship) opens the team's copy
+            // A team playfield behind the door (TeamPlayfields.json: the Sector 7 ship) opens the team's copy
             // instead of the door's shared instance; refused before the way back is written.
             if (!TryResolveTeamCopy(player, source, destPlayfield, out int teamCopy, out bool toTeamPlayfield)
                 || teamCopy == source.Identity.Instance)
@@ -1444,7 +1444,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (destination.PlayfieldId == source.Identity.Instance)
                 return false;
 
-            // A team playfield (Gameplay.json teamPlayfields) takes the team to its own copy and nobody in no team.
+            // A team playfield (TeamPlayfields.json) takes the team to its own copy and nobody in no team.
             if (!TryResolveTeamCopy(player, source, destination.PlayfieldId, out int targetPlayfield)
                 || targetPlayfield == source.Identity.Instance)
                 return false;
@@ -1485,7 +1485,7 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// Where a one-way terminal or a door into <paramref name="destinationPlayfield"/> takes <paramref name="player"/>:
-        /// the playfield itself (<paramref name="isTeamPlayfield"/> false), or, for a Gameplay.json teamPlayfields entry,
+        /// the playfield itself (<paramref name="isTeamPlayfield"/> false), or, for a TeamPlayfields.json entry,
         /// the player's team's copy (<see cref="TeamPlayfieldCopies"/>), which every member of the team reaches and no
         /// other team does. False when the playfield is a team playfield and the player is in no team, or every copy it may
         /// have is taken.
@@ -1498,8 +1498,8 @@ namespace ZoneEngine_New.Core.Inventory
         {
             target = destinationPlayfield;
             isTeamPlayfield = false;
-            if (source.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.TeamPlayfields is not { Count: > 0 } rules
-                || !rules.TryGetValue(destinationPlayfield, out ZoneEngine_New.Core.Configuration.GameplayTeamPlayfield? rule))
+            if (source.GetService<TeamPlayfieldCatalog>() is not { Count: > 0 } rules
+                || !rules.TryGet(destinationPlayfield, out TeamPlayfieldRule rule))
                 return true;
 
             isTeamPlayfield = true;

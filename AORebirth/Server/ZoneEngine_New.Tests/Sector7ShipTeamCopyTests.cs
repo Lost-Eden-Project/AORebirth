@@ -53,9 +53,9 @@ public sealed class Sector7ShipTeamCopyTests
     [TestMethod]
     public void GameplayJsonListsTheShipAsATeamPlayfieldThatPutsYouOutAtItsDoor()
     {
-        GameplaySettings shipped = GameplaySettings.Load(Path.Combine(RepositoryRoot(), "AORebirth", "Config", "Gameplay.json"));
-        Assert.IsTrue(shipped.TeamPlayfields.TryGetValue(Ship, out GameplayTeamPlayfield? ship), "The ship is a team playfield.");
-        Assert.AreEqual(GameplayTeamPlayfield.MaxCopiesLimit, ship!.MaxCopies);
+        var shipped = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        Assert.IsTrue(shipped.TryGet(Ship, out TeamPlayfieldRule ship), "The ship is a team playfield.");
+        Assert.AreEqual(TeamPlayfieldRule.MaxCopiesLimit, ship.MaxCopies);
         Assert.AreEqual(Camp, ship.Exit?.Playfield);
 
         PlayfieldDynel door = ShipDoorDynel(new GameDataStore(new StubLogger()));
@@ -205,7 +205,7 @@ public sealed class Sector7ShipTeamCopyTests
         return string.Empty;
     }
 
-    /// <summary>The camp (4468) with the shipped teamPlayfields rules, a team service and a playfield manager.</summary>
+    /// <summary>The camp (4468) with the shipped TeamPlayfields.json rules, a team service and a playfield manager.</summary>
     sealed class CampWorld : IDisposable
     {
         readonly ServiceProvider _services;
@@ -228,6 +228,7 @@ public sealed class Sector7ShipTeamCopyTests
                 .AddSingleton(_teams)
                 .AddSingleton(manager)
                 .AddSingleton(settings)
+                .AddSingleton(new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData")))
                 .AddSingleton<IGameData>(Data)
                 .AddSingleton(Access)
                 .AddSingleton(new DynelRegistry())

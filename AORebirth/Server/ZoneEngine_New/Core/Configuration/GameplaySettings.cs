@@ -127,15 +127,6 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>How a monster's agg/def slider is set by the targets on its hate list and its level over the one it is on.</summary>
         public GameplayMonsterAggDef MonsterAggDef { get; init; } = new();
 
-        /// <summary>
-        /// Playfield id to its team copy rule: a one-way terminal (TeleportProxy2) or a door (TeleportProxy, used or walked
-        /// into) into a listed playfield takes each team to a copy of its own, and refuses a player in no team. Live:
-        /// Penumbra's terminal into Alappaa (4336), "The portal will open for you as soon as you find yourself in a team
-        /// with your friends"; the crashed alien ship (6123) through its door in Sector 7's Unicorn camp (4468), "You need
-        /// to be in a team to enter this ship", a copy per run.
-        /// </summary>
-        public Dictionary<int, GameplayTeamPlayfield> TeamPlayfields { get; init; } = new();
-
         public static string ResolvePath(string gameDataRoot)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
@@ -325,33 +316,7 @@ namespace ZoneEngine_New.Core.Configuration
             if (Cities == null || !Cities.IsValid)
                 throw new InvalidDataException(path + ": cities.purchaseCostModifier and upkeepCostModifier must be finite multipliers from 0 to "
                     + GameplayCities.MaxModifier + ".");
-            if (TeamPlayfields == null)
-                throw new InvalidDataException(path + ": teamPlayfields must be an object of playfield id to rule (or omitted).");
-            foreach ((int playfield, GameplayTeamPlayfield rule) in TeamPlayfields)
-            {
-                if (playfield is <= 0 or > 0xFFFF || rule == null || !rule.IsValid)
-                    throw new InvalidDataException(path + ": teamPlayfields maps playfield ids 1 to 65535 to { maxCopies } from 1 to "
-                        + GameplayTeamPlayfield.MaxCopiesLimit + " and an exit with a positive playfield and finite x, y, z.");
-            }
         }
-    }
-
-    /// <summary>One teamPlayfields rule of Gameplay.json.</summary>
-    public sealed class GameplayTeamPlayfield
-    {
-        public const int MaxCopiesLimit = ZoneEngine_New.Core.Playfield.TeamPlayfieldCopies.MaxSlot;
-
-        /// <summary>How many team copies of the playfield may exist at once; the next team is refused until one frees up.</summary>
-        public int MaxCopies { get; init; } = MaxCopiesLimit;
-
-        /// <summary>
-        /// Where a character is put who is in a copy without being in its team (left or was removed from the team, the team
-        /// broke up, a login without it), or in the shared playfield itself: Alappaa's is in front of Penumbra's terminal.
-        /// </summary>
-        public GameplayLocation? Exit { get; init; }
-
-        [System.Text.Json.Serialization.JsonIgnore]
-        public bool IsValid => MaxCopies is >= 1 and <= MaxCopiesLimit && Exit is { IsValid: true };
     }
 
     /// <summary>
