@@ -285,7 +285,9 @@ namespace ZoneEngine_New.Core.Nanos
         /// Can flags: Touched by the Ancient 281064 (friendly, Can 0), the Solve Mission Playfield items (hostile
         /// children a player uses on its own mission), the S7 tower's Life Absorber 287858 and Stunned 287855.
         /// A hostile child from a character that could attack that player lands as its attack (evade, strain resist,
-        /// aggro); otherwise it lands as a playfield effect, an attack by no one, as a GM-applied nano does.
+        /// aggro); otherwise it lands as a playfield effect, an attack by no one, as a GM-applied nano does. Each player
+        /// is shown the landing, and every nano the child's functions land on them, as their own cast, as retail does
+        /// (<see cref="NanoRuntime.TryApplyPlayfieldLanding"/>).
         /// </summary>
         static bool PlayfieldNano(
             Character caster,
@@ -329,7 +331,7 @@ namespace ZoneEngine_New.Core.Nanos
             DateTime nowUtc)
         {
             bool attack = child.IsHostile && CombatRules.CanAttack(caster, player);
-            NanoRuntime.TryApplyImmediate(caster, player, child.Id, items, inventory, nowUtc, gmApply: !attack);
+            NanoRuntime.TryApplyPlayfieldLanding(caster, player, child.Id, items, inventory, nowUtc, attack);
         }
 
         /// <summary>

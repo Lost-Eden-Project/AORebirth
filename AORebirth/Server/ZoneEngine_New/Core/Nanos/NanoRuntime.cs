@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Core.Nanos
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Threading;
 
     using AORebirth.Enums;
 
@@ -862,6 +863,44 @@ namespace ZoneEngine_New.Core.Nanos
         }
 
         /// <summary>
+        /// The player a playfield nano (CastOnPf) is landing on, while it lands. Retail runs that landing, and every
+        /// function in it, as the recipient's own action (capture 2026-12-06T13:10:38Z, DB1: Ancient Judgement of The Xan
+        /// 269663 and its CastNano child 270012 reach each player as CastNanoSpell Identity = Target = Caster = that
+        /// player, Unknown1 = 1, then SetNanoDuration, and no FinishNanoCasting). <see cref="AnnounceImmediateLand"/>
+        /// presents the landing, and each nano its functions land on the same player, that way (team request #130).
+        /// </summary>
+        static readonly AsyncLocal<Player?> PlayfieldLandingRecipient = new();
+
+        /// <summary>
+        /// Lands a playfield nano's child on <paramref name="player"/> as <see cref="TryApplyImmediate"/> does, presented
+        /// to the player and its observers as the player's own cast. Legality, resists, aggro and the buff's source stay
+        /// with <paramref name="source"/>: a hostile child from a character that could attack the player lands as its
+        /// attack (<paramref name="attack"/>); otherwise it lands as a playfield effect, an attack by no one.
+        /// </summary>
+        public static bool TryApplyPlayfieldLanding(
+            Character source,
+            Player player,
+            int nanoId,
+            IItemBuilder items,
+            IInventoryRepository inventory,
+            DateTime nowUtc,
+            bool attack)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+
+            Player? outer = PlayfieldLandingRecipient.Value;
+            PlayfieldLandingRecipient.Value = player;
+            try
+            {
+                return TryApplyImmediate(source, player, nanoId, items, inventory, nowUtc, gmApply: !attack);
+            }
+            finally
+            {
+                PlayfieldLandingRecipient.Value = outer;
+            }
+        }
+
+        /// <summary>
         /// Lands <paramref name="spell"/> at once. <paramref name="gmApply"/> (a GM's .give nano): combat legality does
         /// not apply, so a hostile-flagged nano such as PvP Enabled (202732) lands on any living character, and the
         /// target does not treat the GM as an attacker. NCU and strain rules still apply. <paramref name="fromProc"/>: a
@@ -1674,15 +1713,38 @@ namespace ZoneEngine_New.Core.Nanos
         /// client case 0x1d (Gamecode.dll 0x1004f322) closes the pending cast entry CastNanoSpell opened on that
         /// character and records the success result.
         /// <para>
-        /// A player another character's nano lands on (a weapon or nano proc, a team buff, an aura, a playfield nano)
-        /// gets neither. The finish turns a cast record on the client's own character into a nano recharge (Gamecode
-        /// 0x100503ee, bug #655), and the CastNanoSpell alone leaves that record open: the client's cast bar reads it
+        /// A player another character's nano lands on (a weapon or nano proc, a team buff, an aura) gets neither. The
+        /// finish turns a cast record on the client's own character into a nano recharge (Gamecode 0x100503ee, bug
+        /// #655), and the CastNanoSpell alone leaves that record open: the client's cast bar reads it
         /// (N3Msg_GetFormulaProgress, 0x1004f387) and stays up for good. Live never addresses a player a CastNanoSpell
         /// naming them for someone else's nano; the buff arrives as its SetNanoDuration and NCU line.
+        /// </para>
+        /// <para>
+        /// A playfield nano (CastOnPf) landing on a player, and every nano its functions land on that player, is the one
+        /// exception: live sends the player CastNanoSpell naming them as caster and target, Unknown1 = 1, and no
+        /// FinishNanoCasting (<see cref="PlayfieldLandingRecipient"/>). The client plays the nano's effect, and with no
+        /// finish takes on neither the nano's lock nor its school locks; its own casts carry on (capture
+        /// 2026-12-06T13:10:38Z: the next perk ran 0.8 s later).
         /// </para>
         /// </summary>
         static void AnnounceImmediateLand(Character source, Character target, int nanoId)
         {
+            if (target is Player recipient && ReferenceEquals(recipient, PlayfieldLandingRecipient.Value))
+            {
+                Announce(
+                    recipient,
+                    new CastNanoSpellMessage
+                    {
+                        Identity = recipient.Identity,
+                        NanoId = nanoId,
+                        Target = recipient.Identity,
+                        Unknown = 0,
+                        Unknown1 = 1,
+                        Caster = recipient.Identity
+                    });
+                return;
+            }
+
             if (target is Player && !ReferenceEquals(source, target))
                 return;
 

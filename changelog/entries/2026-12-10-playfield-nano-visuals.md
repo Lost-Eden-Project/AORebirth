@@ -1,0 +1,1 @@
+- Fixed: Nanos that land on everyone in a playfield (Ground Chief Mikkelsen's profession debuffs in DB1, the Nanobot Virus and Self Destruction in DB3, the Sector 7 tower's Life Absorber and Stunned, Touched by the Ancient) show their cast and hit effects on you again, as on retail.
