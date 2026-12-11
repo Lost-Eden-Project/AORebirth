@@ -183,6 +183,55 @@ public sealed class AlbtraumTeamCopyTests
         CollectionAssert.AreEqual(new[] { (leftover, Inferno) }, ejected, "Albtraum is only entered as a team's copy.");
     }
 
+    /// <summary>
+    /// The doors, terminals and guard read TeamPlayfields.json from the playfield they run on, so the playfield's own
+    /// service graph, as the engine builds it, holds the root catalog, the one a GameData reload swaps. Live had none
+    /// (request #135): every team playfield was entered as the shared one, and nobody in it was put out.
+    /// </summary>
+    [TestMethod]
+    public void APlayfieldsOwnServicesHoldTheRootTeamPlayfieldCatalog()
+    {
+        var catalog = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        var manager = (PlayfieldManager)RuntimeHelpers.GetUninitializedObject(typeof(PlayfieldManager));
+        SetField(manager, "<Teams>k__BackingField", new TeamService(utcNow: () => DateTime.UtcNow, dispatchOnOwner: (_, action) => action()));
+        SetField(manager, "<ItemTemplates>k__BackingField", StandIn(typeof(IItemTemplateCatalog)));
+        SetField(manager, "<TeamPlayfields>k__BackingField", catalog);
+
+        var playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
+        SetField(playfield, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = Albtraum });
+        SetField(playfield, "<ResourceId>k__BackingField", Albtraum);
+        SetField(playfield, "<Geometry>k__BackingField", new PlayfieldGeometryData());
+        SetField(playfield, "_playfieldManager", manager);
+        foreach (string name in new[] { "_logger", "_playerHydrator", "_gameData", "_items", "_hashItems", "_inventoryRepository",
+                     "_instanceIds", "_inventoryFlush", "_trades", "_characterSnapshot", "_shopDao" })
+            SetField(playfield, name, StandIn(typeof(Playfield).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType));
+        var moves = (InventoryMoveService)RuntimeHelpers.GetUninitializedObject(typeof(InventoryMoveService));
+        SetField(moves, "_actions", RuntimeHelpers.GetUninitializedObject(typeof(InventoryActionService)));
+        SetField(playfield, "_inventoryMoves", moves);
+
+        var services = (IServiceCollection)typeof(Playfield).GetMethod("BuildServices", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(playfield, null)!;
+        using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.AreSame(catalog, provider.GetService<TeamPlayfieldCatalog>(), "The playfield sees the root catalog, not none or a copy.");
+
+        SetField(playfield, "_serviceProvider", provider);
+        Assert.IsTrue(TeamPlayfieldGuard.TryGetRule(playfield, out TeamPlayfieldRule rule, out bool isCopy), "The guard finds Albtraum's rule.");
+        Assert.IsFalse(isCopy);
+        Assert.AreEqual(Inferno, rule.Exit?.Playfield);
+    }
+
+    static object StandIn(Type type)
+        => type.IsInterface ? DispatchProxy.Create(type, typeof(NullProxy)) : RuntimeHelpers.GetUninitializedObject(type);
+
+    static void SetField(object target, string name, object value)
+        => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
+
+    /// <summary>An interface stand-in whose every call returns null; building the service graph calls none.</summary>
+    public class NullProxy : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => null;
+    }
+
     static ItemSpell VicinityRow(GameDataStore data, int playfield, int terminal, FunctionType function)
     {
         using PlayfieldWorldSimulation simulation = PlayfieldWorldSimulation.Create(playfield, data.GetPlayfieldGeometry(playfield),

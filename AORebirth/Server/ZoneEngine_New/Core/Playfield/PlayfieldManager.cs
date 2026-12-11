@@ -97,9 +97,11 @@ namespace ZoneEngine_New.Core.Playfield
             ZoneEngine_New.Core.Teams.SummonService? summons = null,
             ZoneEngine_New.Core.Cities.CityService? cities = null,
             ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null,
-            ZoneEngine_New.Core.LandControl.LandControlService? landControl = null)
+            ZoneEngine_New.Core.LandControl.LandControlService? landControl = null,
+            TeamPlayfieldCatalog? teamPlayfields = null)
         {
             World = world;
+            TeamPlayfields = teamPlayfields;
             Cities = cities;
             LandControl = landControl;
             PlayerShops = playerShops;
@@ -201,6 +203,12 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>Engineer summons' route to characters on other zone instances, forwarded into every playfield container.</summary>
         public ZoneEngine_New.Core.Teams.SummonService? Summons { get; }
+
+        /// <summary>
+        /// TeamPlayfields.json rules, forwarded into every playfield container: the doors and terminals into a team playfield
+        /// and its guard read them from the playfield they run on. The one root instance, so a GameData reload reaches all.
+        /// </summary>
+        public TeamPlayfieldCatalog? TeamPlayfields { get; }
 
         /// <summary>Root Gameplay.json settings, forwarded into every playfield container.</summary>
         public ZoneEngine_New.Core.Configuration.GameplaySettings? Gameplay { get; }

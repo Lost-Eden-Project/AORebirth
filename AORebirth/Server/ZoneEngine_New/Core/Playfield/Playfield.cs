@@ -1013,6 +1013,8 @@ namespace ZoneEngine_New.Core.Playfield
                 services.AddSingleton(_playfieldManager.NpcScripts);
             if (_playfieldManager.Gameplay != null)
                 services.AddSingleton(_playfieldManager.Gameplay);
+            if (_playfieldManager.TeamPlayfields != null)
+                services.AddSingleton(_playfieldManager.TeamPlayfields);
             if (_playfieldManager.Summons != null)
                 services.AddSingleton(_playfieldManager.Summons);
             if (_playfieldManager.Cities != null)
