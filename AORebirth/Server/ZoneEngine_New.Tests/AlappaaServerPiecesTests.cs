@@ -1034,6 +1034,126 @@ public sealed class AlappaaServerPiecesTests
         Assert.AreEqual(before + 1, world.Npcs("BLSH").Count, "a second death call spawns nothing more");
     }
 
+    // ----------------------------------------------------------------------------------------------------------------
+    // Death spawn chains (DelayedSpawnNpc OnTerminate)
+    // ----------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// An event's string of bosses: a placed boss whose death brings the next, whose death brings the next. The chain
+    /// used to end after 3 (the SpawnNpc cap), so a 26-boss chain stopped at the fourth boss; it now runs 26 deep, every
+    /// boss coming where its predecessor fell, one per kill.
+    /// </summary>
+    [TestMethod]
+    public void ADeathSpawnChainOf26BossesRunsToTheEnd()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        NpcCharacter boss = world.Spawn("THOL", 0);
+
+        for (int generation = 1; generation <= 26; generation++)
+        {
+            Assert.IsTrue(boss.Equipment.Add(10, DelayedSpawnItem(EventType.OnTerminate, "BLSH")), "the death item goes on boss " + generation);
+            boss.OnDeath();
+            world.RunDueItemSpawns();
+
+            List<NpcCharacter> living = world.Npcs("BLSH");
+            Assert.AreEqual(1, living.Count, "boss " + generation + "'s death brings exactly one next boss");
+            NpcCharacter next = living[0];
+            Assert.AreEqual(generation, next.DeathSpawnDepth);
+            Assert.AreEqual(0, next.ScriptSpawnDepth, "a death spawn stands in for the boss that died");
+            Assert.AreEqual(boss.Position.z, next.Position.z, 0.01, "it comes where its predecessor fell");
+            boss = next;
+        }
+    }
+
+    /// <summary>
+    /// A boss whose death spawns itself still ends: the 32nd death generation's death brings nothing, and a second death
+    /// call never brings another.
+    /// </summary>
+    [TestMethod]
+    public void ADeathSpawnChainEndsAfter32Generations()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        NpcCharacter boss = world.Spawn("BLSH", 0);
+        int spawned = 0;
+
+        for (int kill = 0; kill < SpawnService.MaxDeathSpawnDepth + 5; kill++)
+        {
+            Assert.IsTrue(boss.Equipment.Add(10, DelayedSpawnItem(EventType.OnTerminate, "BLSH")));
+            boss.OnDeath();
+            boss.OnDeath();
+            world.RunDueItemSpawns();
+            List<NpcCharacter> living = world.Npcs("BLSH");
+            Assert.IsTrue(living.Count <= 1, "one death brings at most one");
+            if (living.Count == 0)
+                break;
+
+            spawned++;
+            boss = living[0];
+        }
+
+        Assert.AreEqual(SpawnService.MaxDeathSpawnDepth, spawned);
+        Assert.AreEqual(SpawnService.MaxDeathSpawnDepth, boss.DeathSpawnDepth, "the last boss is the 32nd death generation");
+    }
+
+    /// <summary>
+    /// Spawns on spawn (OnWear: a boss's conduits) keep the SpawnNpc cap, since they need no kill: an NPC 3 generations
+    /// deep spawns nothing on spawn. A boss deep in a death chain is not: its conduits still come.
+    /// </summary>
+    [TestMethod]
+    public void OnSpawnSpawnsStopAt3GenerationsButADeathChainBossStillGetsItsOwn()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        NpcCharacter deep = world.Spawn("THOL", 0);
+        deep.ScriptSpawnDepth = NpcScriptRunner.MaxSpawnDepth;
+        Assert.IsTrue(deep.Equipment.Add(10, DelayedSpawnItem(EventType.OnWear, "BLSH")));
+        world.ScheduleEquipmentSpawns(deep, EventType.OnWear);
+        world.RunDueItemSpawns();
+        Assert.AreEqual(0, world.Npcs("BLSH").Count, "3 generations deep: nothing on spawn");
+
+        deep.ScriptSpawnDepth = NpcScriptRunner.MaxSpawnDepth - 1;
+        world.ScheduleEquipmentSpawns(deep, EventType.OnWear);
+        world.RunDueItemSpawns();
+        NpcCharacter conduit = world.Npcs("BLSH").Single();
+        Assert.AreEqual(NpcScriptRunner.MaxSpawnDepth, conduit.ScriptSpawnDepth);
+
+        NpcCharacter chainBoss = world.Spawn("THOL", 5);
+        chainBoss.DeathSpawnDepth = 20;
+        Assert.IsTrue(chainBoss.Equipment.Add(10, DelayedSpawnItem(EventType.OnWear, "SHML")));
+        world.ScheduleEquipmentSpawns(chainBoss, EventType.OnWear);
+        world.RunDueItemSpawns();
+        NpcCharacter chainConduit = world.Npcs("SHML").Single(npc => npc.ItemSpawner == chainBoss);
+        Assert.AreEqual(1, chainConduit.ScriptSpawnDepth);
+        Assert.AreEqual(20, chainConduit.DeathSpawnDepth, "an on-spawn spawn carries its spawner's death generation");
+    }
+
+    /// <summary>DelayedSpawnNpc as the stock items write it: [hash, level, x, y, z, ?, delay ms, mode, ?], no delay.</summary>
+    static Item DelayedSpawnItem(EventType trigger, string hash)
+        => new()
+        {
+            LowId = 262886, HighId = 262886, Quality = 1, StackCount = 1, Source = ItemSource.Command,
+            Definition = new ItemTemplate
+            {
+                Id = 262886,
+                Name = "Test death spawn",
+                Quality = 1,
+                Stats = new Dictionary<CharacterStat, int>(),
+                SpellList = new Dictionary<EventType, List<ItemSpell>>
+                {
+                    [trigger] =
+                    [
+                        new ItemSpell
+                        {
+                            FunctionType = (int)FunctionType.DelayedSpawnNpc,
+                            Target = (int)ItemTarget.Wearer,
+                            TickCount = 1,
+                            Arguments = new List<object> { hash, 200, 0, 0, 0, 0, 0, 2, 0 },
+                            Requirements = new List<ItemRequirement>(),
+                        },
+                    ],
+                },
+            },
+        };
+
     /// <summary>
     /// Sheila (SHML), a Bleeding Shadow (BLSH) and the Old Man (THOL) on a fixture playfield, spawned the engine's way.
     /// </summary>
@@ -1150,6 +1270,15 @@ public sealed class AlappaaServerPiecesTests
                 _runner.Tick(now + (i * 100));
             return _registry.Dynels().OfType<NpcCharacter>().Single(npc => npc.SpawnHash == "BLSH");
         }
+
+        /// <summary>Queues <paramref name="npc"/>'s equipment spawns for <paramref name="trigger"/>, as its spawn or death does.</summary>
+        internal void ScheduleEquipmentSpawns(NpcCharacter npc, EventType trigger)
+            => _services.GetRequiredService<SpawnService>().ScheduleEquipmentSpawns(npc, trigger);
+
+        /// <summary>The playfield tick's item spawn pass: every queued spawn that is due comes.</summary>
+        internal void RunDueItemSpawns()
+            => typeof(SpawnService).GetMethod("SpawnDueItemSpawns", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(_services.GetRequiredService<SpawnService>(), null);
 
         /// <summary>The living NPCs spawned with <paramref name="hash"/>.</summary>
         internal List<NpcCharacter> Npcs(string hash)

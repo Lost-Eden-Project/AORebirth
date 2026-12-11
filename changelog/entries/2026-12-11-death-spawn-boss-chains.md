@@ -1,0 +1,1 @@
+- Changed: A boss whose death brings in the next boss can now chain up to 32 bosses, instead of stopping after the third. Each boss in the chain still brings its own adds and helpers.

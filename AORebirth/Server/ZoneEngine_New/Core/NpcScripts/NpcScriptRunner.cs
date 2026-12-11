@@ -1437,6 +1437,7 @@ public sealed class NpcScriptRunner
 
             add.ScriptOwner = _npc;
             add.ScriptSpawnDepth = _npc.ScriptSpawnDepth + 1;
+            add.DeathSpawnDepth = _npc.DeathSpawnDepth;
             if (spec.Tag >= 0)
                 (_tagged ??= new List<(NpcCharacter, int)>()).Add((add, spec.Tag));
             if (spec.LifetimeSeconds > 0)

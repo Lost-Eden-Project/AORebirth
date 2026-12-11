@@ -131,8 +131,18 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         public NpcCharacter? SignalSender { get; set; }
 
-        /// <summary>SpawnNpc generations behind this NPC: 0 for a placed or hash-spawned NPC, 1 for its adds, and so on.</summary>
+        /// <summary>
+        /// SpawnNpc generations behind this NPC: 0 for a placed or hash-spawned NPC, 1 for its adds, and so on. A death
+        /// spawn starts again at 0: it stands in for the NPC that died, as a placed one would.
+        /// </summary>
         public int ScriptSpawnDepth { get; set; }
+
+        /// <summary>
+        /// Death spawns (DelayedSpawnNpc OnTerminate) behind this NPC: 0 for a placed NPC, 1 for what its death brings,
+        /// and so on. Adds and on-spawn spawns carry their spawner's count, so a chain of bosses each spawning the next
+        /// still ends at <see cref="SpawnService.MaxDeathSpawnDepth"/>.
+        /// </summary>
+        public int DeathSpawnDepth { get; set; }
 
         /// <summary>Milliseconds this NPC outlives its <see cref="ScriptOwner"/>'s death, reset or despawn; -1 when independent of it.</summary>
         public int OwnerDespawnDelayMs { get; set; } = -1;

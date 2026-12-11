@@ -45,7 +45,15 @@ namespace ZoneEngine_New.Core.Playfield
         readonly Dictionary<string, int> _spawnItemVariants = new(StringComparer.Ordinal);
         bool _itemSpawnOverflowWarned;
 
+        /// <summary>
+        /// Death spawns one lineage may chain: a placed boss whose death brings the next boss, whose death brings the
+        /// next, up to this many. Each generation takes a kill, so a long chain (an event's string of bosses) cannot run
+        /// away the way spawns on spawn could; those stay at <see cref="NpcScripts.NpcScriptRunner.MaxSpawnDepth"/>.
+        /// </summary>
+        public const int MaxDeathSpawnDepth = 32;
+
         /// <param name="Spawner">The equipped NPC: its spawn generation and (OnWear) whether it is still here.</param>
+        /// <param name="DeathSpawn">From the spawner's death (OnTerminate): it need not stand, and it counts as a death generation.</param>
         readonly record struct PendingItemSpawn(
             long DueMs,
             string Hash,
@@ -53,21 +61,30 @@ namespace ZoneEngine_New.Core.Playfield
             Vector3 At,
             Quaternion Heading,
             NpcCharacter Spawner,
-            bool NeedsLiveSpawner,
+            bool DeathSpawn,
             Identity Enemy);
+
+        /// <summary>
+        /// Whether <paramref name="npc"/> may still spawn: a death spawn while fewer than <see cref="MaxDeathSpawnDepth"/>
+        /// death generations stand behind it, any other while it is fewer SpawnNpc generations deep than a script may go
+        /// (<see cref="NpcScripts.NpcScriptRunner.MaxSpawnDepth"/>), so spawns that spawn each other always stop.
+        /// </summary>
+        static bool MayStillSpawn(NpcCharacter npc, bool deathSpawn)
+            => deathSpawn
+                ? npc.DeathSpawnDepth < MaxDeathSpawnDepth
+                : npc.ScriptSpawnDepth < NpcScripts.NpcScriptRunner.MaxSpawnDepth;
 
         /// <summary>
         /// Queues every DelayedSpawnNpc on <paramref name="npc"/>'s equipment for <paramref name="trigger"/>. Spawn items
         /// whose names differ only in a variant number (EP3_CoccoonRoomFill1_001 / 2 / 3) are alternative layouts the
-        /// NPC wears together: one of them, picked at random, runs. Nothing for a pet, or for an NPC already as many spawn
-        /// generations deep as a script may go (<see cref="NpcScripts.NpcScriptRunner.MaxSpawnDepth"/>), so spawns that
-        /// spawn each other always stop.
+        /// NPC wears together: one of them, picked at random, runs. Nothing for a pet, or for an NPC already as many
+        /// generations deep as <see cref="MayStillSpawn"/> allows.
         /// </summary>
         public void ScheduleEquipmentSpawns(NpcCharacter npc, EventType trigger, Character? enemy = null)
         {
             ArgumentNullException.ThrowIfNull(npc);
             if (npc.Pet != null || npc.SpawnSource == SpawnSource.Summoned
-                || npc.ScriptSpawnDepth >= NpcScripts.NpcScriptRunner.MaxSpawnDepth)
+                || !MayStillSpawn(npc, trigger == EventType.OnTerminate))
                 return;
 
             List<Item> items = _spawnItems;
@@ -177,7 +194,7 @@ namespace ZoneEngine_New.Core.Playfield
                     ? YawHeading(Random.Shared.NextDouble() * Math.PI * 2.0)
                     : new Quaternion(0, 0, 0, 1);
                 _pendingItemSpawns.Add(new PendingItemSpawn(now + delay, hash, level, at, heading, npc,
-                    NeedsLiveSpawner: trigger != EventType.OnTerminate, enemy?.Identity ?? Identity.None));
+                    DeathSpawn: trigger == EventType.OnTerminate, enemy?.Identity ?? Identity.None));
             }
 
             return true;
@@ -232,11 +249,11 @@ namespace ZoneEngine_New.Core.Playfield
 
                 _pendingItemSpawns.RemoveAt(i--);
                 NpcCharacter spawner = pending.Spawner;
-                if (pending.NeedsLiveSpawner && (spawner.IsDead || !ReferenceEquals(spawner.Playfield, _playfield)))
+                if (!pending.DeathSpawn && (spawner.IsDead || !ReferenceEquals(spawner.Playfield, _playfield)))
                     continue;
 
                 // Read now, not when queued: an OnWear entry is queued inside SpawnMob, before the caller sets it.
-                if (spawner.ScriptSpawnDepth >= NpcScripts.NpcScriptRunner.MaxSpawnDepth)
+                if (!MayStillSpawn(spawner, pending.DeathSpawn))
                     continue;
 
                 int level = pending.Level;
@@ -255,7 +272,18 @@ namespace ZoneEngine_New.Core.Playfield
                     continue;
                 }
 
-                add.ScriptSpawnDepth = spawner.ScriptSpawnDepth + 1;
+                // A death spawn stands in for the NPC that died: its own adds and on-spawn spawns start again, as a
+                // placed NPC's would, and only its death generation goes on. Anything else is one SpawnNpc deeper.
+                if (pending.DeathSpawn)
+                {
+                    add.DeathSpawnDepth = spawner.DeathSpawnDepth + 1;
+                }
+                else
+                {
+                    add.ScriptSpawnDepth = spawner.ScriptSpawnDepth + 1;
+                    add.DeathSpawnDepth = spawner.DeathSpawnDepth;
+                }
+
                 add.ItemSpawner = spawner;
                 if (pending.Enemy.Instance != 0 && _registry.TryGet(pending.Enemy, out Dynel? dynel)
                     && dynel is Character { IsDead: false } enemy && ReferenceEquals(enemy.Playfield, _playfield)
