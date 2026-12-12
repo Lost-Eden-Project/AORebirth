@@ -125,6 +125,7 @@ namespace ZoneEngine_New
                 // Subscribes to quest endings and starts the dungeon expiry and idle-release sweep.
                 _ = rootServices.GetRequiredService<ZoneEngine_New.Core.Quests.Dungeons.QuestDungeonService>();
                 _ = rootServices.GetRequiredService<ZoneEngine_New.Core.Quests.Dungeons.Static.StaticDungeonService>();
+                _ = rootServices.GetRequiredService<ZoneEngine_New.Core.Cities.CityRaidShipService>();
                 // Starts the sweep that removes characters of accounts suspended or banned since they logged in.
                 _ = rootServices.GetRequiredService<ZoneEngine_New.Core.Accounts.AccountSanctionService>();
                 // Hooks player registration and other instances' organization changes before any client connects.
@@ -434,6 +435,8 @@ namespace ZoneEngine_New
             services.AddSingleton<ZoneEngine_New.Core.Quests.Dungeons.Static.IStaticDungeonInstanceStore,
                 ZoneEngine_New.Core.Quests.Dungeons.Static.MySqlStaticDungeonInstanceStore>();
             services.AddSingleton<ZoneEngine_New.Core.Quests.Dungeons.Static.StaticDungeonService>();
+            // City raid ships: the door a won city raid leaves, into a generated alien ship (Missions.json cityRaidShip).
+            services.AddSingleton<ZoneEngine_New.Core.Cities.CityRaidShipService>();
             services.AddSingleton<ZoneEngine_New.Core.Modules.ModuleMissionRolls>();
 
             //NPC scripts (GameData/NpcScripts)
@@ -500,6 +503,7 @@ namespace ZoneEngine_New
             services.AddSingleton<IGmCommand, GameTimeCommand>();
             services.AddSingleton<IGmCommand, WeatherCommand>();
             services.AddSingleton<IGmCommand, CityCommand>();
+            services.AddSingleton<IGmCommand, RaidShipCommand>();
             services.AddSingleton<IGmCommand, TowerCommand>();
             services.AddSingleton<IGmCommand, AnnounceCommand>();
             services.AddSingleton<IGmCommand, DespawnCommand>();

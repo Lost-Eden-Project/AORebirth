@@ -142,5 +142,13 @@ namespace ZoneEngine_New.Core.Mobs
         /// does not fight back.
         /// </summary>
         NoFightBack,
+
+        /// <summary>
+        /// One of a city raid ship's crew: runs the NpcScripts program bound to this feature
+        /// (<c>GameData/NpcScripts/RaidShip_Crew.json</c>, Zix brought into the fight) beside whatever program the NPC's
+        /// own binding gives it. Given to a ship's population by its population block (Missions.json cityRaidShip
+        /// "Features"), so the same templates elsewhere bring none.
+        /// </summary>
+        RaidShipCrew,
     }
 }

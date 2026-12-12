@@ -269,8 +269,20 @@ public sealed class DungeonPopulationBlock : IDungeonBlock<DungeonPopulationBloc
     /// </summary>
     public Dictionary<string, int>? Scales { get; set; }
 
+    /// <summary>
+    /// Template room names (Rooms.json) whose district spawn points get no monsters, as a boss room whose fight its
+    /// <see cref="RoomNpcs"/> run. Null: every room may get some.
+    /// </summary>
+    public string[]? ExcludedRooms { get; set; }
+
+    /// <summary>
+    /// NPCs placed once in every placed room of a template, at a point of that room template, at the mission quality and
+    /// facing the way the room is turned: a boss room's director, whose program places the fight around itself.
+    /// </summary>
+    public List<DungeonRoomNpc>? RoomNpcs { get; set; }
+
     /// <summary>The features a population may list.</summary>
-    public static readonly Mobs.NpcFeature[] PopulationFeatures = [Mobs.NpcFeature.AggroesAllSides];
+    public static readonly Mobs.NpcFeature[] PopulationFeatures = [Mobs.NpcFeature.AggroesAllSides, Mobs.NpcFeature.RaidShipCrew];
 
     public const int MaxSpreadPercent = 90;
     public const int MaxRangePercent = 400;
@@ -302,7 +314,9 @@ public sealed class DungeonPopulationBlock : IDungeonBlock<DungeonPopulationBloc
         Clan = Clan ?? under.Clan,
         AssistanceRadius = AssistanceRadius ?? under.AssistanceRadius,
         Features = Features ?? under.Features,
-        Scales = Scales ?? under.Scales
+        Scales = Scales ?? under.Scales,
+        ExcludedRooms = ExcludedRooms ?? under.ExcludedRooms,
+        RoomNpcs = RoomNpcs ?? under.RoomNpcs
     };
 
     /// <summary>
@@ -479,10 +493,49 @@ public sealed class DungeonPopulationBlock : IDungeonBlock<DungeonPopulationBloc
             return "Population.Features may only list " + string.Join(", ", PopulationFeatures);
         if (Scales != null && Scales.Any(kv => string.IsNullOrWhiteSpace(kv.Key) || kv.Value is < 1 or > MaxScale))
             return "Population.Scales maps NPC hashes to a Scale of 1-" + MaxScale;
+        if (ExcludedRooms != null && Array.Exists(ExcludedRooms, string.IsNullOrWhiteSpace))
+            return "Population.ExcludedRooms lists template room names";
+        if (RoomNpcs != null && RoomNpcs.Find(npc => npc?.Problem() != null) is { } bad)
+            return "Population.RoomNpcs: " + (bad?.Problem() ?? "an entry is empty");
         return null;
     }
 
+    /// <summary>True when <paramref name="roomName"/> is one of <see cref="ExcludedRooms"/>.</summary>
+    internal bool Excludes(string? roomName)
+        => ExcludedRooms != null && roomName != null && Array.Exists(ExcludedRooms, name => string.Equals(name, roomName, StringComparison.Ordinal));
+
     internal const string LootRowRule = "rows need a Hash, Repeats of at least 1, Chance above 0 up to 100 (fractions allowed), LevelMod of at least 0 and QualityPercent 1-1000";
+}
+
+/// <summary>One NPC a population places in every placed room of a template (<see cref="DungeonPopulationBlock.RoomNpcs"/>).</summary>
+public sealed class DungeonRoomNpc
+{
+    /// <summary>The template room's name (Rooms.json).</summary>
+    public string? Room { get; set; }
+
+    /// <summary>The NPC hash.</summary>
+    public string? Hash { get; set; }
+
+    /// <summary>Where it stands: a point of the room template, in the style playfield's coordinates (as district spawn points are).</summary>
+    public float[]? Position { get; set; }
+
+    /// <summary>Its yaw in degrees in the room template's frame (0: facing +z); turned with the room.</summary>
+    public float Heading { get; set; }
+
+    /// <summary>
+    /// No client is ever sent it and it has no brain of its own: an invisible helper whose program runs the room (a
+    /// boss room's director), as the city raid's director is.
+    /// </summary>
+    public bool ServerOnly { get; set; }
+
+    internal string? Problem()
+    {
+        if (string.IsNullOrWhiteSpace(Room) || string.IsNullOrWhiteSpace(Hash))
+            return "each entry needs a Room and a Hash";
+        if (Position is not { Length: 3 } || !Array.TrueForAll(Position, float.IsFinite) || !float.IsFinite(Heading))
+            return "each entry needs a Position [x, y, z] and a finite Heading";
+        return null;
+    }
 }
 
 /// <summary>The chests: whether there are any, how many, which rooms they avoid, and what they hold.</summary>

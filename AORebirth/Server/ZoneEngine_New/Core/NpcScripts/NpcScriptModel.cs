@@ -212,7 +212,15 @@ public enum ScriptOpCode : byte
     /// (<see cref="NpcScriptAggroTarget"/>) names becomes its highest threat and target. Does not block; with nobody
     /// eligible it does nothing.
     /// </summary>
-    Aggro
+    Aggro,
+
+    /// <summary>
+    /// Opens a city raid ship (<see cref="Cities.CityRaidShipService"/>): mission Strings[A]'s dungeon for the raid group
+    /// of this director, entered through a door at B (an offset vector ref in the NPC's frame, or
+    /// <see cref="ScriptOp.None"/>: the NPC's own position) that stands C seconds. Only when the raid group has at least
+    /// D members on the playfield. Does not block.
+    /// </summary>
+    OpenRaidShip
 }
 
 /// <summary>Whom an <see cref="ScriptOpCode.Aggro"/> op attacks first.</summary>
@@ -297,6 +305,11 @@ public enum NpcScriptTarget
 /// way (a city raid hacker: the highest level, plus or minus 10%).</param>
 /// <param name="LevelFloorPercentOfHighest">LevelFromGroup FloorPercentOfHighest: the level is at least this percent of
 /// the group's highest, so low-level members cannot drag an average-levelled spawn down; 0 for no floor.</param>
+/// <param name="RoomItemSpawns">The spawn's equipment spawns, and theirs after them, are placed in this NPC's frame
+/// (<see cref="Playfield.RoomItemSpawns"/>): an officers' ladder its death items run.</param>
+/// <param name="SkipItems">Equipment spawn items (low ids) a <paramref name="RoomItemSpawns"/> spawn does not run.</param>
+/// <param name="Aggressiveness">The spawn's Aggressiveness (BreedHostility, stat 204): above 0 it attacks players on
+/// sight. -1 keeps its template's.</param>
 /// <param name="Hashes">Two or more NPC hashes: each spawn takes one of them at random (the op's own hash is the
 /// first); null for the op's single hash.</param>
 public readonly record struct SpawnNpcSpec(
@@ -323,7 +336,10 @@ public readonly record struct SpawnNpcSpec(
     double LevelOffsetPercent = 0,
     double LevelSpreadPercent = 0,
     int LevelFloorPercentOfHighest = 0,
-    string[]? Hashes = null);
+    string[]? Hashes = null,
+    int Aggressiveness = -1,
+    bool RoomItemSpawns = false,
+    int[]? SkipItems = null);
 
 /// <summary>
 /// What a SpawnNpc add remembers of the runner that spawned it, so its kill reaches that runner as AddDied. Only
@@ -369,7 +385,19 @@ public enum ScriptPredicate
     /// The raid group (the team or raid of the player who started the raid this NPC runs, alive, on its playfield and
     /// within C metres) has at least B members.
     /// </summary>
-    GroupSizeAtLeast = 8
+    GroupSizeAtLeast = 8,
+
+    /// <summary>
+    /// A living player on the NPC's playfield stands within B metres of it across the ground and within
+    /// <see cref="NpcScriptRunner.PlayerWithinHeight"/> metres up or down (so not on another floor).
+    /// </summary>
+    PlayerWithin = 9,
+
+    /// <summary>
+    /// The NPC places its equipment spawns in a room's frame (<see cref="Playfield.RoomItemSpawns"/>): a SpawnNpc
+    /// RoomItemSpawns spawn, or one its item spawns brought in, as an alien ship's officers.
+    /// </summary>
+    RoomItemSpawns = 10
 }
 
 /// <summary>

@@ -62,6 +62,18 @@ public abstract class AcgDungeonPlayfield : Playfield
     /// <summary>The dungeon's quality level (0 when unknown); locked doors use it as their lock difficulty.</summary>
     public int Quality { get; }
 
+    /// <summary>
+    /// Percent of their written length that NPC program delays take here (Wait, WaitWave, AddDied DelayMs): 100 as
+    /// written, less to run a scripted fight faster (a GM testing a city raid ship's boss room). 1 to 1000.
+    /// </summary>
+    public int ScriptTimePercent
+    {
+        get => _scriptTimePercent;
+        set => _scriptTimePercent = Math.Clamp(value, 1, 1000);
+    }
+
+    int _scriptTimePercent = 100;
+
     /// <summary>The population's scale on every monster's unprovoked aggro range here, as a factor (1: unchanged).</summary>
     internal float AggroRangeScale => (Layout.Population.AggroRangePercent ?? 100) / 100f;
 

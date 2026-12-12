@@ -363,7 +363,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
             // A carried mission key for a quest dungeon behind this entrance takes the use; without one, a static dungeon
             // behind it does.
-            if (_dungeons?.TryEnter(player, target) == true || _staticDungeons?.TryEnter(player, target) == true)
+            if (_dungeons?.TryEnter(player, target) == true || _staticDungeons?.TryEnter(player, target) == true
+                || playfield.GetService<Cities.CityRaidShipService>()?.TryEnter(player, target) == true)
             {
                 Acknowledge(session, message, target);
                 return;

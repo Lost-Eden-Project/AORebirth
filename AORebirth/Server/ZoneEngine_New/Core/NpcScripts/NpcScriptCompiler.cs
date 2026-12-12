@@ -500,6 +500,10 @@ public sealed class NpcScriptCompiler
                 CompileAggro(value, ctx);
                 return;
 
+            case "OpenRaidShip":
+                CompileOpenRaidShip(value, ctx);
+                return;
+
             case "CompleteQuest":
                 CompileCompleteQuest(value, ctx);
                 return;
@@ -1236,9 +1240,45 @@ public sealed class NpcScriptCompiler
             return;
         }
 
+        int aggressiveness = GetInt(value, "Aggressiveness", -1);
+        if (aggressiveness is < -1 or > 255)
+        {
+            ctx.Error("SpawnNpc: Aggressiveness is 0..255");
+            return;
+        }
+
+        bool roomItemSpawns = GetBool(value, "RoomItemSpawns", false);
+        int[]? skipItems = null;
+        if (value.TryGetProperty("SkipItems", out JsonElement skip))
+        {
+            var ids = new List<int>();
+            if (roomItemSpawns && skip.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement entry in skip.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.Number || !entry.TryGetInt32(out int id) || id <= 0)
+                    {
+                        ids.Clear();
+                        break;
+                    }
+
+                    ids.Add(id);
+                }
+            }
+
+            if (ids.Count == 0)
+            {
+                ctx.Error("SpawnNpc: SkipItems is a list of item ids, with RoomItemSpawns");
+                return;
+            }
+
+            skipItems = ids.ToArray();
+        }
+
         var spec = new SpawnNpcSpec(at, count, radius, lifetime, ownerDelay, level, GetBool(value, "JoinFight", true), levelPercent, tag,
             perMember, levelFromGroup, levelOffset, levelMin, levelMax, groupRange, GetBool(value, "ServerOnly", false), levelPerMember,
-            GetBool(value, "AttackOwner", false), levelAverage, addTitleLevels, offsetPercent, spreadPercent, floorPercent, hashes);
+            GetBool(value, "AttackOwner", false), levelAverage, addTitleLevels, offsetPercent, spreadPercent, floorPercent, hashes,
+            aggressiveness, roomItemSpawns, skipItems);
         ctx.Spawns.Add(spec);
         ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnNpc, hashRef, centreRef, ctx.Spawns.Count - 1));
     }
@@ -1518,6 +1558,43 @@ public sealed class NpcScriptCompiler
         ctx.Ops.Add(new ScriptOp(ScriptOpCode.Aggro, (int)target, radius));
     }
 
+    /// <summary>Most seconds a raid ship's door stands.</summary>
+    const int MaxRaidShipDoorSeconds = 3600 * 6;
+
+    void CompileOpenRaidShip(JsonElement value, ProgramContext ctx)
+    {
+        // { "Mission": "cityRaidShip", "Offset": [x, y, z] | "$Param", "LifetimeSeconds": 3600, "MinMembers": 4 }
+        string? mission = value.ValueKind == JsonValueKind.Object ? GetString(value, "Mission") : null;
+        int lifetime = value.ValueKind == JsonValueKind.Object ? GetInt(value, "LifetimeSeconds", 0) : 0;
+        int minMembers = value.ValueKind == JsonValueKind.Object ? GetInt(value, "MinMembers", 1) : 0;
+        if (string.IsNullOrWhiteSpace(mission) || lifetime < 1 || lifetime > MaxRaidShipDoorSeconds || minMembers < 1)
+        {
+            ctx.Error("OpenRaidShip needs a Mission, LifetimeSeconds 1.." + MaxRaidShipDoorSeconds + " and MinMembers of 1 or more");
+            return;
+        }
+
+        int at = ScriptOp.None;
+        if (value.TryGetProperty("Offset", out JsonElement offsetElement))
+        {
+            if (offsetElement.ValueKind == JsonValueKind.Array && TryParseVector(offsetElement, out Vector3 offset))
+                at = ctx.Vector(offset);
+            else if (offsetElement.ValueKind == JsonValueKind.String && (offsetElement.GetString() ?? string.Empty).StartsWith('$'))
+            {
+                int slot = ctx.ParamSlot(offsetElement.GetString()!.Substring(1), ScriptParamType.Vector3, out _);
+                if (slot < 0)
+                    return;
+                at = ScriptOp.ParamRef(slot);
+            }
+            else
+            {
+                ctx.Error("OpenRaidShip: Offset is [x, y, z] or \"$Param\"");
+                return;
+            }
+        }
+
+        ctx.Ops.Add(new ScriptOp(ScriptOpCode.OpenRaidShip, ctx.String(mission), at, lifetime, minMembers));
+    }
+
     /// <summary>
     /// The Hash (one or a list) and Radius an op picks other NPCs by; false once an error is reported.
     /// </summary>
@@ -1752,6 +1829,26 @@ public sealed class NpcScriptCompiler
                 ctx.Error("If: GroupSizeAtLeast is 1 or more");
                 return;
             }
+        }
+        else if (value.TryGetProperty("PlayerWithin", out _))
+        {
+            predicate = ScriptPredicate.PlayerWithin;
+            b = GetInt(value, "PlayerWithin", 0);
+            if (b < 1 || b > 500)
+            {
+                ctx.Error("If: PlayerWithin is 1..500 metres");
+                return;
+            }
+        }
+        else if (value.TryGetProperty("RoomItemSpawns", out JsonElement roomItemSpawns))
+        {
+            if (roomItemSpawns.ValueKind != JsonValueKind.True)
+            {
+                ctx.Error("If: RoomItemSpawns is true");
+                return;
+            }
+
+            predicate = ScriptPredicate.RoomItemSpawns;
         }
         else if (value.TryGetProperty("ControllerChargeBelow", out _))
         {

@@ -609,6 +609,14 @@ public sealed class NpcScriptRunner
         return false;
     }
 
+    /// <summary>
+    /// <paramref name="ms"/> at the playfield's <see cref="AcgDungeonPlayfield.ScriptTimePercent"/> (a dungeon
+    /// a GM runs faster); as written everywhere else.
+    /// </summary>
+    long Scaled(long ms)
+        => _npc.Playfield is AcgDungeonPlayfield { ScriptTimePercent: not 100 and var percent }
+            ? Math.Max(1, ms * percent / 100) : ms;
+
     void Execute(long now)
     {
         ScriptOp[] ops = _program.Ops;
@@ -644,7 +652,7 @@ public sealed class NpcScriptRunner
 
                 case ScriptOpCode.Wait:
                     _waiting = WaitKind.Delay;
-                    _wakeAtMs = now + NextInt(op.A, op.B);
+                    _wakeAtMs = now + Scaled(NextInt(op.A, op.B));
                     return;
 
                 case ScriptOpCode.MoveTo:
@@ -687,6 +695,10 @@ public sealed class NpcScriptRunner
                     DoSignal(op);
                     break;
 
+                case ScriptOpCode.OpenRaidShip:
+                    DoOpenRaidShip(op);
+                    break;
+
                 case ScriptOpCode.Aggro:
                     DoAggro(op);
                     break;
@@ -722,9 +734,9 @@ public sealed class NpcScriptRunner
                 case ScriptOpCode.WaitWave:
                     _waiting = WaitKind.Wave;
                     _waveTag = op.A;
-                    _waveDeadlineMs = now + op.B;
+                    _waveDeadlineMs = now + Scaled(op.B);
                     _waveCleared = false;
-                    _waveAfterClearMs = op.C;
+                    _waveAfterClearMs = (int)Scaled(op.C);
                     _wakeAtMs = now;
                     return;
 
@@ -828,6 +840,10 @@ public sealed class NpcScriptRunner
             case ScriptPredicate.Chance: return NextInt(0, 99) < op.B;
             case ScriptPredicate.GroupSizeAtLeast:
                 return RaidGroup(op.C).Members >= op.B;
+            case ScriptPredicate.PlayerWithin:
+                return PlayerWithin(op.B);
+            case ScriptPredicate.RoomItemSpawns:
+                return _npc.RoomItemSpawns != null;
             case ScriptPredicate.ControllerChargeBelow:
                 return _npc.Playfield?.GetService<Cities.CityService>()?.ChargeNear(_npc.Playfield, _npc) is float charge
                     && charge * 100f < op.B;
@@ -836,6 +852,34 @@ public sealed class NpcScriptRunner
     }
 
     int Var(int slot) => _vars != null && slot < _vars.Length ? _vars[slot] : 0;
+
+    /// <summary>Height within which If PlayerWithin counts a player: one storey, never the next floor of a dungeon.</summary>
+    internal const float PlayerWithinHeight = 20f;
+
+    List<Player>? _playersNear;
+
+    bool PlayerWithin(int metres)
+    {
+        if (_npc.Playfield is not ZoneEngine_New.Core.Playfield.Playfield playfield)
+            return false;
+        _playersNear ??= new List<Player>();
+        playfield.GetRequiredService<DynelRegistry>().CopyPlayers(_playersNear);
+        double range2 = metres * (double)metres;
+        bool found = false;
+        foreach (Player player in _playersNear)
+        {
+            if (player.IsDead || Math.Abs(player.Position.yf - _npc.Position.yf) > PlayerWithinHeight)
+                continue;
+            double dx = player.Position.xf - _npc.Position.xf, dz = player.Position.zf - _npc.Position.zf;
+            if (dx * dx + dz * dz <= range2)
+            {
+                found = true;
+                break;
+            }
+        }
+        _playersNear.Clear();
+        return found;
+    }
 
     int HealthPercent()
     {
@@ -1045,6 +1089,26 @@ public sealed class NpcScriptRunner
 
         // A collision item (Alien Mine 287850) fires its OnEnter on whoever steps onto it, as a placed one does.
         spawns.SpawnScriptedItem(item, at, facing, TimeSpan.FromSeconds(op.D & ~NpcScriptCompiler.WorldItemAt));
+    }
+
+    /// <summary>
+    /// <see cref="ScriptOpCode.OpenRaidShip"/>: the city raid ship of this director's raid group, its door at the offset
+    /// in the NPC's frame (or at the NPC).
+    /// </summary>
+    void DoOpenRaidShip(ScriptOp op)
+    {
+        Playfield? playfield = _npc.Playfield;
+        string? mission = StringValue(op.A);
+        if (playfield == null || string.IsNullOrEmpty(mission))
+            return;
+        Vector3 at = _npc.Position;
+        if (VectorValue(op.B) is Vector3 offset)
+        {
+            var turned = (Vector3)_npc.Rotation.RotateVector3(offset);
+            at = new Vector3(at.x + turned.x, at.y + turned.y, at.z + turned.z);
+        }
+
+        playfield.GetService<Cities.CityService>()?.OpenRaidShip(_npc, at, mission, TimeSpan.FromSeconds(op.C), op.D);
     }
 
     /// <summary>The Set function type (0xCF22): the effect identity type of a SetStat Show.</summary>
@@ -1346,7 +1410,8 @@ public sealed class NpcScriptRunner
         if (playfield == null || (ownerDead && !InDeathHandler))
             return;
 
-        if (_npc.ScriptSpawnDepth >= MaxSpawnDepth)
+        // A room-frame item ladder's NPC is as many generations deep as its ladder is long; its own adds count from it.
+        if (_npc.ScriptSpawnDepth >= MaxSpawnDepth && _npc.RoomItemSpawns == null)
         {
             WarnSpawnOnce("is " + MaxSpawnDepth + " SpawnNpc generations deep; its SpawnNpc is ignored");
             return;
@@ -1426,8 +1491,27 @@ public sealed class NpcScriptRunner
             try
             {
                 bool serverOnly = spec.ServerOnly;
+                int aggressiveness = spec.Aggressiveness;
+                RoomItemSpawns? room = spec.RoomItemSpawns
+                    ? new RoomItemSpawns(2.0 * Math.Atan2(_npc.Rotation.yf, _npc.Rotation.wf), Math.Max(0, aggressiveness),
+                        new HashSet<int>(spec.SkipItems ?? []))
+                    : null;
+                Vector3 origin = at;
                 add = spawns.SpawnMob(template, at, _npc.Rotation, level, SpawnSource.Script, spawnHash: spawnHash,
-                    configure: serverOnly ? npc => npc.ServerOnly = true : null);
+                    configure: serverOnly || aggressiveness >= 0 || room != null
+                        ? npc =>
+                        {
+                            if (serverOnly)
+                                npc.ServerOnly = true;
+                            if (aggressiveness >= 0)
+                                npc.Stats.Set(CharacterStat.BreedHostility, aggressiveness);
+                            if (room != null)
+                            {
+                                npc.RoomItemSpawns = room;
+                                npc.ItemSpawnOrigin = origin;
+                            }
+                        }
+                        : null);
             }
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
             {
@@ -1583,7 +1667,7 @@ public sealed class NpcScriptRunner
             }
 
             MarkFired(i, now);
-            long due = now + handler.Filter2;
+            long due = now + Scaled(handler.Filter2);
             _addDied.Add(new PendingAddDied(due, i));
             if (due < _addDiedWakeMs)
                 _addDiedWakeMs = due;

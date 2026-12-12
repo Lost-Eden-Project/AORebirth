@@ -1119,6 +1119,9 @@ namespace ZoneEngine_New.Core.Inventory
         /// Leaving the playfield is one-way: it clears any stored proxy return door. A move within the playfield keeps
         /// it, so an interior's exit still leads back out after an in-room teleport (Bio MARE's Emergency Exit).
         /// </summary>
+        /// <summary>How far above a vetoed landing's safe position the floor under it is looked for.</summary>
+        const double SafeLandingLift = 1.0;
+
         static bool Teleport(Player player, ItemSpell spell)
         {
             if (player.Session == null || player.Playfield == null)
@@ -1166,8 +1169,12 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 Vector3 local = source.SnapFeetToFloor(new Vector3(x, y, z));
                 // The Exit Device's (1, 0, 1) is in no room: the client vetoes it to the middle of room 0.
+                // GetSafePos stands at the room's tile floor height; a room whose mesh floor is above its tiles (a city
+                // raid ship's start room, 2026-12-12: the player landed in the floor) puts the feet on the mesh.
                 if (source is AcgDungeonPlayfield dungeon && dungeon.TryVetoLanding(local, out Vector3 safe))
-                    local = safe;
+                    local = source.TrySnapFeetToFloor(new Vector3(safe.x, safe.y + SafeLandingLift, safe.z), out Vector3 floor)
+                        ? floor
+                        : safe;
 
                 FinishSamePlayfieldMove(player, source, local, heading: null, source.Identity.Instance);
                 return true;

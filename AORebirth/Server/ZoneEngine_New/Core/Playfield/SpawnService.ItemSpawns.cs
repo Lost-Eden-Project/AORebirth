@@ -27,12 +27,33 @@ namespace ZoneEngine_New.Core.Playfield
     /// offset is on world axes from the spawner; a death spawn starts on the killer when it may attack them. The mode
     /// (0 heal towers, 2 death spawns, 10 room fill) decides only the heading; arguments 5 and 8 are not read.
     /// </summary>
+    /// <summary>
+    /// Equipment spawns placed in a room's frame, as the alien ships' officers chain into each other (AI2_FP_1_001 on a
+    /// Fighter Pilot brings the Squadron Leader 60 s after its death at [9, 0, -15]; captures 2026-12-05: 59 s, at that
+    /// spot whatever spot the Fighter Pilot died on). An NPC carrying one measures its item offsets from where it was
+    /// spawned (<see cref="NpcCharacter.ItemSpawnOrigin"/>), turned by <paramref name="FrameYaw"/>; waits argument 7 in
+    /// seconds (argument 6 in milliseconds when 7 is 0), times the playfield's script time percent; faces argument 5 in
+    /// degrees, turned with the frame; and passes the frame to its spawns, which are at least
+    /// <paramref name="Aggressiveness"/> aggressive. Items in <paramref name="SkipItems"/> (low ids) do not run.
+    /// </summary>
+    public sealed record RoomItemSpawns(double FrameYaw, int Aggressiveness, IReadOnlySet<int> SkipItems);
+
     public sealed partial class SpawnService
     {
         /// <summary>Spawns waiting for their delay on this playfield; more are dropped with a warning.</summary>
         const int MaxPendingItemSpawns = 256;
 
         const int MaxItemSpawnDelayMs = 60_000;
+
+        /// <summary>The longest wait a room-frame item spawn takes (AI2_FC_2_001's Admiral wave: 300 s).</summary>
+        const int MaxRoomItemSpawnDelayMs = 600_000;
+
+        /// <summary>Room-frame item spawn generations: the ships' ladder is ten officers deep.</summary>
+        const int MaxRoomItemSpawnDepth = 24;
+
+        const int HeadingArgument = 5;
+
+        const int SecondsArgument = 7;
 
         const int LevelArgument = 1;
 
@@ -54,7 +75,8 @@ namespace ZoneEngine_New.Core.Playfield
             Quaternion Heading,
             NpcCharacter Spawner,
             bool NeedsLiveSpawner,
-            Identity Enemy);
+            Identity Enemy,
+            RoomItemSpawns? Room = null);
 
         /// <summary>
         /// Queues every DelayedSpawnNpc on <paramref name="npc"/>'s equipment for <paramref name="trigger"/>. Spawn items
@@ -66,15 +88,16 @@ namespace ZoneEngine_New.Core.Playfield
         public void ScheduleEquipmentSpawns(NpcCharacter npc, EventType trigger, Character? enemy = null)
         {
             ArgumentNullException.ThrowIfNull(npc);
+            RoomItemSpawns? room = npc.RoomItemSpawns;
             if (npc.Pet != null || npc.SpawnSource == SpawnSource.Summoned
-                || npc.ScriptSpawnDepth >= NpcScripts.NpcScriptRunner.MaxSpawnDepth)
+                || npc.ScriptSpawnDepth >= (room != null ? MaxRoomItemSpawnDepth : NpcScripts.NpcScriptRunner.MaxSpawnDepth))
                 return;
 
             List<Item> items = _spawnItems;
             items.Clear();
             foreach (KeyValuePair<int, Item> slot in npc.Equipment.EnumerateSlots())
             {
-                if (HasSpawn(slot.Value, trigger))
+                if (HasSpawn(slot.Value, trigger) && (room == null || !room.SkipItems.Contains(slot.Value.LowId)))
                     items.Add(slot.Value);
             }
 
@@ -165,19 +188,40 @@ namespace ZoneEngine_New.Core.Playfield
                 int level = levelled.TryReadInt(LevelArgument, out int argument) && argument > 0
                     ? argument
                     : Math.Max(1, npc.Stats.GetOrOne(CharacterStat.Level));
-                // World axes, not the spawner's frame: Master of Biological Metamorphoses faced -90 degrees with its
-                // conduits at world x +/-19, and the cocoons stood at the item offsets on world axes (captures 2026-11-09).
-                var at = new Vector3(npc.Position.x + ReadNumber(spell, 2), npc.Position.y + ReadNumber(spell, 3), npc.Position.z + ReadNumber(spell, 4));
-                int delay = spell.TryReadInt(DelayArgument, out int ms) ? Math.Clamp(ms, 0, MaxItemSpawnDelayMs) : 0;
+                RoomItemSpawns? room = npc.RoomItemSpawns;
+                Vector3 at;
+                int delay;
+                Quaternion heading;
+                if (room != null)
+                {
+                    var turned = (Vector3)YawHeading(room.FrameYaw).RotateVector3(
+                        new Vector3(ReadNumber(spell, 2), ReadNumber(spell, 3), ReadNumber(spell, 4)));
+                    Vector3 origin = npc.ItemSpawnOrigin;
+                    at = new Vector3(origin.x + turned.x, origin.y + turned.y, origin.z + turned.z);
+                    long wait = spell.TryReadInt(SecondsArgument, out int seconds) && seconds > 0 ? seconds * 1000L
+                        : spell.TryReadInt(DelayArgument, out int roomMs) ? roomMs : 0;
+                    int percent = _playfield is AcgDungeonPlayfield acg ? acg.ScriptTimePercent : 100;
+                    delay = (int)Math.Clamp(wait * percent / 100, 0, MaxRoomItemSpawnDelayMs);
+                    double degrees = spell.TryReadInt(HeadingArgument, out int yaw) ? yaw : 0;
+                    heading = YawHeading(room.FrameYaw + degrees * Math.PI / 180.0);
+                }
+                else
+                {
+                    // World axes, not the spawner's frame: Master of Biological Metamorphoses faced -90 degrees with its
+                    // conduits at world x +/-19, and the cocoons stood at the item offsets on world axes (captures 2026-11-09).
+                    at = new Vector3(npc.Position.x + ReadNumber(spell, 2), npc.Position.y + ReadNumber(spell, 3), npc.Position.z + ReadNumber(spell, 4));
+                    delay = spell.TryReadInt(DelayArgument, out int ms) ? Math.Clamp(ms, 0, MaxItemSpawnDelayMs) : 0;
 
-                // Heading, as the captures show it, never the spawner's: mode 0 (the heal towers) stands at heading 0
-                // whatever way its boss faces; mode 10 (room fill cocoons) and mode 2 (a cocoon's hatchling) each get
-                // their own random yaw.
-                Quaternion heading = spell.TryReadInt(ModeArgument, out int mode) && mode != 0
-                    ? YawHeading(Random.Shared.NextDouble() * Math.PI * 2.0)
-                    : new Quaternion(0, 0, 0, 1);
+                    // Heading, as the captures show it, never the spawner's: mode 0 (the heal towers) stands at heading 0
+                    // whatever way its boss faces; mode 10 (room fill cocoons) and mode 2 (a cocoon's hatchling) each get
+                    // their own random yaw.
+                    heading = spell.TryReadInt(ModeArgument, out int mode) && mode != 0
+                        ? YawHeading(Random.Shared.NextDouble() * Math.PI * 2.0)
+                        : new Quaternion(0, 0, 0, 1);
+                }
+
                 _pendingItemSpawns.Add(new PendingItemSpawn(now + delay, hash, level, at, heading, npc,
-                    NeedsLiveSpawner: trigger != EventType.OnTerminate, enemy?.Identity ?? Identity.None));
+                    NeedsLiveSpawner: trigger != EventType.OnTerminate, enemy?.Identity ?? Identity.None, room));
             }
 
             return true;
@@ -236,7 +280,7 @@ namespace ZoneEngine_New.Core.Playfield
                     continue;
 
                 // Read now, not when queued: an OnWear entry is queued inside SpawnMob, before the caller sets it.
-                if (spawner.ScriptSpawnDepth >= NpcScripts.NpcScriptRunner.MaxSpawnDepth)
+                if (spawner.ScriptSpawnDepth >= (pending.Room != null ? MaxRoomItemSpawnDepth : NpcScripts.NpcScriptRunner.MaxSpawnDepth))
                     continue;
 
                 int level = pending.Level;
@@ -247,7 +291,17 @@ namespace ZoneEngine_New.Core.Playfield
                 NpcCharacter add;
                 try
                 {
-                    add = SpawnMob(template, pending.At, pending.Heading, level, SpawnSource.ItemSpawn, spawnHash: pending.Hash);
+                    // Set before the NPC's script starts: its Spawned handler may ask If RoomItemSpawns.
+                    RoomItemSpawns? frame = pending.Room;
+                    Vector3 origin = pending.At;
+                    add = SpawnMob(template, pending.At, pending.Heading, level, SpawnSource.ItemSpawn, spawnHash: pending.Hash,
+                        configure: frame == null ? null : npc =>
+                        {
+                            npc.RoomItemSpawns = frame;
+                            npc.ItemSpawnOrigin = origin;
+                            if (npc.Stats.GetOrZero(CharacterStat.BreedHostility) < frame.Aggressiveness)
+                                npc.Stats.Set(CharacterStat.BreedHostility, frame.Aggressiveness);
+                        });
                 }
                 catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
                 {

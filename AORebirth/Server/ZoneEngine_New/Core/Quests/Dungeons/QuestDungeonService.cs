@@ -956,6 +956,10 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 return (live, null, null);
             }
 
+            // A dungeon no quest stands behind (a city raid ship) says itself where its logins go.
+            if (OtherDungeonLogin?.Invoke(storedPlayfield) is { } other)
+                return other;
+
             if (questId.Length > 0 && TryGetDungeon(questId, out CachedDungeon dungeon)
                 && _entrances.Current.TryGetByIdentity(unchecked((uint)dungeon.Parameters.EntranceType), unchecked((uint)dungeon.Parameters.EntranceInstance), out MissionEntrancePlacement entrance))
             {
@@ -991,6 +995,12 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             PlayfieldAdmission respawnAdmission = AcquireForLogin(playfields, respawn.PlayfieldId, respawnAt);
             return (respawnAdmission.Playfield, respawnAt, respawnAdmission);
         }
+
+        /// <summary>
+        /// Login inside a quest dungeon id that no quest owns and that is not live here: the service that made it (city
+        /// raid ships) returns where the character goes, or null when the id is not one of its own.
+        /// </summary>
+        internal Func<int, (Playfield Playfield, Vector3? Position, PlayfieldAdmission? Admission)?>? OtherDungeonLogin { get; set; }
 
         /// <summary>A login moved out of a dungeon to a playfield another zone instance runs: it must log in there.</summary>
         static PlayfieldAdmission AcquireForLogin(PlayfieldManager playfields, int playfieldId, Vector3 position)

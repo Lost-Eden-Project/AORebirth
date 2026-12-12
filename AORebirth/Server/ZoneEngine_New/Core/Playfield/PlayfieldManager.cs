@@ -1062,7 +1062,7 @@ namespace ZoneEngine_New.Core.Playfield
             Func<Player, MissionObjectiveItem, bool>? collectObjective = null,
             ZoneEngine_New.Core.Quests.Dungeons.MissionNpcObjectiveBinding? npcObjective = null,
             ZoneEngine_New.Core.Quests.Dungeons.DungeonKills? kills = null, bool spawnNpcObjective = true,
-            ZoneEngine_New.Core.Quests.Dungeons.MissionChestPopulation? chestPopulation = null)
+            ZoneEngine_New.Core.Quests.Dungeons.MissionChestPopulation? chestPopulation = null, int scriptTimePercent = 100)
         {
             ArgumentNullException.ThrowIfNull(questId);
             ArgumentNullException.ThrowIfNull(layout);
@@ -1084,7 +1084,10 @@ namespace ZoneEngine_New.Core.Playfield
             QuestDungeonPlayfield created = new(playfieldId, questId, layout, entrance, targetHash, quality, _logger.CreateForPlayfield(playfieldId),
                 _router, this, _playerHydrator, _gameData, _items, _hashItems, _inventoryRepository, _instanceIds,
                 _inventoryMoves, _inventoryFlush, _trades, _characterSnapshot, _metricsRegistry, _shopDao, objectiveItem, collectObjective, npcObjective,
-                kills, spawnNpcObjective, chestPopulation);
+                kills, spawnNpcObjective, chestPopulation)
+            {
+                ScriptTimePercent = scriptTimePercent
+            };
             try
             {
                 ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.build", playfieldId);

@@ -134,6 +134,15 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>SpawnNpc generations behind this NPC: 0 for a placed or hash-spawned NPC, 1 for its adds, and so on.</summary>
         public int ScriptSpawnDepth { get; set; }
 
+        /// <summary>
+        /// Set when this NPC's equipment spawns are placed in a room's frame (SpawnNpc RoomItemSpawns, and every NPC those
+        /// spawns bring in after it); null for every other NPC. See <see cref="ZoneEngine_New.Core.Playfield.RoomItemSpawns"/>.
+        /// </summary>
+        public ZoneEngine_New.Core.Playfield.RoomItemSpawns? RoomItemSpawns { get; set; }
+
+        /// <summary>Where this NPC was spawned: the point its <see cref="RoomItemSpawns"/> offsets are measured from.</summary>
+        public AORebirth.Core.Vector.Vector3 ItemSpawnOrigin { get; set; }
+
         /// <summary>Milliseconds this NPC outlives its <see cref="ScriptOwner"/>'s death, reset or despawn; -1 when independent of it.</summary>
         public int OwnerDespawnDelayMs { get; set; } = -1;
 

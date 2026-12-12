@@ -245,7 +245,10 @@
             "LevelPercent": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Spawn level as a percent of the owner's level, rounded, at least 1. Not with Level." },
             "JoinFight": { "type": "boolean", "default": true, "description": "The spawn takes the owner's current target as its first hate." },
             "AttackOwner": { "type": "boolean", "default": false, "description": "The spawn goes for the NPC that spawned it: that NPC is its first hate and target (in place of JoinFight), as Alappaa's ambush waves go for Sheila Marlene. The owner fights back and can be killed." },
-            "Tag": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Names the spawns for the owner's AddDied handlers (case-sensitive, program-local); several SpawnNpc may share one." }
+            "Tag": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Names the spawns for the owner's AddDied handlers (case-sensitive, program-local); several SpawnNpc may share one." },
+            "Aggressiveness": { "type": "integer", "minimum": 0, "maximum": 255, "description": "The spawn's Aggressiveness (BreedHostility, stat 204): above 0 it attacks players on sight. Unset keeps its template's." },
+            "RoomItemSpawns": { "type": "boolean", "default": false, "description": "The spawn's equipment spawns (DelayedSpawnNpc), and those of every NPC they bring in after it, are placed in this NPC's frame: offsets from where each spawner was spawned, turned with this NPC; the item's wait in seconds (argument 7, else argument 6 in ms) times the ship's script time percent; its heading (argument 5, degrees); at least this spawn's Aggressiveness. An alien ship's officers' ladder runs on their death items this way." },
+            "SkipItems": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "description": "With RoomItemSpawns: equipment spawn items (low ids) the spawn does not run." }
           }
         },
         "CastNano": {
@@ -341,6 +344,21 @@
             "Radius": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Metres, edge to edge, from the NPC." }
           }
         },
+        "OpenRaidShip": {
+          "type": "object",
+          "description": "A city raid won: the raid group (the team of the player who started the raid this NPC directs, everyone of it on the playfield) gets Mission's alien ship, its door at Offset standing LifetimeSeconds. Nothing opens when fewer than MinMembers are there. The ship's level is the group's average, at least 75% of its highest. Does not block.",
+          "additionalProperties": false,
+          "required": ["Mission", "LifetimeSeconds"],
+          "properties": {
+            "Mission": { "type": "string", "minLength": 1, "description": "A Missions.json entry whose Dungeon is the ship (cityRaidShip)." },
+            "Offset": {
+              "description": "The door's place relative to the NPC, in its frame (x right, y up, z ahead): [x, y, z] or a $Vector3 param. At the NPC when left out.",
+              "oneOf": [ { "$ref": "#/$defs/vector3" }, { "$ref": "#/$defs/paramRef" } ]
+            },
+            "LifetimeSeconds": { "type": "integer", "minimum": 1, "maximum": 21600, "description": "How long the door stands." },
+            "MinMembers": { "type": "integer", "minimum": 1, "default": 1, "description": "Raid group members on the playfield needed for a ship." }
+          }
+        },
         "CompleteQuest": {
           "type": "object",
           "description": "Completes the Quests.json step Hash, as an NPC turn-in does (reward, mission bit, NextStep given), for every living player of the same playfield instance within Radius metres, edge to edge, who holds it active. Players without the step are left alone. Does not block. A Death handler may complete; any other handler does nothing once the NPC is dead.",
@@ -416,7 +434,7 @@
         "AddVar": { "$ref": "#/$defs/varOp" },
         "If": {
           "type": "object",
-          "description": "Jumps to Goto when the condition holds. One of: Var with Eq/Ne/Lt/Gt, HealthBelow, HasTarget, Chance, GroupSizeAtLeast (with Range), ControllerChargeBelow.",
+          "description": "Jumps to Goto when the condition holds. One of: Var with Eq/Ne/Lt/Gt, HealthBelow, HasTarget, Chance, GroupSizeAtLeast (with Range), PlayerWithin, RoomItemSpawns, ControllerChargeBelow.",
           "additionalProperties": false,
           "required": ["Goto"],
           "properties": {
@@ -431,7 +449,9 @@
             "Chance": { "type": "integer", "minimum": 0, "maximum": 100 },
             "GroupSizeAtLeast": { "type": "integer", "minimum": 1, "description": "The raid group has at least this many members alive within Range metres." },
             "Range": { "type": "integer", "minimum": 1, "default": 150, "description": "GroupSizeAtLeast only." },
-            "ControllerChargeBelow": { "type": "integer", "minimum": 1, "maximum": 100, "description": "The charge of the city controller nearest the NPC is below this percent." }
+            "ControllerChargeBelow": { "type": "integer", "minimum": 1, "maximum": 100, "description": "The charge of the city controller nearest the NPC is below this percent." },
+            "RoomItemSpawns": { "const": true, "description": "The NPC places its equipment spawns in a room's frame: a SpawnNpc RoomItemSpawns spawn, or an NPC its item spawns brought in (an alien ship's officers' ladder)." },
+            "PlayerWithin": { "type": "integer", "minimum": 1, "maximum": 500, "description": "A living player on the NPC's playfield stands within this many metres across the ground and within 20 m up or down (not on another floor)." }
           }
         },
         "Goto": { "type": "string", "minLength": 1 },
@@ -518,7 +538,7 @@
       "properties": {
         "Playfield": { "type": "integer" },
         "Hash": { "type": "string", "minLength": 1 },
-        "Feature": { "type": "string", "enum": ["NoCombat", "NoMove", "Wander", "Guard", "Boss", "Social", "Summoner", "SpawnsExitDevice", "SpawnsExitPortal", "NoXp", "HealsSpawner"] },
+        "Feature": { "type": "string", "enum": ["NoCombat", "NoMove", "Wander", "Guard", "Boss", "Social", "Summoner", "SpawnsExitDevice", "SpawnsExitPortal", "NoXp", "HealsSpawner", "RaidShipCrew"] },
         "SpawnPoint": { "type": "string", "pattern": "^[^@\\s]+@-?[0-9]+(\\.[0-9]+)?,-?[0-9]+(\\.[0-9]+)?,-?[0-9]+(\\.[0-9]+)?(#[0-9]+)?$" },
         "NpcKey": { "type": "string", "minLength": 1 },
         "Args": {
