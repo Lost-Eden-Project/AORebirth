@@ -1626,6 +1626,9 @@ namespace ZoneEngine_New.Core.Entities
             GameplayXp xpRules = playfield.GetService<GameplaySettings>()?.Xp ?? new GameplayXp();
             IGameData gameData = playfield.GetRequiredService<IGameData>();
             DynelRegistry registry = playfield.GetRequiredService<DynelRegistry>();
+            // Gameplay.json xp.alienPlayfieldPercent: this playfield's (or the resource a team copy or proxy instance
+            // copies) worth of the solo alien XP, before the damage share and the team split.
+            double playfieldPercent = xpRules.AlienPercentFor(playfield.Identity.Instance, playfield.ResourceId);
             AORebirth.Modules.Events.StatChangeSource victim = Modules.ModuleHooks.SourceOf(this);
             List<GroupShare> shares = _killRewards.DivideByGroup(
                 AlienShareBasis,
@@ -1649,7 +1652,7 @@ namespace ZoneEngine_New.Core.Entities
                     // configured minimum, solo or in a team.
                     if (IsGreyFor(recipient, monsterLevel, gameData))
                         continue;
-                    long solo = SoloAlienXp(recipient.Stats.GetOrOne(CharacterStat.Level), monsterLevel);
+                    long solo = (long)(SoloAlienXp(recipient.Stats.GetOrOne(CharacterStat.Level), monsterLevel) * playfieldPercent / 100);
                     // NOTE: Gameplay.json xp.teamMemberPercent is a stand-in table, not live's team XP rule.
                     long amount = (long)(solo * share.Amount / AlienShareBasis * xpRules.MemberPercent(recipients.Count) / 100);
                     amount = Math.Max(amount, xpRules.AlienMinimumXp);
@@ -3449,7 +3452,11 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// Requirement leaves a stat value cannot answer, read from this character's NCU: HasRunningNano /
         /// HasNotRunningNano (Value = nano id) and HasRunningNanoLine / HasNotRunningNanoLine (Value = nano line,
-        /// matched against the running buff's strain). Null leaves every other leaf to the stat comparison.
+        /// matched against the running buff's strain); its kind: IsNpc (an <see cref="NpcCharacter"/>, pets included,
+        /// never a player; the area mezz 223444 and Slithering Chaos 304905 "IsNpc, Not" pick their recipients with it);
+        /// and its fight: IsFighting is <see cref="IsInCombat"/>, attacking something or being attacked (Forget Me!
+        /// 273383's area child). Their Value (2 in items.dat) carries nothing. Null leaves every other leaf to the stat
+        /// comparison.
         /// </summary>
         public virtual bool? ResolveRequirement(ItemRequirement requirement)
         {
@@ -3467,6 +3474,8 @@ namespace ZoneEngine_New.Core.Entities
                 Operator.HasNotRunningNano => !_buffs.Any(buff => buff.Id == value),
                 Operator.HasRunningNanoLine => _buffs.Any(buff => buff.NanoStrain == value),
                 Operator.HasNotRunningNanoLine => !_buffs.Any(buff => buff.NanoStrain == value),
+                Operator.IsNpc => this is NpcCharacter,
+                Operator.IsFighting => IsInCombat,
                 // Value = nano id among this character's uploaded nanos (a nano crystal's ToUse: HasNotFormula).
                 Operator.HasFormula => UploadedNanoIds.Contains(value),
                 Operator.HasNotFormula => !UploadedNanoIds.Contains(value),

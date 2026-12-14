@@ -582,6 +582,7 @@ namespace ZoneEngine_New.Core.Loot
                 Quality = item.Quality,
                 Count = item.StackCount
             });
+            _playfield.GetService<VicinityChatRelay>()?.AnnounceLoot(player, chest, item);
             return true;
         }
 

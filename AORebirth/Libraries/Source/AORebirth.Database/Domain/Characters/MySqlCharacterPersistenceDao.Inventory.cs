@@ -15,7 +15,7 @@ namespace AORebirth.Database.Domain.Characters
 
     public sealed partial class MySqlCharacterPersistenceDao
     {
-        private const string ItemColumns = "InstanceId,ContainerType,ContainerInstance,ContainerPlacement,ItemType,LowId,HighId,Quality,StackCount,Source";
+        private const string ItemColumns = "InstanceId,ContainerType,ContainerInstance,ContainerPlacement,ItemType,LowId,HighId,Quality,StackCount,Source,ExpiresAtUtcTicks";
 
         public IList<PersistedItemData> LoadCarriedItems(int characterId)
         {
@@ -62,7 +62,8 @@ namespace AORebirth.Database.Domain.Characters
         {
             return new PersistedItemData { InstanceId = r.GetInt32(0), ContainerType = r.GetInt32(1),
                 ContainerInstance = r.GetInt32(2), ContainerPlacement = r.GetInt32(3), ItemType = r.GetInt32(4),
-                LowId = r.GetInt32(5), HighId = r.GetInt32(6), Quality = r.GetInt32(7), StackCount = r.GetInt32(8), Source = r.GetInt32(9) };
+                LowId = r.GetInt32(5), HighId = r.GetInt32(6), Quality = r.GetInt32(7), StackCount = r.GetInt32(8), Source = r.GetInt32(9),
+                ExpiresAtUtcTicks = r.IsDBNull(10) ? (long?)null : r.GetInt64(10) };
         }
 
         public int LeaseItemInstanceIds(int count)
@@ -106,9 +107,10 @@ namespace AORebirth.Database.Domain.Characters
         private static void WriteItem(IDbConnection c, IDbTransaction t, PersistedItemData v)
         {
             if (v.InstanceId <= 0) throw new ArgumentOutOfRangeException(nameof(v), "Insert requires a pre-allocated InstanceId.");
-            Execute(c, t, "INSERT INTO item_instances (" + ItemColumns + ") VALUES (@Id,@Type,@Owner,@Slot,@ItemType,@Low,@High,@Quality,@Count,@Source)",
+            Execute(c, t, "INSERT INTO item_instances (" + ItemColumns + ") VALUES (@Id,@Type,@Owner,@Slot,@ItemType,@Low,@High,@Quality,@Count,@Source,@Expires)",
                 "@Id", v.InstanceId, "@Type", v.ContainerType, "@Owner", v.ContainerInstance, "@Slot", v.ContainerPlacement,
-                "@ItemType", v.ItemType, "@Low", v.LowId, "@High", v.HighId, "@Quality", v.Quality, "@Count", v.StackCount, "@Source", (byte)v.Source);
+                "@ItemType", v.ItemType, "@Low", v.LowId, "@High", v.HighId, "@Quality", v.Quality, "@Count", v.StackCount, "@Source", (byte)v.Source,
+                "@Expires", (object)v.ExpiresAtUtcTicks ?? DBNull.Value);
         }
 
         private static void WriteItemLocation(IDbConnection c, IDbTransaction t, ItemLocationData v, int placement)

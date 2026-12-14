@@ -1,0 +1,1 @@
+- Fixed: when the team leader (or the player who pulled the mission) deletes a team mission, it ends for the whole team: everyone inside is returned to the entrance and the mission leaves every member's journal.

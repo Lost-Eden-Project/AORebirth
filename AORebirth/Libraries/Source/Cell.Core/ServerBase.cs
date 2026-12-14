@@ -57,6 +57,11 @@ namespace Cell.Core
         private readonly byte[] udpBuffer = new byte[1024];
         private System.Threading.Timer _admissionSweep;
 
+        /// <summary>Per address, the Stopwatch timestamp of the last per-address refusal warned about (one a minute).</summary>
+        private readonly Dictionary<IPAddress, long> _refusalWarnedAt = new Dictionary<IPAddress, long>();
+        private const int RefusalWarnIntervalSeconds = 60;
+        private const int RefusalWarnTableLimit = 4096;
+
         /// <summary>Most TCP clients held at once; further connections are closed at accept. 0 = unlimited.</summary>
         public int MaxConnections { get; set; }
 
@@ -639,7 +644,17 @@ namespace Cell.Core
                 // Refuse before a client object and its receive buffer exist.
                 if (!HasCapacityFor(address))
                 {
-                    log.Debug("Refused connection from {0}: connection limit reached", address);
+                    // Operators see the first refusal of an address each minute; a flood logs once, not per socket.
+                    if (ShouldWarnRefusal(address))
+                    {
+                        log.Warn("Refused connection from {0}: connection limit reached (per address {1}, total {2}); raise {3} for players sharing an address",
+                            address, MaxConnectionsPerAddress, MaxConnections, MaxConnectionsPerAddressVariable);
+                    }
+                    else
+                    {
+                        log.Debug("Refused connection from {0}: connection limit reached", address);
+                    }
+
                     CloseRefused(accepted);
                     return;
                 }
@@ -684,6 +699,51 @@ namespace Cell.Core
 #else
                 LogManager.GetLogger(CellDef.CORE_LOG_FNAME).FatalException(Resources.FatalAsyncAccept, e);
 #endif
+            }
+        }
+
+        /// <summary>True for the first refusal of <paramref name="address"/> in a minute.</summary>
+        private bool ShouldWarnRefusal(IPAddress address)
+        {
+            if (address == null)
+            {
+                return true;
+            }
+
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            long interval = System.Diagnostics.Stopwatch.Frequency * RefusalWarnIntervalSeconds;
+            lock (_refusalWarnedAt)
+            {
+                long last;
+                if (_refusalWarnedAt.TryGetValue(address, out last) && now - last < interval)
+                {
+                    return false;
+                }
+
+                if (_refusalWarnedAt.Count >= RefusalWarnTableLimit)
+                {
+                    List<IPAddress> expired = new List<IPAddress>();
+                    foreach (KeyValuePair<IPAddress, long> entry in _refusalWarnedAt)
+                    {
+                        if (now - entry.Value >= interval)
+                        {
+                            expired.Add(entry.Key);
+                        }
+                    }
+
+                    foreach (IPAddress key in expired)
+                    {
+                        _refusalWarnedAt.Remove(key);
+                    }
+
+                    if (_refusalWarnedAt.Count >= RefusalWarnTableLimit)
+                    {
+                        _refusalWarnedAt.Clear();
+                    }
+                }
+
+                _refusalWarnedAt[address] = now;
+                return true;
             }
         }
 
@@ -737,7 +797,17 @@ namespace Cell.Core
             return true;
         }
 
-        // Drops connections that never authenticated in time.
+        /// <summary>
+        /// Whether an admitted <paramref name="client"/> has sat idle long enough for the sweep to disconnect it. The base
+        /// never drops an admitted connection; a listener whose admitted clients can go stale (the login server's character
+        /// select) overrides it. Called under the client lock, every sweep, so it must be cheap and must not disconnect.
+        /// </summary>
+        protected virtual bool IsAdmittedIdle(ClientBase client)
+        {
+            return false;
+        }
+
+        // Drops connections that never authenticated in time, and admitted ones the listener finds idle.
         private void SweepClients(object state)
         {
             try
@@ -748,11 +818,6 @@ namespace Cell.Core
                 }
 
                 int timeout = AdmissionTimeoutSeconds;
-                if (timeout <= 0)
-                {
-                    return;
-                }
-
                 List<IClient> stale = null;
                 lock (_clients)
                 {
@@ -764,7 +829,8 @@ namespace Cell.Core
                             continue;
                         }
 
-                        if (!clientBase.IsAdmitted && clientBase.SecondsSinceAccept > timeout)
+                        if ((!clientBase.IsAdmitted && timeout > 0 && clientBase.SecondsSinceAccept > timeout)
+                            || (clientBase.IsAdmitted && IsAdmittedIdle(clientBase)))
                         {
                             if (stale == null)
                             {

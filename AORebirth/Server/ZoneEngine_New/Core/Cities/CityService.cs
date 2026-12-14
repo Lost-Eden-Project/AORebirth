@@ -778,8 +778,10 @@ namespace ZoneEngine_New.Core.Cities
                 return;
             }
 
-            int side = item.GetStat(CharacterStat.Side);
-            if (side != AnySide && side != player.Stats.GetOrZero(CharacterStat.Side, StatDetail.Base))
+            // An item without a Side stat is every side's, as the client takes it (Park Bench 254887, Party Tent 297192, the
+            // named statues): only a Side the item carries binds it, Neutral (0) included.
+            if (item.Definition.Stats.TryGetValue(CharacterStat.Side, out int side)
+                && side != AnySide && side != player.Stats.GetOrZero(CharacterStat.Side, StatDetail.Base))
             {
                 SendText(player, "This house can not be built by your side.");
                 return;

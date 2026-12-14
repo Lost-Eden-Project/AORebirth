@@ -57,42 +57,32 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// SpawnItem's mint: of every leaf family reachable from <paramref name="hash"/>, the one that reaches the
-        /// highest QL at or below <paramref name="desiredQuality"/>, random among families tied at that QL. A QL-range
-        /// family reaches the request itself when it spans it, else its top QL. False when every family starts above
-        /// the request.
+        /// SpawnItem's mint for the row's QL window <paramref name="minQuality"/>..<paramref name="maxQuality"/> (the max
+        /// scales with the casting item's QL). A hash not flagged SpawnAll mints one item by
+        /// <see cref="TryRollSpawnItemIds"/>: a category gives any of its families the window allows, not only the ones
+        /// reaching the top of it (the Grid Armor Mk I disc 4P3X at QL 60 under INDI, asked at QL 80 by Personal Safe 156695);
+        /// a leaf family gives its highest QL at or below the max. When no family is in the window, the hash's only template
+        /// at its own QL (<see cref="TryMintOnlyTemplate"/>: the Tuning Units ask QL 1 of a QL 200 unit). A SpawnAll category
+        /// mints one item per leaf family reachable from it, each at its highest QL at or below <paramref name="maxQuality"/>;
+        /// a leaf starting above the request mints at its lowest QL (Soldier Nanoprogram Container 248265 asks QL 1 for its
+        /// QL 1-7 crystals). Appends to <paramref name="into"/>.
         /// </summary>
-        public bool TryMintHighestUpTo(string hash, int desiredQuality, ItemSource source, out Item item)
-        {
-            item = null!;
-            if (!TryRollHighestUpTo(hash, desiredQuality, out int lowId, out int highId, out int quality))
-                return false;
-
-            item = _items.CreateWithNewInstance(lowId, highId, quality, source);
-            return true;
-        }
-
-        /// <summary>
-        /// SpawnItem's mint for a hash that may be flagged SpawnAll: a SpawnAll category mints one item per leaf family
-        /// reachable from it, each at its highest QL at or below <paramref name="desiredQuality"/>; a leaf starting above
-        /// the request mints at its lowest QL (Soldier Nanoprogram Container 248265 asks QL 1 for its QL 1-7 crystals). Any other hash, a leaf included, mints one item by <see cref="TryMintHighestUpTo"/>,
-        /// or, when the request is below it, the hash's only template (<see cref="TryMintOnlyTemplate"/>).
-        /// Appends to <paramref name="into"/>.
-        /// </summary>
-        public void MintHighestUpToSpawns(string hash, int desiredQuality, ItemSource source, List<Item> into)
+        public void MintSpawnItem(string hash, int minQuality, int maxQuality, ItemSource source, List<Item> into)
         {
             ArgumentNullException.ThrowIfNull(into);
             if (string.IsNullOrEmpty(hash))
                 return;
 
+            int wanted = maxQuality < 1 ? 1 : maxQuality;
             if (!_gameData.IsSpawnAllItemHash(hash))
             {
-                if (TryMintHighestUpTo(hash, desiredQuality, source, out Item one) || TryMintOnlyTemplate(hash, source, out one))
+                if (TryRollSpawnItemIds(hash, Math.Clamp(minQuality, 1, wanted), wanted, out int lowId, out int highId, out int quality))
+                    into.Add(_items.CreateWithNewInstance(lowId, highId, quality, source));
+                else if (TryMintOnlyTemplate(hash, source, out Item one))
                     into.Add(one);
                 return;
             }
 
-            int wanted = desiredQuality < 1 ? 1 : desiredQuality;
             LeafRange[] leaves = _leafRanges.GetOrAdd(hash, BuildLeafRanges);
             for (int i = 0; i < leaves.Length; i++)
             {
@@ -101,6 +91,56 @@ namespace ZoneEngine_New.Core.Inventory
                 if (HashItemCatalog.TrySelectIds(leaf.Instance, reached, CatalogQuality, out int lowId, out int highId))
                     into.Add(_items.CreateWithNewInstance(lowId, highId, reached, source));
             }
+        }
+
+        /// <summary>
+        /// The ids and QL of the one item a SpawnItem row gives for a hash that is not SpawnAll: one leaf family under
+        /// <paramref name="hash"/>, picked level by level equally among the children holding a family whose QL range overlaps
+        /// <paramref name="minQuality"/>..<paramref name="maxQuality"/>, at <paramref name="maxQuality"/> clamped into that
+        /// range. The window binds Special families too: the row names its QLs, unlike a mob's level, so a fixed-QL item
+        /// above the window never comes out of it. False when no family under the hash is in the window.
+        /// </summary>
+        public bool TryRollSpawnItemIds(string hash, int minQuality, int maxQuality, out int lowId, out int highId, out int quality)
+        {
+            lowId = 0;
+            highId = 0;
+            quality = 0;
+            if (string.IsNullOrEmpty(hash))
+                return false;
+
+            int min = Math.Max(1, minQuality);
+            int max = Math.Max(min, maxQuality);
+            var instances = new List<HashInstance>();
+            _gameData.CollectHashSpawns(hash, instances, (_, child) => HasFamilyInWindow(child, min, max));
+            for (int i = 0; i < instances.Count; i++)
+            {
+                // A leaf hash is not filtered by the pick above; one row gives one item whatever the walk collected.
+                FamilySpan span = GetFamilySpan(instances[i]);
+                if (span.Min > span.Max || span.Max < min || span.Min > max)
+                    continue;
+
+                int reached = Math.Clamp(max, span.Min, span.Max);
+                if (HashItemCatalog.TrySelectIds(instances[i], reached, CatalogQuality, out lowId, out highId))
+                {
+                    quality = reached;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Some leaf family under <paramref name="hash"/> has a QL range overlapping <paramref name="min"/>..<paramref name="max"/>.</summary>
+        bool HasFamilyInWindow(string hash, int min, int max)
+        {
+            LeafRange[] leaves = _leafRanges.GetOrAdd(hash, BuildLeafRanges);
+            for (int i = 0; i < leaves.Length; i++)
+            {
+                if (leaves[i].Max >= min && leaves[i].Min <= max)
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -132,7 +172,12 @@ namespace ZoneEngine_New.Core.Inventory
             return true;
         }
 
-        /// <summary>The ids and QL <see cref="TryMintHighestUpTo"/> would mint, without creating an <see cref="Item"/>.</summary>
+        /// <summary>
+        /// Of every leaf family reachable from <paramref name="hash"/>, the one that reaches the highest QL at or below
+        /// <paramref name="desiredQuality"/>, random among families tied at that QL. A QL-range family reaches the request
+        /// itself when it spans it, else its top QL. False when every family starts above the request. Equipment loot's
+        /// fallback when no family is in its window (<see cref="TryRollInWindow"/>).
+        /// </summary>
         public bool TryRollHighestUpTo(string hash, int desiredQuality, out int lowId, out int highId, out int quality)
         {
             lowId = 0;

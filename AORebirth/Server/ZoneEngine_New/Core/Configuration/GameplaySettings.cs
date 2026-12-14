@@ -202,6 +202,13 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": xp.caps killXp, quest and research must be finite, non-negative percents.");
             if (Xp.NoKillXpNpcFamilies == null)
                 throw new InvalidDataException(path + ": xp.noKillXpNpcFamilies must be a list of NPCFamily values (it may be empty).");
+            if (Xp.AlienPlayfieldPercent == null)
+                throw new InvalidDataException(path + ": xp.alienPlayfieldPercent must be an object of playfield id to percent (or omitted).");
+            foreach ((int playfield, double percent) in Xp.AlienPlayfieldPercent)
+            {
+                if (playfield <= 0 || !double.IsFinite(percent) || percent < 0)
+                    throw new InvalidDataException(path + ": xp.alienPlayfieldPercent maps positive playfield ids to finite, non-negative percents.");
+            }
             if (Xp.DeathXpLossGraceLevel < 0)
                 throw new InvalidDataException(path + ": xp.deathXpLossGraceLevel must be 0 (every level can lose XP) or more.");
             if (Xp.DefaultXpPoolRecoveryPercent is < 0 or > 100)
@@ -1119,6 +1126,27 @@ namespace ZoneEngine_New.Core.Configuration
         /// 0 at about 1.5x the alien's level, well inside the levels the client still shows green.
         /// </summary>
         public int AlienMinimumXp { get; init; } = 150;
+
+        /// <summary>
+        /// Playfield id (or the resource a team copy or proxy instance copies) to the percent of the solo alien XP an alien
+        /// killed there is worth (team request #141: Sector 10, 4374, pays 120). It scales the solo formula before the
+        /// damage share and the team split; <see cref="AlienMinimumXp"/>, the XP modifier and the per-grant cap apply after
+        /// it, as everywhere. A playfield not listed pays 100.
+        /// </summary>
+        public Dictionary<int, double> AlienPlayfieldPercent { get; init; } = new();
+
+        /// <summary>
+        /// The <see cref="AlienPlayfieldPercent"/> of a kill on the playfield <paramref name="playfieldId"/> that copies
+        /// <paramref name="resourceId"/> (the same id for an ordinary playfield): the instance's own entry first, else its
+        /// resource's, else 100.
+        /// </summary>
+        public double AlienPercentFor(int playfieldId, int resourceId)
+        {
+            if (AlienPlayfieldPercent.TryGetValue(playfieldId, out double percent)
+                || AlienPlayfieldPercent.TryGetValue(resourceId, out percent))
+                return percent;
+            return 100;
+        }
 
         /// <summary>
         /// NPCFamily (455) values whose kills give no XP at all, not even the grey 1 XP. Family 0 is the guards and

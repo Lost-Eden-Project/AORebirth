@@ -81,13 +81,14 @@ namespace ZoneEngine_New.Core.Chat
         public static readonly byte[] TeamLootBlob = [0x07];
 
         /// <summary>
-        /// "<paramref name="looter"/> looted <paramref name="item"/> from <paramref name="corpse"/>.": to the looter's team
-        /// (Team Loot Messages) and to the players in say range of the corpse (Vicinity Loot Messages).
+        /// "<paramref name="looter"/> looted <paramref name="item"/> from <paramref name="source"/>.": an item taken from a
+        /// corpse or a chest (bug #823: chest loot was never told), to the looter's team (Team Loot Messages) and to the
+        /// players in say range of the source (Vicinity Loot Messages).
         /// </summary>
-        public void AnnounceLoot(Player looter, Corpse corpse, Inventory.Item item)
+        public void AnnounceLoot(Player looter, LootableDynel source, Inventory.Item item)
         {
-            ArgumentNullException.ThrowIfNull(corpse);
-            AnnounceLootLine(Helpers.ClientFeedback.LootedItemFrom, looter, corpse, corpse.Name, item);
+            ArgumentNullException.ThrowIfNull(source);
+            AnnounceLootLine(Helpers.ClientFeedback.LootedItemFrom, looter, source, SourceName(source), item);
         }
 
         /// <summary>
@@ -97,14 +98,16 @@ namespace ZoneEngine_New.Core.Chat
         public void AnnounceLootDeleted(Player player, LootableDynel source, Inventory.Item item)
         {
             ArgumentNullException.ThrowIfNull(source);
-            string sourceName = source switch
+            AnnounceLootLine(Helpers.ClientFeedback.DeletedItemFrom, player, source, SourceName(source), item);
+        }
+
+        static string SourceName(LootableDynel source)
+            => source switch
             {
                 Corpse corpse => corpse.Name,
                 Chest chest => chest.Name,
                 _ => string.Empty
             };
-            AnnounceLootLine(Helpers.ClientFeedback.DeletedItemFrom, player, source, sourceName, item);
-        }
 
         void AnnounceLootLine(int messageId, Player looter, LootableDynel source, string sourceName, Inventory.Item item)
         {
@@ -146,6 +149,9 @@ namespace ZoneEngine_New.Core.Chat
 
             if (!TryResolveRange(type, out float range))
                 return;
+            // A player's client sends say, whisper and shout; an emote line is an NPC script's (as before Emote had a range).
+            if (type == ChatMessageType.Emote && speaker is Player)
+                return;
 
             List<int> recipientIds = new List<int>();
             int senderId = speaker.Identity.Instance;
@@ -185,6 +191,7 @@ namespace ZoneEngine_New.Core.Chat
                     range = 1.5f;
                     return true;
                 case ChatMessageType.Say:
+                case ChatMessageType.Emote:
                     range = 10.0f;
                     return true;
                 case ChatMessageType.Shout:

@@ -1353,7 +1353,9 @@ namespace ZoneEngine_New.Core.Ai
         /// This NPC has not seen <paramref name="target"/>, a hated enemy, for leash.outOfSightSeconds (Gameplay.json)
         /// and it is further than outOfSightCloseRange: the NPC gives up on it. A route can still lead to a player who
         /// has run round many corners into a far part of a dungeon; without this the NPC followed it all the way. A
-        /// sighting, or the enemy coming close, starts the count again. Pets keep to their owner's fight.
+        /// sighting, or the enemy coming close, starts the count again. Pets keep to their owner's fight. A rooted or
+        /// stunned NPC cannot go looking, so while it is held the count does not run (bug #841: a rooted RK mission boss
+        /// out of sight evaded, shed the root and healed); it starts once the NPC can move again.
         /// </summary>
         bool LostFromSight(Character target)
         {
@@ -1364,7 +1366,7 @@ namespace ZoneEngine_New.Core.Ai
                 return false;
 
             DateTime now = DateTime.UtcNow;
-            if (Npc.GetEdgeDistanceTo(target) <= rules.OutOfSightCloseRange || Npc.HasLineOfSightTo(target))
+            if (Npc.IsRooted || Npc.GetEdgeDistanceTo(target) <= rules.OutOfSightCloseRange || Npc.HasLineOfSightTo(target))
             {
                 Hate.MarkSeen(target.Identity, now);
                 return false;

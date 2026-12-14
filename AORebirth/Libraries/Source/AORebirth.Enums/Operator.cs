@@ -355,6 +355,14 @@ namespace AORebirth.Enums
         NotBitAnd = 107,
 
         /// <summary>
+        /// The subject is an NPC whose spawn or template hash is the value, its four characters packed big-endian
+        /// ("PSIE" = 0x50534945). Bane of Ice 269992 aims it at the Pulsating Ice Obelisk; the Kyr'Ozch Technician's
+        /// tower buffs 287515/287524/287525/287526 carry it unselected, read from the casting NPC itself. Only an NPC
+        /// answers it; every other character fails it.
+        /// </summary>
+        NpcTemplateHash = 104,
+
+        /// <summary>
         /// </summary>
         NumberOfItems = 67,
 

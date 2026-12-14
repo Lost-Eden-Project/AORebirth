@@ -100,7 +100,11 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         /// <summary>Other zone instances end their part of a dungeon: keys their players hold, the dungeon if they run it.</summary>
         const string DungeonEndedCommand = "dungeon.ended";
 
-        /// <summary>The instance holding a character drops their team mission copy, closed because the team finished without them.</summary>
+        /// <summary>
+        /// The instance holding a character drops their team mission copy, closed because the team finished without them
+        /// (arguments: character, quest) or because the mission's roller or team leader deleted it for the team
+        /// (character, quest, closed state, the line to show).
+        /// </summary>
         const string TeamCopyDroppedCommand = "dungeon.team-copy-dropped";
 
         readonly ConcurrentDictionary<string, CachedDungeon> _dungeons = new(StringComparer.Ordinal);
@@ -397,8 +401,63 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 || !int.TryParse(command.Arguments[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int characterId))
                 return;
             string questId = command.Arguments[1];
+            QuestState state = QuestState.Failed;
+            string? text = null;
+            if (command.Arguments.Count >= 4
+                && int.TryParse(command.Arguments[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int closedAs)
+                && closedAs == (int)QuestState.Abandoned)
+            {
+                state = QuestState.Abandoned;
+                text = command.Arguments[3];
+            }
+
             if (_playfields.Value.FindPlayer(characterId, out Player member) && member.Playfield is Playfield at)
-                at.DispatchPlayerProjection(member, () => _quests.DropTeamCopy(member, questId));
+                at.DispatchPlayerProjection(member, () => _quests.DropTeamCopy(member, questId, state, text));
+        }
+
+        /// <summary>
+        /// Whether <paramref name="player"/> deleting a team mission deletes it for the whole team (team request #136):
+        /// they rolled it (<see cref="QuestDungeonParameters.TeamOwnerId"/>), or they lead the team its roller is in now.
+        /// Bound to the mission's own roller, so a leader ends only a mission of their own team: a holder who left for
+        /// another team, or whose roller is gone, deletes only their own part.
+        /// </summary>
+        bool DeletesForTeam(Player player, QuestDungeonParameters parameters)
+        {
+            int self = player.Identity.Instance;
+            if (parameters.TeamOwnerId <= 0)
+                return false;
+            if (parameters.TeamOwnerId == self)
+                return true;
+
+            Teams.TeamSnapshot? team = player.Playfield?.GetService<Teams.TeamService>()?.GetImmediateTeam(player);
+            return team != null && team.LeaderId == self && team.MemberIds.Contains(parameters.TeamOwnerId);
+        }
+
+        /// <summary>
+        /// Closes every other holder's still-active, unearned row of a team mission as <paramref name="state"/> and takes
+        /// the copy out of each online holder's journal with <paramref name="text"/>: on their own tick here, through
+        /// World on another zone instance; an offline holder loads the closed row at login. The store's close is the
+        /// serialization point against a holder earning the objective at the same moment: an earned row (reward pending
+        /// or completed) is not closed, and that holder keeps their copy and reward. Returns the characters closed.
+        /// </summary>
+        List<int> CloseTeamCopies(string questId, int except, QuestState state, string text)
+        {
+            PlayfieldManager playfields = _playfields.Value;
+            var closed = new List<int>();
+            foreach (int holder in _store.LoadActiveQuestHolders(questId))
+            {
+                if (holder == except || !_store.CloseCharacterQuest(holder, questId, (int)state, DateTime.UtcNow.Ticks))
+                    continue;
+                closed.Add(holder);
+                bool online = playfields.FindPlayer(holder, out Player member);
+                if (online && member.Playfield is Playfield at)
+                    at.DispatchPlayerProjection(member, () => _quests.DropTeamCopy(member, questId, state, text));
+                else if (!online && _commands != null)
+                    _ = _commands.ToCharacterAsync(holder, TeamCopyDroppedCommand,
+                        holder.ToString(CultureInfo.InvariantCulture), questId, ((int)state).ToString(CultureInfo.InvariantCulture), text);
+            }
+
+            return closed;
         }
 
         string? AssignTemplateLocked(Player player, QuestTemplate source, int? requestedQuality, int[]? teamRoster, bool rolled,
@@ -1140,8 +1199,23 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
 
             try
             {
-                // A team mission stays open while any member still holds it: one member finishing, leaving or deleting
-                // it ends only their part. The last holder's end (or expiry, through the sweep) ends the dungeon.
+                // The mission's roller or the current leader of its team deleting it deletes it for the whole team (team
+                // request #136): every other holder's unearned row closes as abandoned, their journal entry goes, and the
+                // dungeon ends with everyone inside put out. The rows close before the keys are retired, as a team
+                // completion closes them, so nobody is left holding an open key for a mission they no longer have.
+                if (quest.Template.IsTeamScope && quest.State == QuestState.Abandoned && DeletesForTeam(player, parameters))
+                {
+                    string text = string.Format(CultureInfo.InvariantCulture, "{0} deleted the team mission.", player.Name);
+                    List<int> closed = CloseTeamCopies(quest.QuestId, player.Identity.Instance, QuestState.Abandoned, text);
+                    _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                        "Team mission deleted for the team char={0} quest={1} owner={2} closed=[{3}]",
+                        player.Identity.Instance, quest.QuestId, parameters.TeamOwnerId, string.Join(",", closed)));
+                    EndDungeon(quest.QuestId, parameters, evict: true, parameters.TeamOwnerId);
+                    return;
+                }
+
+                // Otherwise a team mission stays open while any member still holds it: one member finishing, leaving or
+                // deleting it ends only their part. The last holder's end (or expiry, through the sweep) ends the dungeon.
                 if (quest.Template.IsTeamScope && OtherHoldersKeepItOpen(player, quest))
                 {
                     _logger.Info(string.Format(CultureInfo.InvariantCulture,

@@ -23,5 +23,8 @@ namespace ZoneEngine_New.Core.Data
         public int StackCount { get; init; }
 
         public ItemSource Source { get; init; } = ItemSource.Loot;
+
+        /// <summary>UTC DateTime ticks when a temporary item stops existing (SpawnItem TimeExist); null never expires.</summary>
+        public long? ExpiresAtUtcTicks { get; init; }
     }
 }

@@ -499,14 +499,14 @@
         "Percent": { "type": "integer", "minimum": 1, "maximum": 100, "description": "HealthBelow: fires once per life when health drops to this percent or below." },
         "Waypoint": { "type": "integer", "minimum": 0, "description": "Arrived / Stuck: only this waypoint index; omit for any." },
         "NanoId": { "type": "integer", "minimum": 0, "description": "NanoEnded: only this nano; omit or 0 for any." },
-        "EveryMs": { "$ref": "#/$defs/range", "description": "Timer: period in ms (at least 100), re-armed after each run." },
+        "EveryMs": { "$ref": "#/$defs/range", "description": "Timer: period in ms (at least 100), re-armed each period. A beat that falls while another handler runs is deferred and starts when the runner is free; at most one beat per Timer handler waits (later beats fold into it, they never stack)." },
         "Tag": { "type": "string", "minLength": 1, "maxLength": 32, "description": "AddDied: only adds whose SpawnNpc carried this Tag; omit for any add. Must match a SpawnNpc Tag in the same program." },
         "DelayMs": { "type": "integer", "minimum": 0, "maximum": 3600000, "default": 0, "description": "AddDied: the handler starts this long after the kill, without holding the NPC's other handlers meanwhile." },
         "Event": { "type": "integer", "minimum": 1, "description": "Dialog: only the Knubot {npcevent N} with this N; Signal: only a Signal verb with this Event; NpcSay: only an item NpcSayRobotSpeech function with this Value. Omit for any event." },
         "Once": { "type": "boolean", "default": false },
         "CooldownMs": { "type": "integer", "minimum": 0, "default": 0 },
         "ChancePercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 100 },
-        "Interrupts": { "type": "boolean", "default": false, "description": "Preempts a running handler (which resumes afterwards) instead of being dropped." },
+        "Interrupts": { "type": "boolean", "default": false, "description": "Preempts a running handler (which resumes afterwards). Without it a HealthBelow or Timer handler that finds the runner busy waits and starts when it is free (a HealthBelow threshold counts as fired only when its handler starts); other triggers are dropped." },
         "Priority": { "type": "integer", "minimum": 0, "maximum": 255, "default": 0, "description": "Among handlers of the same trigger, higher is tried first." },
         "Do": { "$ref": "#/$defs/ops" }
       }

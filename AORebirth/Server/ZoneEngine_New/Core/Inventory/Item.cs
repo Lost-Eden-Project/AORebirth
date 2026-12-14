@@ -70,6 +70,17 @@ namespace ZoneEngine_New.Core.Inventory
         public ItemSource Source { get; init; } = ItemSource.Other;
 
         /// <summary>
+        /// When this temporary item stops existing (UTC), stored with its row so a relog or zone change keeps the clock;
+        /// null never expires. A SpawnItem function's TimeExist (seconds) sets it on an item spawned into an inventory
+        /// (Sealed Inner Sanctum Pass 207107: the pass "will only exist for one minute", TimeExist 60).
+        /// <see cref="TemporaryItems"/> removes it once that time has passed.
+        /// </summary>
+        public DateTime? ExpiresAtUtc { get; set; }
+
+        /// <summary>True when this item is temporary and its time is up at <paramref name="nowUtc"/>.</summary>
+        public bool HasExpired(DateTime nowUtc) => ExpiresAtUtc is DateTime expires && expires <= nowUtc;
+
+        /// <summary>
         /// True while this instance is mid-move (delayed equip/unequip) or mid-use (delayed use). Locked items cannot be
         /// removed or relocated by other packets (trade, delete, a second inventory move).
         /// </summary>
@@ -154,7 +165,8 @@ namespace ZoneEngine_New.Core.Inventory
                 InstanceId = InstanceId, ContainerType = (int)container.Type,
                 ContainerInstance = container.Instance, ContainerPlacement = placement,
                 ItemType = ResolvedItemType,
-                LowId = LowId, HighId = HighId, Quality = Quality, StackCount = count, Source = Source
+                LowId = LowId, HighId = HighId, Quality = Quality, StackCount = count, Source = Source,
+                ExpiresAtUtcTicks = ExpiresAtUtc?.Ticks
             };
 
         /// <summary>True when the item's Can stat includes all of <paramref name="flags"/>.</summary>
@@ -162,11 +174,21 @@ namespace ZoneEngine_New.Core.Inventory
             => ((CanFlags)(uint)GetStat(CharacterStat.Can) & flags) == flags;
 
         /// <summary>
-        /// True when using this item spends or destroys it: the Consume flag or an OnUse DestroyItem.
+        /// True when each use spends one charge: the Consume flag, or an item that keeps its uses as energy and is
+        /// destroyed once that runs out (flags HasEnergy and UseEmptyDestruct, e.g. Battle Prepared Treatment Kit 204270
+        /// and Nano Recharge Kit 204267, Can 521 without Consume, MaxEnergy 50, which mints as StackCount 50).
+        /// </summary>
+        public bool SpendsChargeOnUse
+            => Can(CanFlags.Consume)
+                || ((ItemFlags)Flags & (ItemFlags.HasEnergy | ItemFlags.UseEmptyDestruct))
+                    == (ItemFlags.HasEnergy | ItemFlags.UseEmptyDestruct);
+
+        /// <summary>
+        /// True when using this item spends or destroys it: <see cref="SpendsChargeOnUse"/> or an OnUse DestroyItem.
         /// <see cref="DestroyOne"/> cannot remove from wear pages, so such items are not usable while equipped.
         /// </summary>
         public bool DestroysOnUse
-            => Can(CanFlags.Consume)
+            => SpendsChargeOnUse
                 || (SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells)
                     && spells.Exists(spell => spell.FunctionType == (int)FunctionType.DestroyItem));
 
@@ -270,7 +292,7 @@ namespace ZoneEngine_New.Core.Inventory
                     criteria: new SpellCriteria { Subject = this, SubjectSlot = slotIdentity, SelectedDynel = selectedDynel }))
                 return false;
             AnnounceUsed(player, slotIdentity, target ?? player);
-            if (Can(CanFlags.Consume))
+            if (SpendsChargeOnUse)
                 ConsumeCharge(player, slotIdentity);
             return true;
         }
@@ -305,7 +327,7 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         internal void ConsumeCharge(Player player, Identity slotIdentity)
         {
-            if (!Can(CanFlags.Consume) || InstanceId <= 0)
+            if (!SpendsChargeOnUse || InstanceId <= 0)
                 return;
 
             DestroyOne(player, slotIdentity);

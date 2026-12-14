@@ -199,7 +199,7 @@ namespace ZoneEngine_New.Core.Inventory
                 InstanceId = newId, Identity = item.Identity.Type == IdentityType.None ? Identity.None
                     : new Identity { Type = item.Identity.Type, Instance = newId },
                 LowId = item.LowId, HighId = item.HighId, Quality = item.Quality,
-                StackCount = amount, Source = item.Source, Definition = item.Definition
+                StackCount = amount, Source = item.Source, Definition = item.Definition, ExpiresAtUtc = item.ExpiresAtUtc
             };
             // Applied on the tick, stored by the coalesced flush: the remainder as a location update carrying its new
             // count, the split half as an insert. A split-join loop from a hostile client costs memory work only.
@@ -224,7 +224,7 @@ namespace ZoneEngine_New.Core.Inventory
                 || !TryResolveStackSlot(player, source, out Container sourcePage, out int sourceSlot, out Item merged)
                 || !ReferenceEquals(page, sourcePage) || targetSlot == sourceSlot || ReferenceEquals(kept, merged)
                 || !IsStackPage(page) || !IsStackable(kept) || !IsStackable(merged)
-                || kept.LowId != merged.LowId || kept.HighId != merged.HighId || kept.Quality != merged.Quality)
+                || !InventoryStacking.SameStack(kept, merged))
                 return false;
             int keptId = kept.InstanceId, mergedId = merged.InstanceId;
             int keptCount = kept.StackCount, mergedCount = merged.StackCount;

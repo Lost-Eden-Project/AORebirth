@@ -168,11 +168,15 @@ namespace ZoneEngine_New.Core.Quests
         }
 
         /// <summary>
-        /// A teammate finished this team mission while the player was not in its dungeon: their copy, already closed as
-        /// failed in the database (the quest store's CloseCharacterQuest), leaves the journal with no
-        /// reward. The dungeon's end is left to the holders who finish it, so this never evicts them.
+        /// A teammate ended this team mission for the player: their copy, already closed in the database as
+        /// <paramref name="state"/> (the quest store's CloseCharacterQuest), leaves the journal with no reward.
+        /// <see cref="QuestState.Failed"/> with no <paramref name="text"/>: the team finished it while the player was not
+        /// in its dungeon; the dungeon's end is left to the holders who finish it, so this never evicts them.
+        /// <see cref="QuestState.Abandoned"/> with the line to show: the mission's roller or the team's leader deleted it
+        /// for the whole team (the dungeon service ends the dungeon itself). Never raises <see cref="QuestEnded"/>: the
+        /// row is closed already, and the dungeon's end is the caller's.
         /// </summary>
-        internal void DropTeamCopy(Player player, string questId)
+        internal void DropTeamCopy(Player player, string questId, QuestState state = QuestState.Failed, string? text = null)
         {
             ArgumentNullException.ThrowIfNull(player);
             lock (player.PersistenceGate)
@@ -181,7 +185,7 @@ namespace ZoneEngine_New.Core.Quests
                     || !quest.IsActive || quest.IsRewardPending || !quest.Template.IsTeamScope)
                     return;
 
-                quest.State = QuestState.Failed;
+                quest.State = state;
                 quest.SharedEarnPending = false;
                 QuestJournal.Delete(player, quest);
                 try
@@ -192,9 +196,12 @@ namespace ZoneEngine_New.Core.Quests
                 {
                     _logger.Error(exception, "Recording quest " + quest.QuestId + " under its Quests.json hash failed");
                 }
-                ClientFeedback.Send(player, "Your team completed the mission without you.");
-                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Team mission copy dropped char={0} quest={1}: not in the dungeon when it was completed",
-                    player.Identity.Instance, quest.QuestId));
+                if (text == null)
+                    ClientFeedback.Send(player, "Your team completed the mission without you.");
+                else
+                    ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, text);
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Team mission copy dropped char={0} quest={1} state={2}",
+                    player.Identity.Instance, quest.QuestId, state));
             }
         }
 

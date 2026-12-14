@@ -174,7 +174,8 @@ namespace ZoneEngine_New.Core.Inventory
             foreach (KeyValuePair<int, Item> slot in Content.OrderBy(static pair => pair.Key))
             {
                 Item item = slot.Value;
-                short count = (short)Math.Clamp(Math.Max(1, item.StackCount), 1, short.MaxValue);
+                // The client reads Count unsigned, as the inventory pages send it: a stack above 32767 keeps its real count.
+                short count = InventoryStacking.WireCount(item.StackCount);
 
                 entries[index++] = new InventorySlot
                 {

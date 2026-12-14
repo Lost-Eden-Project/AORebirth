@@ -1,0 +1,3 @@
+- Fixed: the Kyr'Ozch Technician's tower buffs land again.
+- Fixed: area curses and burns only hit the players they are meant for (for example, a shape curse only hits players holding that shape, and a burn spares players already cursed).
+- Fixed: shopkeepers, quest NPCs and other protected NPCs reflect and shield damage as intended and can no longer be killed.

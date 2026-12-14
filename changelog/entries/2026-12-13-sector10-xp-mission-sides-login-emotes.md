@@ -1,0 +1,4 @@
+- Changed: aliens in Sector 10 give 20% more alien XP.
+- Fixed: Clan and Omni-Tek mission rooms no longer contain robots of your own side that Tab could not target.
+- Fixed: players sharing one internet address are no longer locked out of login by idle connections sitting on character select.
+- Added: NPCs can act out emotes in their speech.

@@ -69,6 +69,23 @@ public sealed class SpawnItemOnlyTemplateTests
         Assert.AreEqual(1, rig.Carried().Count(item => item.LowId == Active), "one inactive unit, one active unit");
     }
 
+    /// <summary>
+    /// The third SpawnItem argument is the window's lowest QL (aodb HighItemIdMinQl). It was read as a mode, and any value
+    /// but 0 or 1 refused the whole row: a container asking min QL 2 or more did nothing, and the DestroyItem after it still
+    /// ate the container.
+    /// </summary>
+    [TestMethod]
+    public void AUnitAskingALowestQualityOfTwoOrMoreStillGivesItsItem()
+    {
+        using var rig = new Rig("""{ "SITU": { "Templates": [284300] } }""", (Active, 200));
+        rig.AddUnit("SITU", maxQuality: 250, minQuality: 50);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Assert.IsFalse(rig.Carried().Any(item => item.LowId == Inactive), "the inactive unit is used up");
+        Assert.AreEqual(200, rig.Carried().Single(item => item.LowId == Active).Quality);
+    }
+
     [TestMethod]
     public void AHashWithALowHighPairMintsNothingBelowItsRange()
     {
@@ -76,7 +93,7 @@ public sealed class SpawnItemOnlyTemplateTests
         HashItemMinter minter = Minter("""{ "CLMR": { "Templates": [96356, 96357] } }""", (96356, 7), (96357, 7));
         var minted = new List<Item>();
 
-        minter.MintHighestUpToSpawns("CLMR", 2, ItemSource.Other, minted);
+        minter.MintSpawnItem("CLMR", 1, 2, ItemSource.Other, minted);
 
         Assert.AreEqual(0, minted.Count);
     }
@@ -87,7 +104,7 @@ public sealed class SpawnItemOnlyTemplateTests
         HashItemMinter minter = Minter("""{ "SITU": { "Templates": [284300] } }""", (Active, 200));
         var minted = new List<Item>();
 
-        minter.MintHighestUpToSpawns("SITU", 250, ItemSource.Other, minted);
+        minter.MintSpawnItem("SITU", 1, 250, ItemSource.Other, minted);
 
         Assert.AreEqual(200, minted.Single().Quality);
     }
@@ -108,6 +125,9 @@ public sealed class SpawnItemOnlyTemplateTests
                 return catalog.CanResolveItem((string)args![0]!);
             case nameof(IGameData.CollectHashLeafInstances):
                 catalog.CollectLeafInstances((string)args![0]!, (List<HashInstance>)args[1]!);
+                return null;
+            case nameof(IGameData.CollectHashSpawns):
+                catalog.CollectSpawns((string)args![0]!, (List<HashInstance>)args[1]!, args.Length > 2 ? (Func<string, string, bool>?)args[2] : null);
                 return null;
             case nameof(IGameData.TryResolveHashInstance):
             {
@@ -171,7 +191,7 @@ public sealed class SpawnItemOnlyTemplateTests
         }
 
         /// <summary>The inactive unit as items.dat has it: SpawnItem hash, QL 1, min 0, TimeExist 0, Flags 3, then DestroyItem.</summary>
-        internal Item AddUnit(string hash)
+        internal Item AddUnit(string hash, int maxQuality = 1, int minQuality = 0)
         {
             var template = new ItemTemplate
             {
@@ -186,7 +206,7 @@ public sealed class SpawnItemOnlyTemplateTests
                         new ItemSpell
                         {
                             FunctionType = (int)FunctionType.SpawnItem, Target = (int)ItemTarget.User,
-                            Arguments = [hash, 1, 0, 0, 3, 0, 0, 0]
+                            Arguments = [hash, maxQuality, minQuality, 0, 3, 0, 0, 0]
                         },
                         new ItemSpell { FunctionType = (int)FunctionType.DestroyItem, Target = (int)ItemTarget.User, Arguments = [] }
                     ]

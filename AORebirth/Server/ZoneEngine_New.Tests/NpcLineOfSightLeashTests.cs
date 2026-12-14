@@ -19,6 +19,7 @@ using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Mobs;
+using ZoneEngine_New.Core.Nanos;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Playfield.Locality;
 using ZoneEngine_New.Core.WorldSimulation;
@@ -66,6 +67,69 @@ public sealed class NpcLineOfSightLeashTests
         Assert.IsTrue(rig.Brain.Hate.IsEmpty);
         Assert.AreEqual(Identity.None, rig.Npc.FightingTarget);
         Assert.AreEqual(1000, rig.Npc.Stats.GetOrZero(CharacterStat.Health), "a leash resets the monster");
+    }
+
+    /// <summary>
+    /// rubi-ka.org bug #841: a rooted RK mission boss whose attacker was out of its sight reset (evaded, shed the root and
+    /// healed). A rooted monster cannot go looking, so the out-of-sight count waits until it can move again.
+    /// </summary>
+    [TestMethod]
+    public void ARootedMonsterDoesNotGiveUpOnAPlayerItCannotSee()
+    {
+        using var rig = new Rig();
+        Player player = rig.Player(52, BehindTheDoor);
+        rig.Npc.Position = new Vector3(10, 0, -4);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        Assert.IsFalse(rig.Npc.HasLineOfSightTo(player), "fixture: the door hides the player");
+        Root(rig.Npc);
+        Assert.IsTrue(rig.Npc.IsRooted, "fixture: the monster is rooted");
+        rig.Brain.AddThreat(player.Identity, 50f);
+        rig.Brain.Hate.MarkSeen(player.Identity, DateTime.UtcNow.AddSeconds(-(GameplayLeash.Default.OutOfSightSeconds + 1)));
+
+        rig.Tick();
+        rig.Tick();
+
+        Assert.IsFalse(rig.Brain.IsEvading, "the rooted monster does not reset");
+        Assert.IsTrue(rig.Brain.Hate.Contains(player.Identity), "it still hates the player who rooted it");
+        Assert.AreEqual(400, rig.Npc.Stats.GetOrZero(CharacterStat.Health), "no reset heal");
+        Assert.IsTrue(rig.Npc.IsRooted, "the root stays on");
+
+        // Freed, it has the whole out-of-sight time to find the player again before it gives up.
+        Assert.AreEqual(BuffRemovalOutcome.Removed, rig.Npc.TryRemoveBuff(RootNano, BuffRemovalReason.Stripped, out _));
+        rig.Tick();
+        Assert.IsFalse(rig.Brain.IsEvading, "the count starts when the root ends");
+        rig.Brain.Hate.MarkSeen(player.Identity, DateTime.UtcNow.AddSeconds(-(GameplayLeash.Default.OutOfSightSeconds + 1)));
+        rig.Tick();
+        rig.Tick();
+        Assert.IsTrue(rig.Brain.IsEvading, "unrooted and still out of sight past the time, it gives up as any monster does");
+    }
+
+    const int RootNano = 56216;
+
+    /// <summary>A root as 56216 holds it: RestrictAction with the movement bit.</summary>
+    static void Root(NpcCharacter npc)
+    {
+        NanoSpell root = NanoSpell.From(new ItemTemplate
+        {
+            Id = RootNano,
+            Name = "Root",
+            Quality = 1,
+            Stats = new Dictionary<CharacterStat, int> { [CharacterStat.TimeExist] = 3000, [CharacterStat.MetaType] = 777 },
+            SpellList = new Dictionary<EventType, List<ItemSpell>>
+            {
+                [EventType.OnUse] =
+                [
+                    new ItemSpell
+                    {
+                        FunctionType = (int)FunctionType.RestrictAction, Target = (int)ItemTarget.Self,
+                        Arguments = [Character.RestrictMovementBit], Requirements = []
+                    }
+                ]
+            }
+        });
+        BuffApplyDecision decision = npc.TryApplyBuff(root, new Identity { Type = IdentityType.SimpleChar, Instance = 52 },
+            DateTime.UtcNow, out _, out _);
+        Assert.IsTrue(decision is BuffApplyDecision.Apply or BuffApplyDecision.Replace, "fixture: the root lands (" + decision + ")");
     }
 
     [TestMethod]
@@ -282,6 +346,11 @@ public sealed class NpcLineOfSightLeashTests
                 .SetValue(_playfield, _services);
             typeof(Playfield).GetField("<FightModes>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(_playfield, DistrictFightModes.None);
+            // A buff landing or ending queues a stat rebase on the playfield (the root in ARootedMonster...).
+            typeof(Playfield).GetField("_pendingStatRebases", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(_playfield, new System.Collections.Concurrent.ConcurrentDictionary<Character, byte>());
+            typeof(Playfield).GetField("_lifecycleSync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(_playfield, new System.Threading.Lock());
 
             Npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 1001 }, new Items());
             Npc.Stats.Set(CharacterStat.MaxHealth, 1000);

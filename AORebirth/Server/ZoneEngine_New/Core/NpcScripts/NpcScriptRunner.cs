@@ -46,8 +46,11 @@ public sealed class NpcScriptRunner
     /// </summary>
     public const int MaxSpawnDepth = 3;
 
-    /// <summary>AddDied events one runner holds waiting for their handler; more are dropped with a warning.</summary>
-    public const int MaxQueuedAddDied = 32;
+    /// <summary>
+    /// Handler starts one runner holds waiting (AddDied events, HealthBelow thresholds and Timer beats that fell while
+    /// another handler ran); more are dropped with a warning.
+    /// </summary>
+    public const int MaxPendingStarts = 32;
 
     /// <summary>
     /// UseItem functions one runner holds waiting to come due (Searing Flame Wearitem 268355 has 31); more are dropped
@@ -77,7 +80,9 @@ public sealed class NpcScriptRunner
     bool _moveDirect;
     Vector3? _moveDestination;
 
-    // One level of suspension: an interrupting handler runs, then the suspended one resumes where it was.
+    // One level of suspension: an interrupting handler runs, then the suspended one resumes where it was. A second
+    // interrupt while one handler is already suspended is deferred (the pending queue), never run over the first:
+    // Suspend is only called with nothing suspended.
     int _suspendedHandler = -1;
     int _suspendedPc;
     WaitKind _suspendedWaiting;
@@ -89,6 +94,7 @@ public sealed class NpcScriptRunner
     long _lastSayMs;
     readonly long[]? _cooldownUntilMs;
     readonly long[]? _timerDueMs;
+    long _timerWakeMs = long.MaxValue;
     readonly int[]? _vars;
     bool _budgetWarned;
     bool _spawnWarned;
@@ -97,13 +103,17 @@ public sealed class NpcScriptRunner
     // SpawnNpc: the live NPCs this runner owns, for the cap and for despawning them with the owner.
     List<NpcCharacter>? _owned;
 
-    // AddDied: add kills waiting for their handler, oldest first. Queued, not dropped, so a slot that loses its add
-    // while another handler runs still respawns. The epoch moves on at the owner's death, reset or despawn, which
-    // cuts every earlier add loose; the second wake lets a queued entry come due during another handler's wait.
-    List<PendingAddDied>? _addDied;
-    long _addDiedWakeMs = long.MaxValue;
+    // Pending starts: handlers that came due while another handler ran, oldest first. Queued, not dropped, so a slot
+    // that loses its add while another handler runs still respawns (AddDied, waiting out its DelayMs), a boss phase
+    // crossed mid-action still comes (HealthBelow), a timed ability still fires its beat (Timer), and an interrupting
+    // handler that found one already suspended still runs. One entry per HealthBelow or Timer handler: a beat that
+    // falls while one is pending folds into it. AddDied entries are marked (Once, cooldown) when queued; the others
+    // when they start. The epoch moves on at the owner's death, reset or despawn, which cuts every earlier add loose;
+    // the second wake lets a queued entry come due during another handler's wait.
+    List<PendingStart>? _pending;
+    long _pendingWakeMs = long.MaxValue;
     int _ownerEpoch;
-    bool _addDiedWarned;
+    bool _pendingWarned;
 
     // CastNano RandomNearby: the locality query's buffer, reused across casts.
     List<NpcCharacter>? _nearby;
@@ -152,7 +162,9 @@ public sealed class NpcScriptRunner
     // The adds spawned with a tag, for WaitWave (whatever OwnerDespawnDelaySeconds says).
     List<(NpcCharacter Add, int Tag)>? _tagged;
 
-    readonly record struct PendingAddDied(long DueMs, int Handler);
+    /// <param name="Marked">Once and the cooldown were latched when the entry was queued (AddDied); otherwise they are
+    /// checked and latched when it starts.</param>
+    readonly record struct PendingStart(long DueMs, int Handler, bool Marked);
 
     public NpcScriptRunner(NpcScriptProgram program, ScriptArgs args, NpcCharacter npc)
     {
@@ -180,6 +192,7 @@ public sealed class NpcScriptRunner
                     _timerDueMs[i] = now + NextInt(handler.Filter, handler.Filter2);
             }
 
+            ArmTimerWake();
             ArmIdleWake(now);
         }
     }
@@ -255,24 +268,26 @@ public sealed class NpcScriptRunner
         if (_detached)
             return;
 
-        // The owner is gone for its adds whether or not a handler listens.
+        // The owner is gone for its adds whether or not a handler listens; what waited on this life (adds' deaths, a
+        // phase, a beat) waits no more.
         if (trigger is NpcScriptTrigger.Death or NpcScriptTrigger.Reset)
         {
             ReleaseOwned(Now());
-            CancelAddDied(Now());
+            CancelPending(Now());
         }
 
         // A dead NPC's used item does nothing more: the napalm's pulses stop with it.
         if (trigger == NpcScriptTrigger.Death)
             CancelItemFunctions();
 
+        // A new fight gets its phases back, whether or not a handler listens for the reset itself.
+        if (trigger == NpcScriptTrigger.Reset)
+            _healthFired = 0;
+
         if (!_program.Subscribes(trigger))
             return;
 
         long now = Now();
-        if (trigger == NpcScriptTrigger.Reset)
-            _healthFired = 0;
-
         ScriptHandler[] handlers = _program.Handlers;
         for (int i = 0; i < handlers.Length; i++)
         {
@@ -285,16 +300,26 @@ public sealed class NpcScriptRunner
                 continue;
             if (_cooldownUntilMs != null && _cooldownUntilMs[i] > now)
                 continue;
+
+            if (_handler >= 0 && (!handler.Interrupts || _suspendedHandler >= 0))
+            {
+                // Busy. A health threshold stays armed and its handler starts when the runner is free (team request
+                // #112: a phase crossed mid-action is not lost); an interrupting handler that finds one already
+                // suspended waits the same way rather than running over it. Any other trigger is dropped, as before.
+                if (trigger == NpcScriptTrigger.HealthBelow || handler.Interrupts)
+                    Defer(i, now);
+                return;
+            }
+
+            // The threshold is spent by its roll, so ChancePercent is one roll per life, not one per hit.
+            MarkHealthFired(trigger, i);
             if (handler.ChancePercent < 100 && NextInt(0, 99) >= handler.ChancePercent)
                 continue;
 
             if (_handler >= 0)
-            {
-                if (!handler.Interrupts)
-                    return;
                 Suspend();
-            }
 
+            DropPending(i);
             Start(i, now);
             return;
         }
@@ -305,11 +330,9 @@ public sealed class NpcScriptRunner
         switch (trigger)
         {
             case NpcScriptTrigger.HealthBelow:
-                // arg is the health percent after the hit; each threshold fires once per life (reset on Reset).
-                if (arg > handler.Filter || (_healthFired & (1UL << (index & 63))) != 0)
-                    return false;
-                _healthFired |= 1UL << (index & 63);
-                return true;
+                // arg is the health percent after the hit; each threshold fires once per life (reset on Reset), and
+                // counts as fired only when its handler gets to start (MarkHealthFired), not when it is crossed.
+                return arg <= handler.Filter && (_healthFired & (1UL << (index & 63))) == 0;
             case NpcScriptTrigger.Arrived:
             case NpcScriptTrigger.Stuck:
                 return handler.Filter < 0 || handler.Filter == arg;
@@ -344,6 +367,13 @@ public sealed class NpcScriptRunner
             _cooldownUntilMs[handlerIndex] = now + handler.CooldownMs;
     }
 
+    void MarkHealthFired(NpcScriptTrigger trigger, int handlerIndex)
+    {
+        if (trigger == NpcScriptTrigger.HealthBelow)
+            _healthFired |= 1UL << (handlerIndex & 63);
+    }
+
+    /// <summary>The running handler steps aside for an interrupting one. Only with nothing suspended already.</summary>
     void Suspend()
     {
         _suspendedHandler = _handler;
@@ -376,29 +406,40 @@ public sealed class NpcScriptRunner
             }
 
             _wakeAtMs = now;
-            ArmAddDiedWake(now);
+            ArmPendingWake(now);
             return;
         }
 
         ArmIdleWake(now);
     }
 
+    /// <summary>Nothing runs: the next wake is the queue's (timers have a wake of their own, <see cref="_timerWakeMs"/>).</summary>
     void ArmIdleWake(long now)
     {
         _wakeAtMs = long.MaxValue;
-        ArmAddDiedWake(now);
+        ArmPendingWake(now);
+    }
+
+    /// <summary>The earliest Timer due time; never when the program has no timers.</summary>
+    void ArmTimerWake()
+    {
+        _timerWakeMs = long.MaxValue;
         if (_timerDueMs == null)
             return;
         for (int i = 0; i < _timerDueMs.Length; i++)
         {
-            if (_program.Handlers[i].Trigger == NpcScriptTrigger.Timer && _timerDueMs[i] < _wakeAtMs)
-                _wakeAtMs = _timerDueMs[i];
+            if (_program.Handlers[i].Trigger == NpcScriptTrigger.Timer && _timerDueMs[i] < _timerWakeMs)
+                _timerWakeMs = _timerDueMs[i];
         }
-
-        if (_wakeAtMs < now)
-            _wakeAtMs = now;
     }
 
+    /// <summary>
+    /// Every Timer that has come due: its period re-arms from now whatever happens to this beat. The beat starts its
+    /// handler at once when the runner is free, breaks in when the handler Interrupts (one level, as a raised trigger
+    /// does), and otherwise waits in the pending queue for the runner (team request #140: Keeper of Tortured Souls'
+    /// 15 s ability fell due while its 3 s one ran and never came). A beat that falls while one of the same handler is
+    /// already pending folds into it: beats do not stack up.
+    /// </summary>
     void TryStartDueTimer(long now)
     {
         if (_timerDueMs == null)
@@ -409,12 +450,21 @@ public sealed class NpcScriptRunner
             if (handler.Trigger != NpcScriptTrigger.Timer || _timerDueMs[i] > now)
                 continue;
             _timerDueMs[i] = now + NextInt(handler.Filter, handler.Filter2);
-            if (_handler >= 0)
+            if (_handler >= 0 && (!handler.Interrupts || _suspendedHandler >= 0))
+            {
+                Defer(i, now);
                 continue;
+            }
+
             if (handler.ChancePercent < 100 && NextInt(0, 99) >= handler.ChancePercent)
                 continue;
+            if (_handler >= 0)
+                Suspend();
+            DropPending(i);
             Start(i, now);
         }
+
+        ArmTimerWake();
     }
 
     /// <summary>The NPC left the world: drop the movement lease, let the adds go and go quiet, along the chain.</summary>
@@ -432,14 +482,15 @@ public sealed class NpcScriptRunner
         _detached = true;
         ReleaseOwned(Now());
         _ownerEpoch++;
-        _addDied?.Clear();
-        _addDiedWakeMs = long.MaxValue;
+        _pending?.Clear();
+        _pendingWakeMs = long.MaxValue;
         CancelItemFunctions();
         ClearPendingWarp();
         _handler = -1;
         _suspendedHandler = -1;
         _waiting = WaitKind.None;
         _wakeAtMs = long.MaxValue;
+        _timerWakeMs = long.MaxValue;
         _npc.Brain?.ScriptReleaseMovement();
     }
 
@@ -471,39 +522,33 @@ public sealed class NpcScriptRunner
 
     void TickOwn(long nowMs)
     {
-        if ((nowMs < _wakeAtMs && nowMs < _addDiedWakeMs && nowMs < _itemWakeMs) || _detached)
+        if ((nowMs < _wakeAtMs && nowMs < _pendingWakeMs && nowMs < _itemWakeMs && nowMs < _timerWakeMs) || _detached)
             return;
 
         if (nowMs >= _itemWakeMs)
         {
             RunDueItemFunctions(nowMs);
             // Woken only for the item, or the item ended the NPC: the handler's own wait goes on.
-            if (_detached || (nowMs < _wakeAtMs && nowMs < _addDiedWakeMs))
+            if (_detached || (nowMs < _wakeAtMs && nowMs < _pendingWakeMs && nowMs < _timerWakeMs))
                 return;
         }
 
-        if (nowMs >= _addDiedWakeMs)
-        {
-            TryStartDueAddDied(nowMs);
-            // Woken only for the queue, and nothing started: the running handler's own wait goes on.
-            if (nowMs < _wakeAtMs)
-                return;
-        }
+        // What waited for the runner goes first (oldest first), then the beats that fall now; while a handler runs,
+        // each either breaks in (Interrupts) or joins the queue.
+        if (nowMs >= _pendingWakeMs)
+            TryStartDuePending(nowMs);
+        if (nowMs >= _timerWakeMs)
+            TryStartDueTimer(nowMs);
 
         if (_handler < 0)
         {
-            TryStartDueTimer(nowMs);
-            if (_handler < 0)
-            {
-                ArmIdleWake(nowMs);
-                return;
-            }
+            ArmIdleWake(nowMs);
+            return;
         }
-        else if (_timerDueMs != null)
-        {
-            // Timers keep their cadence while another handler runs; they do not stack up.
-            TryStartDueTimer(nowMs);
-        }
+
+        // Woken only for the queue or a timer, and nothing of this handler's: its own wait goes on.
+        if (nowMs < _wakeAtMs)
+            return;
 
         if (_waiting == WaitKind.Arrive && !PollArrival(nowMs))
             return;
@@ -1398,6 +1443,14 @@ public sealed class NpcScriptRunner
             }
         }
 
+        // A point derived from the owner (an Offset, a Radius ring) must be one the owner could walk to, or the add
+        // stands in a pillar or a wall (team request #145). An authored At is placed as written. Nothing without a
+        // navmesh, or when the owner itself stands off the mesh (a boss behind a desk): then the point is kept as before.
+        AORebirth.World.Pathfinding.NavMeshPathfinder? finder = null;
+        if (!spec.Absolute && (VectorValue(op.B) is not null || count > 1) && playfield.Pathfinder is { } mesh
+            && mesh.TrySnap(new System.Numerics.Vector3(_npc.Position.xf, _npc.Position.yf, _npc.Position.zf), out _))
+            finder = mesh;
+
         Character? enemy = spec.JoinFight ? _npc.Brain?.ResolveCurrentTarget() : null;
         // A random start angle, so two circles from the same op do not stack their adds on the same spots.
         double phase = NextInt(0, 359) * Math.PI / 180.0;
@@ -1409,6 +1462,9 @@ public sealed class NpcScriptRunner
                 double angle = phase + (Math.PI * 2.0 * i / count);
                 at = new Vector3(centre.x + (spec.Radius * Math.Cos(angle)), centre.y, centre.z + (spec.Radius * Math.Sin(angle)));
             }
+
+            if (finder != null)
+                at = ReachableFromOwner(finder, _npc.Position, at);
 
             int hashPick = spec.Hashes is { Length: > 1 } choices ? NextInt(0, choices.Length - 1) : 0;
             double spreadRoll = spec.LevelSpreadPercent > 0 ? NextInt(0, 999_999) / 1_000_000.0 : 0;
@@ -1464,6 +1520,30 @@ public sealed class NpcScriptRunner
             else if (enemy != null)
                 add.Brain?.AddThreat(enemy.Identity, NpcAiRules.ProximityHate);
         }
+    }
+
+    /// <summary>
+    /// Where a SpawnNpc add derived from its owner's position lands: <paramref name="wanted"/> when the owner could walk
+    /// there (one reachability query, the usual case). Otherwise the point is inside a pillar or a wall, past a ledge or
+    /// on an island, and the add goes to the nearest mesh point to it that the owner reaches, else to the mesh point
+    /// halfway back to the owner, else to the owner's own feet. <see cref="Playfield.SnapNpcSpawn"/> still puts its feet
+    /// on the floor.
+    /// </summary>
+    internal static Vector3 ReachableFromOwner(AORebirth.World.Pathfinding.NavMeshPathfinder finder, Vector3 owner, Vector3 wanted)
+    {
+        var start = new System.Numerics.Vector3(owner.xf, owner.yf, owner.zf);
+        var end = new System.Numerics.Vector3(wanted.xf, wanted.yf, wanted.zf);
+        if (finder.TryCanReach(start, end))
+            return wanted;
+
+        if (finder.TrySnap(end, out System.Numerics.Vector3 snapped) && finder.TryCanReach(start, snapped))
+            return new Vector3(snapped.X, snapped.Y, snapped.Z);
+
+        System.Numerics.Vector3 halfway = (start + end) * 0.5f;
+        if (finder.TrySnap(halfway, out snapped) && finder.TryCanReach(start, snapped))
+            return new Vector3(snapped.X, snapped.Y, snapped.Z);
+
+        return new Vector3(owner.x, owner.y, owner.z);
     }
 
     /// <summary>
@@ -1539,7 +1619,7 @@ public sealed class NpcScriptRunner
     }
 
     // ----------------------------------------------------------------------------------------------------------------
-    // AddDied
+    // Pending starts (AddDied events, deferred HealthBelow thresholds, Timer beats and interrupts)
     // ----------------------------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -1569,103 +1649,163 @@ public sealed class NpcScriptRunner
             if (handler.ChancePercent < 100 && NextInt(0, 99) >= handler.ChancePercent)
                 continue;
 
-            _addDied ??= new List<PendingAddDied>();
-            if (_addDied.Count >= MaxQueuedAddDied)
-            {
-                if (!_addDiedWarned)
-                {
-                    _addDiedWarned = true;
-                    _npc.Playfield.GetService<Logging.IZoneLogger>()?.Warn(
-                        "NpcScripts: program '" + _program.Id + "' on " + _npc.Name + " has " + MaxQueuedAddDied
-                        + " AddDied events waiting; further ones are dropped");
-                }
-
+            // Each add's death is its own event, so AddDied entries never fold; Once and the cooldown latch now.
+            if (!Enqueue(new PendingStart(now + handler.Filter2, i, Marked: true)))
                 return;
-            }
-
             MarkFired(i, now);
-            long due = now + handler.Filter2;
-            _addDied.Add(new PendingAddDied(due, i));
-            if (due < _addDiedWakeMs)
-                _addDiedWakeMs = due;
             return;
         }
     }
 
     /// <summary>
-    /// Starts the oldest due AddDied entry: at once when no handler runs, by suspending the running one when the
-    /// entry's handler Interrupts (one level, never over another AddDied). Otherwise it waits for the running handler
-    /// to end, which re-arms the queue.
+    /// A handler that is due now but finds the runner busy waits for it: one entry per handler (a second beat or
+    /// crossing of the same handler folds into the one pending). Once, the cooldown and ChancePercent are judged when
+    /// it starts, so a chance is rolled only for a start that can happen.
     /// </summary>
-    void TryStartDueAddDied(long now)
+    void Defer(int handlerIndex, long now)
     {
-        _addDiedWakeMs = long.MaxValue;
-        List<PendingAddDied>? queue = _addDied;
+        if (_pending != null)
+        {
+            for (int i = 0; i < _pending.Count; i++)
+            {
+                if (_pending[i].Handler == handlerIndex && !_pending[i].Marked)
+                    return;
+            }
+        }
+
+        Enqueue(new PendingStart(now, handlerIndex, Marked: false));
+    }
+
+    /// <summary>A handler starts now: an entry of its own waiting for the runner would run it again, so it goes.</summary>
+    void DropPending(int handlerIndex)
+    {
+        if (_pending == null)
+            return;
+        for (int i = _pending.Count - 1; i >= 0; i--)
+        {
+            if (_pending[i].Handler == handlerIndex && !_pending[i].Marked)
+                _pending.RemoveAt(i);
+        }
+    }
+
+    bool Enqueue(PendingStart entry)
+    {
+        _pending ??= new List<PendingStart>();
+        if (_pending.Count >= MaxPendingStarts)
+        {
+            if (!_pendingWarned)
+            {
+                _pendingWarned = true;
+                _npc.Playfield?.GetService<Logging.IZoneLogger>()?.Warn(
+                    "NpcScripts: program '" + _program.Id + "' on " + _npc.Name + " has " + MaxPendingStarts
+                    + " handler starts waiting; further ones are dropped");
+            }
+
+            return false;
+        }
+
+        _pending.Add(entry);
+        if (entry.DueMs < _pendingWakeMs)
+            _pendingWakeMs = entry.DueMs;
+        return true;
+    }
+
+    /// <summary>
+    /// Starts the oldest due entry that can start: any when no handler runs; one whose handler Interrupts by
+    /// suspending the running one (one level, never over another AddDied for an AddDied). The rest wait for the
+    /// running handler to end, which re-arms the queue. An entry whose Once, cooldown or chance refuses it at start is
+    /// dropped and the next is tried.
+    /// </summary>
+    void TryStartDuePending(long now)
+    {
+        _pendingWakeMs = long.MaxValue;
+        List<PendingStart>? queue = _pending;
         if (queue == null || queue.Count == 0)
             return;
 
-        int pick = -1;
-        long next = long.MaxValue;
-        for (int i = 0; i < queue.Count; i++)
+        ScriptHandler[] handlers = _program.Handlers;
+        while (true)
         {
-            long due = queue[i].DueMs;
-            if (due <= now)
+            int pick = -1;
+            long next = long.MaxValue;
+            for (int i = 0; i < queue.Count; i++)
             {
-                if (pick < 0)
-                    pick = i;
+                long due = queue[i].DueMs;
+                if (due <= now)
+                {
+                    if (pick < 0 && CanStartNow(queue[i].Handler))
+                        pick = i;
+                }
+                else if (due < next)
+                {
+                    next = due;
+                }
             }
-            else if (due < next)
-            {
-                next = due;
-            }
-        }
 
-        if (pick < 0)
-        {
-            _addDiedWakeMs = next;
+            if (pick < 0)
+            {
+                _pendingWakeMs = next;
+                return;
+            }
+
+            PendingStart entry = queue[pick];
+            queue.RemoveAt(pick);
+            int handlerIndex = entry.Handler;
+            if (!entry.Marked)
+            {
+                ScriptHandler handler = handlers[handlerIndex];
+                if (handler.Once && (_onceFired & (1UL << (handlerIndex & 63))) != 0)
+                    continue;
+                if (_cooldownUntilMs != null && _cooldownUntilMs[handlerIndex] > now)
+                    continue;
+                MarkHealthFired(handler.Trigger, handlerIndex);
+                if (handler.ChancePercent < 100 && NextInt(0, 99) >= handler.ChancePercent)
+                    continue;
+            }
+
+            if (_handler >= 0)
+                Suspend();
+            Start(handlerIndex, now, mark: !entry.Marked);
             return;
         }
+    }
 
-        int handlerIndex = queue[pick].Handler;
-        if (_handler >= 0)
-        {
-            ScriptHandler[] handlers = _program.Handlers;
-            if (!handlers[handlerIndex].Interrupts || _suspendedHandler >= 0
-                || handlers[_handler].Trigger == NpcScriptTrigger.AddDied)
-                return;
-            Suspend();
-        }
-
-        queue.RemoveAt(pick);
-        Start(handlerIndex, now, mark: false);
+    bool CanStartNow(int handlerIndex)
+    {
+        if (_handler < 0)
+            return true;
+        ScriptHandler[] handlers = _program.Handlers;
+        if (!handlers[handlerIndex].Interrupts || _suspendedHandler >= 0)
+            return false;
+        return handlers[handlerIndex].Trigger != NpcScriptTrigger.AddDied || handlers[_handler].Trigger != NpcScriptTrigger.AddDied;
     }
 
     /// <summary>The queue's next wake: its earliest entry, no earlier than now; never when it is empty.</summary>
-    void ArmAddDiedWake(long now)
+    void ArmPendingWake(long now)
     {
-        _addDiedWakeMs = long.MaxValue;
-        List<PendingAddDied>? queue = _addDied;
+        _pendingWakeMs = long.MaxValue;
+        List<PendingStart>? queue = _pending;
         if (queue == null)
             return;
         for (int i = 0; i < queue.Count; i++)
         {
-            if (queue[i].DueMs < _addDiedWakeMs)
-                _addDiedWakeMs = queue[i].DueMs;
+            if (queue[i].DueMs < _pendingWakeMs)
+                _pendingWakeMs = queue[i].DueMs;
         }
 
-        if (_addDiedWakeMs < now)
-            _addDiedWakeMs = now;
+        if (_pendingWakeMs < now)
+            _pendingWakeMs = now;
     }
 
     /// <summary>
-    /// The owner died or reset: earlier adds no longer report, queued AddDied events are dropped and a running (or
-    /// suspended) AddDied handler ends where it is.
+    /// The owner died or reset: earlier adds no longer report, every pending start (AddDied events, deferred phases
+    /// and beats) is dropped and a running (or suspended) AddDied handler ends where it is.
     /// </summary>
-    void CancelAddDied(long now)
+    void CancelPending(long now)
     {
         _ownerEpoch++;
-        _addDied?.Clear();
-        _addDiedWakeMs = long.MaxValue;
+        _pending?.Clear();
+        _pendingWakeMs = long.MaxValue;
         if (!_program.Subscribes(NpcScriptTrigger.AddDied))
             return;
 

@@ -45,6 +45,8 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public int Quality { get; set; }
         public int StackCount { get; set; }
         public int Source { get; set; }
+        /// <summary>UTC DateTime ticks when a temporary item stops existing; null never expires.</summary>
+        public long? ExpiresAtUtcTicks { get; set; }
     }
 
     public sealed class ItemLocationData

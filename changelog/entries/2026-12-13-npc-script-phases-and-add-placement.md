@@ -1,0 +1,3 @@
+- Fixed: Boss phases that trigger at a health threshold no longer get skipped when the boss is busy with another action at that moment; the phase now follows as soon as the boss is free.
+- Fixed: Bosses with several timed abilities no longer lose one of them when two fall due together or while another is in progress (the Keeper of Tortured Souls' slower ability now comes as intended).
+- Fixed: Reinforcements a boss calls to its side no longer appear inside pillars, walls or on ledges it cannot reach; they arrive on ground the boss can walk to.

@@ -26,8 +26,12 @@ namespace ZoneEngine_New.Core.Inventory
                 && !InventoryMoveService.IsBagItem(item)
                 && !Trade.TradeRules.IsUnique(item);
 
+        /// <summary>
+        /// Same template and QL, and the same expiry: a temporary item never joins a stack with another clock (joined
+        /// into a lasting stack it would stop expiring; a lasting one joined into it would vanish with it).
+        /// </summary>
         public static bool SameStack(Item a, Item b)
-            => a.LowId == b.LowId && a.HighId == b.HighId && a.Quality == b.Quality;
+            => a.LowId == b.LowId && a.HighId == b.HighId && a.Quality == b.Quality && a.ExpiresAtUtc == b.ExpiresAtUtc;
 
         /// <summary>
         /// The first main-inventory stack (lowest slot) that can take all of <paramref name="incoming"/>.

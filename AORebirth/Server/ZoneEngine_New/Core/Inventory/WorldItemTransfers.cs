@@ -241,7 +241,9 @@ namespace ZoneEngine_New.Core.Inventory
         {
             int flags = item.Definition?.Stats.TryGetValue(CharacterStat.Flags, out int value) == true ? value : 0;
             if (!item.Can(CanFlags.Carry) || (flags & (int)ItemFlags.Stationary) == 0
-                || (flags & (int)ItemFlags.Unique) != 0)
+                || (flags & (int)ItemFlags.Unique) != 0
+                // A temporary item picked up again would be a new, lasting one.
+                || item.ExpiresAtUtc != null)
                 return "Feedback_ItemCantBeDroppedAtThatLocation";
             if ((flags & (int)ItemFlags.NoDrop) != 0)
                 return "Feedback_ThisIsANoDropItem";

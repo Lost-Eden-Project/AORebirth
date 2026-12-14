@@ -790,10 +790,10 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// Catalog shape: hash, quality, and a 0/1 third integer. Both third values grant one item; any other third
-        /// value is refused. The item is the hash's highest QL at or below the requested quality
-        /// (<see cref="HashItemMinter.TryMintHighestUpTo"/>; the quality scales with the casting item's QL). A player
-        /// gets it in inventory; an NPC carries it and its corpse drops it alongside the item table loot.
+        /// Catalog shape: hash, max QL, min QL (aodb HighItemIdMinQl), then TimeExist, Flags and Rel (below). One row grants
+        /// one item from the QL window min..max (<see cref="HashItemMinter.MintSpawnItem"/>; the max scales with the casting
+        /// item's QL): a category gives any of its families the window allows, a leaf family its highest QL at or below the
+        /// max. A player gets it in inventory; an NPC carries it and its corpse drops it alongside the item table loot.
         /// </summary>
         /// <summary>SpawnItem Flags: the item goes to the user's inventory rather than the world.</summary>
         const int SpawnItemIntoInventory = 1;
@@ -810,8 +810,9 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
             if (!spell.TryReadInt(1, out int quality) || quality <= 0)
                 return false;
-            if (spell.TryReadInt(2, out int mode) && mode is not 0 and not 1)
-                return false;
+            // The third argument is the window's lowest QL (0 or 1 on most rows). It was once read as a mode, and any other
+            // value refused the whole row, so a row asking min QL 2 or more gave nothing.
+            int minQuality = spell.TryReadInt(2, out int lowest) ? lowest : 1;
 
             // Arguments: hash, max QL, min QL, TimeExist (seconds), Flags, RelX/Y/Z. Flags bit 1 puts the item in the
             // inventory (nano 160979, Bronze Chest of the Collector 286438: 1 and 3); without it the item is placed in the
@@ -829,8 +830,8 @@ namespace ZoneEngine_New.Core.Inventory
                 if (npc.Playfield == null)
                     return false;
 
-                npc.Playfield.GetRequiredService<HashItemMinter>().MintHighestUpToSpawns(
-                    hash, quality, intoWorld ? ItemSource.Other : ItemSource.Loot, minted);
+                npc.Playfield.GetRequiredService<HashItemMinter>().MintSpawnItem(
+                    hash, minQuality, quality, intoWorld ? ItemSource.Other : ItemSource.Loot, minted);
                 bool carriedAny = false;
                 foreach (Item carried in minted)
                 {
@@ -851,7 +852,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (target is not Player player || player.Playfield == null || player.Session == null)
                 return false;
 
-            player.Playfield.GetRequiredService<HashItemMinter>().MintHighestUpToSpawns(hash, quality, ItemSource.Other, minted);
+            player.Playfield.GetRequiredService<HashItemMinter>().MintSpawnItem(hash, minQuality, quality, ItemSource.Other, minted);
             if (minted.Count == 0)
                 return false;
 
@@ -880,6 +881,10 @@ namespace ZoneEngine_New.Core.Inventory
 
             if (AutoConsumedItems.TryConsume(player, item))
                 return true;
+            // TimeExist (seconds) makes it temporary: the Inner Sanctum Pass from 207107 lasts 60 (bug #1036). It then
+            // stacks only with items on the same clock (InventoryStacking.SameStack), so it never joins a lasting stack.
+            if (spell.TryReadInt(3, out int timeExist) && timeExist > 0)
+                item.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(timeExist);
             if (InventoryStacking.TryGrantOntoStack(player, item, player.Playfield!.GetService<InventoryFlushService>()))
                 return true;
             if (!player.Inventory.TryPlace(item, out Container page, out int slot))

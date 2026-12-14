@@ -104,6 +104,12 @@
         "alienMinimumXp": {
           "type": "integer"
         },
+        "alienPlayfieldPercent": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
         "noKillXpNpcFamilies": {
           "type": "array",
           "items": {

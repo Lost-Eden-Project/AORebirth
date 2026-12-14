@@ -20,10 +20,15 @@ namespace ZoneEngine_New.Core.Trade
 
         public static int ClampCash(long cash) => ZoneEngine_New.Core.Characters.CashLimit.Clamp(cash);
 
+        /// <summary>
+        /// The NoDrop flag, or a temporary item (<see cref="Item.ExpiresAtUtc"/>): neither is traded, sold to a vendor or
+        /// put in a player shop, so a summoned item cannot be turned into credits or outlive its clock somewhere its
+        /// expiry is not watched.
+        /// </summary>
         public static bool IsNoDrop(Item item)
         {
             ArgumentNullException.ThrowIfNull(item);
-            return (item.Flags & (int)ItemFlags.NoDrop) != 0;
+            return (item.Flags & (int)ItemFlags.NoDrop) != 0 || item.ExpiresAtUtc != null;
         }
 
         public static bool IsUnique(Item item)

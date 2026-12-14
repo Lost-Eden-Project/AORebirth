@@ -28,7 +28,13 @@ namespace ZoneEngine_New.Core.Inventory
             }
         }
 
-        public static void ApplyItem(Item item, bool includeWield, StatCollection stats, int? overEquipLevel = null)
+        /// <param name="statFilter">
+        /// When given, only Modify-style rows whose stat passes it are applied and every other row kind is skipped
+        /// (an NPC's equipment adds only its damage-return stats, <see cref="Entities.NpcCharacter.RebaseStats"/>).
+        /// ToWear is not evaluated here: the item is already equipped.
+        /// </param>
+        public static void ApplyItem(Item item, bool includeWield, StatCollection stats, int? overEquipLevel = null,
+            Func<CharacterStat, bool>? statFilter = null)
         {
             ArgumentNullException.ThrowIfNull(item);
             ArgumentNullException.ThrowIfNull(stats);
@@ -41,10 +47,11 @@ namespace ZoneEngine_New.Core.Inventory
             // FUN_1004b624); an OE hand weapon keeps its modifiers whole and loses only damage (OverEquip.ModifierLevel).
             Dictionary<EventType, List<ItemSpell>> spells = item.SpellList;
             if (spells.TryGetValue(EventType.OnWear, out List<ItemSpell>? wear))
-                StatModifierSpells.Apply(wear, stats, OverEquip.ModifierLevel(item, overEquipLevel ?? item.OverEquipLevel));
+                StatModifierSpells.Apply(wear, stats, OverEquip.ModifierLevel(item, overEquipLevel ?? item.OverEquipLevel),
+                    statFilter: statFilter);
 
             if (includeWield && spells.TryGetValue(EventType.OnWield, out List<ItemSpell>? wield))
-                StatModifierSpells.Apply(wield, stats);
+                StatModifierSpells.Apply(wield, stats, statFilter: statFilter);
         }
     }
 }

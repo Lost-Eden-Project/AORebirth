@@ -145,6 +145,8 @@ namespace ZoneEngine_New.Core.Inventory
                 if (row.StackCount <= 0) throw new InvalidOperationException("Persisted item has an invalid stack count.");
                 item.StackCount = item.Definition.IsClipWeapon ? 1 : row.StackCount;
                 item.IsPersisted = true;
+                if (row.ExpiresAtUtcTicks is long expires)
+                    item.ExpiresAtUtc = new DateTime(expires, DateTimeKind.Utc);
                 item.ApplyContainerIdentityIfBag();
                 return true;
             }

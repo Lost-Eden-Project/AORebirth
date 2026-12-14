@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.Entities
 {
     using System;
+    using System.Collections.Frozen;
     using System.Collections.Generic;
     using System.Globalization;
 
@@ -171,10 +172,9 @@ namespace ZoneEngine_New.Core.Entities
         public override bool? ResolveRequirement(ItemRequirement requirement)
         {
             ArgumentNullException.ThrowIfNull(requirement);
-            if (requirement.Operator == NpcHashOperator)
-                return HasNpcHash(requirement.Value);
             return (Operator)requirement.Operator switch
             {
+                Operator.NpcTemplateHash => HasNpcHash(requirement.Value),
                 Operator.MustNotAlliedCombat => !IsAlliedInCombat(),
                 Operator.MustAlliedCombat => IsAlliedInCombat(),
                 _ => base.ResolveRequirement(requirement)
@@ -182,11 +182,12 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
-        /// Requirement operator 104 (no name in the enum): the NPC's template hash, its four characters packed big-endian
-        /// in the value. Bane of Ice 269992 is used only on 1347635525 = 0x50534945 = "PSIE", the Pulsating Ice Obelisk
-        /// (ToUse and its NpcSayRobotSpeech criterion). Only an NPC answers it; every other character fails it.
+        /// <see cref="Operator.NpcTemplateHash"/>: the NPC's template hash, its four characters packed big-endian in
+        /// the value. Bane of Ice 269992 is used only on 1347635525 = 0x50534945 = "PSIE", the Pulsating Ice Obelisk
+        /// (ToUse and its NpcSayRobotSpeech criterion); the Kyr'Ozch Technician's tower buffs (287515) read it from
+        /// their own caster. Only an NPC answers it; every other character fails it.
         /// </summary>
-        internal const int NpcHashOperator = 104;
+        internal const int NpcHashOperator = (int)Operator.NpcTemplateHash;
 
         /// <summary>True when the spawn hash or the resolved template's hash is <paramref name="packedHash"/>.</summary>
         internal bool HasNpcHash(int packedHash)
@@ -795,8 +796,43 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
-        /// NPC stats come from the mob template, buffs, and "lootgiver" items only; ordinary
-        /// equipment never modifies them.
+        /// The stats a worn item may add to an NPC: the reflect, max-reflected and damage-shield stat of every damage
+        /// type (90-97), as <see cref="Helpers.DamageCalculator.TryGetReflectStats"/> and
+        /// <see cref="Helpers.DamageCalculator.TryGetShieldStat"/> read them.
+        /// </summary>
+        internal static bool IsDamageReturnStat(CharacterStat stat) => DamageReturnStats.Contains(stat);
+
+        static readonly FrozenSet<CharacterStat> DamageReturnStats = CollectDamageReturnStats();
+
+        static FrozenSet<CharacterStat> CollectDamageReturnStats()
+        {
+            var stats = new HashSet<CharacterStat>();
+            for (int damageType = 90; damageType <= 97; damageType++)
+            {
+                if (Helpers.DamageCalculator.TryGetReflectStats(damageType, out CharacterStat reflect, out CharacterStat maxReflected))
+                {
+                    stats.Add(reflect);
+                    stats.Add(maxReflected);
+                }
+
+                if (Helpers.DamageCalculator.TryGetShieldStat(damageType, out CharacterStat shield))
+                    stats.Add(shield);
+            }
+
+            return stats.ToFrozenSet();
+        }
+
+        /// <summary>
+        /// NPC stats come from the mob template, buffs, and "lootgiver" items; ordinary equipment never modifies them
+        /// (the template's stats already carry its armour and skills), except for the damage-return stats
+        /// (<see cref="IsDamageReturnStat"/>): a template never carries those, because they are not visible on a
+        /// character and so were never exported, so an equipped item's OnWear reflect, max-reflected and damage-shield
+        /// rows are the only source. The Monster Invulnerability Items 159828 (99% reflect, 1000 shield) and 262846
+        /// (200% reflect) on town and quest NPCs work through this; so does any other item carrying those stats.
+        /// <see cref="Helpers.DamageReturn"/> clamps reflect to 100%, so 262846's 200 means no damage taken, and with
+        /// the Max Reflected stats left at 0 no damage goes back to the attacker unless the item sets them too (the
+        /// shield rows are not capped by them). ToWear is not evaluated for NPC equipment, here or when it is
+        /// equipped: 262846's "NpcFamily &gt; 0" keeps the item off players and is what every NPC is.
         /// </summary>
         public override void RebaseStats()
         {
@@ -805,6 +841,8 @@ namespace ZoneEngine_New.Core.Entities
             {
                 if (slot.Value.Definition?.Name?.Contains("lootgiver", StringComparison.OrdinalIgnoreCase) == true)
                     WearBonusApplier.ApplyItem(slot.Value, includeWield: false, Stats);
+                else
+                    WearBonusApplier.ApplyItem(slot.Value, includeWield: false, Stats, statFilter: IsDamageReturnStat);
             }
 
             ApplyBuffBonuses();

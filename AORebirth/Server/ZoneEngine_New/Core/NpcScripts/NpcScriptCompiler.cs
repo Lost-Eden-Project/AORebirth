@@ -98,12 +98,22 @@ public sealed class NpcScriptCompiler
             return null;
         }
 
-        // Trigger, then descending priority: Raise picks the first match.
-        handlers.Sort((a, b) =>
+        // Trigger, then descending priority, then file order: Raise picks the first match. List.Sort is not stable (it
+        // reorders equal keys for 3 or more than 16 elements), so the handler's place in the file breaks the tie.
+        var order = new int[handlers.Count];
+        for (int i = 0; i < order.Length; i++)
+            order[i] = i;
+        Array.Sort(order, (a, b) =>
         {
-            int byTrigger = a.Trigger.CompareTo(b.Trigger);
-            return byTrigger != 0 ? byTrigger : b.Priority.CompareTo(a.Priority);
+            int byTrigger = handlers[a].Trigger.CompareTo(handlers[b].Trigger);
+            if (byTrigger != 0)
+                return byTrigger;
+            int byPriority = handlers[b].Priority.CompareTo(handlers[a].Priority);
+            return byPriority != 0 ? byPriority : a.CompareTo(b);
         });
+        var ordered = new ScriptHandler[handlers.Count];
+        for (int i = 0; i < order.Length; i++)
+            ordered[i] = handlers[order[i]];
 
         int maxOwned = root.TryGetProperty("MaxOwnedNpcs", out JsonElement maxOwnedElement) && maxOwnedElement.TryGetInt32(out int m)
             ? Math.Clamp(m, 1, 200)
@@ -113,7 +123,7 @@ public sealed class NpcScriptCompiler
             id,
             file,
             parameters,
-            handlers.ToArray(),
+            ordered,
             ctx.Ops.ToArray(),
             ctx.Strings.ToArray(),
             ctx.Vectors.ToArray(),

@@ -36,7 +36,7 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// full too, nothing is paid and nothing is sent.
 /// </summary>
 [TestClass]
-public sealed class StatPurchaseOverflowTests
+public sealed partial class StatPurchaseOverflowTests
 {
     const int CharacterId = 7101;
     const int PlayfieldId = 4582;
@@ -109,10 +109,10 @@ public sealed class StatPurchaseOverflowTests
         Assert.AreEqual(0, rig.Player.Inventory.Inventory.Content.Count + rig.Player.Inventory.Overflow.Content.Count);
     }
 
-    sealed class Rig : IDisposable
+    sealed partial class Rig : IDisposable
     {
-        internal readonly Player Player;
-        internal readonly Session Session = new();
+        internal Player Player;
+        internal Session Session = new();
         internal readonly Store Db = new();
         internal readonly Logger Log = new();
         internal readonly TradeService Trades;

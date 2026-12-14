@@ -611,7 +611,9 @@ namespace ZoneEngine_New.Core.Nanos
         }
 
         /// <summary>
-        /// Spell removal of every buff whose strain matches. Strain 0 is refused so a
+        /// Spell removal of every buff that holds the nano line <paramref name="strain"/>: its own strain or one of its
+        /// StackingLine2-6. False Profession: Enforcer 32041 ends with RemoveNanoStrain 1055, which the Enforcer HP buffs
+        /// ("Mongo's" Troll 95698 ... Kraken 273322, strain 151) hold as StackingLine3. Strain 0 is refused so a
         /// strainless buff is not wiped by an empty argument.
         /// </summary>
         public static bool TryStripStrain(Character owner, int strain)
@@ -623,7 +625,7 @@ namespace ZoneEngine_New.Core.Nanos
             var matching = new List<int>();
             foreach (Buff buff in owner.Buffs)
             {
-                if (buff.NanoStrain == strain)
+                if (buff.HoldsStackingLine(strain))
                     matching.Add(buff.Id);
             }
 
@@ -1350,11 +1352,20 @@ namespace ZoneEngine_New.Core.Nanos
                 NanoCost = nanoCost
             };
 
-        static Func<ItemRequirement, bool?>? CasterResolver(Character caster, NanoSpell spell)
+        /// <summary>
+        /// The caster's answer to the unselected (and OnUser / OnCaster) leaves a stat cannot settle. A player answers
+        /// its perks, worn items and NCU. An NPC answers its own template hash (<see cref="Operator.NpcTemplateHash"/>:
+        /// the Kyr'Ozch Technician's tower buffs 287515/287524/287525/287526 carry "104 KYTE" unselected, team request
+        /// 120), allied combat and the NCU leaves through <see cref="NpcCharacter.ResolveRequirement"/>; for a nano it
+        /// has uploaded, <see cref="UploadedNpcNanoRequirement"/> passes the caster profession check first.
+        /// </summary>
+        static Func<ItemRequirement, bool?> CasterResolver(Character caster, NanoSpell spell)
         {
             if (caster is Player player)
                 return player.ResolvePerkRequirement;
-            return caster.UploadedNanoIds.Contains(spell.Id) ? UploadedNpcNanoRequirement : null;
+            if (!caster.UploadedNanoIds.Contains(spell.Id))
+                return caster.ResolveRequirement;
+            return requirement => UploadedNpcNanoRequirement(requirement) ?? caster.ResolveRequirement(requirement);
         }
 
         /// <summary>

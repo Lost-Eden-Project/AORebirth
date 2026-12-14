@@ -31,6 +31,7 @@ namespace Cell.Core
         private Exception _sendFailure;
         private long _queuedSendBytes;
         private readonly long _acceptedTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        private long _admittedTimestamp;
         private volatile bool _admitted;
 
         protected Socket _tcpSock = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -59,6 +60,11 @@ namespace Cell.Core
         /// <summary>Marks the connection as authenticated, exempting it from the pre-authentication timeout.</summary>
         public void MarkAdmitted()
         {
+            if (!_admitted)
+            {
+                System.Threading.Interlocked.Exchange(ref _admittedTimestamp, System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+
             _admitted = true;
         }
 
@@ -70,6 +76,22 @@ namespace Cell.Core
             get
             {
                 return (System.Diagnostics.Stopwatch.GetTimestamp() - _acceptedTimestamp)
+                    / (double)System.Diagnostics.Stopwatch.Frequency;
+            }
+        }
+
+        /// <summary>Seconds since <see cref="MarkAdmitted"/> first ran; 0 while the connection is not admitted.</summary>
+        public double SecondsSinceAdmitted
+        {
+            get
+            {
+                long admittedAt = System.Threading.Interlocked.Read(ref _admittedTimestamp);
+                if (!_admitted || admittedAt == 0)
+                {
+                    return 0;
+                }
+
+                return (System.Diagnostics.Stopwatch.GetTimestamp() - admittedAt)
                     / (double)System.Diagnostics.Stopwatch.Frequency;
             }
         }

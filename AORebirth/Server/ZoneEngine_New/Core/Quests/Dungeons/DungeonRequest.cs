@@ -882,11 +882,12 @@ public sealed class DungeonPresets
         problem = null;
         if (block.Mix == null)
             return block;
-        // A Clan (1) or Omni (2) player never meets humans of their own side: only the other side's or neutral ones.
+        // A Clan (1) or Omni (2) player never meets a family of their own side, human or not (team request #68: the Clan
+        // Robotbuilders' robots in a Clan mission, which Tab skips): only the other side's or neutral ones.
         // A family whose Levels hold the quality can still have no member near it (members at 9-11, then 21-24): it would
         // field monsters outside the mission's level range, so it is not fit.
         var fit = _families.Where(f => quality >= f.Low && quality <= f.High
-            && !(f.Category == "human" && playerSide is 1 or 2 && f.Side == playerSide)
+            && f.FieldsAgainst(playerSide)
             && block.FieldableLevels(_gameData, f.Hash, quality).Length > 0).ToList();
         if (fit.Count == 0)
         {
@@ -942,7 +943,33 @@ public sealed class DungeonPresets
     }
 
     /// <summary>A Families.json family fit for mission populations.</summary>
-    sealed record MissionFamily(string Hash, int? Family, string Category, string? Style, int? Side, int Low, int High);
+    /// <summary>
+    /// A Families.json mission family. <paramref name="Side"/> is the file's Side, else the template's Side stat (33); null
+    /// when neither says.
+    /// </summary>
+    internal sealed record MissionFamily(string Hash, int? Family, string Category, string? Style, int? Side, int Low, int High)
+    {
+        /// <summary>
+        /// Whether a mission of a player of <paramref name="playerSide"/> may field this family: a Clan (1) or Omni (2)
+        /// player never meets their own side; neutral players, and Side 0 or 3 families, meet everyone.
+        /// </summary>
+        public bool FieldsAgainst(int playerSide) => !(playerSide is 1 or 2 && Side == playerSide);
+    }
+
+    /// <summary>
+    /// The side a mission family fights for: Families.json's Side when it has one, else the Side stat (33) of the hash's
+    /// template (the robot families carry no Side in the file, but H676 Clan Robotbuilder's robots are Clan by stat).
+    /// </summary>
+    internal static int? ResolveFamilySide(IGameData gameData, string hash, int? fileSide)
+    {
+        ArgumentNullException.ThrowIfNull(gameData);
+        if (fileSide != null)
+            return fileSide;
+        return gameData.TryGetMobTemplate(hash, out Mobs.MobTemplate template)
+            && template.Stats.TryGetValue((int)Characters.CharacterStat.Side, out int side)
+            ? side
+            : null;
+    }
 
     sealed class FamilyRow
     {
@@ -967,7 +994,8 @@ public sealed class DungeonPresets
         var rows = JsonSerializer.Deserialize<Dictionary<string, FamilyRow>>(File.ReadAllText(path), DungeonRequest.JsonOptions) ?? [];
         _families = rows.Where(kv => kv.Value is { Mission: true, Levels: [_, _], Category: not null } && _gameData.HasMobTemplate(kv.Key))
             .Where(kv => kv.Value.Family != null)
-            .Select(kv => new MissionFamily(kv.Key, kv.Value.Family, kv.Value.Category!, kv.Value.Style, kv.Value.Side, kv.Value.Levels![0], kv.Value.Levels[1]))
+            .Select(kv => new MissionFamily(kv.Key, kv.Value.Family, kv.Value.Category!, kv.Value.Style,
+                ResolveFamilySide(_gameData, kv.Key, kv.Value.Side), kv.Value.Levels![0], kv.Value.Levels[1]))
             .OrderBy(f => f.Hash, StringComparer.Ordinal)
             .ToList();
     }

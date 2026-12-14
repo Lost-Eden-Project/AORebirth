@@ -45,7 +45,8 @@ public static class SchemaContract
         "20261125_player_shops.sql",
         "20261202_land_control.sql",
         "20261202_land_control_terminate.sql",
-        "20261203_account_gm_roles.sql"
+        "20261203_account_gm_roles.sql",
+        "20261213_item_instances_expiry.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -130,6 +131,7 @@ public static class SchemaContract
         Add("itemnames", "varchar", "Name");
         Add("item_instances", "int", "InstanceId ContainerType ContainerInstance ContainerPlacement ItemType LowId HighId Quality StackCount", false);
         Add("item_instances", "tinyint", "Source", true);
+        Add("item_instances", "bigint", "ExpiresAtUtcTicks", false);
         Add("item_instance_id_sequence", "tinyint", "Id", false);
         Add("item_instance_id_sequence", "int", "NextInstanceId", false);
         Add("schema_migrations", "varchar", "MigrationName");

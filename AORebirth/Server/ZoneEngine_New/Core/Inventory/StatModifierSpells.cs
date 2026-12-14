@@ -21,8 +21,12 @@ namespace ZoneEngine_New.Core.Inventory
         /// tell their functions apart with them: Accumulator 210830 writes its proc under "HasPerk 101, Not". Without it
         /// such a leaf fails closed.
         /// </param>
+        /// <param name="statFilter">
+        /// When given, only the {stat, value} rows (Modify, ScalingModify, Skill, ChangeVariable, ModifyPercentage)
+        /// whose stat passes it are applied; shape, flag and flight rows are skipped.
+        /// </param>
         public static void Apply(IReadOnlyList<ItemSpell> spells, StatCollection stats, int overEquipLevel = 0,
-            System.Func<ItemRequirement, bool?>? resolve = null)
+            System.Func<ItemRequirement, bool?>? resolve = null, System.Func<CharacterStat, bool>? statFilter = null)
         {
             if (spells == null || stats == null)
                 return;
@@ -38,6 +42,10 @@ namespace ZoneEngine_New.Core.Inventory
                 if (!shape && !setFlag && !changeVariable && !percentage && !canFly
                     && !spell.Is(FunctionType.Modify) && !spell.Is(FunctionType.ScalingModify)
                     && !spell.Is(FunctionType.Skill))
+                    continue;
+                if (statFilter != null
+                    && (shape || setFlag || canFly
+                        || !TryReadModify(spell, out CharacterStat filtered, out _) || !statFilter(filtered)))
                     continue;
                 if (!MeetsConditions(spell, stats, resolve))
                     continue;

@@ -925,10 +925,14 @@ namespace ZoneEngine_New.Core.Playfield
                 _playfieldManager.Knubot?.Tick(this);
                 ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("checkpoint");
                 _dynelRegistry.CopyPlayers(_tickPlayers);
+                DateTime checkpointNowUtc = DateTime.UtcNow;
+                InventoryActionService? inventoryActions = _serviceProvider.GetService<InventoryActionService>();
                 foreach (Player player in _tickPlayers)
                 {
                     if (!ReferenceEquals(player.Playfield, this))
                         continue;
+                    if (inventoryActions != null)
+                        TemporaryItems.ExpireDue(player, inventoryActions, checkpointNowUtc);
                     _characterSnapshot.CheckpointIfDue(player, _inventoryFlush);
                 }
 

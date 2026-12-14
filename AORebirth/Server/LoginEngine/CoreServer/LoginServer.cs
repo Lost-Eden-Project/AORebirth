@@ -40,6 +40,7 @@ namespace LoginEngine.CoreServer
     using Cell.Core;
 
     using LoginEngine.Component;
+    using LoginEngine.CoreClient;
 
     using Utility;
 
@@ -89,12 +90,29 @@ namespace LoginEngine.CoreServer
             this.MaxConnections = 8192;
             this.MaxConnectionsPerAddress = ResolveMaxConnectionsPerAddress(16);
             this.AdmissionTimeoutSeconds = 30;
+            this.AdmittedIdleSeconds = ResolveAdmittedIdleSeconds();
             this.MaxClientSendQueueBytes = 1024 * 1024;
         }
 
         #endregion
 
         #region Public Properties
+
+        /// <summary>
+        /// Operator override, in seconds, for how long an admitted login connection may sit on character select without
+        /// starting its zone handoff before the sweep disconnects it (team request #113: such connections held a
+        /// per-address slot for as long as the socket lived, locking out players behind the same address).
+        /// </summary>
+        public const string AdmittedIdleSecondsVariable = "AO_REBIRTH_LOGIN_ADMITTED_IDLE_SECONDS";
+
+        public const int DefaultAdmittedIdleSeconds = 600;
+
+        public const int MinAdmittedIdleSeconds = 30;
+
+        public const int MaxAdmittedIdleSeconds = 86400;
+
+        /// <summary>Seconds an admitted connection may wait on character select before it is disconnected. 0 = never.</summary>
+        public int AdmittedIdleSeconds { get; set; }
 
         /// <summary>
         /// </summary>
@@ -109,6 +127,59 @@ namespace LoginEngine.CoreServer
         #endregion
 
         #region Methods
+
+        /// <summary>
+        /// The admitted idle limit to use: the operator's override when it is a whole number of seconds from
+        /// <see cref="MinAdmittedIdleSeconds"/> to <see cref="MaxAdmittedIdleSeconds"/>, else the default.
+        /// </summary>
+        public static int ResolveAdmittedIdleSeconds()
+        {
+            return ResolveAdmittedIdleSeconds(Environment.GetEnvironmentVariable(AdmittedIdleSecondsVariable));
+        }
+
+        public static int ResolveAdmittedIdleSeconds(string configured)
+        {
+            int seconds;
+            if (string.IsNullOrWhiteSpace(configured) || !int.TryParse(configured.Trim(), out seconds)
+                || seconds < MinAdmittedIdleSeconds || seconds > MaxAdmittedIdleSeconds)
+            {
+                return DefaultAdmittedIdleSeconds;
+            }
+
+            return seconds;
+        }
+
+        /// <summary>
+        /// Whether an admitted login connection is idle: admitted for more than <paramref name="idleSeconds"/> without
+        /// having started its zone handoff. A connection in handoff is the handoff timer's; a limit of 0 never drops.
+        /// </summary>
+        public static bool IsIdleOnCharacterSelect(bool admitted, bool handoffStarted, double secondsSinceAdmitted, int idleSeconds)
+        {
+            return admitted && !handoffStarted && idleSeconds > 0 && secondsSinceAdmitted > idleSeconds;
+        }
+
+        /// <summary>
+        /// The sweep's view of an admitted connection: one still on character select past <see cref="AdmittedIdleSeconds"/>
+        /// is dropped, freeing its per-address slot. Logged once, here, as the sweep disconnects it.
+        /// </summary>
+        protected override bool IsAdmittedIdle(ClientBase client)
+        {
+            Client login = client as Client;
+            if (login == null)
+            {
+                return false;
+            }
+
+            double age = login.SecondsSinceAdmitted;
+            if (!IsIdleOnCharacterSelect(login.IsAdmitted, login.HandoffStarted, age, this.AdmittedIdleSeconds))
+            {
+                return false;
+            }
+
+            log.Info("Disconnecting idle login connection from {0}: admitted {1:F0} s ago without a zone handoff (limit {2} s)",
+                login.AcceptedAddress, age, this.AdmittedIdleSeconds);
+            return true;
+        }
 
         /// <summary>
         /// </summary>

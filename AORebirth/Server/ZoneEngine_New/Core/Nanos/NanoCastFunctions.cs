@@ -140,7 +140,7 @@ namespace ZoneEngine_New.Core.Nanos
             DynelRegistry? registry = playfield?.GetService<DynelRegistry>();
             if (registry == null)
             {
-                if (AcceptsRecipient(caster, center, child, area: true))
+                if (AcceptsRecipient(caster, center, child, area: true) && MeetsAreaChildRequirements(child, center))
                     NanoRuntime.TryApplyImmediate(caster, center, nanoId, items, inventory, nowUtc, areaSpread: true);
                 return true;
             }
@@ -155,6 +155,8 @@ namespace ZoneEngine_New.Core.Nanos
                     continue;
                 if (!AcceptsRecipient(caster, candidate, child, area: true))
                     continue;
+                if (!MeetsAreaChildRequirements(child, candidate))
+                    continue;
                 // The area spreads from its centre only to what that centre can see: a wall or a closed door between
                 // them shelters the candidate (area nukes such as 100198).
                 if (!center.HasLineOfSightTo(candidate))
@@ -167,6 +169,19 @@ namespace ZoneEngine_New.Core.Nanos
 
             return true;
         }
+
+        /// <summary>
+        /// An area child's ToUse criteria are read from the character it would land on, before the landing (a landing
+        /// replaces what the criteria looked for), every leaf from that character as a team child's are
+        /// (<see cref="MeetsTeamChildRequirements"/>), not caster/target split as a normal cast's. Retail writes them
+        /// for the recipient: Execute Debuff Curse 291192 spreads the cursed shapes 291190/291193/291194/291195, each
+        /// "HasRunningNano &lt;shape buff&gt; And NpcFamily EqualTo 0", so only players holding that shape are cursed;
+        /// Burned From Within 291197 "HasNotRunningNanoLine 963 And NpcFamily EqualTo 0" spares the already cursed. The
+        /// "NpcFamily EqualTo 0" (a player) would fail on the NPC caster; none of items.dat's 198 area children with a
+        /// ToUse carries a caster leaf (Profession, perks); their selectors are OnSelf, the recipient. Team request 138.
+        /// </summary>
+        static bool MeetsAreaChildRequirements(NanoSpell child, Character candidate)
+            => child.MeetsActionRequirements(stat => candidate.Stats.Get(stat), ActionType.ToUse, candidate.ResolveRequirement);
 
         /// <summary>
         /// A hostile area child rolls each caught character's own nano defense (Nano Resist + Add All Def.) against the

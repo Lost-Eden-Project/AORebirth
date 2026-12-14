@@ -1,0 +1,6 @@
+- Fixed: Battle Prepared Treatment Kits and Nano Recharge Kits use up a charge each time they are used.
+- Fixed: temporary items such as the Inner Sanctum Pass, F-Grid's Data Receptacle, summoned weapons and grid armor disappear when their time runs out, even while you are logged off. They can't be put in bags or the bank, traded, sold or dropped.
+- Fixed: the Enforcer HP buffs end when False Profession: Enforcer ends.
+- Fixed: a rooted monster no longer resets and heals when you are out of its sight.
+- Fixed: items looted from mission chests show in the team and vicinity loot messages.
+- Fixed: the ICC shop and trading no longer stay stuck on "busy" after you zone or log out in the middle of a trade.

@@ -10,6 +10,12 @@ namespace ZoneEngine_New.Core.Chat
 
         Whisper = 0x01,
 
-        Shout = 0x02
+        Shout = 0x02,
+
+        /// <summary>
+        /// Mood byte 3: the client prints the line as "&lt;sender name&gt; &lt;text&gt;" in the emote colour (GUI.dll
+        /// ChatGUIModule_c::HandleVicinityMessage). NPC scripts' Say with Type "Emote"; it carries as far as a Say.
+        /// </summary>
+        Emote = 0x03
     }
 }

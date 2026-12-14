@@ -160,6 +160,10 @@ namespace ZoneEngine_New.Core.Nanos
         /// <summary>Every nano line this nano occupies: <see cref="NanoStrain"/> first, then StackingLine2-6. Empty when strainless.</summary>
         public IReadOnlyList<int> StackingLines => _stackingLines;
 
+        /// <summary>True when <paramref name="line"/> is this nano's strain or one of its StackingLine2-6.</summary>
+        public bool HoldsStackingLine(int line)
+            => line > 0 && Array.IndexOf(_stackingLines, line) >= 0;
+
         /// <summary>True when this nano and <paramref name="other"/> hold a nano line in common, so they cannot both run.</summary>
         public bool SharesStackingLine(NanoSpell other)
         {

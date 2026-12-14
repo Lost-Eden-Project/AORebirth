@@ -317,9 +317,16 @@ namespace ZoneEngine_New.Core.Inventory
             if (player.Inventory.IsLockedForTransfer(item))
                 return;
 
-            // TODO: Block temporary items on ClientContainerAddItem
             if (!TryResolveAddTarget(player, message.Target, out Container destPage))
                 return;
+
+            // A temporary item stays where TemporaryItems watches it: never into a bag or the bank. The client's own
+            // refusal (Gamecode.dll TimeExist check at 0x1004cbd2) needs a TimeExist it is not told for these instances.
+            if (item.ExpiresAtUtc != null && !ReferenceEquals(destPage, player.Inventory.Inventory))
+            {
+                RequirementFeedback.SendText(player, "Temporary items can't be moved into a bag!");
+                return;
+            }
 
             // EXPLOIT guard: a bag that is locked (on the trade table, or held by a pending move or use) takes nothing:
             // a move completing into it after the trade would write the item's row under the other player's bag.
@@ -895,6 +902,24 @@ namespace ZoneEngine_New.Core.Inventory
             }
         }
 
+        /// <summary>
+        /// Tells the wearer's client, and the cell, that <paramref name="item"/> came off <paramref name="page"/> slot
+        /// <paramref name="slot"/> without moving anywhere (a temporary item running out): the unequip actions an
+        /// unequip sends, so the client takes its modifiers and look off before the DeleteItem drops the slot.
+        /// </summary>
+        internal static void AnnounceWornRemoval(Player player, Item item, Container page, int slot)
+        {
+            if (SendsWearActions(page))
+            {
+                SendUnequipCharacterAction(player, slot);
+                AnnounceWearTemplateAction(player, item, page.Identity.Type, slot, TemplateActionType.Remove);
+            }
+            else if (IsSocialHand(page, slot))
+            {
+                SendUnequipCharacterAction(player, slot);
+            }
+        }
+
         static void SendUnequipCharacterAction(Player player, int slot)
         {
             player.Session?.Send(
@@ -1046,6 +1071,7 @@ namespace ZoneEngine_New.Core.Inventory
                     continue;
                 rescaled.IsPersisted = current.IsPersisted;
                 rescaled.PlayshiftSuppressed = current.PlayshiftSuppressed;
+                rescaled.ExpiresAtUtc = current.ExpiresAtUtc;
 
                 bool committed = _actions.TryCommit(player,
                     [new InventoryRowChange(rescaled, page.Identity, slot, rescaled.StackCount, PreviousQuality: current.Quality)],
@@ -1133,8 +1159,8 @@ namespace ZoneEngine_New.Core.Inventory
             if (committed)
             {
                 lootSource?.NotifyLootChanged();
-                if (lootSource is Corpse corpse)
-                    player.Playfield?.GetService<Chat.VicinityChatRelay>()?.AnnounceLoot(player, corpse, item);
+                if (lootSource != null)
+                    player.Playfield?.GetService<Chat.VicinityChatRelay>()?.AnnounceLoot(player, lootSource, item);
                 if (Modules.ModuleHooks.WantsItemMoves(player.Playfield))
                 {
                     ItemPlaces.Moved(player, item, ItemPlaces.Of(sourcePage, lootSource), ItemPlaces.Of(destPage));
@@ -1306,8 +1332,7 @@ namespace ZoneEngine_New.Core.Inventory
             _flush.NotifyDirty(player);
 
             lootSource.NotifyLootChanged();
-            if (lootSource is Corpse corpse)
-                player.Playfield?.GetService<Chat.VicinityChatRelay>()?.AnnounceLoot(player, corpse, item);
+            player.Playfield?.GetService<Chat.VicinityChatRelay>()?.AnnounceLoot(player, lootSource, item);
             if (Modules.ModuleHooks.WantsItemMoves(player.Playfield))
                 ItemPlaces.Moved(player, item, ItemPlaces.Of(sourcePage, lootSource), ItemPlaces.Of(inventory));
             return true;

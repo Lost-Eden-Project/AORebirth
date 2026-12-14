@@ -777,6 +777,46 @@ public sealed partial class CityPlotTests
         Assert.IsTrue(rig.Buyer.Inventory.Inventory.Content.Values.Contains(omni), "the refused item is still kept");
     }
 
+    /// <summary>
+    /// Team request #128: a building item without a Side stat (Park Bench 254887, Party Tent 297192, Jacuzzi 297193, the
+    /// statues) read as Side 0 through GetStat, so only a Neutral player could build it; the client takes a sideless item as
+    /// every side's. An item carrying Side 0 still belongs to Neutral alone.
+    /// </summary>
+    [TestMethod]
+    public void ASidelessHouseBuildsForClanAndOmniWhileASidedOneStaysBound()
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        rig.OpenWindow(rig.Buyer);
+
+        rig.Buyer.Stats.Set(CharacterStat.Side, 1, StatDetail.Base);
+        Item bench = rig.GiveItem(rig.Buyer, 254887, HeadquartersTemplate, side: null);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(bench, HeadquartersTemplate, 10, 0)));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Store.Load(Playfield, 0).StandingHouses.Count(), "a Clan player builds a sideless item");
+        Assert.AreEqual(1, rig.Persistence.Retired(bench.InstanceId));
+
+        rig.Buyer.Stats.Set(CharacterStat.Side, 2, StatDetail.Base);
+        Item tent = rig.GiveItem(rig.Buyer, 297192, CafeTemplate, side: null);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(tent, CafeTemplate, 30, 0)));
+        rig.Settle();
+        Assert.AreEqual(2, rig.Store.Load(Playfield, 0).StandingHouses.Count(), "an Omni-Tek player builds a sideless item");
+        Assert.AreEqual(1, rig.Persistence.Retired(tent.InstanceId));
+
+        Item neutral = rig.GiveItem(rig.Buyer, 254197, CafeTemplate, side: 0);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(neutral, CafeTemplate, 30, 10)));
+        rig.Settle();
+        Assert.AreEqual(2, rig.Store.Load(Playfield, 0).StandingHouses.Count(), "a Side 0 item is still Neutral's alone");
+        Assert.IsTrue(rig.Buyer.Inventory.Inventory.Content.Values.Contains(neutral), "and the refused item is kept");
+        Assert.AreEqual(0, rig.Persistence.Retired(neutral.InstanceId));
+
+        Item any = rig.GiveItem(rig.Buyer, HeadquartersItem, CafeTemplate, side: CityService.AnySide);
+        rig.OnTick(() => rig.Cities.Build(rig.Buyer, rig.BuildMessage(any, CafeTemplate, 30, 10)));
+        rig.Settle();
+        Assert.AreEqual(3, rig.Store.Load(Playfield, 0).StandingHouses.Count(), "an any-side item still builds for everyone");
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
     // ------------------------------------------------------------------------------------------------ advantages
 
     /// <summary>
@@ -1698,12 +1738,16 @@ public sealed partial class CityPlotTests
         /// <summary>The bank this instance shows, as the purchase window and /org bank read it.</summary>
         internal long CachedBank() => _organizations.TryGetBank(OrganizationId, out long bank) ? bank : -1;
 
-        internal Item GiveItem(Player player, int itemId, int template, int side = 0)
+        /// <summary>A house item; a null <paramref name="side"/> leaves the Side stat out, as the Park Bench and Party Tent have none.</summary>
+        internal Item GiveItem(Player player, int itemId, int template, int? side = 0)
         {
+            var stats = new Dictionary<CharacterStat, int> { [CharacterStat.HouseTemplate] = template };
+            if (side is int bound)
+                stats[CharacterStat.Side] = bound;
             var item = new Item
             {
                 LowId = itemId, HighId = itemId, Quality = 1, StackCount = 1, Identity = Identity.None,
-                Definition = new ItemTemplate { Id = itemId, Quality = 1, Stats = { [CharacterStat.HouseTemplate] = template, [CharacterStat.Side] = side } }
+                Definition = new ItemTemplate { Id = itemId, Quality = 1, Stats = stats }
             };
             item.AssignInstanceId(Interlocked.Increment(ref _nextInstance));
             item.IsPersisted = true;

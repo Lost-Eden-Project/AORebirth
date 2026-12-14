@@ -20,6 +20,8 @@ namespace AORebirth.ChatModules.Moderation
         Say = 0,
         Whisper = 1,
         Shout = 2,
+        /// <summary>An NPC's acted-out line; the client prints the sender's name before the text. Players do not send it.</summary>
+        Emote = 3,
     }
 
     /// <summary>

@@ -1,0 +1,492 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+
+using AORebirth.Enums;
+
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Data;
+using ZoneEngine_New.Core.Entities;
+using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Inventory;
+using ZoneEngine_New.Core.Logging;
+using ZoneEngine_New.Core.Network;
+using ZoneEngine_New.Core.Playfield;
+using ZoneEngine_New.Core.Trade;
+
+using Vector3 = AORebirth.Core.Vector.Vector3;
+
+namespace ZoneEngine_New.Tests;
+
+/// <summary>
+/// rubi-ka.org bug #1011: Battle Prepared Treatment Kit (204270) and Nano Recharge Kit (204267) keep their uses as energy
+/// (MaxEnergy 50, flags HasEnergy | UseEmptyDestruct, Can 521 without Consume) and were never used up, so every use was
+/// free and the kits stayed tradeable at full count. Bug #1036 / #973: a SpawnItem's TimeExist (seconds) was ignored for
+/// an item spawned into an inventory, so the Inner Sanctum Pass (from 207107, "will only exist for one minute"), F-Grid's
+/// Data Receptacle, summoned weapons and grid armor never went away. Both are driven through the engine's item use.
+/// </summary>
+[TestClass]
+public sealed class ItemChargeAndExpiryTests
+{
+    const int CharacterId = 7411;
+    const int Placement = 64;
+    const int KitId = 204270;
+    const int SealedPassId = 207107;
+    const int PassId = 207108;
+    const int KitFlags = (int)(ItemFlags.HasEnergy | ItemFlags.UseEmptyDestruct);
+
+    [TestMethod]
+    public void UsingAnEnergyKitSpendsOneUseOfItsFifty()
+    {
+        using var rig = new Rig();
+        Item kit = rig.AddKit(stackCount: 50, flags: KitFlags);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Assert.AreEqual(49, kit.StackCount, "one use is spent");
+        Assert.AreSame(kit, rig.Player.Inventory.Inventory.Content[Placement]);
+        Assert.IsTrue(rig.Player.Inventory.HasDirtyEntries, "the spent use is stored, so a relog does not refill it");
+        Assert.IsTrue(kit.DestroysOnUse, "a kit that spends uses is not usable from a wear slot");
+    }
+
+    [TestMethod]
+    public void TheLastUseOfAnEnergyKitDestroysItAndItCannotBeUsedAgain()
+    {
+        using var rig = new Rig();
+        rig.AddKit(stackCount: 1, flags: KitFlags);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Assert.IsFalse(rig.Player.Inventory.Inventory.Content.ContainsKey(Placement), "the empty kit is destroyed");
+        Assert.IsTrue(rig.Session.Bodies.OfType<CharacterActionMessage>()
+            .Any(action => action.Action == CharacterActionType.DeleteItem && action.Target.Instance == Placement));
+        Assert.IsNull(rig.UseSlot(), "nothing is left to use");
+    }
+
+    [TestMethod]
+    public void AnEnergyItemThatIsNotDestroyedWhenEmptyKeepsItsCount()
+    {
+        using var rig = new Rig();
+        Item item = rig.AddKit(stackCount: 5, flags: (int)ItemFlags.HasEnergy);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Assert.AreEqual(5, item.StackCount);
+    }
+
+    [TestMethod]
+    public void BreakingTheSealGivesAPassThatLastsOneMinute()
+    {
+        using var rig = new Rig();
+        rig.AddSealedPass(timeExist: 60);
+        DateTime before = DateTime.UtcNow;
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Item pass = rig.Carried().Single(item => item.LowId == PassId);
+        Assert.IsNotNull(pass.ExpiresAtUtc, "the pass is temporary");
+        Assert.IsTrue(pass.ExpiresAtUtc >= before.AddSeconds(60) && pass.ExpiresAtUtc <= DateTime.UtcNow.AddSeconds(60));
+        Assert.IsTrue(TradeRules.IsNoDrop(pass), "a temporary item is not traded, sold or put in a shop");
+        Assert.AreEqual(pass.ExpiresAtUtc!.Value.Ticks, pass.ToRecord(rig.Player.Inventory.Inventory.Identity, 65, 1).ExpiresAtUtcTicks,
+            "the clock is stored with the row");
+    }
+
+    [TestMethod]
+    public void ASpawnWithoutTimeExistIsALastingItem()
+    {
+        using var rig = new Rig();
+        rig.AddSealedPass(timeExist: 0);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Item pass = rig.Carried().Single(item => item.LowId == PassId);
+        Assert.IsNull(pass.ExpiresAtUtc);
+        Assert.IsFalse(TradeRules.IsNoDrop(pass));
+    }
+
+    [TestMethod]
+    public void ThePassGoesWhenItsMinuteIsUpAndItsRowIsRetired()
+    {
+        using var rig = new Rig();
+        rig.AddSealedPass(timeExist: 60);
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+        rig.Flush.HardFlush(rig.Player);
+        Item pass = rig.Carried().Single(item => item.LowId == PassId);
+        int slot = rig.Player.Inventory.Inventory.Content.Single(entry => ReferenceEquals(entry.Value, pass)).Key;
+        Assert.IsTrue(pass.IsPersisted, "fixture: the pass's row is stored");
+        rig.Session.Bodies.Clear();
+
+        Assert.AreEqual(0, TemporaryItems.ExpireDue(rig.Player, rig.Actions, DateTime.UtcNow.AddSeconds(30)),
+            "half way through its minute the pass stays");
+        Assert.AreSame(pass, rig.Player.Inventory.Inventory.Content[slot]);
+
+        rig.Player.NextTemporaryItemCheckUtc = DateTime.MinValue;
+        Assert.AreEqual(1, TemporaryItems.ExpireDue(rig.Player, rig.Actions, pass.ExpiresAtUtc!.Value));
+
+        Assert.IsFalse(rig.Player.Inventory.Inventory.Content.ContainsKey(slot), "the pass is gone");
+        Assert.IsTrue(rig.Session.Bodies.OfType<CharacterActionMessage>()
+            .Any(action => action.Action == CharacterActionType.DeleteItem && action.Target.Instance == slot),
+            "the client drops the slot");
+        rig.Flush.HardFlush(rig.Player);
+        Assert.AreEqual((int)IdentityType.None, rig.Persistence.Rows[pass.InstanceId].ContainerType,
+            "the row is retired, so a relog cannot bring the pass back");
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined);
+    }
+
+    [TestMethod]
+    public void AnExpiredItemIsCheckedAtMostOnceASecond()
+    {
+        using var rig = new Rig();
+        Item kit = rig.AddKit(stackCount: 1, flags: 0);
+        kit.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(1);
+        DateTime now = DateTime.UtcNow;
+        Assert.AreEqual(0, TemporaryItems.ExpireDue(rig.Player, rig.Actions, now));
+
+        kit.ExpiresAtUtc = now;
+        Assert.AreEqual(0, TemporaryItems.ExpireDue(rig.Player, rig.Actions, now.AddMilliseconds(500)), "inside the second");
+        Assert.AreEqual(1, TemporaryItems.ExpireDue(rig.Player, rig.Actions, now.AddSeconds(1)));
+    }
+
+    [TestMethod]
+    public void ATemporaryItemNeverJoinsALastingStack()
+    {
+        var lasting = new Item { LowId = PassId, HighId = PassId, Quality = 1, Definition = new ItemTemplate { Id = PassId } };
+        var temporary = new Item
+        {
+            LowId = PassId, HighId = PassId, Quality = 1, Definition = new ItemTemplate { Id = PassId },
+            ExpiresAtUtc = DateTime.UtcNow.AddMinutes(1)
+        };
+
+        Assert.IsFalse(InventoryStacking.SameStack(lasting, temporary), "joined, it would stop expiring");
+        Assert.IsFalse(InventoryStacking.SameStack(temporary, lasting), "joined, the lasting ones would vanish with it");
+        Assert.IsTrue(InventoryStacking.SameStack(lasting, new Item { LowId = PassId, HighId = PassId, Quality = 1 }));
+    }
+
+    [TestMethod]
+    public void TheClockSurvivesARelog()
+    {
+        var builder = new ItemBuilder(new Templates([(PassId, 1)]), new Logger());
+        DateTime expires = new(2026, 12, 13, 20, 0, 0, DateTimeKind.Utc);
+        var row = new ItemInstanceRecord
+        {
+            InstanceId = 9101, ContainerType = (int)IdentityType.Inventory, ContainerInstance = CharacterId, ContainerPlacement = 64,
+            LowId = PassId, HighId = PassId, Quality = 1, StackCount = 1, ExpiresAtUtcTicks = expires.Ticks
+        };
+
+        Assert.IsTrue(builder.TryFromInstanceRecord(row, out Item loaded));
+        Assert.AreEqual(expires, loaded.ExpiresAtUtc);
+        Assert.AreEqual(DateTimeKind.Utc, loaded.ExpiresAtUtc!.Value.Kind);
+
+        Assert.IsTrue(builder.TryFromInstanceRecord(new ItemInstanceRecord
+        {
+            InstanceId = 9102, LowId = PassId, HighId = PassId, Quality = 1, StackCount = 1
+        }, out Item lasting));
+        Assert.IsNull(lasting.ExpiresAtUtc);
+    }
+
+    static Identity Slot => new() { Type = IdentityType.Inventory, Instance = Placement };
+
+    sealed class Rig : IDisposable
+    {
+        internal readonly Player Player;
+        internal readonly Logger Log = new();
+        internal readonly Session Session = new();
+        internal readonly Persistence Persistence = new();
+        internal readonly ItemUseService Uses;
+        internal readonly InventoryFlushService Flush;
+        internal readonly InventoryActionService Actions;
+        readonly Playfield _world = Blank<Playfield>();
+        readonly ServiceProvider _services;
+
+        internal Rig()
+        {
+            var items = new Items();
+            var catalog = new Templates([(PassId, 1)]);
+            IGameData data = HashData(HashItemCatalog.Parse("""{ "IEST": { "Templates": [207108] } }"""));
+
+            Player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = CharacterId }, Log, items) { FirstName = "Temp" };
+            Player.Inventory.Apply(new CharacterHydrationResult(), CharacterId, items);
+            Player.Stats.Set(CharacterStat.Level, 200);
+            Player.Stats.Set(CharacterStat.Health, 100);
+            Player.Stats.Set(CharacterStat.MaxHealth, 100);
+            Player.EnterOnline(Session);
+
+            var registry = new DynelRegistry();
+            Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = 4582 });
+            Set(_world, "_tickSync", new Lock());
+            Set(_world, "_lifecycleSync", new Lock());
+            Set(_world, "_dynelRegistry", registry);
+            Set(_world, "_logger", Log);
+            Player.Playfield = _world;
+            Player.Position = new Vector3(100f, 10f, 100f);
+            registry.Register(Player);
+
+            Flush = new InventoryFlushService(id => id == CharacterId ? Player : null, () => [Player], Persistence, Log);
+            Actions = new InventoryActionService(Persistence, Flush, new Ids(), Log);
+            var moves = new InventoryMoveService(Log, Flush, Actions);
+            Uses = new ItemUseService(_world, Log, moves, Fake<IInventoryRepository>(), items);
+            _services = new ServiceCollection()
+                .AddSingleton(registry)
+                .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(4582, null))
+                .AddSingleton(Flush)
+                .AddSingleton(Actions)
+                .AddSingleton(moves)
+                .AddSingleton(Uses)
+                .AddSingleton(data)
+                .AddSingleton<IItemTemplateCatalog>(catalog)
+                .AddSingleton(new HashItemMinter(data, catalog, items))
+                .BuildServiceProvider();
+            Set(_world, "_serviceProvider", _services);
+        }
+
+        /// <summary>A kit as items.dat has 204270: Can Carry | Use | Stackable (no Consume), its uses as its count, OnUse a harmless SetFlag.</summary>
+        internal Item AddKit(int stackCount, int flags)
+        {
+            var template = new ItemTemplate
+            {
+                Id = KitId,
+                Name = "Battle Prepared Treatment Kit",
+                Quality = 46,
+                Flags = flags,
+                Stats = new Dictionary<CharacterStat, int>
+                {
+                    [CharacterStat.Can] = (int)(CanFlags.Carry | CanFlags.Use | CanFlags.Stackable),
+                    [CharacterStat.Flags] = flags,
+                    [CharacterStat.MaxEnergy] = 50
+                },
+                SpellList = new Dictionary<EventType, List<ItemSpell>>
+                {
+                    [EventType.OnUse] =
+                    [
+                        new ItemSpell
+                        {
+                            FunctionType = (int)FunctionType.SetFlag, Target = (int)ItemTarget.User,
+                            Arguments = [(int)(CharacterStat)80, 0]
+                        }
+                    ]
+                }
+            };
+            return Place(new Item { LowId = KitId, HighId = KitId, Quality = 46, StackCount = stackCount, Definition = template }, 650101);
+        }
+
+        /// <summary>Sealed Inner Sanctum Pass 207107: OnUse SpawnItem IEST, QL 1, min 0, TimeExist, Flags 1 (into the inventory), then DestroyItem.</summary>
+        internal Item AddSealedPass(int timeExist)
+        {
+            var template = new ItemTemplate
+            {
+                Id = SealedPassId,
+                Name = "Sealed Inner Sanctum Pass",
+                Quality = 1,
+                Stats = new Dictionary<CharacterStat, int> { [CharacterStat.Can] = (int)(CanFlags.Carry | CanFlags.Use) },
+                SpellList = new Dictionary<EventType, List<ItemSpell>>
+                {
+                    [EventType.OnUse] =
+                    [
+                        new ItemSpell
+                        {
+                            FunctionType = (int)FunctionType.SpawnItem, Target = (int)ItemTarget.User,
+                            Arguments = ["IEST", 1, 0, timeExist, 1, 0, 0, 0]
+                        },
+                        new ItemSpell { FunctionType = (int)FunctionType.DestroyItem, Target = (int)ItemTarget.User, Arguments = [] }
+                    ]
+                }
+            };
+            return Place(new Item { LowId = SealedPassId, HighId = SealedPassId, Quality = 1, StackCount = 1, Definition = template }, 650201);
+        }
+
+        Item Place(Item item, int instanceId)
+        {
+            item.AssignInstanceId(instanceId);
+            item.IsPersisted = true;
+            Assert.IsTrue(Player.Inventory.Inventory.Add(Placement, item));
+            Persistence.Rows[instanceId] = item.ToRecord(Player.Inventory.Inventory.Identity, Placement, item.StackCount);
+            return item;
+        }
+
+        /// <summary>A client Use on the slot, looked up there first as GenericCmdMessageHandler does; null when the slot is empty.</summary>
+        internal ItemUseStart? UseSlot()
+            => Player.Inventory.TryGetUseItem(Slot, out Item item) ? Uses.TryBegin(Player, Slot, item) : null;
+
+        internal IEnumerable<Item> Carried()
+            => Player.Inventory.Inventory.Content.Values.Concat(Player.Inventory.Overflow.Content.Values);
+
+        public void Dispose()
+        {
+            Flush.Dispose();
+            _services.Dispose();
+        }
+    }
+
+    /// <summary>The hash part of <see cref="IGameData"/>, served from <paramref name="catalog"/>; anything else fails the test.</summary>
+    static IGameData HashData(HashItemCatalog catalog) => Fake<IGameData>((method, args) =>
+    {
+        switch (method.Name)
+        {
+            case nameof(IGameData.IsSpawnAllItemHash):
+                return false;
+            case nameof(IGameData.CanResolveItemHash):
+                return catalog.CanResolveItem((string)args![0]!);
+            case nameof(IGameData.CollectHashLeafInstances):
+                catalog.CollectLeafInstances((string)args![0]!, (List<HashInstance>)args[1]!);
+                return null;
+            case nameof(IGameData.CollectHashSpawns):
+                catalog.CollectSpawns((string)args![0]!, (List<HashInstance>)args[1]!);
+                return null;
+            case nameof(IGameData.TryResolveHashInstance):
+            {
+                bool found = catalog.TryResolveInstance((string)args![0]!, out HashInstance instance);
+                args[1] = instance;
+                return found;
+            }
+            default:
+                throw new AssertFailedException("Unexpected IGameData call " + method.Name);
+        }
+    });
+
+    internal sealed class Logger : IZoneLogger
+    {
+        readonly object _sync = new();
+        string _problems = string.Empty;
+
+        internal string Problems { get { lock (_sync) return _problems; } }
+
+        public void Debug(string message) { }
+        public void Info(string message) { }
+        public void Warn(string message) { lock (_sync) _problems += "WARN " + message + Environment.NewLine; }
+        public void Error(string message) { lock (_sync) _problems += "ERROR " + message + Environment.NewLine; }
+        public void Error(Exception exception, string message) { lock (_sync) _problems += "ERROR " + message + " " + exception + Environment.NewLine; }
+        public IZoneLogger CreateForPlayfield(int playfieldId) => this;
+    }
+
+    internal sealed class Session : IZoneSession
+    {
+        internal readonly List<MessageBody> Bodies = new();
+        public SessionState State { get; set; } = SessionState.InPlay;
+        public Player? Player { get; private set; }
+        public void BindPlayer(Player player) => Player = player;
+        public void UnbindPlayer() => Player = null;
+        public bool TransferToPlayfield(Playfield destination, Vector3 landing) => false;
+        public void Send(byte[] packet) { }
+        public void Send(MessageBody body) => Bodies.Add(body);
+        public void Send(MessageBody body, int sender, int receiver) => Bodies.Add(body);
+        public void SendInitiateCompression() { }
+        public void Close() => State = SessionState.Closed;
+    }
+
+    /// <summary>Item rows as storage holds them, written by the flush and by queued inventory transactions.</summary>
+    internal sealed class Persistence : ICharacterCoalesceCommit, IInventoryMutationPersistence
+    {
+        internal readonly Dictionary<int, ItemInstanceRecord> Rows = new();
+
+        public void Persist(IReadOnlyList<ItemInstanceRecord> inserts, IReadOnlyList<ItemLocationUpdate> updates, int characterId,
+            IReadOnlyList<int> uploadedNanoIds, IReadOnlyList<ActiveNanoRecord>? activeNanos, IReadOnlyList<SkillLockRecord>? skillLocks)
+        {
+            foreach (ItemInstanceRecord row in inserts)
+                Rows[row.InstanceId] = row;
+            foreach (ItemLocationUpdate update in updates)
+                Move(update.InstanceId, update.ContainerType, update.ContainerInstance, update.ContainerPlacement, update.StackCount);
+        }
+
+        public void Persist(InventoryMutationBatch batch)
+        {
+            foreach (ItemInstanceRecord row in batch.Inserts)
+                Rows[row.InstanceId] = row;
+            foreach (ItemLocationUpdate location in batch.Locations)
+                Move(location.InstanceId, location.ContainerType, location.ContainerInstance, location.ContainerPlacement, null);
+            foreach (var stack in batch.Stacks)
+            {
+                ItemInstanceRecord row = Rows[stack.InstanceId];
+                Move(stack.InstanceId, row.ContainerType, row.ContainerInstance, row.ContainerPlacement, stack.FinalCount);
+            }
+        }
+
+        void Move(int id, int type, int owner, int placement, int? count)
+        {
+            ItemInstanceRecord row = Rows[id];
+            Rows[id] = new ItemInstanceRecord
+            {
+                InstanceId = id, ContainerType = type, ContainerInstance = owner, ContainerPlacement = placement,
+                ItemType = row.ItemType, LowId = row.LowId, HighId = row.HighId, Quality = row.Quality,
+                StackCount = count ?? row.StackCount, Source = row.Source, ExpiresAtUtcTicks = row.ExpiresAtUtcTicks
+            };
+        }
+    }
+
+    sealed class Items : IItemBuilder
+    {
+        int _next = 700000;
+
+        public Item Create(int lowId, int highId, int quality, ItemSource source, int stackCount = 1, int instanceId = 0,
+            Identity? identity = null, byte[]? statsBlob = null) => new()
+            {
+                LowId = lowId, HighId = highId, Quality = quality, Source = source, StackCount = stackCount,
+                InstanceId = instanceId, Identity = identity ?? Identity.None, Definition = CreateTemplate(lowId, highId, quality)
+            };
+
+        public Item CreateWithNewInstance(int lowId, int highId, int quality, ItemSource source, int stackCount = 1)
+        {
+            Item item = Create(lowId, highId, quality, source, stackCount);
+            item.AssignInstanceId(++_next);
+            return item;
+        }
+
+        public ItemTemplate CreateTemplate(int lowId, int highId, int quality) => new() { Id = lowId, Quality = quality };
+
+        public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item) => throw new NotSupportedException();
+    }
+
+    sealed class Templates((int Id, int Quality)[] templates) : IItemTemplateCatalog
+    {
+        readonly Dictionary<int, ItemTemplate> _byId = templates.ToDictionary(t => t.Id, t => new ItemTemplate { Id = t.Id, Quality = t.Quality });
+
+        public bool TryGet(int aoid, out ItemTemplate template) => _byId.TryGetValue(aoid, out template!);
+
+        public ItemTemplate Require(int aoid) => _byId[aoid];
+    }
+
+    sealed class Ids : IItemInstanceIdAllocator
+    {
+        int _next = 800000;
+        public int Allocate() => Interlocked.Increment(ref _next);
+    }
+
+    /// <summary>An interface stub: every call goes to <see cref="Handler"/>, or fails the test when there is none.</summary>
+    public class FakeProxy : DispatchProxy
+    {
+        internal Func<MethodInfo, object?[]?, object?>? Handler;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => Handler != null ? Handler(targetMethod!, args) : throw new AssertFailedException("Unexpected call " + targetMethod!.Name);
+    }
+
+    static T Fake<T>(Func<MethodInfo, object?[]?, object?>? handler = null) where T : class
+    {
+        T proxy = DispatchProxy.Create<T, FakeProxy>();
+        ((FakeProxy)(object)proxy).Handler = handler;
+        return proxy;
+    }
+
+    static T Blank<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    static void Set(object target, string name, object value) => Field(target.GetType(), name).SetValue(target, value);
+
+    static FieldInfo Field(Type type, string name)
+    {
+        for (Type? at = type; at != null; at = at.BaseType)
+            if (at.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic) is FieldInfo field)
+                return field;
+        throw new MissingFieldException(type.Name, name);
+    }
+}

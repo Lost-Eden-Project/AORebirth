@@ -1,0 +1,4 @@
+- Fixed: stacks above 32767 in backpacks, chests and trade windows now show their real count.
+- Fixed: city buildings that belong to no side (Park Bench, Party Tent, Jacuzzi, statues) can be built by Clan and Omni-Tek players.
+- Fixed: opening a container item (Personal Safe, Box of Nanocrystals, Chest of the Collector and others) can give any item on its list that the quality allows, not only the highest-quality ones; the Grid Armor Mk I instruction disc can drop from Personal Safes again.
+- Fixed: container items that ask for a lowest quality of 2 or more gave nothing when opened.

@@ -32,6 +32,10 @@ namespace ZoneEngine_New.Core.Trade
 
         readonly object _gate = new();
         readonly Dictionary<int, TradeSession> _byPlayer = new();
+
+        // Windows an earlier login of a character left open (its logout could not save, so nothing closed them) whose
+        // entry in _byPlayer the character's new login has since replaced: the playfield tick still closes them.
+        readonly List<TradeSession> _orphans = new();
         readonly IZoneLogger _logger;
         readonly IGameData _gameData;
         readonly IItemTemplateCatalog _catalog;
@@ -66,11 +70,20 @@ namespace ZoneEngine_New.Core.Trade
             _persistence = persistence;
         }
 
+        /// <summary>
+        /// The window <paramref name="player"/> has open. A window an earlier login of the same character left open is
+        /// not this login's (bug 1013: it made every purchase busy until a restart); the playfield tick closes it.
+        /// </summary>
         public bool TryGetSession(Player player, out TradeSession session)
         {
             ArgumentNullException.ThrowIfNull(player);
             lock (_gate)
-                return _byPlayer.TryGetValue(player.Identity.Instance, out session!);
+            {
+                if (_byPlayer.TryGetValue(player.Identity.Instance, out session!) && session.Involves(player))
+                    return true;
+                session = null!;
+                return false;
+            }
         }
 
         #region Opening
@@ -636,6 +649,11 @@ namespace ZoneEngine_New.Core.Trade
         {
             Player initiator = session.Initiator;
             Player partner = session.Partner!;
+
+            // One side left the world without the window closing (its logout could not save): nothing it offered
+            // may change hands, and the tick closes the window.
+            if (HasLeftTheWorld(initiator) || HasLeftTheWorld(partner))
+                return "The other side of the trade has left.";
 
             string? failure = ValidateSide(initiator, session.InitiatorOffer, partner, session.PartnerOffer);
             if (failure != null)
@@ -1759,6 +1777,16 @@ namespace ZoneEngine_New.Core.Trade
             session.Committing = true;
             Player player = session.Initiator;
             TradeOffer offer = session.InitiatorOffer;
+            if (HasLeftTheWorld(player))
+            {
+                // As ReturnOffer: the items stay where they are stored and load at the character's next login.
+                offer.DrainAll();
+                offer.Credits = 0;
+                Unregister(player);
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Knubot trade dropped player={0} (left the world) reason={1}",
+                    player.Identity.Instance, reason));
+                return;
+            }
             var returned = new List<KnuBotRejectedItem>(offer.Count);
             var overflowed = new List<(Item Item, Container Page)>();
             ItemPlace table = ModuleHooks.Place(ItemPlaceKind.Trade, session.Npc?.Identity ?? Identity.None);
@@ -1887,7 +1915,7 @@ namespace ZoneEngine_New.Core.Trade
             List<TradeSession>? affected = null;
             lock (_gate)
             {
-                foreach (TradeSession session in _byPlayer.Values)
+                foreach (TradeSession session in _byPlayer.Values.Concat(_orphans))
                 {
                     if (!ReferenceEquals(session.Machine, machine))
                         continue;
@@ -1926,14 +1954,20 @@ namespace ZoneEngine_New.Core.Trade
             // declined shop trade showed the offered item twice).
             bool clientRestores = session.Kind is TradeKind.Player or TradeKind.Shop;
 
-            ReturnOffer(session.Initiator, session.InitiatorOffer, clientRestores, TablePlace(session, session.Initiator));
-            Unregister(session.Initiator);
-
             Player? partner = session.Partner;
-            if (partner != null)
+            try
             {
-                ReturnOffer(partner, session.PartnerOffer, clientRestores, TablePlace(session, partner));
-                Unregister(partner);
+                ReturnOffer(session.Initiator, session.InitiatorOffer, clientRestores, TablePlace(session, session.Initiator));
+                if (partner != null)
+                    ReturnOffer(partner, session.PartnerOffer, clientRestores, TablePlace(session, partner));
+            }
+            finally
+            {
+                // A return that throws must not leave the window registered: Committing is set, so nothing would
+                // close it again and every trade or purchase of the character would be refused until a restart.
+                Unregister(session.Initiator);
+                if (partner != null)
+                    Unregister(partner);
             }
 
             if (session.Kind == TradeKind.Shop)
@@ -1966,6 +2000,16 @@ namespace ZoneEngine_New.Core.Trade
         /// </summary>
         void ReturnOffer(Player owner, TradeOffer offer, bool clientRestores, ItemPlace? table)
         {
+            if (HasLeftTheWorld(owner))
+            {
+                // A character that left without its window closing (a logout whose save was refused) is not given
+                // anything in memory: its offered items keep the rows they are stored in, which its next login loads.
+                // Placing them here would mark a discarded character's inventory dirty for its lane.
+                offer.DrainAll();
+                offer.Credits = 0;
+                return;
+            }
+
             var tradeSlots = new Dictionary<Item, int>(ReferenceEqualityComparer.Instance);
             foreach (KeyValuePair<int, Item> entry in offer.Items)
                 tradeSlots[entry.Value] = entry.Key;
@@ -2022,21 +2066,13 @@ namespace ZoneEngine_New.Core.Trade
             List<TradeSession>? stale = null;
             lock (_gate)
             {
-                if (_byPlayer.Count == 0)
+                if (_byPlayer.Count == 0 && _orphans.Count == 0)
                     return;
 
                 foreach (TradeSession session in _byPlayer.Values)
-                {
-                    if (!ReferenceEquals(session.Initiator.Playfield, playfield))
-                        continue;
-
-                    if (!IsStale(session, playfield))
-                        continue;
-
-                    stale ??= [];
-                    if (!stale.Contains(session))
-                        stale.Add(session);
-                }
+                    Collect(session, playfield, ref stale);
+                foreach (TradeSession session in _orphans)
+                    Collect(session, playfield, ref stale);
             }
 
             if (stale == null)
@@ -2045,6 +2081,22 @@ namespace ZoneEngine_New.Core.Trade
             foreach (TradeSession session in stale)
                 Close(session, "out of range or partner gone");
         }
+
+        static void Collect(TradeSession session, Playfield playfield, ref List<TradeSession>? stale)
+        {
+            // A window is checked where its initiator is; once the initiator has left the world (a logout that could
+            // not close it), where its partner, machine or NPC still is, so the window is closed there.
+            Playfield? home = session.Initiator.Playfield ?? session.Partner?.Playfield ?? session.Machine?.Playfield ?? session.Npc?.Playfield;
+            if (!ReferenceEquals(home, playfield) || !IsStale(session, playfield))
+                return;
+
+            stale ??= [];
+            if (!stale.Contains(session))
+                stale.Add(session);
+        }
+
+        /// <summary>Taken out of the world (logged out, despawned): no playfield and no connection.</summary>
+        static bool HasLeftTheWorld(Player player) => player.Playfield == null && player.Session == null;
 
         static bool IsStale(TradeSession session, Playfield playfield)
         {
@@ -2090,22 +2142,39 @@ namespace ZoneEngine_New.Core.Trade
 
         #region Registry
 
-        bool HasSession(Player player)
-        {
-            lock (_gate)
-                return _byPlayer.ContainsKey(player.Identity.Instance);
-        }
+        bool HasSession(Player player) => TryGetSession(player, out _);
 
         void Register(Player player, TradeSession session)
         {
             lock (_gate)
+            {
+                // An earlier login's window under this character is not dropped: the tick still closes it (its partner,
+                // machine and NPC are put right there).
+                if (_byPlayer.TryGetValue(player.Identity.Instance, out TradeSession? earlier) && !ReferenceEquals(earlier, session)
+                    && !earlier.Involves(player) && !_orphans.Contains(earlier))
+                    _orphans.Add(earlier);
                 _byPlayer[player.Identity.Instance] = session;
+            }
         }
 
+        /// <summary>
+        /// Takes <paramref name="player"/>'s window out of the registry. Only that character object's: a window the
+        /// character's newer login opened since stays registered.
+        /// </summary>
         void Unregister(Player player)
         {
             lock (_gate)
-                _byPlayer.Remove(player.Identity.Instance);
+            {
+                int id = player.Identity.Instance;
+                if (_byPlayer.TryGetValue(id, out TradeSession? session) && session.Involves(player))
+                    _byPlayer.Remove(id);
+                for (int i = _orphans.Count - 1; i >= 0; i--)
+                {
+                    TradeSession orphan = _orphans[i];
+                    if (orphan.Involves(player) && !_byPlayer.ContainsValue(orphan))
+                        _orphans.RemoveAt(i);
+                }
+            }
         }
 
         /// <summary>

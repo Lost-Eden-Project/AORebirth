@@ -1280,6 +1280,11 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
+        /// When the playfield tick next looks for temporary items whose time is up (Inventory.TemporaryItems). Runtime only.
+        /// </summary>
+        internal DateTime NextTemporaryItemCheckUtc { get; set; }
+
+        /// <summary>
         /// The client said hello (ClientHelloMessage) after this character's FullCharacter: it reads the server's own
         /// messages (loot rolls, loot order, bag names). Never set for the stock client, which is never sent them.
         /// </summary>

@@ -498,6 +498,19 @@ namespace LoginEngine.CoreClient
             this.handoffLifecycle.MarkOnline(characterId);
         }
 
+        /// <summary>
+        /// True once this connection's zone handoff began (a character was picked and the zone redirect sent); from then
+        /// on the handoff timer owns the connection's lifetime, not the login server's idle sweep.
+        /// </summary>
+        public bool HandoffStarted
+        {
+            get
+            {
+                LoginHandoffState state = this.handoffLifecycle.State;
+                return state != LoginHandoffState.None && state != LoginHandoffState.PreHandoffLoginOwned;
+            }
+        }
+
         internal void StartZoneHandoff()
         {
             this.handoffLifecycle.StartHandoff();
