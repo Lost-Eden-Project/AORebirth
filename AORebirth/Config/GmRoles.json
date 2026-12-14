@@ -22,7 +22,7 @@
       "permissions": [
         "command.announce", "command.chest", "command.city", "command.clearshopstock", "command.debug",
         "command.despawn", "command.diag", "command.features", "command.gametime", "command.get", "command.give",
-        "command.npc", "command.playfield", "command.quests", "command.serverstats", "command.set", "command.spawn",
+        "command.npc", "command.playfield", "command.quests", "command.raidship", "command.serverstats", "command.set", "command.spawn",
         "command.staticdungeon", "command.tower", "command.tp", "command.weather",
         "chat.channel.gm", "chat.channel.any"
       ]

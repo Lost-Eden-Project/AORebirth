@@ -102,6 +102,7 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
             SpawnFloorTransitions(locality);
             SpawnObjectiveNpc(dungeon);
             AddDistrictSpawns(dungeon);
+            SpawnRoomNpcs(dungeon);
             SpawnObjectiveItem(dungeon, locality);
         }
 
@@ -163,6 +164,9 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         var rooms = new List<(AORebirth.World.Collision.DungeonRoomPlacement Placement, PlayfieldDistrictEntry District, List<PlayfieldDistrictSpawnPoint> Points)>();
         foreach (AORebirth.World.Collision.DungeonRoomPlacement placement in placements)
         {
+            // A room the population leaves to its own room NPCs (a boss room) gets no district monsters.
+            if (Layout.Population.Excludes(placement.Template.Name))
+                continue;
             int zone = placement.Template.InstanceId;
             int districtIndex = districts.ZoneToDistrictMap is { } map && zone >= 0 && zone < map.Length ? map[zone] : zone;
             if (!byIndex.TryGetValue(districtIndex, out PlayfieldDistrictEntry? district))
@@ -344,6 +348,46 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
             + " liftCapped=" + liftCapped + " maxGroup=" + (population.MaxGroup?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-")
             + " requestedNpcLevel=" + Quality + (population.LevelSpreadPercent > 0 ? "±" + population.LevelSpreadPercent + "%" : string.Empty)
             + " families=" + string.Join(",", fielding.Npcs));
+    }
+
+    /// <summary>
+    /// The population's <see cref="DungeonPopulationBlock.RoomNpcs"/>: each placed once in every placed room of its
+    /// template, at its template point moved into the room, at the mission quality, facing its heading turned by the
+    /// room's own turn (so a director's program, which places the fight in its own frame, follows the room). They do not
+    /// respawn; an unknown hash is logged and skipped.
+    /// </summary>
+    void SpawnRoomNpcs(AORebirth.World.Collision.DungeonWorldLayout dungeon)
+    {
+        if (Layout.Population.RoomNpcs is not { Count: > 0 } entries)
+            return;
+        var spawner = GetRequiredService<SpawnService>();
+        foreach (AORebirth.World.Collision.DungeonRoomPlacement placement in dungeon.Placements)
+        {
+            foreach (DungeonRoomNpc entry in entries)
+            {
+                if (entry?.Position is not { Length: 3 } point || entry.Hash == null
+                    || !string.Equals(entry.Room, placement.Template.Name, StringComparison.Ordinal))
+                    continue;
+                if (!GameData.TryResolveMobTemplate(entry.Hash, Math.Max(1, Quality), out MobTemplate template)
+                    || template.UnresolvedPlaceholder || !NpcTemplateValidation.CanSpawn(template))
+                {
+                    Logger.Warn("Quest dungeon " + QuestId + ": room NPC " + entry.Hash + " for " + entry.Room + " has no spawnable template; skipped");
+                    continue;
+                }
+
+                System.Numerics.Vector3 at = placement.TransformTemplatePoint(new System.Numerics.Vector3(point[0], point[1], point[2]));
+                // Facing quadrant q turns the template's +z to the room's: quarter turns of 90 degrees, as the room's
+                // geometry is turned (DungeonRoomPlacer.RotateY), plus the entry's own heading.
+                int turns = (placement.Facing - placement.Template.TemplateFacing) & 3;
+                float yaw = (entry.Heading + turns * 90f) * MathF.PI / 180f;
+                NpcCharacter npc = spawner.SpawnMob(template, new AORebirth.Core.Vector.Vector3(at.X, at.Y, at.Z),
+                    DungeonLayout.YawHeading(yaw), Math.Max(1, Quality), SpawnSource.HashSpawn, spawnHash: entry.Hash,
+                    configure: actor => actor.ServerOnly = entry.ServerOnly, attachDefaultBrain: !entry.ServerOnly);
+                Logger.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "Quest dungeon {0} room NPC {1} hash={2} in room {3} ({4}) at ({5:0.#}, {6:0.#}, {7:0.#})",
+                    QuestId, npc.Identity.Instance, entry.Hash, placement.Index, placement.Template.Name, at.X, at.Y, at.Z));
+            }
+        }
     }
 
     /// <summary>
