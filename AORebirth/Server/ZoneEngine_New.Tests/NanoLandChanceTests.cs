@@ -26,6 +26,8 @@ namespace ZoneEngine_New.Tests
         [DataRow(1000, 1000, 0, 74)]    // equal ratings, neutral bar: 50% + 0 + 20% + 4%
         [DataRow(1000, 1000, 100, 94)]  // equal ratings, fully aggressive target
         [DataRow(1000, 1000, -100, 54)] // equal ratings, fully defensive target
+        [DataRow(0, 1000, 100, 44)]     // no skill, fully aggressive target: 50% - 50% + 40% + 4%
+        [DataRow(0, 1000, 150, 44)]     // AggDef past 100 (coffee, FoB, a mob's climb) counts as 100 (Reimagine)
         [DataRow(1500, 1000, 0, 100)]   // past 100% is held to 100%
         public void HostileNanoLandsByTheMeasuredFormula(int nanoSkill, int nanoResist, int targetAggDef, int expected)
         {
@@ -82,6 +84,48 @@ namespace ZoneEngine_New.Tests
 
             // 4% of 20000 = 800; the band is far wider than the roll's spread (about +-28).
             Assert.IsTrue(landed is > 600 and < 1000, $"landed {landed} of {Rolls}");
+        }
+
+        [TestMethod]
+        public void AddAllDefenseAndAddAllOffenseDoNotCountInANanoContest()
+        {
+            // Nano land chance is the caster's nano skills against the target's Nano Resist alone: a target's
+            // Add All Def. and a caster's Add All Off. are not added to either side.
+            NanoSpell nano = Hostile();
+            nano.Attack.Add(CharacterStat.PsychologicalModification, 100);
+            nano.Defend.Add(CharacterStat.NanoAC, 100);
+            Player caster = Caster();
+            caster.Stats.Set(CharacterStat.PsychologicalModification, 1000);
+            Player target = Target(nanoResist: 1000, aggDef: 0);
+
+            foreach ((int addAllOff, int addAllDef) in new[] { (0, 1000), (1000, 0), (-500, -500) })
+            {
+                caster.Stats.Set(CharacterStat.AMSModifier, addAllOff);
+                target.Stats.Set(CharacterStat.DMSModifier, addAllDef);
+
+                DamageCalculator.ResolveNanoLand(caster, target, nano, out int attack, out int defense, out int chance);
+                Assert.AreEqual(1000, attack, $"AAO {addAllOff}");
+                Assert.AreEqual(1000, defense, $"AAD {addAllDef}");
+                Assert.AreEqual(74, chance, $"AAO {addAllOff} AAD {addAllDef}");
+            }
+        }
+
+        [TestMethod]
+        public void PerkActionContestStillCountsAddAllOffenseAndAddAllDefense()
+        {
+            NanoSpell action = Hostile();
+            action.Attack.Add(CharacterStat.PsychologicalModification, 100);
+            action.Defend.Add(CharacterStat.NanoAC, 100);
+            Player caster = Caster();
+            caster.Stats.Set(CharacterStat.PsychologicalModification, 600);
+            caster.Stats.Set(CharacterStat.AMSModifier, 400);
+            Player target = Target(nanoResist: 500, aggDef: 0);
+            target.Stats.Set(CharacterStat.DMSModifier, 500);
+
+            DamageCalculator.ResolveNanoLand(caster, target, action, out int attack, out int defense, out int chance, nanoLandBonus: false);
+            Assert.AreEqual(1000, attack);
+            Assert.AreEqual(1000, defense);
+            Assert.AreEqual(70, chance);
         }
 
         [TestMethod]

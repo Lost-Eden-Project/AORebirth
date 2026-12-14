@@ -36,8 +36,8 @@ namespace ZoneEngine_New.Tests
     /// measurements across Rubi-Ka, the Shadowlands, aliens and bosses): 20 for every live target on its hate list,
     /// pets and other NPCs included, plus 3 for every level it has over the target it is on, held from 0 to 150. The
     /// level term waits for the target to settle, is dropped while a pet flicker has the mob on the owner, and the
-    /// template's slider is back once nobody is left. The full AggDef is no longer held to 100 anywhere, while a
-    /// player's own slider request still is.
+    /// template's slider is back once nobody is left. The full AggDef is not held to 100 for the swing clock, while
+    /// the hit curve takes at most 100 and a player's own slider request is held to 100.
     /// </summary>
     [TestClass]
     public sealed class HateAggDefTests
@@ -279,7 +279,7 @@ namespace ZoneEngine_New.Tests
             => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "Config", "Gameplay.json"));
 
         [TestMethod]
-        public void TheSwingClockAndTheHitCurveTakeTheFullAggDefPast100()
+        public void TheSwingClockTakesTheFullAggDefPast100ButTheHitCurveStopsAt100()
         {
             Player player = TestWorld.CreatePlayer(7);
             var weapon = new CharacterWeapon();
@@ -294,10 +294,13 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(WeaponBaseSeconds - 0.75, weapon.AttackSpeed, 1e-9, "slider plus item bonus");
             Assert.AreEqual(WeaponBaseSeconds - 0.75, weapon.RechargeSpeed, 1e-9);
 
-            // A defender at 150 is easier to hit than one at 100 by the same curve: the (AggDef + 100) / 500 term goes on.
+            // A defender at 150 is no easier to hit than one at 100: the hit curve takes min(AggDef, 100) (Reimagine),
+            // while the swing clock above keeps going.
             double rating = (500.0 - 1000.0) / (1000.0 + 500.0);
             Assert.AreEqual(0.5 + rating + (100 + 100) / 500.0 + DamageCalculator.NanoLandFloor, DamageCalculator.NanoLandChance(500, 1000, 100), 1e-9);
-            Assert.AreEqual(0.5 + rating + (150 + 100) / 500.0 + DamageCalculator.NanoLandFloor, DamageCalculator.NanoLandChance(500, 1000, 150), 1e-9);
+            Assert.AreEqual(0.5 + rating + (100 + 100) / 500.0 + DamageCalculator.NanoLandFloor, DamageCalculator.NanoLandChance(500, 1000, 150), 1e-9);
+            Assert.AreEqual(0.5 + rating + (60 + 100) / 500.0 + DamageCalculator.NanoLandFloor, DamageCalculator.NanoLandChance(500, 1000, 60), 1e-9,
+                "below 100 the modified AggDef still counts");
         }
 
         [TestMethod]

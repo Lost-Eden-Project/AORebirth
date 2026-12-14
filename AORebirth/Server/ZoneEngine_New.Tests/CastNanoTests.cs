@@ -165,7 +165,8 @@ namespace ZoneEngine_New.Tests
 
             DamageCalculator.ResolveNanoLand(caster, target, nano, out int attack, out int defense, out int chance);
             Assert.AreEqual(0, attack);
-            Assert.AreEqual(350, defense);
+            // 25% of Nano Resist 1000; the target's Add All Def. 100 does not count against a nano.
+            Assert.AreEqual(250, defense);
             // 50% - 50% + (0 + 100) / 500 + 4%.
             Assert.AreEqual(24, chance);
         }

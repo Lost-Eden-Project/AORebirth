@@ -1,0 +1,2 @@
+- Changed: whether a hostile nano lands now depends only on the caster's nano skills against the target's Nano Resist; Add All Offense and Add All Defense no longer count (they still count for perk actions).
+- Changed: raising the aggressive/defensive bar above full aggressive with items or buffs no longer makes you easier to hit; it still speeds up your attacks.

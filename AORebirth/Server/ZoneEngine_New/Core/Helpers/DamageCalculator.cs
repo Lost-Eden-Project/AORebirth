@@ -202,8 +202,10 @@ namespace ZoneEngine_New.Core.Helpers
         }
 
         /// <summary>
-        /// Whether a hostile nano lands or is resisted. The nano's Attack skills (its nano skill lines) plus the caster's
-        /// Add All Off. make the attack rating; its Defend skills plus the target's Add All Def. make the defense rating.
+        /// Whether a hostile nano lands or is resisted. The nano's Attack skills alone (its nano skill lines weighted
+        /// against the caster, no Add All Off.) make the attack rating; its Defend skills alone (the target's Nano Resist,
+        /// no Add All Def.) make the defense rating. A perk action (<paramref name="nanoLandBonus"/> false) adds the
+        /// caster's Add All Off. and the target's Add All Def.
         /// A nano without positively weighted Defend skills has no defense contest and lands without a roll. Nanos
         /// declaring defense skills roll <see cref="NanoLandChance"/>: the weapon hit curve with the target's
         /// aggressive/defensive bar, plus a flat 4%, so a nano always has about a 4% chance to land whatever the target's
@@ -224,7 +226,9 @@ namespace ZoneEngine_New.Core.Helpers
             ArgumentNullException.ThrowIfNull(target);
             ArgumentNullException.ThrowIfNull(nano);
 
-            attackRating = ResolveAttackRating(caster, nano);
+            // A nano contests the caster's nano skills against the target's Nano Resist alone (Reimagine's measured
+            // formula): Add All Off. and Add All Def. count only in a perk action's contest.
+            attackRating = ResolveAttackRating(caster, nano, addAllOffense: !nanoLandBonus);
             defenseRating = 0;
             if (nano.Defend is not { Count: > 0 } || !nano.Defend.Values.Any(static weight => weight > 0))
             {
@@ -232,7 +236,7 @@ namespace ZoneEngine_New.Core.Helpers
                 return true;
             }
 
-            defenseRating = ResolveDefenseRating(target, nano);
+            defenseRating = ResolveDefenseRating(target, nano, addAllDefense: !nanoLandBonus);
             double landChance = nanoLandBonus
                 ? NanoLandChance(attackRating, defenseRating, StatCollection.Normalize(target.Stats.GetOrZero(CharacterStat.AggDef)))
                 : HitPercentage(attackRating, defenseRating, aggDef: 0);
@@ -244,10 +248,10 @@ namespace ZoneEngine_New.Core.Helpers
         public const double NanoLandFloor = 0.04;
 
         /// <summary>
-        /// Nano land chance = 50% + (AR - DR) / (DR + |AR - DR|) + (target AggDef + 100) / 500 + 4%, held to 0-100%.
+        /// Nano land chance = 50% + (AR - DR) / (DR + |AR - DR|) + (min(target AggDef, 100) + 100) / 500 + 4%, held to 0-100%.
         /// AR is the nano's Attack skills weighted against the caster (Mind Control 50% + Time and Space 50% on
-        /// 28602) plus Add All Off.; DR its Defend skills weighted against the target (Nano Resist 100% on 28602, 75%
-        /// on 45879) plus Add All Def. The same curve as weapon hit chance with a flat 4% added, so at AR 0 against a
+        /// 28602), without Add All Off.; DR its Defend skills weighted against the target (Nano Resist 100% on 28602, 75%
+        /// on 45879), without Add All Def. The same curve as weapon hit chance with a flat 4% added, so at AR 0 against a
         /// fully defensive bar a nano still lands 4% of the time.
         /// Formula measured and credited to Reimagine: https://anarchaeology.github.io/theory/nano-chance.html
         /// </summary>
@@ -272,7 +276,7 @@ namespace ZoneEngine_New.Core.Helpers
             return ResolveAttackRating(attacker, weapon?.DamageItem?.Definition, expandAms: false);
         }
 
-        static int ResolveAttackRating(Character attacker, ItemTemplate? template, bool expandAms = true)
+        static int ResolveAttackRating(Character attacker, ItemTemplate? template, bool expandAms = true, bool addAllOffense = true)
         {
             int attackRating = 0;
             if (template?.Attack is { Count: > 0 })
@@ -289,7 +293,7 @@ namespace ZoneEngine_New.Core.Helpers
                 }
             }
 
-            return attackRating + AddAllOffense(attacker);
+            return addAllOffense ? attackRating + AddAllOffense(attacker) : attackRating;
         }
 
         /// <summary>
@@ -300,7 +304,7 @@ namespace ZoneEngine_New.Core.Helpers
         static int AddAllOffense(Character attacker)
             => StatCollection.Normalize(attacker.Stats.GetOrZero(CharacterStat.AMSModifier));
 
-        static int ResolveDefenseRating(Character target, ItemTemplate? template)
+        static int ResolveDefenseRating(Character target, ItemTemplate? template, bool addAllDefense = true)
         {
             int defenseRating = 0;
             if (template?.Defend is { Count: > 0 })
@@ -311,23 +315,26 @@ namespace ZoneEngine_New.Core.Helpers
 
             // Add All Def. keeps its sign like Add All Off.: a debuff below zero takes defense rating off the defense
             // skills. The hit chance counts a total under 1 as 1.
-            return defenseRating + StatCollection.Normalize(target.Stats.GetOrZero(CharacterStat.DMSModifier));
+            return addAllDefense
+                ? defenseRating + StatCollection.Normalize(target.Stats.GetOrZero(CharacterStat.DMSModifier))
+                : defenseRating;
         }
 
         static double HitPercentage(int attackRating, int defenseRating, int aggDef)
             => Math.Clamp(HitChance(attackRating, defenseRating, aggDef), 0, 1);
 
         /// <summary>
-        /// Hit chance = 50% + (AR - DR) / (DR + |AR - DR|) + (AggDef + 100) / 500, not held to 100%: what lies past
+        /// Hit chance = 50% + (AR - DR) / (DR + |AR - DR|) + (min(AggDef, 100) + 100) / 500, not held to 100%: what lies past
         /// 100% raises the crit chance (see <see cref="CalculateFromWeapon"/>). Never below 0. AR is the attack rating (attack
         /// skills + Add All Off.), DR the defense rating (defense skills + Add All Def.), AggDef the defender's
         /// aggressive/defensive bar, -100 (fully defensive, harder to hit) to 100 on the slider. The middle term is a
         /// soft S-curve of (AR - DR) / DR: it depends only on the AR/DR ratio, runs from -0.5 at AR 0 to toward +1, and
         /// equal leads and deficits move it equally. At AggDef 0, equal ratings hit 70% of the time, AR at 1.43 x DR or
         /// more always hits, and AR near 0 still hits 20% (0% against a fully defensive bar). A negative AR counts as 0
-        /// and a DR under 1 counts as 1, so the denominator is always at least 1. The full AggDef is not clamped: an
-        /// item bonus or a Shadowlands mob's hate-list climb (<see cref="Ai.NpcBrain"/>) past 100 makes the defender
-        /// easier to hit by the same curve.
+        /// and a DR under 1 counts as 1, so the denominator is always at least 1. The full (modified) AggDef counts up
+        /// to 100: an item bonus (coffee, FoB) or a Shadowlands mob's hate-list climb (<see cref="Ai.NpcBrain"/>) past
+        /// 100 speeds the defender's swings (<see cref="Entities.CharacterWeapon"/>) but makes it no easier to hit.
+        /// Cap measured and credited to Reimagine; the nano land chance takes the same cap.
         /// </summary>
         static double HitChance(int attackRating, int defenseRating, int aggDef)
         {
@@ -335,7 +342,7 @@ namespace ZoneEngine_New.Core.Helpers
             double defense = Math.Max(1, defenseRating);
             double lead = attack - defense;
             double rating = lead / (defense + Math.Abs(lead));
-            double aggression = (aggDef + 100) / 500.0;
+            double aggression = (Math.Min(aggDef, NanoDelayCalculator.AggDefMax) + 100) / 500.0;
             return Math.Max(0, 0.5 + rating + aggression);
         }
 
