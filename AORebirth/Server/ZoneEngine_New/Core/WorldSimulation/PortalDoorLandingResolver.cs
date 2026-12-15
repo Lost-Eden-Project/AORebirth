@@ -291,6 +291,14 @@ namespace ZoneEngine_New.Core.WorldSimulation
             float clearance, out Vector3 landing, out Quaternion heading)
             => TryResolveLandingForType(geometry, doorInstance, (int)IdentityType.Door, clearance, out landing, out heading);
 
+        /// <summary>
+        /// The landing in front of any placed statel of <paramref name="identityType"/> (a door, a mission entrance, a
+        /// terminal), facing as it faces; a door's configured DoorLandings.json spot wins as for any door.
+        /// </summary>
+        public static bool TryResolveStatelLanding(PlayfieldGeometryData? geometry, int identityType, int instance,
+            float clearance, out Vector3 landing, out Quaternion heading)
+            => TryResolveLandingForType(geometry, instance, identityType, clearance, out landing, out heading);
+
         static bool TryResolveLandingForType(
             PlayfieldGeometryData? geometry,
             int destinationInstance,

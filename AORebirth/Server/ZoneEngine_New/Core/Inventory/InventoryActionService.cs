@@ -366,11 +366,13 @@ namespace ZoneEngine_New.Core.Inventory
         /// from here on: whatever moves or retires one later writes behind the insert in the lane. False when the action
         /// does not apply (nothing changed); a transaction that fails quarantines the player for a reload.
         /// <paramref name="playerShop"/> is a player shop change stored in the same transaction; <paramref name="stored"/>
-        /// runs on the lane's writer once that transaction has committed (never when it fails or is discarded).
+        /// runs on the lane's writer once that transaction has committed (never when it fails or is discarded). <paramref name="mail"/>
+        /// is a mail change stored in the same transaction.
         /// </summary>
         internal bool TryCommit(Player player, IReadOnlyList<InventoryRowChange> changes,
             Func<bool> validate, Action publish, IReadOnlyList<StatRecord>? finalStats = null,
-            IReadOnlyList<ItemInstanceRecord>? expectedSources = null, PlayerShopWrite? playerShop = null, Action? stored = null)
+            IReadOnlyList<ItemInstanceRecord>? expectedSources = null, PlayerShopWrite? playerShop = null, Action? stored = null,
+            AORebirth.Interfaces.Persistence.Characters.MailMutationData? mail = null)
         {
             player.InvalidateOwnedItemCache();
             lock (player.PersistenceGate)
@@ -420,7 +422,7 @@ namespace ZoneEngine_New.Core.Inventory
                 IReadOnlyList<ItemInstanceRecord> sources = expectedSources ?? [];
                 _flush.Enqueue(player, () =>
                 {
-                    Persist(player, characterId, writes, rows, claim, planSequence, stats, sources, emptyContainersBeforeRetire, playerShop);
+                    Persist(player, characterId, writes, rows, claim, planSequence, stats, sources, emptyContainersBeforeRetire, playerShop, mail);
                     // Committed: a throw from here on must not reach the lane, which would retry a stored transaction.
                     try
                     {
@@ -441,7 +443,8 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         void Persist(Player player, int characterId, InventoryWriteSet writes, PlannedRow[] rows, QueuedRowClaim claim,
             long planSequence, IReadOnlyList<StatRecord> finalStats, IReadOnlyList<ItemInstanceRecord> expectedSources,
-            int[] emptyContainersBeforeRetire, PlayerShopWrite? playerShop)
+            int[] emptyContainersBeforeRetire, PlayerShopWrite? playerShop,
+            AORebirth.Interfaces.Persistence.Characters.MailMutationData? mail)
         {
             lock (player.PersistenceGate)
             {
@@ -474,7 +477,8 @@ namespace ZoneEngine_New.Core.Inventory
                 FinalStats = finalStats,
                 Qualities = qualities,
                 EmptyContainersBeforeRetire = emptyContainersBeforeRetire,
-                PlayerShop = playerShop
+                PlayerShop = playerShop,
+                Mail = mail
             });
         }
 

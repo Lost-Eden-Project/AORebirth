@@ -23,9 +23,10 @@ namespace ZoneEngine_New.Core.Ai
     /// In a fight the NPC casts hostile nanos (on its combat target) and pet summons first, then heals; buffs wait for
     /// the fight to end unless npcNanos allows them in combat. Out of a fight it heals, then buffs. A buff goes on the
     /// caster when it lacks it, otherwise on a random nearby NPC that does. A heal goes on the caster when it is hurt,
-    /// otherwise on the most hurt nearby NPC. A pet looks after its owner and the owner's other pets instead of
-    /// nearby NPCs. An NPC with the HealsSpawner feature looks after only the NPC that spawned it, never itself.
-    /// A summon (SummonPet) nano is cast once a fight starts, while that pet slot is free.
+    /// otherwise on the most hurt nearby NPC; a neighbour in a fight only while the caster is in a fight too, so an
+    /// unaggroed or calmed NPC does not heal the monster a player is fighting. A pet looks after its owner and the
+    /// owner's other pets instead of nearby NPCs. An NPC with the HealsSpawner feature looks after only the NPC that
+    /// spawned it, never itself. A summon (SummonPet) nano is cast once a fight starts, while that pet slot is free.
     /// </summary>
     /// <summary>Outcome of a heal order.</summary>
     enum HealOrderResult
@@ -273,11 +274,14 @@ namespace ZoneEngine_New.Core.Ai
                 && NanoRuntime.CanStartCast(Npc, spell, Npc, nowUtc))
                 return Npc;
 
+            // A friend in a fight gets this NPC's heals only while this NPC is in a fight too: an unaggroed, calmed or
+            // mezzed bystander never keeps alive the monster a player is fighting. Buffs are not held back.
+            bool mayHealFighters = Npc.Pet != null || InCombat;
             Character? hurt = null;
             int lowest = healBelow;
             foreach (Character candidate in FriendlyCandidates(spell, rules.SupportRange))
             {
-                if (ReferenceEquals(candidate, Npc))
+                if (ReferenceEquals(candidate, Npc) || (!mayHealFighters && IsInFight(candidate)))
                     continue;
 
                 int percent = HealthPercent(candidate);
@@ -378,6 +382,10 @@ namespace ZoneEngine_New.Core.Ai
 
             return false;
         }
+
+        /// <summary>Fighting someone, or (an NPC) still holding hate for someone.</summary>
+        static bool IsInFight(Character character)
+            => character.FightingTarget.Instance != 0 || (character is NpcCharacter { Brain: { } brain } && !brain.Hate.IsEmpty);
 
         /// <summary>A nano flagged only ApplyOnSelf stays on the caster.</summary>
         static bool CanApplyOnFriendly(NanoSpell spell)

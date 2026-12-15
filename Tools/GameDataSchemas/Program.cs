@@ -189,6 +189,20 @@ JsonSchemaExporterOptions Exporter()
                 priceNode["minimum"] = 0;
                 priceNode["maximum"] = GameplayCities.MaxModifier;
             }
+            // Gameplay.json mail: the ranges GameplayMail.IsValid holds them to.
+            if (context.PropertyInfo is { } mailProperty && mailProperty.DeclaringType == typeof(GameplayMail)
+                && node is JsonObject mailNode)
+            {
+                bool Is(string name) => string.Equals(mailProperty.Name, name, StringComparison.OrdinalIgnoreCase);
+                (int min, int max) = Is(nameof(GameplayMail.Postage)) ? (0, ZoneEngine_New.Core.Characters.CashLimit.Max)
+                    : Is(nameof(GameplayMail.MaxLetters)) ? (1, GameplayMail.MaxLettersLimit)
+                    : Is(nameof(GameplayMail.MaxSubjectLength)) ? (1, GameplayMail.MaxSubjectLengthLimit)
+                    : Is(nameof(GameplayMail.MaxBodyLength)) ? (1, GameplayMail.MaxBodyLengthLimit)
+                    : Is(nameof(GameplayMail.RetentionDays)) ? (1, GameplayMail.MaxRetentionDaysLimit)
+                    : (0, 3600);
+                mailNode["minimum"] = min;
+                mailNode["maximum"] = max;
+            }
             // Quests.json reward items live in QuestRewards.json, keyed by Reward.Hash; Records is not read from it.
             if (context.TypeInfo.Type == typeof(QuestReward) && node is JsonObject rewardNode
                 && rewardNode["properties"] is JsonObject rewardProperties)

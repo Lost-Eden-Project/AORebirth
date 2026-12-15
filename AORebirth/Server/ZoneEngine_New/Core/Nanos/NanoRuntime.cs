@@ -1959,6 +1959,22 @@ namespace ZoneEngine_New.Core.Nanos
         /// The owner's cell gets the same packet so other players see the buff.
         /// </summary>
         /// <summary>
+        /// NCU put back with no cast after the spawn packet went out (a pet re-summoned on another zone instance gets
+        /// its buffs only once it stands there): everyone who sees <paramref name="owner"/> gets each entry's
+        /// SetNanoDuration with the time it has left, the line a landing buff arrives as. Without it the clients keep
+        /// the empty NCU list of the spawn packet while the buffs run.
+        /// </summary>
+        public static void AnnounceRunningBuffs(Character owner, DateTime nowUtc)
+        {
+            ArgumentNullException.ThrowIfNull(owner);
+            foreach (Buff buff in owner.Buffs)
+            {
+                if (buff.RemainingCentiseconds(nowUtc) > 0)
+                    SendRemainingDuration(owner, buff, nowUtc);
+            }
+        }
+
+        /// <summary>
         /// A running NCU entry's time changed: the owner and everyone who sees it get SetNanoDuration with what is
         /// left, from now, as a spawn packet's NCU list would carry it.
         /// </summary>

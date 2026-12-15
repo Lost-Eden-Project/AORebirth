@@ -690,6 +690,18 @@
                 return true;
             }
 
+            // The player market: its exit returns to the statel the character came in by (a routed door or mission
+            // entrance, or the Market Terminal they travelled from), which an ordinary door lookup cannot tell apart.
+            if (hit.Volume.Kind is ZoneTriggerKind.ExitDoor or ZoneTriggerKind.ExitProxy
+                && returnTo.IsSet
+                && PlayerShops.PlayerMarkets.IsMarket(_gameData, _playfieldId)
+                && PlayerShops.PlayerMarkets.TryResolveReturn(_gameData, returnTo.PlayfieldId, returnTo.DoorInstance,
+                    out AoVector3 marketLanding, out AoQuaternion marketHeading))
+            {
+                crossing = new ZoneCrossing(returnTo.PlayfieldId, marketLanding, hit.Volume, marketHeading);
+                return true;
+            }
+
             if (hit.Volume.Kind == ZoneTriggerKind.ExitDoor)
             {
                 // Back out through the entrance the character recorded, as an exit proxy would; with none, the
@@ -927,9 +939,19 @@
                     out bool toTeamPlayfield)
                 || teamCopy == source.Identity.Instance)
                 return;
+            // The player market opens the character's copy of it: their own shop's, else one with a booth to rent.
+            PlayerShops.PlayerShopService? shops = source.GetService<PlayerShops.PlayerShopService>();
+            bool toMarket = !toTeamPlayfield && shops != null && PlayerShops.PlayerMarkets.IsMarket(_gameData, destPlayfieldId);
             if (toTeamPlayfield)
                 destPlayfieldId = teamCopy;
-            else if (crossing.Trigger.RecordsReturn && crossing.Trigger.LandingKind == PortalLandingKind.DoorDynel)
+            else if (toMarket)
+            {
+                if (!shops!.TryChooseMarketCopy(player, out int marketCopy) || marketCopy == source.Identity.Instance)
+                    return;
+                destPlayfieldId = marketCopy;
+            }
+            else if (crossing.Trigger.RecordsReturn && crossing.Trigger.LandingKind == PortalLandingKind.DoorDynel
+                     && crossing.Trigger.DynelIdentity.Type != IdentityType.ACGEntrance)
                 destPlayfieldId = ZoneEngine_New.Core.Playfield.ProxyPlayfieldIds.ResolveTarget(
                     _gameData, source.ResourceId, crossing.Trigger.DynelInstance, destPlayfieldId);
 
@@ -1247,10 +1269,14 @@
         /// routes to a door of the destination playfield (0xC0nnPPPP with PPPP the playfield) are supported.
         /// </summary>
         bool TryApplyDoorRoute(ZoneTriggerVolume volume, int doorInstance)
+            => TryApplyDoorRoute(volume, (int)IdentityType.Door, doorInstance);
+
+        /// <summary>A routed statel of <paramref name="statelType"/> (a door, or a mission entrance) as a walk-in to its routed door.</summary>
+        bool TryApplyDoorRoute(ZoneTriggerVolume volume, int statelType, int doorInstance)
         {
             if (!_gameData.TryGetTeleportRoute(
                     _playfieldId,
-                    (int)IdentityType.Door,
+                    statelType,
                     unchecked((uint)doorInstance),
                     out int routedPlayfield,
                     out int routedType,
@@ -1967,6 +1993,8 @@
                 }
                 if (d.IdentityType != (int)IdentityType.ACGEntrance)
                     continue;
+                if (BakeRoutedEntranceTrigger(d))
+                    continue;
 
                 float x = d.Position.X;
                 float y = d.Position.Y;
@@ -1993,6 +2021,47 @@
                 ApplyClientSphere(entrance, d, x, y, z);
                 _triggers.Add(entrance);
             }
+        }
+
+        /// <summary>
+        /// A mission entrance with a TeleportRoutes.json route (Type "ACGEntrance") to a door is a walk-in door to it
+        /// instead: walking in moves the character to the routed door and records the entrance as their way back, as a
+        /// routed door does. The player market's entrance can be one (it opens the character's market copy). True when
+        /// the entrance became one; false leaves it a mission entrance.
+        /// </summary>
+        bool BakeRoutedEntranceTrigger(PlayfieldDynel d)
+        {
+            if (!_gameData.TryGetTeleportRoute(_playfieldId, (int)IdentityType.ACGEntrance, unchecked((uint)d.IdentityInstance), out _, out _, out _))
+                return false;
+
+            float x = d.Position.X;
+            float y = d.Position.Y;
+            float z = d.Position.Z;
+            const float r = TriggerVolumeCatalog.MissionEntranceRadius;
+            const float h = TriggerVolumeCatalog.PortalHalfHeight;
+            var volume = new ZoneTriggerVolume
+            {
+                Kind = ZoneTriggerKind.ExitDoor,
+                Id = _nextTriggerId++,
+                MinX = x - r,
+                MaxX = x + r,
+                MinZ = z - r,
+                MaxZ = z + r,
+                MinY = y - h,
+                MaxY = y + h,
+                CenterX = x,
+                CenterY = y,
+                CenterZ = z,
+                Radius = r,
+                DynelInstance = d.IdentityInstance,
+                DynelIdentity = new Identity { Type = IdentityType.ACGEntrance, Instance = d.IdentityInstance }
+            };
+            ApplyClientSphere(volume, d, x, y, z);
+            if (!TryApplyDoorRoute(volume, (int)IdentityType.ACGEntrance, d.IdentityInstance))
+                return false;
+            volume.RecordsReturn = true;
+            _triggers.Add(volume);
+            return true;
         }
 
         /// <summary>

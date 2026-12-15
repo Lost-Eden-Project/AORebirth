@@ -106,6 +106,9 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Player shops: the "Shop for Rent" terminals a player rents and stocks.</summary>
         public GameplayPlayerShops PlayerShops { get; init; } = new();
 
+        /// <summary>Mail terminals: postage, mailbox size, letter limits and how long a read letter is kept.</summary>
+        public GameplayMail Mail { get; init; } = new();
+
         /// <summary>Org city prices: what a district costs to buy and what districts and houses cost in upkeep.</summary>
         public GameplayCities Cities { get; init; } = new();
 
@@ -320,8 +323,15 @@ namespace ZoneEngine_New.Core.Configuration
                     + GameplayMonsterAggDef.SliderLowest + " up to max, max up to " + GameplayMonsterAggDef.SliderHighest
                     + ", and topTargetSettleSeconds of 0 or more.");
             if (PlayerShops == null || !PlayerShops.IsValid)
-                throw new InvalidDataException(path + ": playerShops needs rentCost 0 or more, maxItems from 1 to "
-                    + GameplayPlayerShops.MaxItemsLimit + " and maxNameLength from 1 to " + GameplayPlayerShops.MaxNameLengthLimit + ".");
+                throw new InvalidDataException(path + ": playerShops needs rentCost 0 or more, rentPeriodDays from 1 to "
+                    + GameplayPlayerShops.MaxRentPeriodDaysLimit + ", maxPrepaidPeriods from 1 to " + GameplayPlayerShops.MaxPrepaidPeriodsLimit
+                    + ", rentWarningHours 0 or more, maxItems from 1 to " + GameplayPlayerShops.MaxItemsLimit + ", maxNameLength from 1 to "
+                    + GameplayPlayerShops.MaxNameLengthLimit + " and marketTerminalItems of positive item ids.");
+            if (Mail == null || !Mail.IsValid || Mail.Postage > Inventory.MaxCredits)
+                throw new InvalidDataException(path + ": mail needs postage from 0 to inventory.maxCredits, maxLetters from 1 to "
+                    + GameplayMail.MaxLettersLimit + ", maxSubjectLength from 1 to " + GameplayMail.MaxSubjectLengthLimit
+                    + ", maxBodyLength from 1 to " + GameplayMail.MaxBodyLengthLimit + ", retentionDays from 1 to "
+                    + GameplayMail.MaxRetentionDaysLimit + " and sendCooldownSeconds from 0 to 3600.");
             if (Cities == null || !Cities.IsValid)
                 throw new InvalidDataException(path + ": cities.purchaseCostModifier and upkeepCostModifier must be finite multipliers from 0 to "
                     + GameplayCities.MaxModifier + ".");
@@ -1289,8 +1299,27 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Longest shop name that may be configured (the player_shops.Name column holds 64).</summary>
         public const int MaxNameLengthLimit = 64;
 
-        /// <summary>Credits renting a shop costs, taken once when it is rented and never refunded. 0 rents it free.</summary>
+        /// <summary>Longest rent period that may be configured, in days.</summary>
+        public const int MaxRentPeriodDaysLimit = 365;
+
+        /// <summary>Most rent periods that may be paid ahead.</summary>
+        public const int MaxPrepaidPeriodsLimit = 52;
+
+        /// <summary>
+        /// Credits one rent period costs. Renting or reopening a shop pays the first period from the character's credits;
+        /// each later one is taken from the shop's balance when it falls due, and a shop whose balance cannot pay it lapses
+        /// (closes and frees its booth, keeping its items and balance for its owner). Never refunded. 0 rents for free.
+        /// </summary>
         public int RentCost { get; init; } = 100_000;
+
+        /// <summary>Days one rent payment keeps a shop open.</summary>
+        public int RentPeriodDays { get; init; } = 7;
+
+        /// <summary>How many periods an owner may have paid ahead at once (PayRent at the booth).</summary>
+        public int MaxPrepaidPeriods { get; init; } = 4;
+
+        /// <summary>An owner logging in is warned when their shop's rent falls due within this many hours.</summary>
+        public int RentWarningHours { get; init; } = 24;
 
         /// <summary>Most items a shop holds for sale at once.</summary>
         public int MaxItems { get; init; } = 50;
@@ -1298,8 +1327,21 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Longest name an owner may give their shop.</summary>
         public int MaxNameLength { get; init; } = 40;
 
+        /// <summary>
+        /// Item templates of the Market Terminals placed in the playfields' Dynels.dat (Market Terminal, 257705): using
+        /// one opens the market search, from which a player goes to the market copy holding a shop.
+        /// </summary>
+        public IReadOnlyList<int> MarketTerminalItems { get; init; } = [];
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public TimeSpan RentPeriod => TimeSpan.FromDays(RentPeriodDays);
+
         public bool IsValid => RentCost >= 0 && MaxItems is >= 1 and <= MaxItemsLimit
-            && MaxNameLength is >= 1 and <= MaxNameLengthLimit;
+            && MaxNameLength is >= 1 and <= MaxNameLengthLimit
+            && RentPeriodDays is >= 1 and <= MaxRentPeriodDaysLimit
+            && MaxPrepaidPeriods is >= 1 and <= MaxPrepaidPeriodsLimit
+            && RentWarningHours >= 0
+            && MarketTerminalItems != null && System.Linq.Enumerable.All(MarketTerminalItems, item => item > 0);
     }
 
     public sealed class GameplayLocation

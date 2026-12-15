@@ -1417,6 +1417,14 @@ namespace ZoneEngine_New.Core.Inventory
                 || teamCopy == source.Identity.Instance)
                 return false;
 
+            // The player market opens the character's copy of it: their own shop's, else one with a booth to rent.
+            int marketCopy = 0;
+            ZoneEngine_New.Core.PlayerShops.PlayerShopService? shops = source.GetService<ZoneEngine_New.Core.PlayerShops.PlayerShopService>();
+            bool toMarket = !toTeamPlayfield && !landsOnLine && shops != null
+                && ZoneEngine_New.Core.PlayerShops.PlayerMarkets.IsMarket(gameData, destPlayfield);
+            if (toMarket && (!shops!.TryChooseMarketCopy(player, out marketCopy) || marketCopy == source.Identity.Instance))
+                return false;
+
             Vector3 landing;
             Quaternion heading;
             if (landsOnLine)
@@ -1449,6 +1457,8 @@ namespace ZoneEngine_New.Core.Inventory
             // landing above was resolved on the interior's own geometry, which the instance shares.
             int targetPlayfield = toTeamPlayfield
                 ? teamCopy
+                : toMarket
+                    ? marketCopy
                 : landsOnLine
                     ? destPlayfield
                     : ProxyPlayfieldIds.ResolveTarget(gameData, source.ResourceId, sourceDoor, destPlayfield);

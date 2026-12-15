@@ -155,6 +155,8 @@ namespace ZoneEngine_New.Core.World
                         clientPlayfieldId = inside.ResourceId;
                     if (ZoneEngine_New.Core.Playfield.TeamPlayfieldCopies.TryDecode(destinationPlayfield, out int copied, out _))
                         clientPlayfieldId = copied;
+                    if (ZoneEngine_New.Core.PlayerShops.PlayerMarkets.TryGetCopyResource(_gameData, destinationPlayfield, out int market))
+                        clientPlayfieldId = market;
 
                     foreach (byte[] packet in session.PrepareRemoteTransferPackets(player, landing, heading, clientPlayfieldId,
                         address, (ushort)reply.Target.Port))
@@ -324,6 +326,9 @@ namespace ZoneEngine_New.Core.World
                 // Each pool goes back to the buffs that grant it, up to their grant; what no buff accounts for is dropped.
                 pet.ReconcileAbsorbs();
                 pet.RebaseStats();
+                // The pet's spawn packet went out with an empty NCU list when it was summoned; the owner and everyone
+                // near now see the buffs it brought, with the time each has left.
+                Nanos.NanoRuntime.AnnounceRunningBuffs(pet, nowUtc);
             }
 
             int max = pet.Stats.GetOrZero(CharacterStat.MaxHealth);

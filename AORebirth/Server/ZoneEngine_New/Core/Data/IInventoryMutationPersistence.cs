@@ -16,6 +16,8 @@ namespace ZoneEngine_New.Core.Data
         public IReadOnlyList<ItemQualityUpdate> Qualities { get; init; } = [];
         /// <summary>A player shop change stored in the same transaction (null when none).</summary>
         public PlayerShopWrite? PlayerShop { get; init; }
+        /// <summary>A mail change stored in the same transaction (null when none).</summary>
+        public AORebirth.Interfaces.Persistence.Characters.MailMutationData? Mail { get; init; }
     }
 
     public interface IInventoryMutationPersistence

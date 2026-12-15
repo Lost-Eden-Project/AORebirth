@@ -46,7 +46,9 @@ public static class SchemaContract
         "20261202_land_control.sql",
         "20261202_land_control_terminate.sql",
         "20261203_account_gm_roles.sql",
-        "20261213_item_instances_expiry.sql"
+        "20261213_item_instances_expiry.sql",
+        "20261215_player_market_rent.sql",
+        "20261215_mail.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -74,7 +76,8 @@ public static class SchemaContract
         "module_schema_migrations", "staticdungeoninstances",
         "city_plots", "city_houses",
         "player_shops", "player_shop_items",
-        "lc_sites", "lc_towers", "lc_contracts"
+        "lc_sites", "lc_towers", "lc_contracts",
+        "mail"
     });
 
     public static readonly IReadOnlyList<(string Table, string Columns)> UniqueKeys = Array.AsReadOnly(new[]
@@ -108,7 +111,8 @@ public static class SchemaContract
         ("city_houses", "HouseId"), ("city_houses", "PlayfieldId,ControllerIndex,TileX,TileZ"),
         ("player_shops", "ShopId"), ("player_shops", "PlayfieldId,TerminalInstance"), ("player_shops", "OwnerId"),
         ("player_shop_items", "ItemInstanceId"),
-        ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot")
+        ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot"),
+        ("mail", "MailId"), ("mail", "ItemInstanceId")
     });
 
     private static IReadOnlyList<ColumnRequirement> BuildColumns()
@@ -243,9 +247,15 @@ public static class SchemaContract
         Add("city_houses", "datetime", "CreatedAtUtc DemolishAtUtc");
         Add("player_shops", "int", "ShopId PlayfieldId TerminalInstance OwnerId", false);
         Add("player_shops", "varchar", "Name");
-        Add("player_shops", "bigint", "Balance", false);
-        Add("player_shops", "datetime", "RentedAtUtc");
+        Add("player_shops", "bigint", "Balance PaidUntil", false);
+        Add("player_shops", "datetime", "RentedAtUtc LapsedAtUtc");
         Add("player_shop_items", "int", "ItemInstanceId ShopId Price", false);
+        Add("mail", "int", "MailId RecipientId SenderId ItemInstanceId", false);
+        Add("mail", "varchar", "SenderName Subject");
+        Add("mail", "text", "Body");
+        Add("mail", "bigint", "Credits Cod", false);
+        Add("mail", "tinyint", "Returned", false);
+        Add("mail", "datetime", "SentAtUtc ReadAtUtc");
         Add("lc_sites", "int", "PlayfieldId Site OrganizationId Side ControllerQuality PlantedBy ShieldDisabledBy LoserOrganizationId LoserSide", false);
         Add("lc_sites", "tinyint", "LostTerminated", false);
         Add("lc_sites", "bigint", "Version", false);

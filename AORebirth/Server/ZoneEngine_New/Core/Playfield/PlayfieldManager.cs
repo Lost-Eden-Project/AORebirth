@@ -521,6 +521,14 @@ namespace ZoneEngine_New.Core.Playfield
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,
                     "Team copy {0} is playfield {1} slot {2} (team {3})", playfieldId, resourceId, slot, TeamPlayfieldCopies.HolderOf(playfieldId)));
             }
+            else if (ZoneEngine_New.Core.PlayerShops.PlayerMarkets.IsMarketCopy(playfieldId))
+            {
+                if (!ZoneEngine_New.Core.PlayerShops.PlayerMarkets.TryGetCopyResource(_gameData, playfieldId, out resourceId))
+                    throw new InvalidOperationException("Market copy " + playfieldId.ToString(CultureInfo.InvariantCulture)
+                        + " has no market: no TeleportRoutes.json route leads into a playfield with shop booths.");
+                _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Market copy {0} is playfield {1} slot {2}", playfieldId, resourceId, ZoneEngine_New.Core.PlayerShops.PlayerMarkets.SlotOf(playfieldId)));
+            }
             else if (ZoneEngine_New.Core.Cities.CityInsides.IsCityInside(playfieldId))
             {
                 if (!ZoneEngine_New.Core.Cities.CityInsides.TryDescribe(playfieldId, out ZoneEngine_New.Core.Cities.CityInsides.Target inside))
@@ -959,6 +967,33 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         public bool TryResolveProxyResource(int playfieldId, out int resourceId, out int sourcePlayfieldId)
             => ProxyPlayfieldIds.TryResolveResource(_gameData, playfieldId, out resourceId, out sourcePlayfieldId, out _);
+
+        /// <summary>
+        /// A character saved in a market copy when no market is routed any more: where they log in instead, in front of
+        /// the statel their recorded way back names (a door, a mission entrance or a terminal). False when the copy can
+        /// still be built, or the way back names nothing placed.
+        /// </summary>
+        public bool TryRescueFromMarketCopy(int copyId, int returnPlayfield, int returnInstance, out int playfieldId,
+            out AORebirth.Core.Vector.Vector3 landing)
+        {
+            playfieldId = 0;
+            landing = null!;
+            if (!ZoneEngine_New.Core.PlayerShops.PlayerMarkets.IsMarketCopy(copyId)
+                || ZoneEngine_New.Core.PlayerShops.PlayerMarkets.TryGetCopyResource(_gameData, copyId, out _)
+                || returnPlayfield is <= 0 or > 0xFFFF || returnInstance == 0)
+                return false;
+            PlayfieldGeometryData geometry = _gameData.GetPlayfieldGeometry(returnPlayfield);
+            foreach (IdentityType type in new[] { IdentityType.Door, IdentityType.ACGEntrance, IdentityType.Terminal })
+            {
+                if (PortalDoorLandingResolver.TryResolveStatelLanding(geometry, (int)type, returnInstance,
+                        ZoneEngine_New.Core.PlayerShops.PlayerMarkets.EntranceClearance, out landing, out _))
+                {
+                    playfieldId = returnPlayfield;
+                    return true;
+                }
+            }
+            return false;
+        }
 
         internal static bool RequiresWorldSimulation(IGameData gameData, int playfieldId)
         {

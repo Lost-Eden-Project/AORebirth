@@ -377,14 +377,65 @@
         "rentCost": {
           "type": "integer"
         },
+        "rentPeriodDays": {
+          "type": "integer"
+        },
+        "maxPrepaidPeriods": {
+          "type": "integer"
+        },
+        "rentWarningHours": {
+          "type": "integer"
+        },
         "maxItems": {
           "type": "integer"
         },
         "maxNameLength": {
           "type": "integer"
         },
+        "marketTerminalItems": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
         "isValid": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "mail": {
+      "type": "object",
+      "properties": {
+        "postage": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "maxLetters": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "maxSubjectLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "maxBodyLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4000
+        },
+        "retentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "sendCooldownSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
         }
       },
       "additionalProperties": false

@@ -40,12 +40,14 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// </summary>
 [TestClass]
 [DoNotParallelize]
-public sealed class PlayerShopTests
+public sealed partial class PlayerShopTests
 {
     const int OwnerId = 101;
     const int BuyerId = 102;
     const int OtherId = 103;
-    const int PlayfieldId = 4356;
+    /// <summary>The first copy of the player market (the Advanced Player Market, 4356): shops are rented only in copies.</summary>
+    const int PlayfieldId = PlayerMarkets.FirstCopy + 1;
+    const int MarketPlayfield = 4356;
     const int StartCash = 10_000_000;
     static readonly int TerminalA = unchecked((int)0xC0001104);
     static readonly int TerminalB = unchecked((int)0xC0011104);
@@ -572,10 +574,17 @@ public sealed class PlayerShopTests
         readonly GameplaySettings _settings = new();
         readonly ServiceProvider _services;
 
-        internal Rig()
+        /// <summary>Now, for the shops' rent; tests move it on.</summary>
+        internal DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+        internal readonly Templates Names = new();
+        internal readonly ZoneEngine_New.Core.Playfield.Playfield World;
+
+        internal Rig(int playfieldId = PlayfieldId)
         {
-            Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = PlayfieldId });
-            Set(_world, "<ResourceId>k__BackingField", PlayfieldId);
+            World = _world;
+            Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = playfieldId });
+            Set(_world, "<ResourceId>k__BackingField", MarketPlayfield);
             Set(_world, "_dynelRegistry", _registry);
             Set(_world, "_logger", Log);
 
@@ -588,7 +597,7 @@ public sealed class PlayerShopTests
             Shops = NewService();
             Shops.Start();
 
-            var locality = new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(PlayfieldId, null);
+            var locality = new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(playfieldId, null);
             _services = new ServiceCollection().AddSingleton(_registry).AddSingleton(locality).AddSingleton(Shops).BuildServiceProvider();
             Set(_world, "_serviceProvider", _services);
 
@@ -601,9 +610,29 @@ public sealed class PlayerShopTests
         }
 
         internal PlayerShopService NewService()
-            => new(_actions, _trades, new SnapshotRepository(Db), _items, _ids, _settings, Log);
+            => new(_actions, _trades, new SnapshotRepository(Db), _items, _ids, _settings, Fake<IGameData>(), Names, Log) { Clock = () => Now };
 
-        internal PlayerShop ShopA => Shops.TryGetShop(PlayfieldId, TerminalA, out PlayerShop shop) ? shop : throw new AssertFailedException("No shop at terminal A");
+        /// <summary>Runs the rent writes the ticks queued, then the playfield tick's settle.</summary>
+        internal void StoreRent()
+        {
+            Assert.IsTrue(Shops.RentWritesIdle().Wait(TimeSpan.FromSeconds(10)), "the rent writer finished");
+            Shops.Tick(_world);
+        }
+
+        /// <summary>Moves time on past the rent paid, by whole seconds.</summary>
+        internal void PassDue(PlayerShop shop) => Now = DateTimeOffset.FromUnixTimeSeconds(shop.PaidUntil);
+
+        internal PlayerShop OwnShop(Player owner) => Shops.TryGetShopOf(owner.Identity.Instance, out PlayerShop shop) ? shop : throw new AssertFailedException("No shop");
+
+        internal PlayerMarketTerminal MarketTerminal(int instance, Vector3 at)
+        {
+            var terminal = new PlayerMarketTerminal(new Identity { Type = IdentityType.Terminal, Instance = instance },
+                new ItemTemplate { Id = 257705, Quality = 1, Name = "Market Terminal" }) { Playfield = _world, Position = at };
+            _registry.Register(terminal);
+            return terminal;
+        }
+
+        internal PlayerShop ShopA => Shops.TryGetShop(_world.Identity.Instance, TerminalA, out PlayerShop shop) ? shop : throw new AssertFailedException("No shop at terminal A");
 
         PlayerShopTerminal Terminal(int instance, Vector3 at)
         {
@@ -714,6 +743,9 @@ public sealed class PlayerShopTests
                 Assert.AreEqual(shop.OwnerId, row.OwnerId);
                 Assert.AreEqual(shop.Name, row.Name);
                 Assert.AreEqual(shop.Balance, row.Balance, "shop balance");
+                Assert.AreEqual(shop.PaidUntil, row.PaidUntil, "rent paid");
+                Assert.AreEqual((shop.PlayfieldId, shop.TerminalInstance), (row.PlayfieldId, row.TerminalInstance), "booth");
+                Assert.IsFalse(shop.Lapsing || shop.HasPendingWrites, "a write is still pending");
                 Assert.AreEqual(0, shop.PendingSales);
                 foreach (PlayerShopListing listing in shop.Listings.Values)
                 {
@@ -748,14 +780,47 @@ public sealed class PlayerShopTests
     {
         internal readonly record struct Row(int Type, int Instance, int Slot, int Count, ItemInstanceRecord Record);
 
-        internal sealed record ShopRow(int OwnerId, int PlayfieldId, int TerminalInstance, string Name, long Balance);
+        /// <summary>A player_shops row; PlayfieldId and TerminalInstance 0 stand for NULL (lapsed).</summary>
+        internal sealed record ShopRow(int OwnerId, int PlayfieldId, int TerminalInstance, string Name, long Balance, long PaidUntil = 0);
 
         internal Dictionary<int, Row> Items = new();
         internal Dictionary<int, ShopRow> Shops = new();
         internal Dictionary<int, (int ShopId, int Price)> Prices = new();
         internal Dictionary<int, int> Cash = new();
         internal Func<InventoryMutationBatch, bool>? Refuse;
+        internal Func<PlayerShopRentWrite, bool>? RefuseRent;
+
+        /// <summary>Held shut, the rent writer waits before storing (to order it against the lanes).</summary>
+        internal readonly ManualResetEventSlim RentGate = new(true);
         readonly object _sync = new();
+
+        /// <summary>The rent writer's change, exactly where WritePlayerShopRent refuses it.</summary>
+        internal void WriteRent(PlayerShopRentWrite write)
+        {
+            Assert.IsTrue(RentGate.Wait(TimeSpan.FromSeconds(10)), "the rent gate opened");
+            lock (_sync)
+            {
+                if (RefuseRent?.Invoke(write) == true)
+                    throw new InvalidOperationException("The database refused the rent write.");
+                if (!Shops.TryGetValue(write.ShopId, out ShopRow? row) || row.PlayfieldId != write.PlayfieldId || row.TerminalInstance != write.TerminalInstance)
+                    throw new InvalidOperationException("The shop no longer holds the booth.");
+                switch (write.Kind)
+                {
+                    case PlayerShopRentWriteKind.Charge:
+                        if (row.Balance < write.Rent)
+                            throw new InvalidOperationException("The shop could not pay its rent.");
+                        Shops[write.ShopId] = row with { Balance = row.Balance - write.Rent, PaidUntil = row.PaidUntil + write.PeriodSeconds };
+                        return;
+                    case PlayerShopRentWriteKind.Lapse:
+                        if (row.PaidUntil != write.PaidUntil || row.Balance >= write.Rent)
+                            throw new InvalidOperationException("The shop changed before it lapsed.");
+                        Shops[write.ShopId] = row with { PlayfieldId = 0, TerminalInstance = 0 };
+                        return;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(write));
+                }
+            }
+        }
 
         internal void Seed(ItemInstanceRecord record)
         {
@@ -842,9 +907,9 @@ public sealed class PlayerShopTests
             if (shop.Kind != PlayerShopWriteKind.Sale && shop.OwnerId != characterId)
                 throw new ArgumentException("Only the shop's owner changes it.");
             int shopItems(int id) => items.Values.Count(r => r.Type == (int)IdentityType.PlayerShopInventory && r.Instance == id);
-            ShopRow Owned()
+            ShopRow Owned(bool open = false)
             {
-                if (!Shops.TryGetValue(shop.ShopId, out ShopRow? row) || row.OwnerId != shop.OwnerId)
+                if (!Shops.TryGetValue(shop.ShopId, out ShopRow? row) || row.OwnerId != shop.OwnerId || (open && row.PlayfieldId == 0))
                     throw new InvalidOperationException("The shop is not rented by its owner any more.");
                 return row;
             }
@@ -854,7 +919,22 @@ public sealed class PlayerShopTests
                     if (Shops.ContainsKey(shop.ShopId) || Shops.Values.Any(s => s.OwnerId == shop.OwnerId
                         || (s.PlayfieldId == shop.PlayfieldId && s.TerminalInstance == shop.TerminalInstance)))
                         throw new InvalidOperationException("Duplicate entry for player_shops.");
-                    Shops[shop.ShopId] = new ShopRow(shop.OwnerId, shop.PlayfieldId, shop.TerminalInstance, shop.Name, 0);
+                    if (shop.PaidUntil <= 0)
+                        throw new ArgumentException("A rented shop needs its rent paid.");
+                    Shops[shop.ShopId] = new ShopRow(shop.OwnerId, shop.PlayfieldId, shop.TerminalInstance, shop.Name, 0, shop.PaidUntil);
+                    return;
+                case PlayerShopWriteKind.Reopen:
+                    ShopRow closed = Owned();
+                    if (closed.PlayfieldId != 0 || shop.PaidUntil <= 0
+                        || Shops.Values.Any(s => s.PlayfieldId == shop.PlayfieldId && s.TerminalInstance == shop.TerminalInstance))
+                        throw new InvalidOperationException("The shop was not lapsed, or the booth is taken.");
+                    Shops[shop.ShopId] = closed with { PlayfieldId = shop.PlayfieldId, TerminalInstance = shop.TerminalInstance, PaidUntil = shop.PaidUntil };
+                    return;
+                case PlayerShopWriteKind.PayRent:
+                    ShopRow paying = Owned(open: true);
+                    if (shop.PeriodSeconds <= 0)
+                        throw new ArgumentOutOfRangeException(nameof(shop));
+                    Shops[shop.ShopId] = paying with { PaidUntil = paying.PaidUntil + shop.PeriodSeconds };
                     return;
                 case PlayerShopWriteKind.Rename:
                     Shops[shop.ShopId] = Owned() with { Name = shop.Name };
@@ -865,14 +945,14 @@ public sealed class PlayerShopTests
                     Shops.Remove(shop.ShopId);
                     return;
                 case PlayerShopWriteKind.Stock:
-                    Owned();
+                    Owned(open: true);
                     if (!items.TryGetValue(shop.ItemInstanceId, out Row stocked) || stocked.Type != (int)IdentityType.PlayerShopInventory
                         || stocked.Instance != shop.ShopId || !Prices.TryAdd(shop.ItemInstanceId, (shop.ShopId, shop.Price))
                         || shopItems(shop.ShopId) > shop.MaxItems || shop.Price <= 0)
                         throw new InvalidOperationException("The stocked item is not in the shop, or it is full.");
                     return;
                 case PlayerShopWriteKind.Price:
-                    Owned();
+                    Owned(open: true);
                     if (!Prices.TryGetValue(shop.ItemInstanceId, out var priced) || priced.ShopId != shop.ShopId || priced.Price != shop.ExpectedPrice)
                         throw new InvalidOperationException("The item's price changed.");
                     Prices[shop.ItemInstanceId] = (shop.ShopId, shop.Price);
@@ -884,7 +964,7 @@ public sealed class PlayerShopTests
                     Prices.Remove(shop.ItemInstanceId);
                     return;
                 case PlayerShopWriteKind.Sale:
-                    if (!Shops.TryGetValue(shop.ShopId, out ShopRow? sold) || sold.OwnerId == characterId || sold.OwnerId != shop.OwnerId
+                    if (!Shops.TryGetValue(shop.ShopId, out ShopRow? sold) || sold.PlayfieldId == 0 || sold.OwnerId == characterId || sold.OwnerId != shop.OwnerId
                         || sold.Balance + shop.ExpectedPrice > shop.MaxBalance
                         || !Prices.TryGetValue(shop.ItemInstanceId, out var asked) || asked.ShopId != shop.ShopId || asked.Price != shop.ExpectedPrice)
                         throw new InvalidOperationException("The item was not for sale at that price.");
@@ -909,7 +989,7 @@ public sealed class PlayerShopTests
         public PlayerShopSnapshot LoadAll()
         {
             PlayerShopRecord[] shops = db.Shops.Select(pair => new PlayerShopRecord(pair.Key, pair.Value.PlayfieldId, pair.Value.TerminalInstance,
-                pair.Value.OwnerId, "Owner", pair.Value.Name, pair.Value.Balance)).ToArray();
+                pair.Value.OwnerId, "Owner", pair.Value.Name, pair.Value.Balance, pair.Value.PaidUntil)).ToArray();
             ItemInstanceRecord[] items = db.Items.Values.Where(r => r.Type == (int)IdentityType.PlayerShopInventory)
                 .Select(r => new ItemInstanceRecord
                 {
@@ -920,6 +1000,8 @@ public sealed class PlayerShopTests
             return new PlayerShopSnapshot(shops, items, db.Prices.ToDictionary(p => p.Key, p => p.Value.Price),
                 db.Prices.ToDictionary(p => p.Key, p => p.Value.ShopId));
         }
+
+        public void WriteRent(PlayerShopRentWrite write) => db.WriteRent(write);
     }
 
     sealed class Logger : IZoneLogger
@@ -990,12 +1072,14 @@ public sealed class PlayerShopTests
         }
     }
 
-    sealed class Templates : IItemTemplateCatalog
+    internal sealed class Templates : IItemTemplateCatalog
     {
+        internal readonly Dictionary<int, string> Names = new();
+
         public bool TryGet(int aoid, out ItemTemplate template)
         {
-            template = null!;
-            return false;
+            template = Names.TryGetValue(aoid, out string? name) ? new ItemTemplate { Id = aoid, Quality = 1, Name = name } : null!;
+            return template != null;
         }
 
         public ItemTemplate Require(int aoid) => throw new KeyNotFoundException(aoid.ToString(System.Globalization.CultureInfo.InvariantCulture));

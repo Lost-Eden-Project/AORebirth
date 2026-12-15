@@ -775,7 +775,9 @@ namespace ZoneEngine_New.Core.Playfield
             ItemTemplate template = _items.CreateTemplate(record.TemplateId, record.TemplateId, 1);
             template = DynelEventSpells.WithOnUseFromDynel(template, record);
             StaticDynel dynel;
-            if (MissionTerminal.IsMissionTerminalType(identity.Type))
+            if (PlayerShops.PlayerMarkets.IsMarketTerminalTemplate(record.TemplateId))
+                dynel = new PlayerShops.PlayerMarketTerminal(identity, template);
+            else if (MissionTerminal.IsMissionTerminalType(identity.Type))
                 dynel = new MissionTerminal(identity, template);
             else if (VendingMachine.IsVendingMachineType(identity.Type))
                 dynel = new VendingMachine(_registry.AllocateVendingMachineIdentity(), template)
@@ -786,6 +788,8 @@ namespace ZoneEngine_New.Core.Playfield
                 dynel = new CityController(identity, template);
             else if (PlayerShops.PlayerShopTerminal.IsPlayerShopTerminalType(identity.Type))
                 dynel = new PlayerShops.PlayerShopTerminal(identity, template);
+            else if (Mail.MailTerminal.IsMailTerminalType(identity.Type))
+                dynel = new Mail.MailTerminal(identity, template);
             else
                 dynel = new PlayfieldStaticDynel(identity, template);
 

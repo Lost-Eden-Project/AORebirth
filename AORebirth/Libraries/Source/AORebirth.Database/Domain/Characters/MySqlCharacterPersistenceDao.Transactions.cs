@@ -76,6 +76,8 @@ namespace AORebirth.Database.Domain.Characters
                 WriteStats(c, t, mutation.CharacterId, mutation.FinalStats);
                 if (mutation.PlayerShop != null)
                     WritePlayerShop(c, t, mutation.CharacterId, mutation.PlayerShop);
+                if (mutation.Mail != null)
+                    WriteMail(c, t, mutation.CharacterId, mutation.Mail);
                 return 0;
             }, IsolationLevel.RepeatableRead); // Preserve the child-range gap lock even on READ COMMITTED servers.
         }
@@ -95,12 +97,30 @@ namespace AORebirth.Database.Domain.Characters
             switch (shop.Kind)
             {
                 case PlayerShopMutationKind.Rent:
-                    if (string.IsNullOrEmpty(shop.Name) || shop.PlayfieldId <= 0 || shop.TerminalInstance == 0)
-                        throw new ArgumentException("A rented shop needs its terminal and a name.", nameof(shop));
-                    Execute(c, t, "INSERT INTO player_shops (ShopId,PlayfieldId,TerminalInstance,OwnerId,Name,Balance,RentedAtUtc) "
-                        + "VALUES (@Shop,@Playfield,@Terminal,@Owner,@Name,0,UTC_TIMESTAMP(6))",
+                    if (string.IsNullOrEmpty(shop.Name) || shop.PlayfieldId <= 0 || shop.TerminalInstance == 0 || shop.PaidUntil <= 0)
+                        throw new ArgumentException("A rented shop needs its terminal, a name and its rent paid.", nameof(shop));
+                    Execute(c, t, "INSERT INTO player_shops (ShopId,PlayfieldId,TerminalInstance,OwnerId,Name,Balance,RentedAtUtc,PaidUntil) "
+                        + "VALUES (@Shop,@Playfield,@Terminal,@Owner,@Name,0,UTC_TIMESTAMP(6),@Paid)",
                         "@Shop", shop.ShopId, "@Playfield", shop.PlayfieldId, "@Terminal", shop.TerminalInstance,
-                        "@Owner", shop.OwnerId, "@Name", shop.Name);
+                        "@Owner", shop.OwnerId, "@Name", shop.Name, "@Paid", shop.PaidUntil);
+                    return;
+                case PlayerShopMutationKind.Reopen:
+                    if (shop.PlayfieldId <= 0 || shop.TerminalInstance == 0 || shop.PaidUntil <= 0)
+                        throw new ArgumentException("A reopened shop needs its terminal and its rent paid.", nameof(shop));
+                    LockOwnedShop(c, t, shop);
+                    if (Execute(c, t, "UPDATE player_shops SET PlayfieldId=@Playfield,TerminalInstance=@Terminal,PaidUntil=@Paid,LapsedAtUtc=NULL "
+                            + "WHERE ShopId=@Shop AND OwnerId=@Owner AND PlayfieldId IS NULL",
+                            "@Playfield", shop.PlayfieldId, "@Terminal", shop.TerminalInstance, "@Paid", shop.PaidUntil,
+                            "@Shop", shop.ShopId, "@Owner", shop.OwnerId) != 1)
+                        throw new InvalidOperationException("The shop was not lapsed.");
+                    return;
+                case PlayerShopMutationKind.PayRent:
+                    if (shop.PeriodSeconds <= 0)
+                        throw new ArgumentOutOfRangeException(nameof(shop));
+                    LockOwnedShop(c, t, shop);
+                    if (Execute(c, t, "UPDATE player_shops SET PaidUntil=PaidUntil+@Seconds WHERE ShopId=@Shop AND OwnerId=@Owner AND PlayfieldId IS NOT NULL",
+                            "@Seconds", (long)shop.PeriodSeconds, "@Shop", shop.ShopId, "@Owner", shop.OwnerId) != 1)
+                        throw new InvalidOperationException("The shop has lapsed.");
                     return;
                 case PlayerShopMutationKind.Rename:
                     if (string.IsNullOrEmpty(shop.Name))
@@ -122,7 +142,7 @@ namespace AORebirth.Database.Domain.Characters
                 case PlayerShopMutationKind.Stock:
                     if (shop.ItemInstanceId <= 0 || shop.Price <= 0 || shop.MaxItems <= 0)
                         throw new ArgumentOutOfRangeException(nameof(shop));
-                    LockOwnedShop(c, t, shop);
+                    LockOwnedShop(c, t, shop, open: true);
                     if (Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE InstanceId=@Item AND ContainerType=@Type AND ContainerInstance=@Shop",
                             "@Item", shop.ItemInstanceId, "@Type", ShopItems, "@Shop", shop.ShopId) != 1)
                         throw new InvalidOperationException("The stocked item is not in the shop.");
@@ -135,7 +155,7 @@ namespace AORebirth.Database.Domain.Characters
                 case PlayerShopMutationKind.Price:
                     if (shop.ItemInstanceId <= 0 || shop.Price <= 0 || shop.Price == shop.ExpectedPrice)
                         throw new ArgumentOutOfRangeException(nameof(shop));
-                    LockOwnedShop(c, t, shop);
+                    LockOwnedShop(c, t, shop, open: true);
                     if (Execute(c, t, "UPDATE player_shop_items SET Price=@Price WHERE ItemInstanceId=@Item AND ShopId=@Shop AND Price=@Expected",
                             "@Price", shop.Price, "@Item", shop.ItemInstanceId, "@Shop", shop.ShopId, "@Expected", shop.ExpectedPrice) != 1)
                         throw new InvalidOperationException("The item's price changed before it could be set.");
@@ -175,7 +195,8 @@ namespace AORebirth.Database.Domain.Characters
                 throw new ArgumentOutOfRangeException(nameof(shop));
             long balance;
             int owner;
-            using (IDbCommand command = Command(c, t, "SELECT OwnerId,Balance FROM player_shops WHERE ShopId=@Shop FOR UPDATE", "@Shop", shop.ShopId))
+            using (IDbCommand command = Command(c, t, "SELECT OwnerId,Balance FROM player_shops WHERE ShopId=@Shop AND PlayfieldId IS NOT NULL FOR UPDATE",
+                "@Shop", shop.ShopId))
             using (IDataReader reader = command.ExecuteReader())
             {
                 if (!reader.Read())
@@ -195,10 +216,14 @@ namespace AORebirth.Database.Domain.Characters
                 throw new InvalidOperationException("The shop's balance could not take the sale.");
         }
 
-        /// <summary>Locks the shop row for its owner and returns its balance; throws when the owner no longer has it.</summary>
-        private static long LockOwnedShop(IDbConnection c, IDbTransaction t, PlayerShopMutationData shop)
+        /// <summary>
+        /// Locks the shop row for its owner and returns its balance; throws when the owner no longer has it, or when
+        /// <paramref name="open"/> and it lapsed (holds no booth).
+        /// </summary>
+        private static long LockOwnedShop(IDbConnection c, IDbTransaction t, PlayerShopMutationData shop, bool open = false)
         {
-            using (IDbCommand command = Command(c, t, "SELECT Balance FROM player_shops WHERE ShopId=@Shop AND OwnerId=@Owner FOR UPDATE",
+            using (IDbCommand command = Command(c, t, "SELECT Balance FROM player_shops WHERE ShopId=@Shop AND OwnerId=@Owner"
+                + (open ? " AND PlayfieldId IS NOT NULL" : string.Empty) + " FOR UPDATE",
                 "@Shop", shop.ShopId, "@Owner", shop.OwnerId))
             {
                 object balance = command.ExecuteScalar();
@@ -216,13 +241,48 @@ namespace AORebirth.Database.Domain.Characters
 
         public IList<PersistedPlayerShopData> LoadPlayerShops()
         {
-            return Query("SELECT s.ShopId,s.PlayfieldId,s.TerminalInstance,s.OwnerId,COALESCE(c.Name,''),s.Name,s.Balance "
+            return Query("SELECT s.ShopId,COALESCE(s.PlayfieldId,0),COALESCE(s.TerminalInstance,0),s.OwnerId,COALESCE(c.Name,''),s.Name,s.Balance,s.PaidUntil "
                 + "FROM player_shops s LEFT JOIN characters c ON c.Id=s.OwnerId",
                 r => new PersistedPlayerShopData
                 {
                     ShopId = r.GetInt32(0), PlayfieldId = r.GetInt32(1), TerminalInstance = r.GetInt32(2), OwnerId = r.GetInt32(3),
-                    OwnerName = r.GetString(4), Name = r.GetString(5), Balance = r.GetInt64(6)
+                    OwnerName = r.GetString(4), Name = r.GetString(5), Balance = r.GetInt64(6), PaidUntil = r.GetInt64(7)
                 });
+        }
+
+        /// <summary>
+        /// The server's rent change of a shop, in its own transaction: a charge from the balance, or the lapse that frees
+        /// the booth. Each is refused (throws) unless the row is exactly what the server's memory says.
+        /// </summary>
+        public void WritePlayerShopRent(PlayerShopRentMutationData rent)
+        {
+            if (rent == null) throw new ArgumentNullException(nameof(rent));
+            if (rent.ShopId <= 0 || rent.PlayfieldId <= 0 || rent.TerminalInstance == 0 || rent.Rent < 0)
+                throw new ArgumentOutOfRangeException(nameof(rent));
+            Transaction((c, t) =>
+            {
+                switch (rent.Kind)
+                {
+                    case PlayerShopRentMutationKind.Charge:
+                        if (rent.PeriodSeconds <= 0)
+                            throw new ArgumentOutOfRangeException(nameof(rent));
+                        if (Execute(c, t, "UPDATE player_shops SET Balance=Balance-@Rent,PaidUntil=PaidUntil+@Seconds "
+                                + "WHERE ShopId=@Shop AND PlayfieldId=@Playfield AND TerminalInstance=@Terminal AND Balance>=@Rent",
+                                "@Rent", rent.Rent, "@Seconds", (long)rent.PeriodSeconds, "@Shop", rent.ShopId,
+                                "@Playfield", rent.PlayfieldId, "@Terminal", rent.TerminalInstance) != 1)
+                            throw new InvalidOperationException("The shop could not pay its rent.");
+                        return 0;
+                    case PlayerShopRentMutationKind.Lapse:
+                        if (Execute(c, t, "UPDATE player_shops SET PlayfieldId=NULL,TerminalInstance=NULL,LapsedAtUtc=UTC_TIMESTAMP(6) "
+                                + "WHERE ShopId=@Shop AND PlayfieldId=@Playfield AND TerminalInstance=@Terminal AND PaidUntil=@Paid AND Balance<@Rent",
+                                "@Shop", rent.ShopId, "@Playfield", rent.PlayfieldId, "@Terminal", rent.TerminalInstance,
+                                "@Paid", rent.PaidUntil, "@Rent", rent.Rent) != 1)
+                            throw new InvalidOperationException("The shop changed before it lapsed.");
+                        return 0;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(rent), "Unknown player shop rent change.");
+                }
+            });
         }
 
         public IList<PersistedPlayerShopPriceData> LoadPlayerShopPrices()
@@ -294,6 +354,242 @@ namespace AORebirth.Database.Domain.Characters
                 }
                 return 0;
             });
+        }
+    }
+
+    /// <summary>
+    /// Mail: letters (the mail table) and the items they hold (item_instances, ContainerType 0xC773, ContainerInstance
+    /// the mail id, placement 0). Only the transaction of the character whose mailbox holds a letter changes it
+    /// (<see cref="WriteMail"/>), and a send only inserts. The reads here and the expiry sweep run on their own; the sweep
+    /// deletes only letters that hold nothing, which no character's change depends on.
+    /// </summary>
+    public sealed partial class MySqlCharacterPersistenceDao : IMailPersistenceDao
+    {
+        /// <summary>item_instances.ContainerType of an item a letter holds (the Mail Terminal identity type).</summary>
+        public const int MailItemContainerType = 0xC773;
+
+        private const string MailColumns = "m.MailId,m.SenderId,m.SenderName,m.Subject,m.Body,m.Credits,m.Cod,COALESCE(m.ItemInstanceId,0),"
+            + "m.Returned,m.SentAtUtc,(m.ReadAtUtc IS NOT NULL),(s.Id IS NOT NULL)";
+
+        public MailRecipientData? FindMailRecipient(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            IList<MailRecipientData> rows = Query("SELECT Id,Name FROM characters WHERE Name=@Name LIMIT 2",
+                r => new MailRecipientData { CharacterId = r.GetInt32(0), Name = r.IsDBNull(1) ? string.Empty : r.GetString(1) },
+                "@Name", name);
+            if (rows.Count != 1 || rows[0].CharacterId <= 0) return null;
+            MailRecipientData recipient = rows[0];
+            recipient.Letters = (int)Query("SELECT COUNT(*) FROM mail WHERE RecipientId=@Id", r => r.GetInt64(0), "@Id", recipient.CharacterId)[0];
+            return recipient;
+        }
+
+        public PersistedMailboxData LoadMailbox(int characterId, int limit)
+        {
+            if (characterId <= 0 || limit <= 0) throw new ArgumentOutOfRangeException(nameof(characterId));
+            var mailbox = new PersistedMailboxData
+            {
+                Letters = Query("SELECT " + MailColumns + " FROM mail m LEFT JOIN characters s ON s.Id=m.SenderId AND m.SenderId>0 "
+                    + "WHERE m.RecipientId=@Id ORDER BY m.SentAtUtc DESC, m.MailId DESC LIMIT @Limit", ReadMail,
+                    "@Id", characterId, "@Limit", limit)
+            };
+            var held = new List<int>();
+            foreach (PersistedMailData letter in mailbox.Letters)
+                if (letter.ItemInstanceId > 0) held.Add(letter.MailId);
+            if (held.Count == 0) return mailbox;
+
+            // One IN (...) query with a parameter per letter; ids never reach the SQL text.
+            var sql = new System.Text.StringBuilder("SELECT " + ItemColumns + " FROM item_instances WHERE ContainerType=@Type AND ContainerInstance IN (");
+            var parameters = new List<object> { "@Type", MailItemContainerType };
+            for (int i = 0; i < held.Count; i++)
+            {
+                string parameter = "@Mail" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                sql.Append(i == 0 ? parameter : "," + parameter);
+                parameters.Add(parameter);
+                parameters.Add(held[i]);
+            }
+            sql.Append(')');
+            mailbox.Items = Query(sql.ToString(), ReadItem, parameters.ToArray());
+            return mailbox;
+        }
+
+        public int CountUnreadMail(int characterId)
+        {
+            if (characterId <= 0) return 0;
+            return (int)Query("SELECT COUNT(*) FROM mail WHERE RecipientId=@Id AND ReadAtUtc IS NULL", r => r.GetInt64(0), "@Id", characterId)[0];
+        }
+
+        public int DeleteExpiredMail(DateTime sentBeforeUtc, int limit)
+        {
+            if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
+            return Transaction((c, t) => Execute(c, t,
+                "DELETE FROM mail WHERE SentAtUtc<@Before AND Credits=0 AND Cod=0 AND ItemInstanceId IS NULL ORDER BY SentAtUtc LIMIT "
+                + limit.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "@Before", DateTime.SpecifyKind(sentBeforeUtc, DateTimeKind.Utc)));
+        }
+
+        private static PersistedMailData ReadMail(IDataRecord r)
+        {
+            return new PersistedMailData
+            {
+                MailId = r.GetInt32(0), SenderId = r.GetInt32(1), SenderName = r.GetString(2), Subject = r.GetString(3),
+                Body = r.GetString(4), Credits = r.GetInt64(5), Cod = r.GetInt64(6), ItemInstanceId = Convert.ToInt32(r.GetValue(7)),
+                Returned = Convert.ToInt32(r.GetValue(8)) != 0, SentAtUtc = DateTime.SpecifyKind(r.GetDateTime(9), DateTimeKind.Utc),
+                Read = Convert.ToInt32(r.GetValue(10)) != 0, SenderExists = Convert.ToInt32(r.GetValue(11)) != 0
+            };
+        }
+
+        /// <summary>
+        /// A mail change, after the same transaction's item rows and stats are written. Every check that fails throws, so
+        /// nothing of the transaction is stored and the acting character is reloaded from storage.
+        /// </summary>
+        private static void WriteMail(IDbConnection c, IDbTransaction t, int characterId, MailMutationData mail)
+        {
+            if (mail.MailId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(mail), "A mail change needs its letter.");
+            if (mail.Kind != MailMutationKind.Send && mail.RecipientId != characterId)
+                throw new ArgumentException("Only the character whose mailbox holds a letter changes it.", nameof(mail));
+            switch (mail.Kind)
+            {
+                case MailMutationKind.Send:
+                    WriteMailSend(c, t, characterId, mail);
+                    return;
+                case MailMutationKind.MarkRead:
+                    // Already read, or gone (emptied and swept): nothing to do.
+                    Execute(c, t, "UPDATE mail SET ReadAtUtc=UTC_TIMESTAMP(6) WHERE MailId=@Mail AND RecipientId=@Me AND ReadAtUtc IS NULL",
+                        "@Mail", mail.MailId, "@Me", characterId);
+                    return;
+                case MailMutationKind.Take:
+                    WriteMailTake(c, t, characterId, mail);
+                    return;
+                case MailMutationKind.Delete:
+                    if (MailItemCount(c, t, mail.MailId) != 0)
+                        throw new InvalidOperationException("A letter that holds an item cannot be deleted.");
+                    // Gone already is fine (the sweep took it); still there means it holds something, or is someone else's.
+                    if (Execute(c, t, "DELETE FROM mail WHERE MailId=@Mail AND RecipientId=@Me AND Credits=0 AND Cod=0 AND ItemInstanceId IS NULL",
+                            "@Mail", mail.MailId, "@Me", characterId) == 0
+                        && Count(c, t, "SELECT COUNT(*) FROM mail WHERE MailId=@Mail", "@Mail", mail.MailId) != 0)
+                        throw new InvalidOperationException("The letter still holds something, or is not the reader's.");
+                    return;
+                case MailMutationKind.Return:
+                    WriteMailReturn(c, t, characterId, mail);
+                    return;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(mail), "Unknown mail change.");
+            }
+        }
+
+        private static void WriteMailSend(IDbConnection c, IDbTransaction t, int characterId, MailMutationData mail)
+        {
+            if (mail.SenderId != characterId || mail.RecipientId <= 0 || mail.RecipientId == characterId)
+                throw new ArgumentException("A letter is sent by the acting character to another character.", nameof(mail));
+            if (mail.Credits < 0 || mail.Cod < 0 || mail.ItemInstanceId < 0
+                || (mail.Cod > 0 && (mail.ItemInstanceId == 0 || mail.Credits > 0)))
+                throw new ArgumentOutOfRangeException(nameof(mail), "Credits and a cash-on-delivery charge are not negative, "
+                    + "a charge needs an item, and a letter carries credits or a charge, not both.");
+            if (string.IsNullOrEmpty(mail.SenderName))
+                throw new ArgumentException("A letter shows its sender's name.", nameof(mail));
+            if (Count(c, t, "SELECT COUNT(*) FROM characters WHERE Id=@Recipient", "@Recipient", mail.RecipientId) != 1)
+                throw new InvalidOperationException("The letter's recipient no longer exists.");
+            long held = MailItemCount(c, t, mail.MailId);
+            if (mail.ItemInstanceId > 0
+                ? held != 1 || Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE InstanceId=@Item AND ContainerType=@Type "
+                    + "AND ContainerInstance=@Mail AND ContainerPlacement=0",
+                    "@Item", mail.ItemInstanceId, "@Type", MailItemContainerType, "@Mail", mail.MailId) != 1
+                : held != 0)
+                throw new InvalidOperationException("The letter's item is not the one the same transaction put in it.");
+            Execute(c, t, "INSERT INTO mail (MailId,RecipientId,SenderId,SenderName,Subject,Body,Credits,Cod,ItemInstanceId,Returned,SentAtUtc,ReadAtUtc) "
+                + "VALUES (@Mail,@Recipient,@Sender,@Name,@Subject,@Body,@Credits,@Cod,@Item,0,UTC_TIMESTAMP(6),NULL)",
+                "@Mail", mail.MailId, "@Recipient", mail.RecipientId, "@Sender", characterId, "@Name", mail.SenderName,
+                "@Subject", mail.Subject ?? string.Empty, "@Body", mail.Body ?? string.Empty, "@Credits", mail.Credits, "@Cod", mail.Cod,
+                "@Item", mail.ItemInstanceId > 0 ? (object)mail.ItemInstanceId : DBNull.Value);
+        }
+
+        private static void WriteMailTake(IDbConnection c, IDbTransaction t, int characterId, MailMutationData mail)
+        {
+            StoredLetter letter = LockLetter(c, t, mail.MailId, characterId);
+            if (!letter.Found || letter.SenderId != mail.ExpectedSenderId || letter.Credits != mail.Credits || letter.Cod != mail.Cod
+                || letter.ItemInstanceId != mail.ItemInstanceId)
+                throw new InvalidOperationException("The letter changed before it could be emptied.");
+            if (letter.Credits <= 0 && letter.ItemInstanceId <= 0)
+                throw new InvalidOperationException("The letter holds nothing to take.");
+            if (letter.Cod > 0 && (letter.ItemInstanceId <= 0 || letter.SenderId <= 0))
+                throw new InvalidOperationException("A cash-on-delivery letter holds an item from a character.");
+            // The same transaction's expected source locked the item in this letter and its location write moved it to
+            // where the reader's memory has it now (the inventory slot it was taken to, or wherever the reader moved it
+            // since, or nowhere when they destroyed it): all that is left to check is that the letter no longer holds it.
+            if (MailItemCount(c, t, mail.MailId) != 0)
+                throw new InvalidOperationException("The letter's item did not leave the letter.");
+            if (Execute(c, t, "UPDATE mail SET Credits=0,Cod=0,ItemInstanceId=NULL,ReadAtUtc=COALESCE(ReadAtUtc,UTC_TIMESTAMP(6)) "
+                    + "WHERE MailId=@Mail AND RecipientId=@Me", "@Mail", mail.MailId, "@Me", characterId) != 1)
+                throw new InvalidOperationException("The letter could not be emptied.");
+            if (letter.Cod <= 0)
+                return;
+            if (mail.PaymentMailId <= 0 || mail.PaymentMailId == mail.MailId || string.IsNullOrEmpty(mail.PaymentSenderName))
+                throw new ArgumentOutOfRangeException(nameof(mail), "A cash-on-delivery take pays its sender with a letter of its own.");
+            // The payment is the mail system's (SenderId 0) and returned already: it can never be sent back or charged again.
+            Execute(c, t, "INSERT INTO mail (MailId,RecipientId,SenderId,SenderName,Subject,Body,Credits,Cod,ItemInstanceId,Returned,SentAtUtc,ReadAtUtc) "
+                + "VALUES (@Mail,@Recipient,0,@Name,@Subject,@Body,@Credits,0,NULL,1,UTC_TIMESTAMP(6),NULL)",
+                "@Mail", mail.PaymentMailId, "@Recipient", letter.SenderId, "@Name", mail.PaymentSenderName,
+                "@Subject", mail.PaymentSubject ?? string.Empty, "@Body", mail.PaymentBody ?? string.Empty, "@Credits", letter.Cod);
+        }
+
+        private static void WriteMailReturn(IDbConnection c, IDbTransaction t, int characterId, MailMutationData mail)
+        {
+            StoredLetter letter = LockLetter(c, t, mail.MailId, characterId);
+            if (!letter.Found || letter.SenderId != mail.ExpectedSenderId || letter.Credits != mail.Credits || letter.Cod != mail.Cod
+                || letter.ItemInstanceId != mail.ItemInstanceId)
+                throw new InvalidOperationException("The letter changed before it could be returned.");
+            if (letter.Returned || letter.SenderId <= 0 || letter.SenderId == characterId)
+                throw new InvalidOperationException("The letter cannot be returned: returned before, or not from another character.");
+            if (string.IsNullOrEmpty(mail.SenderName))
+                throw new ArgumentException("A returned letter shows its returner's name.", nameof(mail));
+            if (Count(c, t, "SELECT COUNT(*) FROM characters WHERE Id=@Sender", "@Sender", letter.SenderId) != 1)
+                throw new InvalidOperationException("The letter's sender no longer exists.");
+            long held = MailItemCount(c, t, mail.MailId);
+            if (letter.ItemInstanceId > 0
+                ? held != 1 || Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE InstanceId=@Item AND ContainerType=@Type AND ContainerInstance=@Mail",
+                    "@Item", letter.ItemInstanceId, "@Type", MailItemContainerType, "@Mail", mail.MailId) != 1
+                : held != 0)
+                throw new InvalidOperationException("The letter's item is not in it.");
+            // The item row stays where it is (ContainerInstance is the letter): the letter itself changes hands.
+            if (Execute(c, t, "UPDATE mail SET RecipientId=@Sender,SenderId=@Me,SenderName=@Name,Subject=@Subject,Cod=0,Returned=1,"
+                    + "ReadAtUtc=NULL,SentAtUtc=UTC_TIMESTAMP(6) WHERE MailId=@Mail AND RecipientId=@Me AND Returned=0",
+                    "@Sender", letter.SenderId, "@Me", characterId, "@Name", mail.SenderName, "@Subject", mail.Subject ?? string.Empty,
+                    "@Mail", mail.MailId) != 1)
+                throw new InvalidOperationException("The letter could not be returned.");
+        }
+
+        private static long MailItemCount(IDbConnection c, IDbTransaction t, int mailId)
+            => Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE ContainerType=@Type AND ContainerInstance=@Mail",
+                "@Type", MailItemContainerType, "@Mail", mailId);
+
+        private readonly struct StoredLetter
+        {
+            public StoredLetter(int senderId, long credits, long cod, int itemInstanceId, bool returned)
+            {
+                Found = true; SenderId = senderId; Credits = credits; Cod = cod; ItemInstanceId = itemInstanceId; Returned = returned;
+            }
+
+            public bool Found { get; }
+            public int SenderId { get; }
+            public long Credits { get; }
+            public long Cod { get; }
+            public int ItemInstanceId { get; }
+            public bool Returned { get; }
+        }
+
+        /// <summary>Locks the reader's letter for the rest of the transaction; not found when it is not theirs (or gone).</summary>
+        private static StoredLetter LockLetter(IDbConnection c, IDbTransaction t, int mailId, int readerId)
+        {
+            using (IDbCommand command = Command(c, t, "SELECT SenderId,Credits,Cod,COALESCE(ItemInstanceId,0),Returned FROM mail "
+                + "WHERE MailId=@Mail AND RecipientId=@Me FOR UPDATE", "@Mail", mailId, "@Me", readerId))
+            using (IDataReader reader = command.ExecuteReader())
+            {
+                if (!reader.Read())
+                    return default;
+                return new StoredLetter(reader.GetInt32(0), reader.GetInt64(1), reader.GetInt64(2), Convert.ToInt32(reader.GetValue(3)),
+                    Convert.ToInt32(reader.GetValue(4)) != 0);
+            }
         }
     }
 }

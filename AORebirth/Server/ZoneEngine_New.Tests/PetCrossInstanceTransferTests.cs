@@ -9,6 +9,7 @@ using AORebirth.Enums;
 using AORebirth.World.Contracts.V1;
 
 using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -18,7 +19,9 @@ using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Nanos;
+using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.Pets;
+using ZoneEngine_New.Core.Playfield.Locality;
 using ZoneEngine_New.Core.World;
 
 using Quaternion = AORebirth.Core.Vector.Quaternion;
@@ -75,6 +78,52 @@ public sealed class PetCrossInstanceTransferTests
         Assert.AreEqual(750, arriving.Stats.GetOrZero(CharacterStat.Health), "Health is half of the buffed maximum, as it left.");
         Assert.AreEqual(120, arriving.Stats.GetOrZero(CharacterStat.AbsorbProjectileAC, StatDetail.Base),
             "The shield arrives as it was spent, never refilled to its grant.");
+    }
+
+    /// <summary>
+    /// Zone swaps after v0.15.1: the buffs ran on the arriving pet, but its owner's client was never told. The pet's
+    /// spawn packet goes out when it is summoned, before its buffs come back, and the restore sent nothing, so the pet's
+    /// NCU showed empty after every swap. Each restored buff now reaches the owner as the SetNanoDuration a landing buff
+    /// arrives as, with the time it had left.
+    /// </summary>
+    [TestMethod]
+    public void TheOwnersClientIsToldOfEveryBuffTheArrivingPetBrought()
+    {
+        var items = new Items(HealthBuff(), ShieldBuff());
+        Player owner = NewOwner(items);
+        var session = new RecordingZoneSession { State = SessionState.InPlay };
+        session.BindPlayer(owner);
+        owner.Session = session;
+        DateTime now = DateTime.UtcNow;
+        (NpcCharacter leaving, _) = NewPet(owner, items, 9388910);
+        owner.OwnedPets.Add(leaving);
+        Apply(leaving, HealthBuff(), now.AddSeconds(-20));
+        Apply(leaving, ShieldBuff(), now.AddSeconds(-20));
+        PetEnvelope carried = CrossInstanceTransfer.BuildEnvelope(owner, 4311, new Vector3(0, 0, 0),
+            new Quaternion(0, 0, 0, 1), ArrivalKind.ArrivalZone, 0).Pets.Single();
+        owner.OwnedPets.Remove(leaving);
+
+        // As EnvelopeApplier.SummonPets runs it: the summoned pet already stands beside its owner when its buffs return.
+        (NpcCharacter arriving, _) = NewPet(owner, items, 9388911);
+        owner.OwnedPets.Add(arriving);
+        Cell cell = new CellGrid(null, visibilityNeighborLevel: 0).ResolveCell(default);
+        foreach (Character character in new Character[] { owner, arriving })
+        {
+            character.Cell = cell;
+            cell.Add(character);
+        }
+
+        EnvelopeApplier.RestorePet(arriving, carried, items, DateTime.UtcNow);
+
+        List<CharacterActionMessage> durations = session.Sent.OfType<CharacterActionMessage>()
+            .Where(m => m.Action == CharacterActionType.SetNanoDuration && m.Identity == arriving.Identity)
+            .ToList();
+        CollectionAssert.AreEquivalent(new[] { HealthBuffId, ShieldBuffId }, durations.Select(m => m.Target.Instance).ToArray(),
+            "The owner's client is told of each buff on the arriving pet.");
+        Assert.IsTrue(durations.All(m => m.Target.Type == IdentityType.NanoProgram && m.Parameter1 == Owner.Instance),
+            "Each line names the nano and the caster who put it on.");
+        Assert.IsTrue(durations.All(m => m.Parameter2 is > 3500 and <= 4000),
+            "Each shows the 40 s it had left, not a fresh 60 s.");
     }
 
     [TestMethod]

@@ -61,7 +61,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
         /// <summary>The routes and landings, swapped together by <see cref="Reload"/>; every lookup reads them once.</summary>
         sealed record Tables(
             Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, int Type, uint Instance)> Routes,
-            Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)> Landings);
+            Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)> Landings,
+            IReadOnlyList<TeleportRoute> DoorRoutes);
 
         volatile Tables _tables;
         readonly Action<string>? _warn;
@@ -77,6 +78,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
         {
             var routes = new Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, int Type, uint Instance)>();
             var landings = new Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)>();
+            var doorRoutes = new List<TeleportRoute>();
             foreach (TeleportRoute row in rows)
             {
                 var key = (row.Playfield, row.StatelType, row.StatelInstance);
@@ -92,11 +94,16 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 var target = (row.DestinationPlayfield, row.DestinationType, row.DestinationInstance);
                 if (routes.TryGetValue(key, out var existing) && existing != target)
                     throw new InvalidDataException($"Conflicting teleport routes for {key}.");
+                if (!routes.ContainsKey(key))
+                    doorRoutes.Add(row);
                 routes[key] = target;
             }
 
-            return new Tables(routes, landings);
+            return new Tables(routes, landings, doorRoutes.AsReadOnly());
         }
+
+        /// <summary>The door routes (not the landings) as they stand now; a new list after every reload.</summary>
+        public IReadOnlyList<TeleportRoute> DoorRoutes => _tables.DoorRoutes;
 
         public int Count
         {

@@ -12,7 +12,9 @@ namespace ZoneEngine_New.Core.Data
         Price = 5,
         Unstock = 6,
         Sale = 7,
-        Withdraw = 8
+        Withdraw = 8,
+        Reopen = 9,
+        PayRent = 10
     }
 
     /// <summary>
@@ -31,20 +33,47 @@ namespace ZoneEngine_New.Core.Data
         public long Amount { get; init; }
         public int MaxItems { get; init; }
         public long MaxBalance { get; init; }
+        /// <summary>Rent, Reopen: when the rent paid runs out (Unix seconds).</summary>
+        public long PaidUntil { get; init; }
+        /// <summary>PayRent: how far the rent paid moves on (seconds).</summary>
+        public int PeriodSeconds { get; init; }
     }
 
-    /// <summary>A rented shop as stored.</summary>
+    /// <summary>What a <see cref="PlayerShopRentWrite"/> does.</summary>
+    public enum PlayerShopRentWriteKind
+    {
+        /// <summary>Takes the rent from the balance and moves the rent paid on by one period.</summary>
+        Charge = 1,
+
+        /// <summary>Frees the booth of a shop whose balance cannot pay its rent; its items and balance stay stored.</summary>
+        Lapse = 2
+    }
+
+    /// <summary>
+    /// The server's own rent change of a shop, stored with no character's lane (the player shop service's rent
+    /// writer). Refused by storage unless the shop still holds the booth and, for a lapse, still owes the rent.
+    /// </summary>
+    public sealed record PlayerShopRentWrite(PlayerShopRentWriteKind Kind, int ShopId, int PlayfieldId, int TerminalInstance,
+        long Rent, int PeriodSeconds, long PaidUntil);
+
+    /// <summary>A shop as stored. PlayfieldId and TerminalInstance are 0 when it lapsed and holds no booth.</summary>
     public sealed record PlayerShopRecord(int ShopId, int PlayfieldId, int TerminalInstance, int OwnerId, string OwnerName,
-        string Name, long Balance);
+        string Name, long Balance, long PaidUntil = 0);
 
     /// <summary>Every rented shop, its items' rows (item_instances, container 0x790) and their asking prices.</summary>
     public sealed record PlayerShopSnapshot(IReadOnlyList<PlayerShopRecord> Shops, IReadOnlyList<ItemInstanceRecord> Items,
         IReadOnlyDictionary<int, int> PricesByItem, IReadOnlyDictionary<int, int> ShopByItem);
 
-    /// <summary>Reads every player shop at startup. Changes go through the acting character's lane, never through here.</summary>
+    /// <summary>
+    /// Reads every player shop at startup. A character's changes go through their lane, never through here; only the
+    /// server's rent changes (<see cref="WriteRent"/>) do.
+    /// </summary>
     public interface IPlayerShopRepository
     {
         PlayerShopSnapshot LoadAll();
+
+        /// <summary>Stores a rent change; throws when storage refuses it (the shop's row is not what memory says).</summary>
+        void WriteRent(PlayerShopRentWrite write);
 
         /// <summary>
         /// One shop as stored (its row, if any, its item rows and their prices), for a shop whose memory can no longer

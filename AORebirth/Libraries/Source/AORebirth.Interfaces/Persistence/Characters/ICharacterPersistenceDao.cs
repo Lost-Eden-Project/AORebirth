@@ -81,6 +81,8 @@ namespace AORebirth.Interfaces.Persistence.Characters
         void CommitInventoryMutation(CharacterInventoryMutationData mutation);
         /// <summary>Every rented player shop, with its owner's name (player_shops).</summary>
         IList<PersistedPlayerShopData> LoadPlayerShops();
+        /// <summary>The server's own rent change of a player shop (no character's transaction); throws when it is refused.</summary>
+        void WritePlayerShopRent(PlayerShopRentMutationData rent);
         /// <summary>Every player shop's asking prices (player_shop_items).</summary>
         IList<PersistedPlayerShopPriceData> LoadPlayerShopPrices();
         /// <summary>The items every player shop has for sale (item_instances, ContainerType 0x790 PlayerShopInventory).</summary>

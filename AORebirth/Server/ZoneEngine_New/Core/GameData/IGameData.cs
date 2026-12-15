@@ -249,6 +249,13 @@ namespace ZoneEngine_New.Core.GameData
         AORebirth.Core.GameData.CollisionSphereData? PlayerCollisionSphere => null;
 
         /// <summary>
+        /// Every TeleportRoutes.json door route (not the landings), as the routes stand now. The same list instance is
+        /// returned until the routes are reloaded, so a reader may cache what it derives from it by reference.
+        /// </summary>
+        IReadOnlyList<ZoneEngine_New.Core.WorldSimulation.TeleportRoute> GetTeleportRoutes()
+            => System.Array.Empty<ZoneEngine_New.Core.WorldSimulation.TeleportRoute>();
+
+        /// <summary>
         /// DAO override for a placed door. False when this statel has no route.
         /// </summary>
         bool TryGetTeleportRoute(

@@ -43,6 +43,24 @@ namespace ZoneEngine_New.Core.Network
         /// <summary>Server to client: a player shop terminal's name and owner (PlayerShopNameMessage).</summary>
         public const int PlayerShopName = LostEdenMessageType.PlayerShopName;
 
+        /// <summary>Server to client: a player shop's rent, to its owner (PlayerShopRentMessage).</summary>
+        public const int PlayerShopRent = LostEdenMessageType.PlayerShopRent;
+
+        /// <summary>Server to client: open the market search for a Market Terminal (PlayerMarketOpenMessage).</summary>
+        public const int PlayerMarketOpen = LostEdenMessageType.PlayerMarketOpen;
+
+        /// <summary>Client to server: search every player shop (PlayerMarketSearchMessage).</summary>
+        public const int PlayerMarketSearch = LostEdenMessageType.PlayerMarketSearch;
+
+        /// <summary>Server to client: one page of a market search's matches (PlayerMarketResultsMessage).</summary>
+        public const int PlayerMarketResults = LostEdenMessageType.PlayerMarketResults;
+
+        /// <summary>Client to server: go to the market copy that holds a shop (PlayerMarketTravelMessage).</summary>
+        public const int PlayerMarketTravel = LostEdenMessageType.PlayerMarketTravel;
+
+        /// <summary>Server to client: how a market search or travel went (PlayerMarketResultMessage).</summary>
+        public const int PlayerMarketResult = LostEdenMessageType.PlayerMarketResult;
+
         /// <summary>Client to server: an Open Teams action (OpenTeamActionMessage).</summary>
         public const int OpenTeamAction = LostEdenMessageType.OpenTeamAction;
 

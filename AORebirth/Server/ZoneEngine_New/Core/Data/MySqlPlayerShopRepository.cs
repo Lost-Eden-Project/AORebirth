@@ -25,7 +25,7 @@ namespace ZoneEngine_New.Core.Data
         {
             PlayerShopRecord[] shops = _persistence.LoadPlayerShops()
                 .Select(v => new PlayerShopRecord(v.ShopId, v.PlayfieldId, v.TerminalInstance, v.OwnerId, v.OwnerName ?? string.Empty,
-                    v.Name ?? string.Empty, v.Balance))
+                    v.Name ?? string.Empty, v.Balance, v.PaidUntil))
                 .ToArray();
             var prices = new Dictionary<int, int>();
             var shopByItem = new Dictionary<int, int>();
@@ -36,6 +36,15 @@ namespace ZoneEngine_New.Core.Data
             }
             ItemInstanceRecord[] items = _persistence.LoadPlayerShopItems().Select(Map).ToArray();
             return new PlayerShopSnapshot(shops, items, prices, shopByItem);
+        }, _logger);
+
+        public void WriteRent(PlayerShopRentWrite write) => Run(() =>
+        {
+            _persistence.WritePlayerShopRent(new PlayerShopRentMutationData
+            {
+                Kind = (PlayerShopRentMutationKind)(int)write.Kind, ShopId = write.ShopId, PlayfieldId = write.PlayfieldId,
+                TerminalInstance = write.TerminalInstance, Rent = write.Rent, PeriodSeconds = write.PeriodSeconds, PaidUntil = write.PaidUntil
+            });
         }, _logger);
     }
 }

@@ -490,6 +490,9 @@ namespace ZoneEngine_New.Core.GameData
             return false;
         }
 
+        public IReadOnlyList<TeleportRoute> GetTeleportRoutes()
+            => _teleportDestinations?.DoorRoutes ?? (IReadOnlyList<TeleportRoute>)Array.Empty<TeleportRoute>();
+
         public bool TryGetTeleportRoute(
             int playfield,
             int statelType,

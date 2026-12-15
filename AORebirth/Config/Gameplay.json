@@ -17,7 +17,8 @@
   "aggroIntervalSeconds": 2,
   "threat": { "healThreatPercent": 50, "bossLowHealthPercent": 15, "bossSittingAggroPercent": 25, "immobileFightsInReach": true },
   "shops": { "preferDatabaseStock": true },
-  "playerShops": { "rentCost": 100000, "maxItems": 50, "maxNameLength": 40 },
+  "playerShops": { "rentCost": 100000, "rentPeriodDays": 7, "maxPrepaidPeriods": 4, "rentWarningHours": 24, "maxItems": 50, "maxNameLength": 40, "marketTerminalItems": [ 257705 ] },
+  "mail": { "postage": 200000, "maxLetters": 50, "maxSubjectLength": 64, "maxBodyLength": 1000, "retentionDays": 14, "sendCooldownSeconds": 10 },
   "cities": { "purchaseCostModifier": 0.1, "upkeepCostModifier": 0.1 },
   "loot": { "qualityVariancePercent": 25, "containerQualityBelowPercent": 25, "needGreedRollSeconds": 45, "needGreedRange": 100 },
   "xp": {

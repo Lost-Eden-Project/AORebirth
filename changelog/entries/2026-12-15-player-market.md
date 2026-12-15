@@ -1,0 +1,7 @@
+- Added: Walking into the player market takes you to the copy that holds your shop, or to one with a free booth to rent.
+- Added: Shops now pay rent every week from their sales balance, and owners can pay up to four weeks ahead at their booth (needs the latest Lost Eden client).
+- Added: A shop that cannot pay its rent closes but keeps its items and credits; reopen it or take them back at any free booth (needs the latest Lost Eden client).
+- Added: Market Terminals search every player shop and send you straight to the market holding the shop you pick (needs the latest Lost Eden client).
+- Added: Owners are warned when they log in if their shop's rent is due and unpaid, or if their shop has closed.
+- Changed: Shops rented before this update have closed; reopen them or take their items back at a free booth in the market.
+- Changed: Markets can no longer be built in organization cities; player shops are in the player market.

@@ -799,7 +799,7 @@ namespace ZoneEngine_New.Core.Cities
                 // Beside every house the cache holds and every one this district's earlier requests passed, so a plan's
                 // houses behind its new headquarters are checked with that headquarters standing.
                 refusal = CityPlacement.Check(controller, template, tileX, tileZ, rotation, HousesWithAccepted(key, Plot(key.Item1, key.Item2)),
-                    TemplateOf, Rules.MaxHousesPerPlot, allowMarket: true);
+                    TemplateOf, Rules.MaxHousesPerPlot, allowMarket: false);
                 // A whole plan may be in flight at once; the district's house limit already bounds how many builds pass.
                 if (refusal == BuildRefusal.None && !(busy = !BeginWork(player, Math.Max(MaxRequestsInFlight, Rules.MaxHousesPerPlot))))
                 {
@@ -1030,7 +1030,7 @@ namespace ZoneEngine_New.Core.Cities
                     SendText(player, "This district holds no more houses.");
                     break;
                 case BuildRefusal.MarketNotAllowed:
-                    SendText(player, "A market can only be built in a private city.");
+                    SendText(player, "Markets cannot be built in cities; player shops are in the player market.");
                     break;
                 default:
                     SendText(player, "The house can not be built there.");

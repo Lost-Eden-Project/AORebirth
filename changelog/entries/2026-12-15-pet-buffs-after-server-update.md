@@ -1,0 +1,1 @@
+- Fixed: your pet's buffs show on it again after a server update moves you to the new server, with the time they had left.

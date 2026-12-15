@@ -31,7 +31,8 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// </summary>
         readonly HashSet<int> _reserved = new();
 
-        public PlayerShop(int shopId, int playfieldId, int terminalInstance, int ownerId, string ownerName, string name, long balance)
+        public PlayerShop(int shopId, int playfieldId, int terminalInstance, int ownerId, string ownerName, string name, long balance,
+            long paidUntil = 0)
         {
             if (shopId <= 0)
                 throw new ArgumentOutOfRangeException(nameof(shopId));
@@ -46,13 +47,41 @@ namespace ZoneEngine_New.Core.PlayerShops
             OwnerName = ownerName ?? string.Empty;
             Name = name ?? string.Empty;
             Balance = balance;
+            PaidUntil = paidUntil;
         }
 
         public int ShopId { get; }
 
-        public int PlayfieldId { get; }
+        /// <summary>The market copy its booth stands in; 0 while it is lapsed.</summary>
+        public int PlayfieldId { get; internal set; }
 
-        public int TerminalInstance { get; }
+        /// <summary>Its booth; 0 while it is lapsed.</summary>
+        public int TerminalInstance { get; internal set; }
+
+        /// <summary>When the rent paid runs out (Unix seconds, whole).</summary>
+        public long PaidUntil { get; internal set; }
+
+        /// <summary>Its rent went unpaid: it holds no booth, and its owner may reclaim or reopen it at any free booth.</summary>
+        public bool IsLapsed => PlayfieldId == 0;
+
+        /// <summary>Its lapse is being stored: nothing can be done at it, and its booth is not free yet.</summary>
+        public bool Lapsing { get; internal set; }
+
+        /// <summary>A lapsed shop: the playfield whose tick settles its writes (where its owner last used a booth for it).</summary>
+        internal int AttendedPlayfield { get; set; }
+
+        /// <summary>A lapsed shop: the free booth its owner last used for it, where its viewers are refreshed.</summary>
+        internal PlayerShopTerminal? AttendedTerminal { get; set; }
+
+        /// <summary>Moves on with every change a market search could see; the tick republishes when it differs.</summary>
+        internal int Version { get; private set; }
+
+        internal int PublishedVersion { get; set; } = -1;
+
+        /// <summary>What a market search sees of it: replaced whole on its tick, read from any thread.</summary>
+        internal PlayerMarketListing[] Published { get; set; } = [];
+
+        internal void Touch() => Version++;
 
         public int OwnerId { get; }
 
@@ -135,7 +164,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             _listings.Remove(listing.Slot);
         }
 
-        internal PlayerShopWriteToken Track(Player actor, Action onStored)
+        internal PlayerShopWriteToken Track(Player? actor, Action onStored)
         {
             var token = new PlayerShopWriteToken(actor, onStored);
             _pending.Add(token);
@@ -163,14 +192,22 @@ namespace ZoneEngine_New.Core.PlayerShops
                     token.OnStored();
                     changed = true;
                 }
-                else if (token.Actor.IsPersistenceQuarantined)
+                else if (token.IsFailed)
+                {
+                    // A rent write storage refused or that may not have stored: only storage knows now.
+                    _pending.RemoveAt(i--);
+                    Locked = true;
+                    RecoverFromStorage = true;
+                    changed = true;
+                }
+                else if (token.Actor is { IsPersistenceQuarantined: true })
                 {
                     if (!Locked)
                     {
                         Locked = true;
                         changed = true;
                     }
-                    if (LaneClosed(token.Actor))
+                    if (LaneClosed(token.Actor!))
                     {
                         _pending.RemoveAt(i--);
                         RecoverFromStorage = true;
@@ -178,6 +215,8 @@ namespace ZoneEngine_New.Core.PlayerShops
                     }
                 }
             }
+            if (changed)
+                Touch();
             return changed;
         }
 
@@ -188,7 +227,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// Replaces memory with what storage holds: no listings (the caller adds the stored ones), no reserved slots, no
         /// pending writes, the stored balance and name, and the shop open and unlocked.
         /// </summary>
-        internal void ResetFromStorage(string name, long balance)
+        internal void ResetFromStorage(string name, long balance, long paidUntil)
         {
             if (balance < 0)
                 throw new ArgumentOutOfRangeException(nameof(balance));
@@ -197,11 +236,14 @@ namespace ZoneEngine_New.Core.PlayerShops
             _pending.Clear();
             Name = name ?? string.Empty;
             Balance = balance;
+            PaidUntil = paidUntil;
             PendingSales = 0;
+            Lapsing = false;
             Opening = false;
             Closing = false;
             Locked = false;
             RecoverFromStorage = false;
+            Touch();
         }
 
         internal void AddViewer(Player player)
@@ -243,19 +285,26 @@ namespace ZoneEngine_New.Core.PlayerShops
     {
         int _stored;
 
-        internal PlayerShopWriteToken(Player actor, Action onStored)
+        internal PlayerShopWriteToken(Player? actor, Action onStored)
         {
-            Actor = actor ?? throw new ArgumentNullException(nameof(actor));
+            Actor = actor;
             OnStored = onStored ?? throw new ArgumentNullException(nameof(onStored));
         }
 
-        public Player Actor { get; }
+        /// <summary>The character whose lane stores it; null for the server's own rent write.</summary>
+        public Player? Actor { get; }
 
         internal Action OnStored { get; }
 
-        public bool IsStored => Volatile.Read(ref _stored) != 0;
+        public bool IsStored => Volatile.Read(ref _stored) == 1;
+
+        /// <summary>A rent write that storage refused, or that failed and may or may not have stored.</summary>
+        public bool IsFailed => Volatile.Read(ref _stored) == 2;
 
         /// <summary>Called on the lane writer once the transaction has committed.</summary>
         internal void MarkStored() => Volatile.Write(ref _stored, 1);
+
+        /// <summary>Called on the rent writer when its write threw.</summary>
+        internal void MarkFailed() => Volatile.Write(ref _stored, 2);
     }
 }

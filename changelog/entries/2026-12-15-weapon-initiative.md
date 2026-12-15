@@ -1,0 +1,2 @@
+- Fixed: Initiative debuffs below zero now slow weapon attacks and recharges, so a heavily debuffed monster swings slower instead of as if it had no initiative at all.
+- Changed: Weapon initiative above 1,200 now speeds up attacks and recharges at a third of the rate it does below 1,200, matching the original game.

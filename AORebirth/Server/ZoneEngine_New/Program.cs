@@ -136,6 +136,8 @@ namespace ZoneEngine_New
                 rootServices.GetRequiredService<ZoneEngine_New.Core.LandControl.LandControlService>().Start();
                 // Loads every rented player shop and what it holds, before any client connects.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.PlayerShops.PlayerShopService>().Start();
+                // Hooks logins (the unread mail envelope) and other instances' deliveries; starts the empty-letter sweep.
+                rootServices.GetRequiredService<ZoneEngine_New.Core.Mail.MailService>().Start();
                 networkHost = rootServices.GetRequiredService<ZoneNetworkHost>();
                 networkHost.Start();
                 try
@@ -323,6 +325,9 @@ namespace ZoneEngine_New
             // Player shops: "Shop for Rent" terminals players rent and stock (player_shops, player_shop_items).
             services.AddSingleton<IPlayerShopRepository, MySqlPlayerShopRepository>();
             services.AddSingleton<ZoneEngine_New.Core.PlayerShops.PlayerShopService>();
+            // Mail at Mail Terminals: letters with credits or items (mail, item_instances 0xC773).
+            services.AddSingleton<IMailRepository, MySqlMailRepository>();
+            services.AddSingleton<ZoneEngine_New.Core.Mail.MailService>();
             services.AddSingleton<ICharacterCoalesceCommit, MySqlCharacterCoalesceCommit>();
             services.AddSingleton<IItemInstanceIdAllocator, ItemInstanceIdAllocator>();
             services.AddSingleton<IItemTemplateCatalog, ItemTemplateCatalog>();
@@ -570,6 +575,9 @@ namespace ZoneEngine_New
             AddMessageHandler<LootRollChoiceMessageHandler>(services);
             AddMessageHandler<ClientHelloMessageHandler>(services);
             AddMessageHandler<PlayerShopActionMessageHandler>(services);
+            AddMessageHandler<MailMessageHandler>(services);
+            AddMessageHandler<PlayerMarketSearchMessageHandler>(services);
+            AddMessageHandler<PlayerMarketTravelMessageHandler>(services);
             AddMessageHandler<OpenTeamActionMessageHandler>(services);
             AddMessageHandler<GridSelectedMessageHandler>(services);
             services.AddSingleton<IMessageRouter, MessageRouter>();

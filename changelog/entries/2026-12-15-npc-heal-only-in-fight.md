@@ -1,0 +1,1 @@
+- Fixed: Monsters that are not in the fight (never pulled, calmed or mezzed) no longer heal the monster you are fighting. They still buff their friends and heal them outside a fight.

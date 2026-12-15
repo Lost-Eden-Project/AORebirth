@@ -242,7 +242,10 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// Recompute effective cycle from base delays, the wielder's initiative skill and AggDef:
-        /// attack = Base - Init/600 - skew, recharge = Base - Init/300 - skew, each floored at 1s.
+        /// attack = Base - Init/600 - skew, recharge = Base - Init/300 - skew, each floored at 1s. Initiative past
+        /// <see cref="NanoDelayCalculator.InitiativeSoftCap"/> counts a third as much (attack 1 s per 1800, recharge 1 s
+        /// per 900), and negative initiative lengthens both phases (Reimagine's live timings: a level 1 Leet at -1442
+        /// init, a Heckler at -736, LoTV at 1663).
         /// The full AggDef is taken as it is, not held to the slider's -100..100: an item bonus takes a player past 100,
         /// and a Shadowlands mob's slider climbs with the players on its hate list (<see cref="Ai.NpcBrain"/>, up to 150
         /// by Reimagine's measurements), swinging faster each step. Only the player's own slider request is clamped
@@ -258,13 +261,23 @@ namespace ZoneEngine_New.Core.Entities
                 if (!StatCollection.IsUnset(aggDef))
                     skewSeconds = (aggDef - 75) / 100.0;
 
-                // Full value: base + modifiers + attribute trickle.
-                initiative = Math.Max(0, Wielder.Stats.GetOrZero(InitiativeSkill()));
+                // Full value: base + modifiers + attribute trickle. Not floored at 0: a debuffed wielder swings slower.
+                initiative = Wielder.Stats.GetOrZero(InitiativeSkill());
             }
 
-            AttackSpeed = Math.Max(MinCycleSeconds, BaseAttackSpeed - (initiative / 600.0) - skewSeconds);
-            RechargeSpeed = Math.Max(MinCycleSeconds, BaseRechargeSpeed - (initiative / 300.0) - skewSeconds);
+            AttackSpeed = Math.Max(MinCycleSeconds, BaseAttackSpeed - InitiativeSeconds(initiative, 600.0) - skewSeconds);
+            RechargeSpeed = Math.Max(MinCycleSeconds, BaseRechargeSpeed - InitiativeSeconds(initiative, 300.0) - skewSeconds);
         }
+
+        /// <summary>
+        /// Seconds <paramref name="initiative"/> takes off a phase: one second per <paramref name="initPerSecond"/> up to
+        /// the soft cap, one per three times that above it.
+        /// </summary>
+        static double InitiativeSeconds(int initiative, double initPerSecond)
+            => initiative <= NanoDelayCalculator.InitiativeSoftCap
+                ? initiative / initPerSecond
+                : NanoDelayCalculator.InitiativeSoftCap / initPerSecond
+                    + (initiative - NanoDelayCalculator.InitiativeSoftCap) / (initPerSecond * 3.0);
 
         /// <summary>
         /// The weapon's InitiativeType (440) names the skill: Melee Init, Ranged Init or Physical Init.

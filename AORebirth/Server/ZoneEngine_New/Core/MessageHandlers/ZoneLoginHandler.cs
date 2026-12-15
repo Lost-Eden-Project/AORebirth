@@ -204,6 +204,19 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         storedPlayfield = sourcePlayfield;
                     }
 
+                    // Saved in a market copy after the market's route was taken out: out in front of the way in.
+                    if (ZoneEngine_New.Core.PlayerShops.PlayerMarkets.IsMarketCopy(storedPlayfield)
+                        && _playfieldManager.TryRescueFromMarketCopy(storedPlayfield,
+                            StatOf(hydration, CharacterStat.ExternalPlayfieldInstance), StatOf(hydration, CharacterStat.ExternalDoorInstance),
+                            out int outside, out AORebirth.Core.Vector.Vector3 outsideLanding))
+                    {
+                        _logger.Warn(string.Format(CultureInfo.InvariantCulture,
+                            "Character {0} saved in market copy {1} with no market routed; logging in on playfield {2}",
+                            characterId, storedPlayfield, outside));
+                        storedPlayfield = outside;
+                        hydration = WithLoginPosition(hydration, outside, outsideLanding);
+                    }
+
                     playfieldAdmission = _playfieldManager.AcquirePlayfield(storedPlayfield);
                     playfield = playfieldAdmission.Playfield;
                 }
@@ -281,6 +294,16 @@ namespace ZoneEngine_New.Core.MessageHandlers
         /// The same hydration, placed at <paramref name="position"/> on <paramref name="playfieldId"/>. Everything else
         /// the login loaded is kept: perks, research, buffs, cooldowns, pet names and the organization.
         /// </summary>
+        static int StatOf(CharacterHydrationResult hydration, CharacterStat stat)
+        {
+            foreach (StatRecord record in hydration.Stats)
+            {
+                if (record.StatId == (int)stat)
+                    return record.StatValue;
+            }
+            return 0;
+        }
+
         internal static CharacterHydrationResult WithLoginPosition(CharacterHydrationResult hydration, int playfieldId, AORebirth.Core.Vector.Vector3 position)
             => hydration with
             {

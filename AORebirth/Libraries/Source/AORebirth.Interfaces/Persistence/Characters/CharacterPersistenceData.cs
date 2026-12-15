@@ -90,6 +90,8 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public IList<int> EmptyContainersBeforeRetire { get; set; } = new List<int>();
         /// <summary>A player shop change stored in the same transaction as the items and stats (null when none).</summary>
         public PlayerShopMutationData? PlayerShop { get; set; }
+        /// <summary>A mail change stored in the same transaction as the items and stats (null when none).</summary>
+        public MailMutationData? Mail { get; set; }
     }
 
     /// <summary>What a <see cref="PlayerShopMutationData"/> does to the shop's rows.</summary>
@@ -120,7 +122,19 @@ namespace AORebirth.Interfaces.Persistence.Characters
         Sale = 7,
 
         /// <summary>Takes Amount from the shop's balance (refused unless the balance holds it).</summary>
-        Withdraw = 8
+        Withdraw = 8,
+
+        /// <summary>
+        /// Opens a lapsed shop (no booth) again at PlayfieldId/TerminalInstance, paid up to PaidUntil; refused unless the
+        /// shop is lapsed. The rent comes from the owner's credits, in the same transaction's stats.
+        /// </summary>
+        Reopen = 9,
+
+        /// <summary>
+        /// Pays PeriodSeconds more rent ahead on an open shop (PaidUntil moves on by it); refused unless the shop holds a
+        /// booth. The rent comes from the owner's credits, in the same transaction's stats.
+        /// </summary>
+        PayRent = 10
     }
 
     /// <summary>
@@ -143,14 +157,50 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public int MaxItems { get; set; }
         /// <summary>Sale: the most the balance may hold after it.</summary>
         public long MaxBalance { get; set; }
+        /// <summary>Rent, Reopen: when the rent paid runs out (Unix seconds).</summary>
+        public long PaidUntil { get; set; }
+        /// <summary>PayRent: how far the rent paid moves on (seconds).</summary>
+        public int PeriodSeconds { get; set; }
+    }
+
+    /// <summary>What a <see cref="PlayerShopRentMutationData"/> does: the server's own rent changes, with no character.</summary>
+    public enum PlayerShopRentMutationKind
+    {
+        /// <summary>
+        /// Takes Rent from the balance and moves PaidUntil on by PeriodSeconds; refused unless the shop still holds the
+        /// booth and its balance holds the rent.
+        /// </summary>
+        Charge = 1,
+
+        /// <summary>
+        /// Frees the shop's booth (PlayfieldId and TerminalInstance NULL), keeping its items and balance; refused unless
+        /// the shop still holds the booth, its rent paid still ends at PaidUntil and its balance cannot pay Rent.
+        /// </summary>
+        Lapse = 2
+    }
+
+    /// <summary>A rent change of one player shop, stored on its own; a row count other than one throws.</summary>
+    public sealed class PlayerShopRentMutationData
+    {
+        public PlayerShopRentMutationKind Kind { get; set; }
+        public int ShopId { get; set; }
+        public int PlayfieldId { get; set; }
+        public int TerminalInstance { get; set; }
+        public long Rent { get; set; }
+        public int PeriodSeconds { get; set; }
+        public long PaidUntil { get; set; }
     }
 
     /// <summary>A rented player shop row (player_shops).</summary>
     public sealed class PersistedPlayerShopData
     {
         public int ShopId { get; set; }
+        /// <summary>The booth's playfield; 0 when the shop lapsed and holds no booth.</summary>
         public int PlayfieldId { get; set; }
+        /// <summary>The booth; 0 when the shop lapsed.</summary>
         public int TerminalInstance { get; set; }
+        /// <summary>When the rent paid runs out (Unix seconds).</summary>
+        public long PaidUntil { get; set; }
         public int OwnerId { get; set; }
         public string OwnerName { get; set; }
         public string Name { get; set; }
@@ -237,5 +287,129 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public int CharacterId { get; set; }
         public IList<PersistedActiveNanoData> ActiveNanos { get; set; } = new List<PersistedActiveNanoData>();
         public IList<CharacterStatData> BaseStats { get; set; } = new List<CharacterStatData>();
+    }
+
+    public enum MailMutationKind
+    {
+        /// <summary>
+        /// Inserts the letter. Its item, if any, is moved into the mail container (item_instances ContainerType 0xC773,
+        /// ContainerInstance the mail id, placement 0) by the same transaction, and the postage and credits come out of
+        /// the sender's stats in it.
+        /// </summary>
+        Send = 1,
+
+        /// <summary>Marks the letter read; a letter already read or gone changes nothing.</summary>
+        MarkRead = 2,
+
+        /// <summary>
+        /// Empties the letter: refused unless it still has the sender, credits, charge and item the server read. The item's
+        /// move to the reader and the credits in and out are in the same transaction; a cash-on-delivery letter
+        /// also sends PaymentMailId to its sender with the credits paid.
+        /// </summary>
+        Take = 3,
+
+        /// <summary>Deletes an empty letter; refused when it still holds credits, a cash-on-delivery charge or an item.</summary>
+        Delete = 4,
+
+        /// <summary>
+        /// Gives the letter, with what it holds and no cash-on-delivery charge, back to its sender; refused unless it holds
+        /// exactly what is expected, came from a character and was never returned before.
+        /// </summary>
+        Return = 5
+    }
+
+    /// <summary>
+    /// One mail change, stored in the same transaction as the acting character's items and stats
+    /// (<see cref="CharacterInventoryMutationData.Mail"/>). A check that fails throws, so nothing of the transaction is
+    /// stored and the acting character is reloaded from storage: the server's memory and the letter's row disagree.
+    /// </summary>
+    public sealed class MailMutationData
+    {
+        public MailMutationKind Kind { get; set; }
+
+        public int MailId { get; set; }
+
+        /// <summary>Send: who gets the letter. Every other kind: the acting character, whose mailbox holds it.</summary>
+        public int RecipientId { get; set; }
+
+        /// <summary>Send: the acting character.</summary>
+        public int SenderId { get; set; }
+
+        /// <summary>Send and Return: the name the letter shows as its sender.</summary>
+        public string SenderName { get; set; } = string.Empty;
+
+        /// <summary>Send and Return (its new subject): the letter's subject.</summary>
+        public string Subject { get; set; } = string.Empty;
+
+        public string Body { get; set; } = string.Empty;
+
+        /// <summary>Send: credits for the recipient. Take and Return: the credits the letter must still hold.</summary>
+        public long Credits { get; set; }
+
+        /// <summary>Send: the cash-on-delivery charge. Take and Return: the charge the letter must still carry.</summary>
+        public long Cod { get; set; }
+
+        /// <summary>Send: the attached item. Take and Return: the item the letter must still hold. 0 for none.</summary>
+        public int ItemInstanceId { get; set; }
+
+        /// <summary>Take and Return: the letter's sender as the server read it.</summary>
+        public int ExpectedSenderId { get; set; }
+
+        /// <summary>Take of a cash-on-delivery letter: the id of the letter paying its sender.</summary>
+        public int PaymentMailId { get; set; }
+
+        public string PaymentSenderName { get; set; } = string.Empty;
+
+        public string PaymentSubject { get; set; } = string.Empty;
+
+        public string PaymentBody { get; set; } = string.Empty;
+    }
+
+    /// <summary>A stored letter, as a mailbox reads it.</summary>
+    public sealed class PersistedMailData
+    {
+        public int MailId { get; set; }
+        public int SenderId { get; set; }
+        public string SenderName { get; set; } = string.Empty;
+        public string Subject { get; set; } = string.Empty;
+        public string Body { get; set; } = string.Empty;
+        public long Credits { get; set; }
+        public long Cod { get; set; }
+        public int ItemInstanceId { get; set; }
+        public bool Returned { get; set; }
+        public DateTime SentAtUtc { get; set; }
+        public bool Read { get; set; }
+        /// <summary>The sender still has a character (a return needs one to go to).</summary>
+        public bool SenderExists { get; set; }
+    }
+
+    /// <summary>One character's mailbox as stored: its letters, newest first, and the items they hold.</summary>
+    public sealed class PersistedMailboxData
+    {
+        public IList<PersistedMailData> Letters { get; set; } = new List<PersistedMailData>();
+        public IList<PersistedItemData> Items { get; set; } = new List<PersistedItemData>();
+    }
+
+    /// <summary>The character a name names, and how many letters its mailbox holds.</summary>
+    public sealed class MailRecipientData
+    {
+        public int CharacterId { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public int Letters { get; set; }
+    }
+
+    /// <summary>The mail table's reads and the server's own expiry sweep. Letter changes go through a character's transaction.</summary>
+    public interface IMailPersistenceDao
+    {
+        /// <summary>The character named <paramref name="name"/> (exactly one), or null.</summary>
+        MailRecipientData? FindMailRecipient(string name);
+
+        /// <summary>The newest <paramref name="limit"/> letters of the character's mailbox and the items they hold.</summary>
+        PersistedMailboxData LoadMailbox(int characterId, int limit);
+
+        int CountUnreadMail(int characterId);
+
+        /// <summary>Deletes up to <paramref name="limit"/> letters sent before <paramref name="sentBeforeUtc"/> that hold nothing.</summary>
+        int DeleteExpiredMail(DateTime sentBeforeUtc, int limit);
     }
 }
