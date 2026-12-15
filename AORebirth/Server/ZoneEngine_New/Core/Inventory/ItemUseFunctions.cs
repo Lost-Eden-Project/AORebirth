@@ -842,7 +842,7 @@ namespace ZoneEngine_New.Core.Inventory
                 HashItemMinter npcMinter = npc.Playfield.GetRequiredService<HashItemMinter>();
                 npcMinter.MintSpawnItem(
                     hash, minQuality, quality, intoWorld ? ItemSource.Other : ItemSource.Loot, minted,
-                    SpawnQualityVariance(npc.Playfield.GetService<Configuration.GameplaySettings>(), npcMinter, criteria));
+                    SpawnQualityVariance(npc.Playfield.GetService<Configuration.GameplaySettings>(), npcMinter, hash, criteria));
                 bool carriedAny = false;
                 foreach (Item carried in minted)
                 {
@@ -864,7 +864,7 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
 
             HashItemMinter minter = player.Playfield.GetRequiredService<HashItemMinter>();
-            int variance = SpawnQualityVariance(player.Playfield.GetService<Configuration.GameplaySettings>(), minter, criteria);
+            int variance = SpawnQualityVariance(player.Playfield.GetService<Configuration.GameplaySettings>(), minter, hash, criteria);
             minter.MintSpawnItem(hash, minQuality, quality, ItemSource.Other, minted, variance);
             if (minted.Count == 0)
                 return false;
@@ -880,11 +880,14 @@ namespace ZoneEngine_New.Core.Inventory
         /// How far below its QL a SpawnItem row may roll (percent), or -1 for the row's own min..max window. A row of an
         /// item with a QL range (Soul Capsule 236635/238946, Personal Safe 156696/156695: its QL follows the item's) gives
         /// from loot.containerQualityBelowPercent under the row's QL up to it, never above; a one-id item (the Collector
-        /// chests, constant QL 300) gives any child its window allows. Team request #154.
+        /// chests, constant QL 300) gives any child its window allows. Team request #154. A row whose hash holds the item
+        /// itself (the Nano Input Hoods 248813, 248757, 248763 give themselves at their QL + 1) keeps the row's window, so
+        /// it gives exactly the QL it asks (bug #1070).
         /// </summary>
-        static int SpawnQualityVariance(Configuration.GameplaySettings? gameplay, HashItemMinter minter, SpellCriteria? criteria)
+        static int SpawnQualityVariance(Configuration.GameplaySettings? gameplay, HashItemMinter minter, string hash, SpellCriteria? criteria)
         {
-            if (criteria?.Subject is not Item subject || !minter.SpansQualities(subject.LowId, subject.HighId))
+            if (criteria?.Subject is not Item subject || !minter.SpansQualities(subject.LowId, subject.HighId)
+                || minter.HashHoldsItem(hash, subject.LowId, subject.HighId))
                 return -1;
 
             return gameplay?.Loot.ContainerQualityBelowPercent ?? new Configuration.GameplayLoot().ContainerQualityBelowPercent;

@@ -48,6 +48,8 @@ public sealed class SpawnItemQualityRangeTests
     const int SafeLow = 156696;
     const int SafeHigh = 156695;
     const int BronzeChest = 286438;
+    const int HoodLow = 248813;
+    const int HoodHigh = 248814;
 
     /// <summary>Spirits at one fixed QL each (template id 90000 + QL), as the capsule's 5D6N ladder holds them.</summary>
     static readonly int[] SpiritQualities = [1, 5, 15, 100, 186, 187, 220, 240, 250, 260, 300];
@@ -114,6 +116,22 @@ public sealed class SpawnItemQualityRangeTests
         {
             Item spirit = rig.UseContainer(CapsuleLow, CapsuleHigh, 250, "5D6N", rowQuality: 250);
             CollectionAssert.Contains(low, spirit.Quality);
+        }
+    }
+
+    [TestMethod]
+    public void ANanoInputHoodGivesItselfAtExactlyTheQlItsRowAsks()
+    {
+        // Bug #1070: Phasing Nano Input Hood 248813/248814 (QL 1/220) asks its own family PHNA at its QL + 1, then destroys
+        // itself. The hash holds the hood itself, so the container window does not apply: QL 150 gives QL 151, every time.
+        using var rig = new Rig("{ \"PHNA\": { \"Templates\": [248813, 248814] } }",
+            [.. Containers, (HoodLow, 1), (HoodHigh, 220)]);
+        for (int i = 0; i < 50; i++)
+        {
+            Item hood = rig.UseContainer(HoodLow, HoodHigh, 150, "PHNA", rowQuality: 151);
+            Assert.AreEqual(151, hood.Quality, "a QL 150 hood gave a QL " + hood.Quality + " hood");
+            Assert.AreEqual(HoodLow, hood.LowId);
+            Assert.AreEqual(HoodHigh, hood.HighId);
         }
     }
 
@@ -250,7 +268,7 @@ public sealed class SpawnItemQualityRangeTests
             Assert.AreEqual(ItemUseStart.Executed, Uses.TryBegin(Player, Slot, used), Log.Problems);
 
             KeyValuePair<int, Item>[] carried = Player.Inventory.Inventory.Content.ToArray();
-            Assert.IsFalse(carried.Any(entry => entry.Value.LowId == lowId), "the container is used up");
+            Assert.IsFalse(carried.Any(entry => ReferenceEquals(entry.Value, container)), "the container is used up");
             Assert.AreEqual(1, carried.Length, "one row gives one item");
             Assert.AreEqual(0, Player.Inventory.Overflow.Content.Count);
             Player.Inventory.Inventory.Remove(carried[0].Key);

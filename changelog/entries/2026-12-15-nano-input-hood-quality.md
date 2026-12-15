@@ -1,0 +1,1 @@
+- Fixed: Nano Input Hoods level up to exactly the next quality again when used, instead of to a random quality up to a quarter below it.
