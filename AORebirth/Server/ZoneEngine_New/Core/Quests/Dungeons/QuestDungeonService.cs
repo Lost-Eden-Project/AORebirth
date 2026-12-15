@@ -225,10 +225,18 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 if (id == roller.Identity.Instance || Array.IndexOf(roster, id) < 0
                     || !playfields.FindPlayer(id, out Player member) || !ReferenceEquals(member.Playfield, here))
                     continue;
-                // The team XP range (LevelEligibility): a member too low to share the roller's XP does not get the mission.
-                if (Teams.TeamLevelEligibility.Current.IsTooLowForMember(rollerLevel, member.Stats.GetOrOne(CharacterStat.Level)))
+                // The team XP range (LevelEligibility) around the roller, whose level sets the mission quality: a member
+                // outside it does not get the mission. Above it, a low-level alt would roll a trivial mission for
+                // high-level teammates whose token and level-free loot pay the same (Lost Eden 2026-12-15).
+                int memberLevel = member.Stats.GetOrOne(CharacterStat.Level);
+                if (Teams.TeamLevelEligibility.Current.IsTooLowForMember(rollerLevel, memberLevel))
                 {
                     here.DispatchPlayerProjection(member, () => SendText(member, "You are too low level to receive this quest."));
+                    continue;
+                }
+                if (Teams.TeamLevelEligibility.Current.IsTooHighForMember(rollerLevel, memberLevel))
+                {
+                    here.DispatchPlayerProjection(member, () => SendText(member, "You are too high level to receive this quest."));
                     continue;
                 }
                 here.DispatchPlayerProjection(member, () => JoinTeamQuest(member, questId, rollerName));

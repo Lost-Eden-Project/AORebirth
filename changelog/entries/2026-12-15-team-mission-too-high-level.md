@@ -1,0 +1,1 @@
+- Changed: Teammates more than a team range above the player who takes a team mission no longer receive it, the same way teammates too far below already did.
