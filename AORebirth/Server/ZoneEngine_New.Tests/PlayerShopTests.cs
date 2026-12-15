@@ -663,9 +663,9 @@ public sealed partial class PlayerShopTests
             return player;
         }
 
-        internal Item Give(Player player, int slot, int lowId, int flags = 0, bool bag = false, int stack = 1)
+        internal Item Give(Player player, int slot, int lowId, int flags = 0, bool bag = false, int stack = 1, int quality = 100)
         {
-            Item item = _items.Make(lowId, lowId, 100, ItemSource.Loot, stack, 0, null, flags);
+            Item item = _items.Make(lowId, lowId, quality, ItemSource.Loot, stack, 0, null, flags);
             item.AssignInstanceId(_items.NextInstance());
             if (bag)
                 item.Identity = new Identity { Type = IdentityType.Container, Instance = item.InstanceId };
@@ -1076,9 +1076,14 @@ public sealed partial class PlayerShopTests
     {
         internal readonly Dictionary<int, string> Names = new();
 
+        /// <summary>An item's ItemClass stat (76); unset: none, as for a Misc item.</summary>
+        internal readonly Dictionary<int, AORebirth.Enums.ItemClass> Classes = new();
+
         public bool TryGet(int aoid, out ItemTemplate template)
         {
             template = Names.TryGetValue(aoid, out string? name) ? new ItemTemplate { Id = aoid, Quality = 1, Name = name } : null!;
+            if (template != null && Classes.TryGetValue(aoid, out AORebirth.Enums.ItemClass itemClass))
+                template.Stats[CharacterStat.ItemClass] = (int)itemClass;
             return template != null;
         }
 

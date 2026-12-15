@@ -1393,9 +1393,15 @@ namespace ZoneEngine_New.Core.PlayerShops
                 if (listing.Pending)
                     continue;
                 Item item = listing.Item;
-                string name = _templates.TryGet(item.LowId, out ItemTemplate template) ? template.Name ?? string.Empty : string.Empty;
+                string name = string.Empty;
+                int itemClass = 0;
+                if (_templates.TryGet(item.LowId, out ItemTemplate template))
+                {
+                    name = template.Name ?? string.Empty;
+                    itemClass = template.Stats.GetValueOrDefault(CharacterStat.ItemClass);
+                }
                 published.Add(new PlayerMarketListing(shop.ShopId, shop.Name, shop.OwnerName, item.LowId, item.HighId, item.Quality,
-                    item.StackCount, listing.Price, name));
+                    item.StackCount, listing.Price, name, itemClass));
             }
             shop.Published = published.ToArray();
         }
@@ -1426,7 +1432,8 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>
         /// A market search (<see cref="PlayerMarketSearchMessage"/>), on the player's tick: every open shop's items whose
-        /// name (or shop or owner name) holds the text, by item name and then cheapest first, one page from the offset.
+        /// name (or shop or owner name) holds the text and that pass the item class, QL and price filters, by item name and
+        /// then cheapest first, one page from the offset.
         /// </summary>
         public void Search(Player player, PlayerMarketSearchMessage message)
         {
@@ -1455,6 +1462,12 @@ namespace ZoneEngine_New.Core.PlayerShops
             }
             _lastSearch[id] = tick;
 
+            // Negative limits read as none; a highest of 0 is no upper limit.
+            int itemClass = message.ItemClass < 0 ? PlayerMarketSearchMessage.AnyItemClass : message.ItemClass;
+            int minQuality = Math.Max(0, message.MinQuality);
+            int maxQuality = message.MaxQuality > 0 ? message.MaxQuality : int.MaxValue;
+            int minPrice = Math.Max(0, message.MinPrice);
+            int maxPrice = message.MaxPrice > 0 ? message.MaxPrice : int.MaxValue;
             var matches = new List<PlayerMarketListing>();
             foreach (ConcurrentDictionary<int, PlayerShop> terminals in _byPlayfield.Values)
             {
@@ -1462,10 +1475,13 @@ namespace ZoneEngine_New.Core.PlayerShops
                 {
                     foreach (PlayerMarketListing listing in shop.Published)
                     {
-                        if (text.Length == 0
-                            || listing.ItemName.Contains(text, StringComparison.OrdinalIgnoreCase)
-                            || listing.ShopName.Contains(text, StringComparison.OrdinalIgnoreCase)
-                            || listing.OwnerName.Contains(text, StringComparison.OrdinalIgnoreCase))
+                        if ((itemClass == PlayerMarketSearchMessage.AnyItemClass || listing.ItemClass == itemClass)
+                            && listing.Quality >= minQuality && listing.Quality <= maxQuality
+                            && listing.Price >= minPrice && listing.Price <= maxPrice
+                            && (text.Length == 0
+                                || listing.ItemName.Contains(text, StringComparison.OrdinalIgnoreCase)
+                                || listing.ShopName.Contains(text, StringComparison.OrdinalIgnoreCase)
+                                || listing.OwnerName.Contains(text, StringComparison.OrdinalIgnoreCase)))
                             matches.Add(listing);
                     }
                 }

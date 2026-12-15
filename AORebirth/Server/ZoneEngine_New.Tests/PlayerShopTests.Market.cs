@@ -364,6 +364,62 @@ public sealed partial class PlayerShopTests
     }
 
     [TestMethod]
+    public void AMarketSearchFiltersByItemTypeQualityAndPrice()
+    {
+        const int Polish = 1002;
+        using var rig = new Rig();
+        rig.Names.Names[Sword] = "Sword of Testing";
+        rig.Names.Names[Shield] = "Shield";
+        rig.Names.Names[Polish] = "Sword Polish";
+        rig.Names.Classes[Sword] = AORebirth.Enums.ItemClass.Weapon;
+        rig.Names.Classes[Shield] = AORebirth.Enums.ItemClass.Armor;
+        PlayerMarketTerminal terminal = rig.MarketTerminal(unchecked((int)0xC0050320), new Vector3(101, 10, 101));
+
+        rig.RentA();
+        rig.Give(rig.Owner, 0x41, Sword, quality: 100);
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x41, price: 1234));
+        rig.Give(rig.Owner, 0x42, Shield, quality: 50);
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x42, price: 99));
+        rig.Give(rig.Owner, 0x43, Polish, quality: 200);
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x43, price: 50000));
+        rig.Store();
+        rig.Shops.Tick(rig.World);
+
+        // Each search is a fresh searcher: one player may search only every half second.
+        int next = 900100;
+        int[] Find(string text = "", int itemClass = PlayerMarketSearchMessage.AnyItemClass, int minQl = 0, int maxQl = 0, int minPrice = 0,
+            int maxPrice = 0)
+        {
+            Player searcher = rig.Online(next, "Searcher" + next++);
+            rig.Shops.Search(searcher, new PlayerMarketSearchMessage
+            {
+                Identity = searcher.Identity, Terminal = terminal.Identity, Text = text, ItemClass = itemClass,
+                MinQuality = minQl, MaxQuality = maxQl, MinPrice = minPrice, MaxPrice = maxPrice
+            });
+            PlayerMarketResultsMessage results = rig.Sent<PlayerMarketResultsMessage>(searcher).Last();
+            Assert.AreEqual(results.Entries.Count, results.Total);
+            return results.Entries.Select(e => e.LowId).OrderBy(i => i).ToArray();
+        }
+
+        CollectionAssert.AreEqual(new[] { Sword, Shield, Polish }, Find(), "no filters: everything");
+        CollectionAssert.AreEqual(new[] { Sword }, Find(itemClass: (int)AORebirth.Enums.ItemClass.Weapon));
+        CollectionAssert.AreEqual(new[] { Polish }, Find(itemClass: (int)AORebirth.Enums.ItemClass.Misc), "an item without a class is Misc");
+        CollectionAssert.AreEqual(new int[0], Find(itemClass: (int)AORebirth.Enums.ItemClass.Implant));
+        CollectionAssert.AreEqual(new[] { Sword }, Find(minQl: 100, maxQl: 150), "the QL range holds both ends");
+        CollectionAssert.AreEqual(new[] { Sword, Polish }, Find(minQl: 100), "a highest QL of 0 has no upper limit");
+        CollectionAssert.AreEqual(new[] { Shield }, Find(maxQl: 99));
+        CollectionAssert.AreEqual(new[] { Sword }, Find(minPrice: 100, maxPrice: 1234));
+        CollectionAssert.AreEqual(new[] { Shield }, Find(maxPrice: 99));
+        CollectionAssert.AreEqual(new[] { Sword, Shield, Polish }, Find(minQl: -5, minPrice: -1, maxPrice: -1), "negative limits are none");
+        CollectionAssert.AreEqual(new int[0], Find(minQl: 150, maxQl: 100), "a range that is empty finds nothing");
+        CollectionAssert.AreEqual(new[] { Polish }, Find(text: "sword", itemClass: (int)AORebirth.Enums.ItemClass.Misc), "name and type together");
+        CollectionAssert.AreEqual(new[] { Sword }, Find(text: "sword", minPrice: 1000, maxPrice: 2000), "name and price together");
+
+        Assert.AreEqual(3, rig.ShopA.Listings.Count, "searching changes nothing");
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
     public void TravelIsRefusedOutOfReachOrToAShopThatIsNotOpen()
     {
         using var rig = new Rig();

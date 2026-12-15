@@ -32,7 +32,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         }
     }
 
-    /// <summary>One item for sale as a market search sees it, with its item's name to match on.</summary>
+    /// <summary>One item for sale as a market search sees it, with its item's name and class (stat 76) to filter on.</summary>
     internal sealed record PlayerMarketListing(int ShopId, string ShopName, string OwnerName, int LowId, int HighId, int Quality, int Count,
-        int Price, string ItemName);
+        int Price, string ItemName, int ItemClass);
 }

@@ -1,0 +1,1 @@
+- Added: The Market Terminal search can filter by item type (weapon, armor, implant, spirit, utility or misc), by QL range and by price range, along with the item name.
