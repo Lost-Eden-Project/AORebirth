@@ -279,9 +279,13 @@ namespace ZoneEngine_New.Core.Playfield
             return start == end ? name : string.Concat(name.AsSpan(0, start), "#", name.AsSpan(end));
         }
 
-        /// <summary>Spawns the queued item spawns that are due. Called from <see cref="Tick"/>.</summary>
+        /// <summary>
+        /// Spawns the queued item spawns that are due, after running the equipment casts that are
+        /// (<see cref="RunDueEquipmentCasts"/>). Called from <see cref="Tick"/>.
+        /// </summary>
         void SpawnDueItemSpawns()
         {
+            RunDueEquipmentCasts(Environment.TickCount64);
             if (_pendingItemSpawns.Count == 0)
                 return;
 

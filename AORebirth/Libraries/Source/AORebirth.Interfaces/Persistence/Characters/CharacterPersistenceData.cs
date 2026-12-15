@@ -57,6 +57,8 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public int ContainerPlacement { get; set; }
         /// <summary>Null preserves the stored count for a location-only operation.</summary>
         public int? StackCount { get; set; }
+        /// <summary>Null preserves the stored expiry; a value replaces it (a temporary item's clock paused at logout).</summary>
+        public long? ExpiresAtUtcTicks { get; set; }
     }
 
     public sealed class ItemStackData

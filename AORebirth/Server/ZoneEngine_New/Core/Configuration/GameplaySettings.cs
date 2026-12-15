@@ -249,6 +249,8 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": proximityAggro.indoorRangePercent and outdoorRangePercent must be finite percents, 0 or more.");
             if (Loot == null || Loot.QualityVariancePercent is < 0 or > 100)
                 throw new InvalidDataException(path + ": loot.qualityVariancePercent must be 0 to 100.");
+            if (Loot.ContainerQualityBelowPercent is < 0 or > 100)
+                throw new InvalidDataException(path + ": loot.containerQualityBelowPercent must be 0 to 100.");
             if (Loot.NeedGreedRollSeconds is < 5 or > 120)
                 throw new InvalidDataException(path + ": loot.needGreedRollSeconds must be 5 to 120 (a corpse lasts 3 minutes).");
             if (!float.IsFinite(Loot.NeedGreedRange) || Loot.NeedGreedRange < 0)
@@ -1249,6 +1251,14 @@ namespace ZoneEngine_New.Core.Configuration
         /// levelMod uses that instead. 0 drops at exactly that QL.
         /// </summary>
         public int QualityVariancePercent { get; init; } = 25;
+
+        /// <summary>
+        /// A container with a QL range (Soul Capsule, Personal Safe: its SpawnItem row's QL follows its own) gives an item
+        /// from this percent below the row's QL up to the row's QL, never above it. 0 gives the row's QL only. A one-QL
+        /// container (the Collector chests) gives any item its row's min..max allows instead. 25 is a placeholder until
+        /// measured: retail observations (QL 250 capsules giving 240-250) point to about 5.
+        /// </summary>
+        public int ContainerQualityBelowPercent { get; init; } = 25;
 
         /// <summary>Seconds a Need or Greed roll stays open; whoever has not answered by then passes.</summary>
         public int NeedGreedRollSeconds { get; init; } = 45;

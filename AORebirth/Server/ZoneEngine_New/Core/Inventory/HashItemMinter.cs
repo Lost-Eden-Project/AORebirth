@@ -66,8 +66,21 @@ namespace ZoneEngine_New.Core.Inventory
         /// mints one item per leaf family reachable from it, each at its highest QL at or below <paramref name="maxQuality"/>;
         /// a leaf starting above the request mints at its lowest QL (Soldier Nanoprogram Container 248265 asks QL 1 for its
         /// QL 1-7 crystals). Appends to <paramref name="into"/>.
+        /// <para>
+        /// With <paramref name="belowPercent"/> 0 or more (the row belongs to a container with a QL range, whose row QL
+        /// follows its own: Soul Capsule 236635/238946, Personal Safe 156696/156695), a hash that is not SpawnAll rolls in
+        /// the window from that percent below <paramref name="maxQuality"/> up to it, never above, at a QL rolled in it: a
+        /// QL 250 capsule at 25 gives spirits of QL 187-250, not the QL 1 ones its row's min QL 0 allows. When no family is
+        /// in that window, the row's own window applies. Team request #154.
+        /// </para>
         /// </summary>
-        public void MintSpawnItem(string hash, int minQuality, int maxQuality, ItemSource source, List<Item> into)
+        public void MintSpawnItem(
+            string hash,
+            int minQuality,
+            int maxQuality,
+            ItemSource source,
+            List<Item> into,
+            int belowPercent = -1)
         {
             ArgumentNullException.ThrowIfNull(into);
             if (string.IsNullOrEmpty(hash))
@@ -76,7 +89,20 @@ namespace ZoneEngine_New.Core.Inventory
             int wanted = maxQuality < 1 ? 1 : maxQuality;
             if (!_gameData.IsSpawnAllItemHash(hash))
             {
-                if (TryRollSpawnItemIds(hash, Math.Clamp(minQuality, 1, wanted), wanted, out int lowId, out int highId, out int quality))
+                int lowId;
+                int highId;
+                int quality;
+                if (belowPercent >= 0)
+                {
+                    int min = Math.Max(1, wanted * (100 - Math.Min(100, belowPercent)) / 100);
+                    if (TryRollSpawnItemIds(hash, min, wanted, out lowId, out highId, out quality, Random.Shared.Next(min, wanted + 1)))
+                    {
+                        into.Add(_items.CreateWithNewInstance(lowId, highId, quality, source));
+                        return;
+                    }
+                }
+
+                if (TryRollSpawnItemIds(hash, Math.Clamp(minQuality, 1, wanted), wanted, out lowId, out highId, out quality))
                     into.Add(_items.CreateWithNewInstance(lowId, highId, quality, source));
                 else if (TryMintOnlyTemplate(hash, source, out Item one))
                     into.Add(one);
@@ -96,11 +122,19 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>
         /// The ids and QL of the one item a SpawnItem row gives for a hash that is not SpawnAll: one leaf family under
         /// <paramref name="hash"/>, picked level by level equally among the children holding a family whose QL range overlaps
-        /// <paramref name="minQuality"/>..<paramref name="maxQuality"/>, at <paramref name="maxQuality"/> clamped into that
-        /// range. The window binds Special families too: the row names its QLs, unlike a mob's level, so a fixed-QL item
-        /// above the window never comes out of it. False when no family under the hash is in the window.
+        /// <paramref name="minQuality"/>..<paramref name="maxQuality"/>, at <paramref name="rolledQuality"/> (default
+        /// <paramref name="maxQuality"/>) clamped into that range. The window binds Special families too: the row names its
+        /// QLs, unlike a mob's level, so a fixed-QL item above the window never comes out of it. False when no family under
+        /// the hash is in the window.
         /// </summary>
-        public bool TryRollSpawnItemIds(string hash, int minQuality, int maxQuality, out int lowId, out int highId, out int quality)
+        public bool TryRollSpawnItemIds(
+            string hash,
+            int minQuality,
+            int maxQuality,
+            out int lowId,
+            out int highId,
+            out int quality,
+            int rolledQuality = 0)
         {
             lowId = 0;
             highId = 0;
@@ -110,6 +144,7 @@ namespace ZoneEngine_New.Core.Inventory
 
             int min = Math.Max(1, minQuality);
             int max = Math.Max(min, maxQuality);
+            int roll = rolledQuality > 0 ? Math.Clamp(rolledQuality, min, max) : max;
             var instances = new List<HashInstance>();
             _gameData.CollectHashSpawns(hash, instances, (_, child) => HasFamilyInWindow(child, min, max));
             for (int i = 0; i < instances.Count; i++)
@@ -119,7 +154,7 @@ namespace ZoneEngine_New.Core.Inventory
                 if (span.Min > span.Max || span.Max < min || span.Min > max)
                     continue;
 
-                int reached = Math.Clamp(max, span.Min, span.Max);
+                int reached = Math.Clamp(roll, span.Min, span.Max);
                 if (HashItemCatalog.TrySelectIds(instances[i], reached, CatalogQuality, out lowId, out highId))
                 {
                     quality = reached;
@@ -129,6 +164,14 @@ namespace ZoneEngine_New.Core.Inventory
 
             return false;
         }
+
+        /// <summary>
+        /// True when an item of ids <paramref name="lowId"/>/<paramref name="highId"/> has a QL range (its two templates
+        /// differ in QL), so the QLs its functions ask interpolate with its own: Soul Capsule 236635/238946 (QL 1/300). A
+        /// one-id container such as the Bronze Chest of the Collector 286438 asks a constant QL.
+        /// </summary>
+        public bool SpansQualities(int lowId, int highId)
+            => lowId > 0 && highId > 0 && lowId != highId && CatalogQuality(lowId) != CatalogQuality(highId);
 
         /// <summary>Some leaf family under <paramref name="hash"/> has a QL range overlapping <paramref name="min"/>..<paramref name="max"/>.</summary>
         bool HasFamilyInWindow(string hash, int min, int max)

@@ -1851,7 +1851,11 @@ namespace ZoneEngine_New.Core.Playfield
                     _trades.Cancel(player, "logged out");
                     // Buffs stop running while the character is offline: they are saved with the time they have left.
                     if (player.Inventory.IsHydrated)
+                    {
                         player.SnapshotActiveNanosForLogout();
+                        // Temporary items too: each row stores the time the item has left.
+                        TemporaryItems.PauseForLogout(player, DateTime.UtcNow);
+                    }
                     // Also stores queued quest commits; an unhydrated player with none has nothing to flush.
                     _flush.HardFlush(player);
 

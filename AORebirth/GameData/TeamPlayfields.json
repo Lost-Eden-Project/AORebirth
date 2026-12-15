@@ -1,7 +1,16 @@
 {
   "Playfields": {
+    "4021": { "Note": "Dust Brigade 3, Research Facility, through its door in 570", "MaxCopies": 255, "Exit": { "Playfield": 570, "X": 2122.492, "Y": 0.426, "Z": 2768.502 } },
     "4336": { "Note": "Alappaa, through Penumbra's terminal", "MaxCopies": 255, "Exit": { "Playfield": 4320, "X": 1191.467, "Y": 40.915, "Z": 499.728 } },
     "4337": { "Note": "Albtraum, through Inferno's portal", "MaxCopies": 255, "Exit": { "Playfield": 4005, "X": 1132.932, "Y": 20.646, "Z": 746.003 } },
+    "4365": { "Note": "Sector 13, through its door in 4368", "MaxCopies": 255, "Exit": { "Playfield": 4368, "X": 146.2, "Y": 0.5, "Z": 208.7 } },
+    "4366": { "Note": "Sector 28, through its door in 4368", "MaxCopies": 255, "Exit": { "Playfield": 4368, "X": 230.4, "Y": 0.4, "Z": 238.8 } },
+    "4367": { "Note": "Sector 35, through its door in 4368", "MaxCopies": 255, "Exit": { "Playfield": 4368, "X": 231.0, "Y": 0.7, "Z": 172.1 } },
+    "6003": { "Note": "Dust Brigade 1, The Dig Site (Ground Chief Mikkelsen), through its door in 570", "MaxCopies": 255, "Exit": { "Playfield": 570, "X": 2122.492, "Y": 0.426, "Z": 2768.502 } },
+    "6015": { "Note": "Xan 12-man, The Elder Hall, through its door in 6013", "MaxCopies": 255, "Exit": { "Playfield": 6013, "X": 418.3, "Y": 311.9, "Z": 323.5 } },
+    "6017": { "Note": "Mitaar, Teachers' Chamber, through its door in 6013", "MaxCopies": 255, "Exit": { "Playfield": 6013, "X": 348.0, "Y": 310.9, "Z": 408.1 } },
+    "6055": { "Note": "Dust Brigade 2, Inside The Machine (Ground Chief Aune), through its door in 570", "MaxCopies": 255, "Exit": { "Playfield": 570, "X": 2122.492, "Y": 0.426, "Z": 2768.502 } },
+    "6061": { "Note": "Ground Chief Vortexx, Engineers' Dugout, through its door in 6013", "MaxCopies": 255, "Exit": { "Playfield": 6013, "X": 523.961, "Y": 310.912, "Z": 306.964 } },
     "6123": { "Note": "Crashed alien ship, through its door in Sector 7's Unicorn camp", "MaxCopies": 255, "Exit": { "Playfield": 4468, "X": 312.142, "Y": 25.541, "Z": 129.311 } }
   }
 }

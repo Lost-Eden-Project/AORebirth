@@ -47,7 +47,8 @@ namespace ZoneEngine_New.Core.Inventory
             foreach (ItemLocationUpdate update in newer.Updates)
             {
                 if (_inserts.TryGetValue(update.InstanceId, out ItemInstanceRecord? queued))
-                    _inserts[update.InstanceId] = ReHome(queued, update.ContainerType, update.ContainerInstance, update.ContainerPlacement, update.StackCount);
+                    _inserts[update.InstanceId] = ReHome(queued, update.ContainerType, update.ContainerInstance, update.ContainerPlacement, update.StackCount,
+                        update.ExpiresAtUtcTicks);
                 else
                     _locations[update.InstanceId] = update;
                 _sequences[update.InstanceId] = newer.SequenceOf(update.InstanceId);
@@ -80,7 +81,7 @@ namespace ZoneEngine_New.Core.Inventory
                 // an update folded before any insert was queued becomes the insert here).
                 if (_locations.Remove(id, out ItemLocationUpdate moved))
                     _inserts[id] = ReHome(item.ToRecord(container, placement, count), moved.ContainerType, moved.ContainerInstance,
-                        moved.ContainerPlacement, moved.StackCount);
+                        moved.ContainerPlacement, moved.StackCount, moved.ExpiresAtUtcTicks);
                 return;
             }
             _locations.Remove(id);
@@ -108,7 +109,8 @@ namespace ZoneEngine_New.Core.Inventory
             _locations.Remove(instanceId);
         }
 
-        static ItemInstanceRecord ReHome(ItemInstanceRecord queued, int containerType, int containerInstance, int placement, int? count) => new()
+        static ItemInstanceRecord ReHome(ItemInstanceRecord queued, int containerType, int containerInstance, int placement, int? count,
+            long? expiresAtUtcTicks) => new()
         {
             InstanceId = queued.InstanceId,
             ContainerType = containerType,
@@ -119,7 +121,8 @@ namespace ZoneEngine_New.Core.Inventory
             HighId = queued.HighId,
             Quality = queued.Quality,
             StackCount = count ?? queued.StackCount,
-            Source = queued.Source
+            Source = queued.Source,
+            ExpiresAtUtcTicks = expiresAtUtcTicks ?? queued.ExpiresAtUtcTicks
         };
     }
 }

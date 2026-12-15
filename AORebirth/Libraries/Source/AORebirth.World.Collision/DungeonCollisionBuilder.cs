@@ -415,7 +415,10 @@ namespace AORebirth.World.Collision
                     placed,
                     facing,
                     catalog.TileSize,
-                    floorHeight));
+                    floorHeight,
+                    catalog.Dcga,
+                    catalog.MapWidth,
+                    catalog.MapHeight));
 
             // The template's own water, asked in the placed room's frame: its origin and facing, as its surfaces are placed.
             if (catalog.RoomWater.TryGetValue(template.InstanceId, out IReadOnlyList<PlayfieldWaterEntry>? roomWater)

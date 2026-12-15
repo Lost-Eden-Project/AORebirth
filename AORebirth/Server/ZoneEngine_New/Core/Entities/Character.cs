@@ -3479,6 +3479,8 @@ namespace ZoneEngine_New.Core.Entities
                 // Value = nano id among this character's uploaded nanos (a nano crystal's ToUse: HasNotFormula).
                 Operator.HasFormula => UploadedNanoIds.Contains(value),
                 Operator.HasNotFormula => !UploadedNanoIds.Contains(value),
+                // Value = nano id: the NCU would hold it now, by the same rule its landing uses (Enhanced Coffee 157296).
+                Operator.HasNcuFor => NanoRuntime.HasNcuFor(this, value),
                 // Gamecode.dll FUN_100065d8 case 0x70: fails when the playfield forbids flying
                 // ("FlyingMustMeAllowedOnThePlayfield"). Hoverboards (Phasefront 281569), Yalmahas, wings. The server also
                 // refuses indoors and in the Shadowlands (PlayfieldEntryFlags.IsFlyingAllowed).
@@ -3682,6 +3684,11 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>A running buff holds Pacify (e.g. 100429 Wandering Mind): no aggression, no hate.</summary>
         public bool IsPacified => HasBuffFunction(FunctionType.Pacify);
 
+        /// <summary>
+        /// A running buff holds <paramref name="function"/> (matching <paramref name="match"/>) whose own criteria pass on
+        /// this character. Alien Cocoon 280486 holds "Stun() if HasNotRunningNano 280467": the Focus of Ire holder wears
+        /// the cocoon unstunned (team request #152).
+        /// </summary>
         bool HasBuffFunction(FunctionType function, Func<ItemSpell, bool>? match = null)
         {
             for (int i = 0; i < _buffs.Count; i++)
@@ -3689,13 +3696,17 @@ namespace ZoneEngine_New.Core.Entities
                 IReadOnlyList<ItemSpell> spells = _buffs[i].ModifierSpells;
                 for (int s = 0; s < spells.Count; s++)
                 {
-                    if (spells[s].Is(function) && (match == null || match(spells[s])))
+                    if (spells[s].Is(function) && (match == null || match(spells[s])) && BuffFunctionHolds(spells[s]))
                         return true;
                 }
             }
 
             return false;
         }
+
+        bool BuffFunctionHolds(ItemSpell spell)
+            => spell.Requirements is not { Count: > 0 } requirements
+                || ItemTemplate.MeetsRequirements(requirements, stat => Stats.Get(stat), ResolveRequirement);
 
         /// <summary>
         /// Rolls each running buff's break chance for <paramref name="cause"/> and strips the ones that

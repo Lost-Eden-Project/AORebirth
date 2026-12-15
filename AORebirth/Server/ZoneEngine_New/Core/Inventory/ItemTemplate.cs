@@ -659,7 +659,7 @@ namespace ZoneEngine_New.Core.Inventory
         bool SpellRequirementsMet(Character eventTarget, Character? source, ItemSpell spell, SpellCriteria criteria,
             bool userIsRecipient = false)
         {
-            Character user = source ?? eventTarget;
+            Character user = ItemUseFunctions.ResolveUser(eventTarget, source);
             Character applyOn = ResolveApplyOn(eventTarget, source, spell, userIsRecipient);
             Identity usedFrom = criteria.SubjectSlot;
             // An item used with a world object selected tests that object with its OnTarget leaves (Incarnator crystals).

@@ -12,12 +12,71 @@ namespace ZoneEngine_New.Core.Inventory
     /// The playfield tick checks each player at most once a second, over the pages a temporary item can be in: the
     /// inventory, overflow, the wear pages and a loaded bank. A temporary item cannot be put in a bag
     /// (InventoryMoveService), traded, sold, put in a player shop or dropped (TradeRules.IsNoDrop, WorldItemTransfers), so
-    /// it cannot leave those pages. The clock is wall time stored with the row: one that ran out while its owner was away
-    /// goes on the first check after login.
+    /// it cannot leave those pages. The clock runs only while its owner is online: the row holds the deadline while the
+    /// owner plays (a crash never gives time back), and a logout stores the time left instead
+    /// (<see cref="PauseForLogout"/>), which the next login counts from then (<see cref="ResolveStored"/>), as buffs do.
     /// </summary>
     internal static class TemporaryItems
     {
         static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// A stored value below this is the time left at logout, at or above it a UTC deadline: a deadline is never before
+        /// 2000, and no temporary item lasts anywhere near two thousand years.
+        /// </summary>
+        static readonly long PausedLimitTicks = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
+
+        /// <summary>The stored value for an item paused at logout with <paramref name="remaining"/> left (at least one tick).</summary>
+        public static long StoredPaused(TimeSpan remaining) => Math.Clamp(remaining.Ticks, 1, PausedLimitTicks - 1);
+
+        /// <summary>
+        /// The deadline a stored value means at <paramref name="nowUtc"/>: a paused one (<paramref name="resumed"/>) runs
+        /// out its time left from then, a deadline stays as stored.
+        /// </summary>
+        public static DateTime ResolveStored(long storedTicks, DateTime nowUtc, out bool resumed)
+        {
+            resumed = storedTicks < PausedLimitTicks;
+            return resumed ? nowUtc + TimeSpan.FromTicks(Math.Max(1, storedTicks)) : new DateTime(storedTicks, DateTimeKind.Utc);
+        }
+
+        /// <summary>
+        /// Logging out: every temporary item on the pages it can be in stores the time it has left, so its clock stops
+        /// while the character is offline. Call before the logout's final flush; the player is gone afterwards.
+        /// </summary>
+        public static void PauseForLogout(Player player, DateTime nowUtc)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            PlayerInventory inventory = player.Inventory;
+            if (!inventory.IsHydrated)
+                return;
+            foreach (Container? page in Pages(inventory))
+            {
+                if (page == null)
+                    continue;
+                foreach (KeyValuePair<int, Item> entry in page.Content)
+                {
+                    Item item = entry.Value;
+                    if (item.ExpiresAtUtc is not DateTime expires || item.InstanceId <= 0)
+                        continue;
+                    // Set before MarkDirty: the flush reads it under the same dirty gate.
+                    TimeSpan remaining = expires - nowUtc;
+                    item.ExpiryPausedRemaining = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+                    inventory.MarkDirty(item, page, entry.Key);
+                }
+            }
+        }
+
+        static IEnumerable<Container?> Pages(PlayerInventory inventory)
+        {
+            yield return inventory.Inventory;
+            yield return inventory.Overflow;
+            yield return inventory.Equipment;
+            yield return inventory.Armor;
+            yield return inventory.Implant;
+            yield return inventory.Social;
+            if (inventory.Bank.IsHydrated)
+                yield return inventory.Bank;
+        }
 
         /// <summary>Removes every temporary item of <paramref name="player"/> whose time is up. Returns how many went.</summary>
         public static int ExpireDue(Player player, InventoryActionService actions, DateTime nowUtc)
@@ -32,14 +91,11 @@ namespace ZoneEngine_New.Core.Inventory
                 return 0;
 
             List<(Container Page, int Slot, Item Item)>? due = null;
-            Collect(inventory.Inventory, nowUtc, ref due);
-            Collect(inventory.Overflow, nowUtc, ref due);
-            Collect(inventory.Equipment, nowUtc, ref due);
-            Collect(inventory.Armor, nowUtc, ref due);
-            Collect(inventory.Implant, nowUtc, ref due);
-            Collect(inventory.Social, nowUtc, ref due);
-            if (inventory.Bank.IsHydrated)
-                Collect(inventory.Bank, nowUtc, ref due);
+            bool resumed = false;
+            foreach (Container? page in Pages(inventory))
+                Collect(inventory, page, nowUtc, ref due, ref resumed);
+            if (resumed)
+                player.Playfield?.GetService<InventoryFlushService>()?.NotifyDirty(player);
             if (due == null)
                 return 0;
 
@@ -53,7 +109,8 @@ namespace ZoneEngine_New.Core.Inventory
             return removed;
         }
 
-        static void Collect(Container? page, DateTime nowUtc, ref List<(Container, int, Item)>? due)
+        static void Collect(PlayerInventory inventory, Container? page, DateTime nowUtc, ref List<(Container, int, Item)>? due,
+            ref bool resumed)
         {
             if (page == null)
                 return;
@@ -61,8 +118,21 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 // A locked item is mid-move or mid-use, and a row not stored yet cannot be retired: next check.
                 Item item = entry.Value;
-                if (item.HasExpired(nowUtc) && !item.Locked && item.IsPersisted && item.InstanceId > 0)
+                if (item.Locked || item.InstanceId <= 0)
+                    continue;
+                if (item.HasExpired(nowUtc) && item.IsPersisted)
+                {
                     (due ??= []).Add((page, entry.Key, item));
+                    continue;
+                }
+                // Its row still holds the time it had left at logout: store this login's deadline, or a crash or a zone
+                // change would load that time left again and give back the time played since.
+                if (item.ExpiryResumedFromPause)
+                {
+                    item.ExpiryResumedFromPause = false;
+                    inventory.MarkDirty(item, page, entry.Key);
+                    resumed = true;
+                }
             }
         }
 

@@ -1,0 +1,4 @@
+- Fixed: Mitaar's red spirit penalty now corrupts the NCU of every player who was not blessed, shows "Your NCU remains intact." to those who were, and turns the Focus of Ire holder into the tree.
+- Fixed: a missed green spirit cocoons each player once instead of once per caster, and the Focus of Ire holder is no longer stunned by the cocoon.
+- Fixed: killing Technomaster Sinuh now places the Strange Alien Device exit itself, and it stays for the rest of the run.
+- Fixed: the Xan towers' NCU wipe and Ancient Collapse now wait a few seconds after a tower appears, so killing the tower in time stops them, and a destroyed tower restores your NCU.

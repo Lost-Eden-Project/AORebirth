@@ -1,0 +1,1 @@
+- Fixed: Soul Capsules and Personal Safes give items close to their own quality again (within a quarter below it, never above), instead of items far below it. The Collector chests still give any of their items.

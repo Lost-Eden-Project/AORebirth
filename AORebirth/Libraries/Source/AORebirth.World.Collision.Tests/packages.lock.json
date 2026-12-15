@@ -40,6 +40,11 @@
           "StbImageWriteSharp": "1.16.7"
         }
       },
+      "LostEden.Protocol": {
+        "type": "Transitive",
+        "resolved": "0.5.0",
+        "contentHash": "RTlcMtbbxeoOdFnZITrpK6tuZ+VfY6via3BnIhBch3IwcQw4LNzgoF6Sx6hCCtPcaOYqhDbikbo/EcNQo48ZzQ=="
+      },
       "MathNet.Numerics": {
         "type": "Transitive",
         "resolved": "5.0.0",
@@ -145,8 +150,8 @@
         "type": "Project",
         "dependencies": {
           "AORebirth.Interfaces": "[1.0.0, )",
-          "MathNet.Numerics": "[5.0.0, )",
-          "SmokeLounge.AOtomation.Messaging": "[1.0.0, )"
+          "LostEden.Protocol": "[0.4.1, )",
+          "MathNet.Numerics": "[5.0.0, )"
         }
       },
       "AORebirth.Interfaces": {
@@ -157,13 +162,10 @@
         "dependencies": {
           "AODB": "[1.0.13, )",
           "AORebirth.Core": "[1.0.0, )",
+          "LostEden.Protocol": "[0.5.0, )",
           "N3Lite": "[0.1.13, )",
-          "SmokeLounge.AOtomation.Messaging": "[1.0.0, )",
           "StbImageSharp": "[2.30.15, )"
         }
-      },
-      "SmokeLounge.AOtomation.Messaging": {
-        "type": "Project"
       }
     }
   }

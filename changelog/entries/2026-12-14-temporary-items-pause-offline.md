@@ -1,0 +1,1 @@
+- Changed: temporary items such as the Inner Sanctum Pass, summoned weapons and grid armor no longer count down while you are logged off. Their time picks up where it left off when you log back in.

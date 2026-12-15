@@ -281,6 +281,12 @@ namespace AORebirth.Enums
         MustNotAlliedCombat = 136,
 
         /// <summary>
+        /// The subject has enough free NCU for the nano whose id is the value (client text "Must have enough free NCU
+        /// for: %s"). The Steaming Hot Cup of Enhanced Coffee 157296 needs it for the buff 301124 it casts.
+        /// </summary>
+        HasNcuFor = 127,
+
+        /// <summary>
         /// </summary>
         IsPlayerOrPlayerControlledPet = 86,
 

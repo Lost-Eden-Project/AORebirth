@@ -305,6 +305,7 @@ namespace ZoneEngine_New.Core.Inventory
                 Operator.HasNotRunningNano => Named(requirement.Value) + " must not be running",
                 Operator.HasRunningNanoLine => "needs a nano of line " + line + " running",
                 Operator.HasNotRunningNanoLine => "no nano of line " + line + " may be running",
+                Operator.HasNcuFor => "needs enough free NCU for " + Named(requirement.Value),
                 Operator.IsPetOverEquipped => "needs an over-equipped pet",
                 Operator.MustAlliedCombat => "an ally must be in combat",
                 Operator.MustNotAlliedCombat => "no ally may be in combat",

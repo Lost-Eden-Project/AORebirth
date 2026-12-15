@@ -1,0 +1,1 @@
+- Changed: Dust Brigade 1, 2 and 3, the Xan 12-man (The Elder Hall), Mitaar, Ground Chief Vortexx and Sectors 13, 28 and 35 now give each team its own copy behind the door, so you no longer walk into another team's fight. You need a team to enter, and anyone who leaves the team is put back outside the door.

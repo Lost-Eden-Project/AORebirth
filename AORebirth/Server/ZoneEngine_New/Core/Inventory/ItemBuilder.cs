@@ -146,7 +146,11 @@ namespace ZoneEngine_New.Core.Inventory
                 item.StackCount = item.Definition.IsClipWeapon ? 1 : row.StackCount;
                 item.IsPersisted = true;
                 if (row.ExpiresAtUtcTicks is long expires)
-                    item.ExpiresAtUtc = new DateTime(expires, DateTimeKind.Utc);
+                {
+                    // Saved at logout with the time it had left: it runs again from this login.
+                    item.ExpiresAtUtc = TemporaryItems.ResolveStored(expires, DateTime.UtcNow, out bool resumed);
+                    item.ExpiryResumedFromPause = resumed;
+                }
                 item.ApplyContainerIdentityIfBag();
                 return true;
             }

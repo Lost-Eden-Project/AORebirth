@@ -196,6 +196,101 @@ public sealed class ItemChargeAndExpiryTests
         Assert.IsNull(lasting.ExpiresAtUtc);
     }
 
+    [TestMethod]
+    public void TheClockStopsWhileTheCharacterIsOffline()
+    {
+        using var rig = new Rig();
+        rig.AddSealedPass(timeExist: 60);
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+        rig.Flush.HardFlush(rig.Player);
+        Item pass = rig.Carried().Single(item => item.LowId == PassId);
+        DateTime deadline = pass.ExpiresAtUtc!.Value;
+        Assert.AreEqual(deadline.Ticks, rig.Persistence.Rows[pass.InstanceId].ExpiresAtUtcTicks,
+            "while online the row holds the deadline, so a crash never gives time back (and the pass is not stored as lasting)");
+
+        // 20 of its 60 seconds played, then a logout: SpawnService.DespawnPlayer pauses, then makes the final flush.
+        TemporaryItems.PauseForLogout(rig.Player, deadline.AddSeconds(-40));
+        rig.Flush.HardFlush(rig.Player);
+        ItemInstanceRecord row = rig.Persistence.Rows[pass.InstanceId];
+        Assert.AreEqual(TimeSpan.FromSeconds(40).Ticks, row.ExpiresAtUtcTicks, "the row stores the 40 seconds the pass has left");
+        Assert.AreEqual((int)IdentityType.Inventory, row.ContainerType, "the pass stays where it was");
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined, rig.Log.Problems);
+
+        // However long the character stays away, the next login gives the pass its 40 seconds.
+        DateTime before = DateTime.UtcNow;
+        Assert.IsTrue(new ItemBuilder(new Templates([(PassId, 1)]), new Logger()).TryFromInstanceRecord(row, out Item loaded));
+        Assert.IsTrue(loaded.ExpiresAtUtc >= before.AddSeconds(40) && loaded.ExpiresAtUtc <= DateTime.UtcNow.AddSeconds(40),
+            "the clock runs again from the login");
+        Assert.IsTrue(loaded.ExpiryResumedFromPause);
+    }
+
+    [TestMethod]
+    public void ALoginStoresTheNewDeadlineSoAZoneChangeOrCrashGivesNoTimeBack()
+    {
+        using var rig = new Rig();
+        var row = new ItemInstanceRecord
+        {
+            InstanceId = 9103, ContainerType = (int)IdentityType.Inventory, ContainerInstance = CharacterId, ContainerPlacement = Placement,
+            LowId = PassId, HighId = PassId, Quality = 1, StackCount = 1, ExpiresAtUtcTicks = TemporaryItems.StoredPaused(TimeSpan.FromSeconds(40))
+        };
+        Assert.IsTrue(new ItemBuilder(new Templates([(PassId, 1)]), new Logger()).TryFromInstanceRecord(row, out Item pass));
+        Assert.IsTrue(rig.Player.Inventory.Inventory.Add(Placement, pass));
+        rig.Persistence.Rows[row.InstanceId] = row;
+
+        Assert.AreEqual(0, TemporaryItems.ExpireDue(rig.Player, rig.Actions, DateTime.UtcNow), "40 seconds left: it stays");
+        rig.Flush.HardFlush(rig.Player);
+
+        Assert.AreEqual(pass.ExpiresAtUtc!.Value.Ticks, rig.Persistence.Rows[row.InstanceId].ExpiresAtUtcTicks,
+            "the row holds this login's deadline: loading it again does not restart the 40 seconds");
+        Assert.IsFalse(pass.ExpiryResumedFromPause, "written once");
+        Assert.IsTrue(new ItemBuilder(new Templates([(PassId, 1)]), new Logger())
+            .TryFromInstanceRecord(rig.Persistence.Rows[row.InstanceId], out Item reloaded));
+        Assert.AreEqual(pass.ExpiresAtUtc, reloaded.ExpiresAtUtc);
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined, rig.Log.Problems);
+    }
+
+    [TestMethod]
+    public void AnItemWhoseTimeRanOutBeforeTheLogoutGoesOnTheFirstCheckAfterLogin()
+    {
+        using var rig = new Rig();
+        Item kit = rig.AddKit(stackCount: 1, flags: 0);
+        kit.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(-5);
+
+        TemporaryItems.PauseForLogout(rig.Player, DateTime.UtcNow);
+        rig.Flush.HardFlush(rig.Player);
+        ItemInstanceRecord row = rig.Persistence.Rows[kit.InstanceId];
+        Assert.AreEqual(1L, row.ExpiresAtUtcTicks, "no time left is stored as the least there is, never as lasting");
+
+        Assert.IsTrue(new ItemBuilder(new Templates([(KitId, 46)]), new Logger()).TryFromInstanceRecord(row, out Item loaded));
+        Assert.IsTrue(loaded.HasExpired(DateTime.UtcNow.AddSeconds(1)));
+    }
+
+    [TestMethod]
+    public void TheTimeLeftAtLogoutRidesOnAQueuedInsert()
+    {
+        var items = new Items();
+        var player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = CharacterId }, new Logger(), items);
+        player.Inventory.Apply(new CharacterHydrationResult(), CharacterId, items);
+        var pass = new Item
+        {
+            LowId = PassId, HighId = PassId, Quality = 1, Definition = new ItemTemplate { Id = PassId },
+            ExpiresAtUtc = DateTime.UtcNow.AddSeconds(60)
+        };
+        pass.AssignInstanceId(9104);
+        Assert.IsTrue(player.Inventory.Inventory.Add(Placement, pass));
+
+        // A queued transaction inserts the pass with its deadline; the logout happens before that transaction runs.
+        var set = new InventoryWriteSet();
+        set.Place(pass, hadRow: false, player.Inventory.Inventory.Identity, Placement, 1, planSequence: 0);
+        pass.IsPersisted = true;
+        TemporaryItems.PauseForLogout(player, pass.ExpiresAtUtc!.Value.AddSeconds(-25));
+        set.Fold(player.Inventory.TakeDirty(), []);
+
+        ItemInstanceRecord insert = set.Inserts.Single();
+        Assert.AreEqual(TimeSpan.FromSeconds(25).Ticks, insert.ExpiresAtUtcTicks, "the insert stores the time left, not the deadline");
+        Assert.AreEqual(Placement, insert.ContainerPlacement);
+    }
+
     static Identity Slot => new() { Type = IdentityType.Inventory, Instance = Placement };
 
     sealed class Rig : IDisposable
@@ -396,7 +491,8 @@ public sealed class ItemChargeAndExpiryTests
             foreach (ItemInstanceRecord row in inserts)
                 Rows[row.InstanceId] = row;
             foreach (ItemLocationUpdate update in updates)
-                Move(update.InstanceId, update.ContainerType, update.ContainerInstance, update.ContainerPlacement, update.StackCount);
+                Move(update.InstanceId, update.ContainerType, update.ContainerInstance, update.ContainerPlacement, update.StackCount,
+                    update.ExpiresAtUtcTicks);
         }
 
         public void Persist(InventoryMutationBatch batch)
@@ -404,7 +500,8 @@ public sealed class ItemChargeAndExpiryTests
             foreach (ItemInstanceRecord row in batch.Inserts)
                 Rows[row.InstanceId] = row;
             foreach (ItemLocationUpdate location in batch.Locations)
-                Move(location.InstanceId, location.ContainerType, location.ContainerInstance, location.ContainerPlacement, null);
+                Move(location.InstanceId, location.ContainerType, location.ContainerInstance, location.ContainerPlacement, null,
+                    location.ExpiresAtUtcTicks);
             foreach (var stack in batch.Stacks)
             {
                 ItemInstanceRecord row = Rows[stack.InstanceId];
@@ -412,14 +509,14 @@ public sealed class ItemChargeAndExpiryTests
             }
         }
 
-        void Move(int id, int type, int owner, int placement, int? count)
+        void Move(int id, int type, int owner, int placement, int? count, long? expires = null)
         {
             ItemInstanceRecord row = Rows[id];
             Rows[id] = new ItemInstanceRecord
             {
                 InstanceId = id, ContainerType = type, ContainerInstance = owner, ContainerPlacement = placement,
                 ItemType = row.ItemType, LowId = row.LowId, HighId = row.HighId, Quality = row.Quality,
-                StackCount = count ?? row.StackCount, Source = row.Source, ExpiresAtUtcTicks = row.ExpiresAtUtcTicks
+                StackCount = count ?? row.StackCount, Source = row.Source, ExpiresAtUtcTicks = expires ?? row.ExpiresAtUtcTicks
             };
         }
     }

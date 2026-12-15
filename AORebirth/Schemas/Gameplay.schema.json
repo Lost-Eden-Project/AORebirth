@@ -411,6 +411,9 @@
         "qualityVariancePercent": {
           "type": "integer"
         },
+        "containerQualityBelowPercent": {
+          "type": "integer"
+        },
         "needGreedRollSeconds": {
           "type": "integer"
         },

@@ -63,13 +63,15 @@ namespace ZoneEngine_New.Core.Data
             int containerType,
             int containerInstance,
             int containerPlacement,
-            int? stackCount = null)
+            int? stackCount = null,
+            long? expiresAtUtcTicks = null)
         {
             InstanceId = instanceId;
             ContainerType = containerType;
             ContainerInstance = containerInstance;
             ContainerPlacement = containerPlacement;
             StackCount = stackCount;
+            ExpiresAtUtcTicks = expiresAtUtcTicks;
         }
 
         public int InstanceId { get; }
@@ -82,5 +84,11 @@ namespace ZoneEngine_New.Core.Data
 
         /// <summary>Remaining charges. Written with the location so spent charges survive a relog.</summary>
         public int? StackCount { get; }
+
+        /// <summary>
+        /// A temporary item's stored clock (<see cref="ZoneEngine_New.Core.Inventory.Item.StoredExpiryTicks"/>); null keeps
+        /// the stored value. Written with the location so a logout stores the time the item has left.
+        /// </summary>
+        public long? ExpiresAtUtcTicks { get; }
     }
 }

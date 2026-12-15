@@ -158,7 +158,7 @@ namespace ZoneEngine_New.Core.Inventory
                 case FunctionType.RemoveBuffs:
                     return NanoRuntime.StripAllBuffs(target);
                 case FunctionType.SpawnItem:
-                    return SpawnItem(target, spell);
+                    return SpawnItem(target, spell, criteria);
                 // [quest hash, 6, 0]: the user gets the Quests.json step that SpawnQuest hash names (Sacrificed Corpses
                 // 281455 [622I, 6, 0]).
                 case FunctionType.SpawnQuest:
@@ -463,7 +463,7 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// Character a function's ApplyOn names: User / Wearer / Self is whoever used the item or cast
-        /// the nano, Target is the event target.
+        /// the nano (<see cref="ResolveUser"/>), Target is the event target.
         /// </summary>
         internal static Character ResolveApplyOn(Character eventTarget, Character? source, ItemSpell spell)
         {
@@ -472,7 +472,7 @@ namespace ZoneEngine_New.Core.Inventory
                 case ItemTarget.User:
                 case ItemTarget.Wearer:
                 case ItemTarget.Self:
-                    return source ?? eventTarget;
+                    return ResolveUser(eventTarget, source);
                 case ItemTarget.Fightingtarget:
                     Character? fighting = source?.TryResolveFightingTarget();
                     return fighting ?? eventTarget;
@@ -480,6 +480,14 @@ namespace ZoneEngine_New.Core.Inventory
                     return eventTarget;
             }
         }
+
+        /// <summary>
+        /// Who used the item or cast the nano: <paramref name="source"/>, or the event target without one. A playfield
+        /// nano landing on a player is that player's own cast (<see cref="NanoRuntime.IsPlayfieldLandingOn"/>), whoever
+        /// used the item that cast it.
+        /// </summary>
+        internal static Character ResolveUser(Character eventTarget, Character? source)
+            => source == null || NanoRuntime.IsPlayfieldLandingOn(eventTarget) ? eventTarget : source;
 
         /// <summary>
         /// A Hit on Health. <paramref name="direct"/> is a landing hit rather than a timed tick; <paramref name="addDamage"/>
@@ -793,7 +801,8 @@ namespace ZoneEngine_New.Core.Inventory
         /// Catalog shape: hash, max QL, min QL (aodb HighItemIdMinQl), then TimeExist, Flags and Rel (below). One row grants
         /// one item from the QL window min..max (<see cref="HashItemMinter.MintSpawnItem"/>; the max scales with the casting
         /// item's QL): a category gives any of its families the window allows, a leaf family its highest QL at or below the
-        /// max. A player gets it in inventory; an NPC carries it and its corpse drops it alongside the item table loot.
+        /// max. A row of an item with a QL range gives from loot.containerQualityBelowPercent under its QL up to it
+        /// instead (<see cref="SpawnQualityVariance"/>). A player gets it in inventory; an NPC carries it and its corpse drops it alongside the item table loot.
         /// </summary>
         /// <summary>SpawnItem Flags: the item goes to the user's inventory rather than the world.</summary>
         const int SpawnItemIntoInventory = 1;
@@ -804,7 +813,7 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>SpawnMonster2 Flags: RelX/Y/Z is a playfield position.</summary>
         const int SpawnMonsterAtWorldPosition = 1;
 
-        static bool SpawnItem(Character target, ItemSpell spell)
+        internal static bool SpawnItem(Character target, ItemSpell spell, SpellCriteria? criteria)
         {
             if (!spell.TryReadString(0, out string hash) || hash.Length == 0)
                 return false;
@@ -830,8 +839,10 @@ namespace ZoneEngine_New.Core.Inventory
                 if (npc.Playfield == null)
                     return false;
 
-                npc.Playfield.GetRequiredService<HashItemMinter>().MintSpawnItem(
-                    hash, minQuality, quality, intoWorld ? ItemSource.Other : ItemSource.Loot, minted);
+                HashItemMinter npcMinter = npc.Playfield.GetRequiredService<HashItemMinter>();
+                npcMinter.MintSpawnItem(
+                    hash, minQuality, quality, intoWorld ? ItemSource.Other : ItemSource.Loot, minted,
+                    SpawnQualityVariance(npc.Playfield.GetService<Configuration.GameplaySettings>(), npcMinter, criteria));
                 bool carriedAny = false;
                 foreach (Item carried in minted)
                 {
@@ -852,7 +863,9 @@ namespace ZoneEngine_New.Core.Inventory
             if (target is not Player player || player.Playfield == null || player.Session == null)
                 return false;
 
-            player.Playfield.GetRequiredService<HashItemMinter>().MintSpawnItem(hash, minQuality, quality, ItemSource.Other, minted);
+            HashItemMinter minter = player.Playfield.GetRequiredService<HashItemMinter>();
+            int variance = SpawnQualityVariance(player.Playfield.GetService<Configuration.GameplaySettings>(), minter, criteria);
+            minter.MintSpawnItem(hash, minQuality, quality, ItemSource.Other, minted, variance);
             if (minted.Count == 0)
                 return false;
 
@@ -861,6 +874,20 @@ namespace ZoneEngine_New.Core.Inventory
                 grantedAny |= GrantSpawnedItem(player, item, spell, intoWorld, spawnFlags);
 
             return grantedAny;
+        }
+
+        /// <summary>
+        /// How far below its QL a SpawnItem row may roll (percent), or -1 for the row's own min..max window. A row of an
+        /// item with a QL range (Soul Capsule 236635/238946, Personal Safe 156696/156695: its QL follows the item's) gives
+        /// from loot.containerQualityBelowPercent under the row's QL up to it, never above; a one-id item (the Collector
+        /// chests, constant QL 300) gives any child its window allows. Team request #154.
+        /// </summary>
+        static int SpawnQualityVariance(Configuration.GameplaySettings? gameplay, HashItemMinter minter, SpellCriteria? criteria)
+        {
+            if (criteria?.Subject is not Item subject || !minter.SpansQualities(subject.LowId, subject.HighId))
+                return -1;
+
+            return gameplay?.Loot.ContainerQualityBelowPercent ?? new Configuration.GameplayLoot().ContainerQualityBelowPercent;
         }
 
         /// <summary>One SpawnItem result for a player: into the world, onto a stack, or into an inventory slot.</summary>

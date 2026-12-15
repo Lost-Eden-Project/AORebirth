@@ -1,0 +1,1 @@
+- Fixed: monsters in a mission dungeon's side room no longer stay invisible until you walk back out the door. This happened in rooms tucked into the corner of a large L-shaped hall.

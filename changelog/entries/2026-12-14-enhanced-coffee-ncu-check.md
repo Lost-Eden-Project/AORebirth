@@ -1,0 +1,1 @@
+- Fixed: the Steaming Hot Cup of Enhanced Coffee can be drunk again and gives its buff. With too little free NCU you are told so, and the cup is not used up.

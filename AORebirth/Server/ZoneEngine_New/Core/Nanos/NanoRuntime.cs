@@ -874,6 +874,16 @@ namespace ZoneEngine_New.Core.Nanos
         static readonly AsyncLocal<Player?> PlayfieldLandingRecipient = new();
 
         /// <summary>
+        /// True while a playfield nano is landing on <paramref name="character"/>. Retail's landing is the player's own
+        /// cast (caster = target = player), so the child's User / Wearer / Self functions, and nanos they land on that
+        /// player, act on it and read their criteria there: Notum Disconnect 280468's CastNano Corrupted NCU 280469 and
+        /// CastOnPf One With The Spirits 280755 ("NPCFamily EqualTo 0") are the player's, not the Xan Spirit's that
+        /// used the parent (team request #152).
+        /// </summary>
+        internal static bool IsPlayfieldLandingOn(Character character)
+            => character is Player player && ReferenceEquals(player, PlayfieldLandingRecipient.Value);
+
+        /// <summary>
         /// Lands a playfield nano's child on <paramref name="player"/> as <see cref="TryApplyImmediate"/> does, presented
         /// to the player and its observers as the player's own cast. Legality, resists, aggro and the buff's source stay
         /// with <paramref name="source"/>: a hostile child from a character that could attack the player lands as its
@@ -1422,6 +1432,16 @@ namespace ZoneEngine_New.Core.Nanos
                 if (replaced[i].Id != landed.Id)
                     AnnounceBuffRemoved(owner, replaced[i]);
             }
+        }
+
+        /// <summary>
+        /// The HasNcuFor requirement: <paramref name="recipient"/>'s NCU has room for nano <paramref name="nanoId"/>
+        /// now (a recast or a weaker nano of its line it would replace frees its own NCU). An id that is no nano fails.
+        /// </summary>
+        public static bool HasNcuFor(Character recipient, int nanoId)
+        {
+            ArgumentNullException.ThrowIfNull(recipient);
+            return TryGetSpell(recipient, nanoId, out NanoSpell? spell) && TargetCanHoldBuff(spell!, recipient);
         }
 
         static bool TargetCanHoldBuff(NanoSpell spell, Character? recipient)

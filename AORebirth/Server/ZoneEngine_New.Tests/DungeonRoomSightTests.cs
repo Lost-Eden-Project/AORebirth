@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Tests;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
@@ -386,7 +387,7 @@ public sealed class RkMissionRoomSightTests
                         };
                         locality.RegisterDynel(monster);
                         monsters.Add(monster);
-                        if (monster.Cell!.Id != placement.Index)
+                        if (dungeon.Rooms.Any(room => room.Index != placement.Index && room.Contains(at)))
                             overlapping++;
                     }
 

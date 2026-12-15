@@ -1077,7 +1077,8 @@ namespace ZoneEngine_New.Core.Inventory
                             HighId = item.HighId,
                             Quality = item.Quality,
                             StackCount = item.StackCount,
-                            Source = item.Source
+                            Source = item.Source,
+                            ExpiresAtUtcTicks = item.StoredExpiryTicks
                         });
                     newlyPersisted.Add(item);
                 }
@@ -1089,7 +1090,8 @@ namespace ZoneEngine_New.Core.Inventory
                             entry.ContainerType,
                             entry.ContainerInstance,
                             entry.ContainerPlacement,
-                            item.StackCount));
+                            item.StackCount,
+                            item.StoredExpiryTicks));
                 }
             }
 

@@ -51,7 +51,9 @@ namespace ZoneEngine_New.Core.Inventory
         /// An NPC's death runs its equipment's OnTerminate cast functions as the NPC, still standing where it fell: The
         /// Great Ice Golem's wearable 296315 area-casts Chill of the Ice Golem 296314 (radius 40) on the players around it.
         /// Its SpawnMonster2 functions spawn too: the Kyr'Ozch Technician's Death Item 287997 brings TCDA, the Maid's
-        /// 287564 LE20 (Kill Guardians), at the NPC or at the function's world position.
+        /// 287564 LE20 (Kill Guardians), at the NPC or at the function's world position. So do its SpawnItem functions, as
+        /// a living user's do: Technomaster Sinuh's MITAAR_BOSS 280518 places the Strange Alien Device SRAD, the way out,
+        /// at [100, 12, 110] (Flags 4: a playfield position; team request #152).
         /// </summary>
         public static void ApplyDeath(
             NpcCharacter npc,
@@ -81,13 +83,25 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 ItemSpell spell = spells[i];
                 bool spawn = spawns && spell.Is(FunctionType.SpawnMonster2);
-                if ((!spawn && !IsCastFunction(spell)) || !spell.MeetsRequirements(wearer.Stats))
+                bool spawnItem = spawns && spell.Is(FunctionType.SpawnItem);
+                if ((!spawn && !spawnItem && !IsCastFunction(spell)) || !spell.MeetsRequirements(wearer.Stats))
                     continue;
 
-                using (ZoneEngine_New.Core.Metrics.TickStallWatch.Enter(spawn ? "equip.spawn" : "equip.cast", item.LowId))
+                // A cast with an Interval waits it out on the playfield's queue (SpawnService.ScheduleEquipmentCast).
+                if (!spawn && !spawnItem && Buff.IsDelayedOnce(spell) && wearer is NpcCharacter npc
+                    && npc.Playfield?.GetService<ZoneEngine_New.Core.Playfield.SpawnService>() is { } queue)
+                {
+                    queue.ScheduleEquipmentCast(npc, item, spell, death: eventType == EventType.OnTerminate,
+                        Environment.TickCount64);
+                    continue;
+                }
+
+                using (ZoneEngine_New.Core.Metrics.TickStallWatch.Enter(spawn || spawnItem ? "equip.spawn" : "equip.cast", item.LowId))
                 {
                     if (spawn)
                         ItemUseFunctions.SpawnMonster2(wearer, spell);
+                    else if (spawnItem)
+                        ItemUseFunctions.SpawnItem(wearer, spell, criteria: null);
                     else
                         NanoCastFunctions.TryExecute(wearer, wearer, spell, items, inventory);
                 }

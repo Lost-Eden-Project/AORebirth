@@ -73,9 +73,27 @@ namespace ZoneEngine_New.Core.Inventory
         /// When this temporary item stops existing (UTC), stored with its row so a relog or zone change keeps the clock;
         /// null never expires. A SpawnItem function's TimeExist (seconds) sets it on an item spawned into an inventory
         /// (Sealed Inner Sanctum Pass 207107: the pass "will only exist for one minute", TimeExist 60).
-        /// <see cref="TemporaryItems"/> removes it once that time has passed.
+        /// <see cref="TemporaryItems"/> removes it once that time has passed. The clock does not run while the owner is
+        /// offline: a logout stores the time left (<see cref="StoredExpiryTicks"/>), a login counts it from then.
         /// </summary>
         public DateTime? ExpiresAtUtc { get; set; }
+
+        /// <summary>The time this item had left when its owner logged out (<see cref="TemporaryItems.PauseForLogout"/>); null while online.</summary>
+        internal TimeSpan? ExpiryPausedRemaining { get; set; }
+
+        /// <summary>
+        /// Loaded from a row that held the time left at logout: its deadline from this login is not stored yet
+        /// (<see cref="TemporaryItems"/> writes it on its next check, so a crash or zone change does not give the time back).
+        /// </summary>
+        internal bool ExpiryResumedFromPause { get; set; }
+
+        /// <summary>
+        /// The value stored in the row's ExpiresAtUtcTicks: the deadline while the owner is online (a crash never gives
+        /// time back), or after a logout the time left (<see cref="TemporaryItems.StoredPaused"/>). Null never expires.
+        /// </summary>
+        public long? StoredExpiryTicks => ExpiresAtUtc == null
+            ? null
+            : ExpiryPausedRemaining is TimeSpan remaining ? TemporaryItems.StoredPaused(remaining) : ExpiresAtUtc.Value.Ticks;
 
         /// <summary>True when this item is temporary and its time is up at <paramref name="nowUtc"/>.</summary>
         public bool HasExpired(DateTime nowUtc) => ExpiresAtUtc is DateTime expires && expires <= nowUtc;
@@ -166,7 +184,7 @@ namespace ZoneEngine_New.Core.Inventory
                 ContainerInstance = container.Instance, ContainerPlacement = placement,
                 ItemType = ResolvedItemType,
                 LowId = LowId, HighId = HighId, Quality = Quality, StackCount = count, Source = Source,
-                ExpiresAtUtcTicks = ExpiresAtUtc?.Ticks
+                ExpiresAtUtcTicks = StoredExpiryTicks
             };
 
         /// <summary>True when the item's Can stat includes all of <paramref name="flags"/>.</summary>

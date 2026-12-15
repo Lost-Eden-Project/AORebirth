@@ -76,7 +76,30 @@ namespace ZoneEngine_New.Core.Nanos
             if (!spell.TryReadInt(0, out int nanoId) || nanoId <= 0)
                 return false;
 
-            return NanoRuntime.TryApplyImmediate(caster, target, nanoId, items, inventory, nowUtc);
+            return ApplyChild(caster, target, nanoId, items, inventory, nowUtc);
+        }
+
+        /// <summary>
+        /// Lands a CastNano child. Inside a playfield landing on <paramref name="target"/> the child is part of that
+        /// player's own cast (<see cref="NanoRuntime.IsPlayfieldLandingOn"/>) and lands as the playfield child did: as
+        /// the source's attack when it is hostile and the source could attack the player, otherwise as a playfield
+        /// effect. Notum Disconnect 280468's Corrupted NCU 280469 reaches each unblessed player so (team request #152).
+        /// </summary>
+        static bool ApplyChild(
+            Character caster,
+            Character target,
+            int nanoId,
+            IItemBuilder items,
+            IInventoryRepository inventory,
+            DateTime nowUtc)
+        {
+            if (target is not Player player || !NanoRuntime.IsPlayfieldLandingOn(player))
+                return NanoRuntime.TryApplyImmediate(caster, target, nanoId, items, inventory, nowUtc);
+            if (!TryResolveChild(items, nanoId, out NanoSpell? child) || child == null)
+                return false;
+
+            bool attack = child.IsHostile && CombatRules.CanAttack(caster, player);
+            return NanoRuntime.TryApplyPlayfieldLanding(caster, player, nanoId, items, inventory, nowUtc, attack);
         }
 
         /// <summary>
@@ -94,7 +117,7 @@ namespace ZoneEngine_New.Core.Nanos
             if (!spell.TryReadInt(0, out int nanoId) || nanoId <= 0)
                 return false;
 
-            NanoRuntime.TryApplyImmediate(caster, target, nanoId, items, inventory, nowUtc);
+            ApplyChild(caster, target, nanoId, items, inventory, nowUtc);
             return true;
         }
 
@@ -337,6 +360,12 @@ namespace ZoneEngine_New.Core.Nanos
             return true;
         }
 
+        /// <summary>
+        /// Lands the child on one player who meets its ToUse criteria, read from that player before it lands, as an area
+        /// or team child's are (<see cref="MeetsTeamChildRequirements"/>). Alien Cocoon 280486's "HasNotRunningNano
+        /// 280486 / 257127 / 280487 / 280467" means a cocooned player is not cocooned again by the next Green Spot's copy,
+        /// and the Focus of Ire holder never (retail 2026-12-14: one land per player, not one per caster; request #152).
+        /// </summary>
         static void LandPlayfieldNano(
             Character caster,
             Player player,
@@ -345,6 +374,9 @@ namespace ZoneEngine_New.Core.Nanos
             IInventoryRepository inventory,
             DateTime nowUtc)
         {
+            if (!MeetsTeamChildRequirements(child, player))
+                return;
+
             bool attack = child.IsHostile && CombatRules.CanAttack(caster, player);
             NanoRuntime.TryApplyPlayfieldLanding(caster, player, child.Id, items, inventory, nowUtc, attack);
         }
