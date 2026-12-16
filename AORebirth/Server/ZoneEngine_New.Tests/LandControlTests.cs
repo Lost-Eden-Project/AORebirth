@@ -28,6 +28,7 @@ using ZoneEngine_New.Core.Organizations;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Trade;
 
+using LandControlSite = ZoneEngine_New.Core.LandControl.LandControlSite;
 using Vector3 = AORebirth.Core.Vector.Vector3;
 
 /// <summary>
@@ -522,6 +523,95 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, rig.Persistence.Retired(again.InstanceId), "a refused plant keeps its item");
     }
 
+    /// <summary>Every LandControlResult the player's session was sent, in order.</summary>
+    static LandControlResult[] ActionResults(Player player)
+    {
+        List<MessageBody> sent = SessionOf(player).Sent;
+        lock (sent)
+            return sent.OfType<LandControlResultMessage>().Select(m => m.Result).ToArray();
+    }
+
+    /// <summary>The site's standing controller as an NPC on the rig's playfield, where the client's terminate finds it.</summary>
+    static TowerNpc StandingController(LandRig rig)
+    {
+        var controller = new TowerNpc(new Identity(IdentityType.SimpleChar, 77010), new Items())
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = LcSite * 100, TowerType = TowerTypes.Controller,
+            Quality = 150, Name = "Control Tower", Position = new Vector3(100, 10, 100),
+        };
+        controller.Stats.Set(CharacterStat.MaxHealth, 1000);
+        controller.Stats.Set(CharacterStat.Health, 1000);
+        rig.World.GetRequiredService<DynelRegistry>().Register(controller);
+        return controller;
+    }
+
+    /// <summary>The updated client's terminate, through the engine's message handler, on the player's tick.</summary>
+    static void SendTerminate(LandRig rig, Player player, Identity tower)
+    {
+        var handler = new ZoneEngine_New.Core.MessageHandlers.LandControlActionMessageHandler(rig.LandControl);
+        rig.OnTick(() => handler.Handle(
+            new LandControlActionMessage { Identity = player.Identity, Action = LandControlAction.Terminate, Tower = tower }, SessionOf(player)));
+        rig.Settle();
+    }
+
+    [TestMethod]
+    public void TheClientsTerminateTakesDownOnlyTheNamedControllerOnceForARankThatMayAndAnswersEveryOutcome()
+    {
+        DateTime now = DateTime.UtcNow;
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        rig.Store.Put(Planted(LcSite, 150, now.AddHours(-24.5), [], version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        rig.OnTick(() => rig.Leader.OnClientHello(rig.Leader.Session));
+        rig.OnTick(() => rig.Member.OnClientHello(rig.Member.Session));
+        Identity controller = StandingController(rig).Identity;
+
+        // Only the real tower counts: the far-away dummy's identity, or no tower at all, is refused and the site stands.
+        SendTerminate(rig, rig.Leader, LandControlService.ProxyIdentity(LcSite * 100));
+        SendTerminate(rig, rig.Leader, new Identity(IdentityType.SimpleChar, 77011));
+        CollectionAssert.AreEqual(new[] { LandControlResult.NotAControlTower, LandControlResult.NotAControlTower }, ActionResults(rig.Leader));
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted);
+
+        // Another character's identity on the message acts for nobody.
+        var handler = new ZoneEngine_New.Core.MessageHandlers.LandControlActionMessageHandler(rig.LandControl);
+        rig.OnTick(() => handler.Handle(
+            new LandControlActionMessage { Identity = rig.Leader.Identity, Action = LandControlAction.Terminate, Tower = controller }, SessionOf(rig.Member)));
+        rig.Settle();
+        Assert.AreEqual(0, ActionResults(rig.Member).Length);
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted, "a spoofed sender terminates nothing");
+
+        // The lowest rank may not terminate.
+        SendTerminate(rig, rig.Member, controller);
+        CollectionAssert.AreEqual(new[] { LandControlResult.RankTooLow }, ActionResults(rig.Member));
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted);
+
+        // The leader terminates it, once: the repeat finds no controller and nothing is announced twice.
+        SendTerminate(rig, rig.Leader, controller);
+        SendTerminate(rig, rig.Leader, controller);
+        CollectionAssert.AreEqual(new[] { LandControlResult.NotAControlTower, LandControlResult.NotAControlTower, LandControlResult.Done,
+            LandControlResult.NotAControlTower }, ActionResults(rig.Leader));
+        LandControlSiteState freed = rig.Store.Load(LcPlayfield, LcSite);
+        Assert.IsFalse(freed.IsOwned);
+        Assert.IsTrue(freed.LostTerminated);
+        Assert.AreEqual(1, rig.ChannelLines.Count(l => l.Type == 10 && l.Id == 2 && l.Text.Contains("lost their base", StringComparison.Ordinal)),
+            "the loss is announced once");
+    }
+
+    [TestMethod]
+    public void TheClientsTerminateOutsideTheWindowIsRefusedAndTheSiteStands()
+    {
+        DateTime now = DateTime.UtcNow;
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        rig.Store.Put(Planted(LcSite, 150, now.AddHours(-25.5), [], version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        rig.OnTick(() => rig.Leader.OnClientHello(rig.Leader.Session));
+        SendTerminate(rig, rig.Leader, StandingController(rig).Identity);
+        CollectionAssert.AreEqual(new[] { LandControlResult.NotNow }, ActionResults(rig.Leader));
+        Assert.IsTrue(Feedback(rig.Leader).Any(t => t.Contains("first 1 hour(s) after", StringComparison.Ordinal)), "the window is told in chat");
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted);
+    }
+
     // ------------------------------------------------------------------------------------------------ contracts
 
     [TestMethod]
@@ -667,7 +757,7 @@ public sealed partial class CityPlotTests
         rig.Member.Position = new Vector3(140, 10, 100);
         rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret))));
         rig.Settle();
-        ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage planted = ModifierMessages(rig.Member).Single();
+        ApplySpellsMessage planted = ModifierMessages(rig.Member).Single();
         Assert.AreEqual((byte)1, planted.Execute, "the plant puts the modifier on");
         int instance = rig.Member.Identity.Instance;
         string member = "0000C350" + instance.ToString("X8", System.Globalization.CultureInfo.InvariantCulture);
@@ -677,14 +767,17 @@ public sealed partial class CityPlotTests
             + member + "01",
             Body(planted), "the capture's ApplySpells, byte for byte");
 
-        // Every FullCharacter from now on carries it, in the list after the team (retail: the same ten ints).
-        LostEden.Protocol.Messages.N3Messages.FullCharacterMessage.UnknownDataType4 entry = rig.Member.BuildFullCharacterMessage().Unknown12.Single();
-        // Function, instance, version, no criteria, Duration, Interval, ApplyOn, TargetList, Stat, Value.
-        CollectionAssert.AreEqual(new[] { (int)SpellFunction.ModifyStat, 0, SpellFormats.Version, 0, 1, 0, 2,
-                TowerModifierSpells.TowerTargetList, (int)CharacterStat.DMSModifier, 32 },
-            new[] { entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4, entry.Unknown5,
-                entry.Unknown6, entry.Unknown7, entry.Unknown8, entry.Unknown9, entry.Unknown10 });
-        Assert.AreEqual(0, rig.Leader.BuildFullCharacterMessage().Unknown12.Length, "the controller's planter carries none");
+        // Every FullCharacter from now on carries it, in the spell list after the team (retail: the same bytes).
+        SpellData[] carried = rig.Member.BuildFullCharacterMessage().Spells;
+        var list = new LostEden.Protocol.PacketWriter(64);
+        SpellStream.WriteSpellList(list, carried);
+        // A one-spell 0x3F1 count, then function, instance, version, no criteria, Duration, Interval, ApplyOn, TargetList,
+        // Stat, Value: the spell of the capture's ApplySpells.
+        Assert.AreEqual(
+            "000007E2" + "0000CF35" + "00000000" + "00000004" + "00000000" + "00000001" + "00000000" + "00000002" + "00000009"
+            + "00000115" + "00000020",
+            Convert.ToHexString(list.WrittenSpan), "the FullCharacter list, byte for byte");
+        Assert.AreEqual(0, rig.Leader.BuildFullCharacterMessage().Spells.Length, "the controller's planter carries none");
 
         // Zoning in: the FullCharacter carried it, so no ApplySpells follows.
         SessionOf(rig.Member).Sent.Clear();
@@ -696,11 +789,11 @@ public sealed partial class CityPlotTests
         rig.Store.Put(Planted(LcSite, 200, DateTime.UtcNow, [], version: 90));
         rig.LandControl.SyncNow();
         rig.Settle();
-        ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage terminated = ModifierMessages(rig.Member).Single();
+        ApplySpellsMessage terminated = ModifierMessages(rig.Member).Single();
         Assert.AreEqual((byte)0, terminated.Execute, "the modifier comes off");
         Assert.AreEqual(Body(planted)[..^2] + "00", Body(terminated), "the spells it was given, byte 0");
         Assert.AreEqual(0, rig.Member.LandControlPersonal.Count, "the server drops it too");
-        Assert.AreEqual(0, rig.Member.BuildFullCharacterMessage().Unknown12.Length, "the next FullCharacter carries none");
+        Assert.AreEqual(0, rig.Member.BuildFullCharacterMessage().Spells.Length, "the next FullCharacter carries none");
 
         rig.OnTick(() => rig.LandControl.ClientEntered(rig.Member));
         rig.Settle();
@@ -708,10 +801,10 @@ public sealed partial class CityPlotTests
     }
 
     [TestMethod]
-    public void AModifierTheFullCharacterCannotHoldIsSentWhenTheClientIsIn()
+    public void AModifierOfAnyLengthRidesTheFullCharacter()
     {
-        // A FullCharacter entry holds a spell of ten ints (ModifyStat's two arguments); a tower whose modifier has three
-        // (ModifyNanoStat: Stat, Value, SkillType) goes in an ApplySpells after the zone-in instead, once.
+        // The FullCharacter list holds whole spells (LostEden.Protocol 0.5.11): a modifier with three arguments
+        // (ModifyNanoStat: Stat, Value, SkillType) goes in it like ModifyStat, and nothing is sent at the zone-in.
         using var rig = new LandRig();
         var odd = new ItemTemplate
         {
@@ -729,28 +822,41 @@ public sealed partial class CityPlotTests
         rig.Member.Position = new Vector3(140, 10, 100);
         rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret))));
         rig.Settle();
-        Assert.AreEqual(1, ModifierMessages(rig.Member).Length);
+        ApplySpellsMessage planted = ModifierMessages(rig.Member).Single();
+        Assert.AreEqual((byte)1, planted.Execute);
+        Assert.AreEqual(SpellFunction.ModifyNanoStat, planted.Spells.Single().Spell.Function);
 
+        // A zone-in: the FullCharacter carries the spell, whole, and survives its own read.
         SessionOf(rig.Member).Sent.Clear();
-        Assert.AreEqual(0, rig.Member.BuildFullCharacterMessage().Unknown12.Length, "it does not fit the FullCharacter");
+        FullCharacterMessage full = rig.Member.BuildFullCharacterMessage();
+        var writer = new LostEden.Protocol.PacketWriter(4096);
+        full.Write(writer);
+        var reader = new LostEden.Protocol.SpanReader(writer.WrittenSpan);
+        var read = new FullCharacterMessage();
+        read.Read(ref reader);
+        Assert.IsFalse(reader.Failed, "the FullCharacter reads back whole");
+        foreach (SpellData spell in new[] { full.Spells.Single(), read.Spells.Single() })
+        {
+            Assert.AreEqual(SpellFunction.ModifyNanoStat, spell.Function);
+            CollectionAssert.AreEqual(new[] { (int)CharacterStat.DMSModifier, 32, 5 },
+                new[] { spell.Get(SpellPropertyOperator.Stat), spell.Get(SpellPropertyOperator.Value), spell.Get(SpellPropertyOperator.SkillType) });
+        }
+
+        Assert.AreEqual(full.Perks?.Length ?? 0, read.Perks?.Length ?? 0, "what follows the spell list still reads");
+        var again = new LostEden.Protocol.PacketWriter(4096);
+        read.Write(again);
+        Assert.AreEqual(Convert.ToHexString(writer.WrittenSpan), Convert.ToHexString(again.WrittenSpan), "it reads back to the same bytes");
         rig.OnTick(() => rig.LandControl.ClientEntered(rig.Member));
         rig.Settle();
-        ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage sent = ModifierMessages(rig.Member).Single();
-        Assert.AreEqual((byte)1, sent.Execute);
-        SpellData spell = sent.Spells.Single();
-        Assert.AreEqual(SpellFunction.ModifyNanoStat, spell.Function);
-        CollectionAssert.AreEqual(new[] { (int)CharacterStat.DMSModifier, 32, 5 },
-            new[] { spell.Get(SpellPropertyOperator.Stat), spell.Get(SpellPropertyOperator.Value), spell.Get(SpellPropertyOperator.SkillType) });
-        rig.OnTick(() => rig.LandControl.ClientEntered(rig.Member));
-        rig.Settle();
-        Assert.AreEqual(1, ModifierMessages(rig.Member).Length, "sent once");
+        Assert.AreEqual(0, ModifierMessages(rig.Member).Length, "nothing is sent at the zone-in");
     }
 
-    static ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage[] ModifierMessages(Player player)
+    /// <summary>The personal tower modifier ApplySpells the player was sent (the announcement form names no character).</summary>
+    static ApplySpellsMessage[] ModifierMessages(Player player)
     {
         List<MessageBody> sent = SessionOf(player).Sent;
         lock (sent)
-            return sent.OfType<ZoneEngine_New.Core.Network.ApplySpellsWithTargetMessage>().ToArray();
+            return sent.OfType<ApplySpellsMessage>().Where(m => m.Target == player.Identity).ToArray();
     }
 
     /// <summary>The N3 message as written after the packet header, in hex.</summary>

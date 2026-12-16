@@ -575,6 +575,7 @@ namespace ZoneEngine_New
             AddMessageHandler<LootRollChoiceMessageHandler>(services);
             AddMessageHandler<ClientHelloMessageHandler>(services);
             AddMessageHandler<PlayerShopActionMessageHandler>(services);
+            AddMessageHandler<LandControlActionMessageHandler>(services);
             AddMessageHandler<MailMessageHandler>(services);
             AddMessageHandler<PlayerMarketSearchMessageHandler>(services);
             AddMessageHandler<PlayerMarketTravelMessageHandler>(services);

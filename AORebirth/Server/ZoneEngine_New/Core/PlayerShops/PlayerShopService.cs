@@ -1571,7 +1571,8 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// <summary>
         /// A travel to a shop (<see cref="PlayerMarketTravelMessage"/>), on the player's tick: they go to the market copy
         /// that holds it, landing at the market's entrance door, and walking out of that door brings them back in front
-        /// of this terminal (the way back is the terminal's playfield and instance).
+        /// of this terminal (the way back is the terminal's playfield and instance). From a terminal inside a market copy
+        /// the way back stays the one they came into the market by (<see cref="PlayerMarkets.TravelWayBack"/>).
         /// The answer to a travel that went names the shop's terminal in that copy.
         /// </summary>
         public void Travel(Player player, PlayerMarketTravelMessage message)
@@ -1604,8 +1605,8 @@ namespace ZoneEngine_New.Core.PlayerShops
                 return RefuseMarket(player, PlayerMarketResult.Unavailable, "The player market cannot be reached right now.");
 
             int entrance = market.EntranceDoor;
-            int returnPlayfield = source.Identity.Instance;
-            int returnInstance = terminal.Identity.Instance;
+            (int returnPlayfield, int returnInstance) = PlayerMarkets.TravelWayBack(source.Identity.Instance, terminal.Identity.Instance,
+                player.Stats.GetOrZero(CharacterStat.ExternalPlayfieldInstance), player.Stats.GetOrZero(CharacterStat.ExternalDoorInstance));
             void WriteReturn()
             {
                 player.Stats.Set(CharacterStat.ExternalPlayfieldInstance, returnPlayfield, StatDetail.Base, dirty: true);
@@ -1621,8 +1622,9 @@ namespace ZoneEngine_New.Core.PlayerShops
                 player.Rotation = heading;
                 if (arrival is ACGPlayfield acg)
                     acg.World?.RegisterExitProxyDoor(entrance);
-                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Player market travel char={0} from={1} terminal={2:X8} to={3} shop={4}",
-                    player.Identity.Instance, returnPlayfield, returnInstance, copy, shopId));
+                _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Player market travel char={0} from={1} terminal={2:X8} to={3} shop={4} wayBack={5}/{6:X8}",
+                    player.Identity.Instance, source.Identity.Instance, terminal.Identity.Instance, copy, shopId, returnPlayfield, returnInstance));
                 session.TransferToPlayfield(arrival, landing, heading);
             }, new ZoneEngine_New.Core.World.RemoteArrival(landing, heading, AORebirth.World.Contracts.V1.ArrivalKind.ArrivalTeleport, entrance,
                 Prepare: () =>

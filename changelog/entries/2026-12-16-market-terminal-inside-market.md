@@ -1,0 +1,2 @@
+- Fixed: The Market Terminal inside the Player Market now opens the market search.
+- Fixed: Travelling to a shop from the Market Terminal inside the Player Market no longer leaves you unable to walk out; the door still takes you back to where you came into the market.

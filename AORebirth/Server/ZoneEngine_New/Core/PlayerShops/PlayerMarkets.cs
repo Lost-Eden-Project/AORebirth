@@ -180,6 +180,17 @@ namespace ZoneEngine_New.Core.PlayerShops
             return false;
         }
 
+        /// <summary>
+        /// The way back a travel from a Market Terminal records. From a terminal outside the market it is the terminal
+        /// itself (<paramref name="sourcePlayfield"/>, <paramref name="terminalInstance"/>). From a terminal inside a
+        /// market copy it stays the way back already recorded, the statel the character came into the market by: the
+        /// market's door only ever lets out of the market, so a copy and its terminal are no way back
+        /// (<see cref="TryResolveReturn"/> cannot place one) and recording them would strand the character.
+        /// </summary>
+        public static (int Playfield, int Instance) TravelWayBack(int sourcePlayfield, int terminalInstance, int recordedPlayfield,
+            int recordedInstance)
+            => IsMarketCopy(sourcePlayfield) ? (recordedPlayfield, recordedInstance) : (sourcePlayfield, terminalInstance);
+
         /// <summary>The playfield whose data a playfield id stands for: a door's proxy instance or a team copy is its interior's.</summary>
         static int GeometryPlayfield(IGameData gameData, int playfieldId)
         {

@@ -38,25 +38,20 @@ namespace ZoneEngine_New.Core.LandControl
         readonly ConditionalWeakTable<Player, Dictionary<long, IReadOnlyList<SpellData>>> _personalOnClient = new();
 
         /// <summary>
-        /// The FullCharacter's personal tower modifier list (retail: one entry per PersonalModifier spell of every standing
-        /// tower the character planted), and from now on what the client carries. A tower with a spell the list cannot hold
-        /// is left out and sent in an ApplySpells once the client is in (<see cref="ClientEntered"/>).
+        /// The FullCharacter's spell list (retail: every PersonalModifier spell of every standing tower the character
+        /// planted), and from now on what the client carries.
         /// </summary>
-        internal FullCharacterMessage.UnknownDataType4[] FullCharacterPersonalModifiers(Player player)
+        internal SpellData[] FullCharacterPersonalModifiers(Player player)
         {
             var onClient = new Dictionary<long, IReadOnlyList<SpellData>>();
-            var entries = new List<FullCharacterMessage.UnknownDataType4>();
+            var entries = new List<SpellData>();
             if (Enabled)
                 foreach ((LandControlTower tower, ItemTemplate template) in PersonalTowerTemplates(player.Identity.Instance))
                 {
                     IReadOnlyList<SpellData> spells = TowerModifierSpells.Personal(template);
-                    var towerEntries = new List<FullCharacterMessage.UnknownDataType4>(spells.Count);
-                    foreach (SpellData spell in spells)
-                        if (TowerModifierSpells.TryFullCharacterEntry(spell, out FullCharacterMessage.UnknownDataType4 entry))
-                            towerEntries.Add(entry);
-                    if (spells.Count == 0 || towerEntries.Count != spells.Count)
+                    if (spells.Count == 0)
                         continue;
-                    entries.AddRange(towerEntries);
+                    entries.AddRange(spells);
                     onClient[tower.TowerId] = spells;
                 }
 
@@ -168,7 +163,7 @@ namespace ZoneEngine_New.Core.LandControl
 
         /// <summary>
         /// On the player's tick, after its client got its FullCharacter: the land control layers again. The FullCharacter
-        /// carried the personal tower modifiers, so only a tower that changed since (or one it could not carry) is sent.
+        /// carried the personal tower modifiers, so only a tower that changed since is sent.
         /// </summary>
         public void ClientEntered(Player player)
         {

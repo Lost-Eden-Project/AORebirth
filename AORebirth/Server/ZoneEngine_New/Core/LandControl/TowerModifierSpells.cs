@@ -1,18 +1,15 @@
 namespace ZoneEngine_New.Core.LandControl
 {
     using System;
-    using System.Buffers.Binary;
     using System.Collections.Generic;
 
     using AORebirth.Enums;
 
-    using LostEden.Protocol;
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
-    using ZoneEngine_New.Core.Network;
 
     /// <summary>
     /// The planter's personal tower modifiers on their client. The client adds a modifier's effects itself (the server
@@ -31,8 +28,8 @@ namespace ZoneEngine_New.Core.LandControl
 
         /// <summary>
         /// The template's PersonalModifier spells the client can be sent: a function the client's spell formats know, with
-        /// the arguments that format reads, and no requirements (their criteria layout is not captured). Others still count
-        /// on the server.
+        /// the arguments that format reads, and no requirements (items.dat keeps them decoded, with a target and an and/or
+        /// link, and their raw criteria form is not rebuilt here yet). Others still count on the server.
         /// </summary>
         public static IReadOnlyList<SpellData> Personal(ItemTemplate template)
         {
@@ -83,37 +80,20 @@ namespace ZoneEngine_New.Core.LandControl
         }
 
         /// <summary>
-        /// The spell as an entry of the FullCharacter list after the team (retail: the spell as <see cref="SpellStream"/>
-        /// writes it). The protocol library holds an entry as ten ints, so only a spell of that length fits (no criteria,
-        /// two int arguments, as ModifyStat).
+        /// One tower's personal modifiers on (<paramref name="apply"/>) or off the recipient's own character: ApplySpells
+        /// with the spell list, the character and the Execute byte, as retail writes it.
         /// </summary>
-        public static bool TryFullCharacterEntry(SpellData spell, out FullCharacterMessage.UnknownDataType4 entry)
+        public static ApplySpellsMessage Build(Player recipient, IReadOnlyList<SpellData> spells, bool apply)
         {
-            entry = null!;
-            var writer = new PacketWriter(64);
-            SpellStream.WriteSpell(writer, spell);
-            ReadOnlySpan<byte> bytes = writer.WrittenSpan;
-            if (bytes.Length != 10 * sizeof(int))
-                return false;
-            var ints = new int[10];
-            for (int i = 0; i < ints.Length; i++)
-                ints[i] = BinaryPrimitives.ReadInt32BigEndian(bytes.Slice(i * sizeof(int)));
-            entry = new FullCharacterMessage.UnknownDataType4
-            {
-                Unknown1 = ints[0], Unknown2 = ints[1], Unknown3 = ints[2], Unknown4 = ints[3], Unknown5 = ints[4],
-                Unknown6 = ints[5], Unknown7 = ints[6], Unknown8 = ints[7], Unknown9 = ints[8], Unknown10 = ints[9],
-            };
-            return true;
-        }
-
-        /// <summary>One tower's personal modifiers on (<paramref name="apply"/>) or off the recipient's own character.</summary>
-        public static ApplySpellsWithTargetMessage Build(Player recipient, IReadOnlyList<SpellData> spells, bool apply)
-            => new()
+            var message = new ApplySpellsMessage
             {
                 Identity = recipient.Identity,
-                Spells = [.. spells],
                 Target = recipient.Identity,
                 Execute = apply ? (byte)1 : (byte)0,
             };
+            foreach (SpellData spell in spells)
+                message.Spells.Add(new AppliedSpell { Spell = spell });
+            return message;
+        }
     }
 }

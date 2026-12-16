@@ -13,7 +13,7 @@ static class ListPf
         var store = asm.GetTypes().First(t => t.Name == "GameDataStore");
         var m = store.GetMethods(BindingFlags.NonPublic | BindingFlags.Static).First(q => q.Name.Contains("DeserializeRdbObject") && q.GetParameters().Length == 2 && q.GetParameters()[0].ParameterType == typeof(byte[]));
         var dt = AppDomain.CurrentDomain.GetAssemblies().SelectMany(x => { try { return x.GetTypes(); } catch { return new Type[0]; } }).First(t => t.Name == "PlayfieldDynels");
-        string path = @"C:\Users\tyler\OneDrive\Documents\AORebirth-Scripts\GameData\Playfields\" + pf + @"\Dynels.dat";
+        string path = @"C:\Dev\AORebirth-Scripts\GameData\Playfields\" + pf + @"\Dynels.dat";
         object d = m.MakeGenericMethod(dt).Invoke(null, new object[] { File.ReadAllBytes(path), path });
         foreach (var x in (IEnumerable)Get(d, "Dynels"))
         {

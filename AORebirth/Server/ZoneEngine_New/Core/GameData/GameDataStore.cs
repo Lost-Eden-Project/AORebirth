@@ -1521,10 +1521,14 @@ namespace ZoneEngine_New.Core.GameData
             };
         }
 
+        /// <summary>
+        /// A playfield's Dynels.dat: the GameData override folder's copy when it has one (a static placed on a live
+        /// server, such as a Market Terminal), else the shipped file.
+        /// </summary>
         private PlayfieldDynels? ReadPlayfieldDynels(int playfieldId)
         {
             PlayfieldDynels? dynels = TryDeserializeRdbObject<PlayfieldDynels>(
-                Path.Combine(RootPath, GameDataPaths.PlayfieldDynelsRelativePath(playfieldId)));
+                GameDataPaths.ResolveFile(RootPath, GameDataPaths.PlayfieldDynelsRelativePath(playfieldId)));
             _teleportDestinations?.Apply(playfieldId, dynels);
             return dynels;
         }
