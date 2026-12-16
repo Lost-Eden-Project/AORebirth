@@ -57,24 +57,20 @@ namespace ZoneEngine_New.Core.Factions
         }
 
         /// <summary>
-        /// Percent (0-100) of a kill's Shadow Knowledge <paramref name="recipient"/> earns from <paramref name="victim"/>:
-        /// the recipient's standing with the side the kill serves (the rule's gain standing: an Unredeemed monster needs
-        /// Redeemed faction and the other way round), linear from 0 at no standing to 100 at
-        /// <see cref="GameplayFactions.MaxStanding"/>. A monster of no faction (an unsided kill) gives all of it.
-        /// <paramref name="factionStat"/> is that standing's stat, 0 for an unsided kill.
+        /// Percent (0-100) of a Shadowlands kill's Shadow Knowledge <paramref name="recipient"/> earns: the recipient's
+        /// standing with their own side's faction (<see cref="GameplayFactions.ShadowKnowledgeStandings"/>: Clan The
+        /// Redeemed, Omni The Unredeemed, Neutral Guardian of Shadow), whatever the monster's faction, linear from 0 at no
+        /// standing to 100 at <see cref="GameplayFactions.MaxStanding"/>. <paramref name="factionStat"/> is that standing's
+        /// stat, 0 (and all of the SK) for a side with none.
         /// NOTE: the linear curve is a stand-in until live's faction scale is known.
         /// </summary>
-        public static int ShadowKnowledgePercent(GameplayFactions rules, Character victim, Character recipient, out int factionStat)
+        public static int ShadowKnowledgePercent(GameplayFactions rules, Character recipient, out int factionStat)
         {
-            factionStat = 0;
-            if (!TryGetRule(rules, victim, out GameplayFactionKillRule rule, out _))
+            factionStat = rules.ShadowKnowledgeStandings.ForSide(recipient.Stats.GetOrZero(CharacterStat.Side, StatDetail.Base));
+            if (factionStat == 0 || rules.MaxStanding <= 0)
                 return 100;
 
-            factionStat = rule.Gain;
-            if (rules.MaxStanding <= 0)
-                return 100;
-
-            long standing = Math.Max(0, recipient.Stats.GetOrZero(rule.GainStat, StatDetail.Base));
+            long standing = Math.Max(0, recipient.Stats.GetOrZero((CharacterStat)factionStat, StatDetail.Base));
             return (int)Math.Clamp(standing * 100 / rules.MaxStanding, 0, 100);
         }
 

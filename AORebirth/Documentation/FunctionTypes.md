@@ -350,6 +350,8 @@
 
 **NpcSetWanderingMode** = 53199,
 
+**ShadowlandsGrid** = 53200,
+
 **RemoveNano** = 53201,
 
 **NpcUniquePlayersInHateList** = 53203,

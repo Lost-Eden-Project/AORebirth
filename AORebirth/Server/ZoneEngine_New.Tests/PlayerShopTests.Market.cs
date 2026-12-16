@@ -420,6 +420,106 @@ public sealed partial class PlayerShopTests
     }
 
     [TestMethod]
+    public void AMarketSearchHasAClusterTypeAndKeepsSymbiantsWithImplants()
+    {
+        const int Implant = 1011, Symbiant = 1012, Cluster = 1013, Terminal = 1014, Misc = 1015;
+        using var rig = new Rig();
+        rig.Names.Names[Implant] = "Right-Wrist Implant: Sneak Atck, Bright";
+        rig.Names.Names[Symbiant] = "Active Ocular Symbiant, Artillery Unit Aban";
+        rig.Names.Names[Cluster] = "Melee Ener Cluster - Faded (Right-Wrist)";
+        rig.Names.Names[Terminal] = "Bright Nano Clusters - Basic";
+        rig.Names.Names[Misc] = "Sword Polish";
+        // The item data gives implants and symbiants ItemClass Implant (3), and clusters no class at all (Misc).
+        rig.Names.Classes[Implant] = AORebirth.Enums.ItemClass.Implant;
+        rig.Names.Classes[Symbiant] = AORebirth.Enums.ItemClass.Implant;
+        PlayerMarketTerminal terminal = rig.MarketTerminal(unchecked((int)0xC0050320), new Vector3(101, 10, 101));
+
+        rig.RentA();
+        int slot = 0x41;
+        foreach (int item in new[] { Implant, Symbiant, Cluster, Terminal, Misc })
+        {
+            rig.Give(rig.Owner, slot, item);
+            Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: slot++, price: 100));
+        }
+        rig.Store();
+        rig.Shops.Tick(rig.World);
+
+        int next = 900200;
+        int[] Find(int itemClass, string text = "")
+        {
+            Player searcher = rig.Online(next, "Searcher" + next++);
+            rig.Shops.Search(searcher, new PlayerMarketSearchMessage
+            {
+                Identity = searcher.Identity, Terminal = terminal.Identity, Text = text, ItemClass = itemClass
+            });
+            PlayerMarketResultsMessage results = rig.Sent<PlayerMarketResultsMessage>(searcher).Last();
+            return results.Entries.Select(e => e.LowId).OrderBy(i => i).ToArray();
+        }
+
+        CollectionAssert.AreEqual(new[] { Implant, Symbiant }, Find((int)AORebirth.Enums.ItemClass.Implant), "symbiants search as implants");
+        CollectionAssert.AreEqual(new[] { Cluster }, Find(PlayerMarketTerminal.ClusterSearchClass), "a graded implant cluster, not a cluster-named misc item");
+        CollectionAssert.AreEqual(new[] { Terminal, Misc }, Find((int)AORebirth.Enums.ItemClass.Misc), "clusters leave Misc");
+        CollectionAssert.AreEqual(new[] { Cluster }, Find(PlayerMarketTerminal.ClusterSearchClass, "melee"), "name and cluster type together");
+        CollectionAssert.AreEqual(new[] { Implant, Symbiant, Cluster, Terminal, Misc }, Find(PlayerMarketSearchMessage.AnyItemClass));
+
+        Assert.AreEqual(5, rig.ShopA.Listings.Count, "searching changes nothing");
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
+    public void AMarketSearchForgivesTyposWordOrderAndAbbreviationsAndListsCloserMatchesFirst()
+    {
+        const int Symbiant = 1021, Cluster = 1022, Sword = 1023, Sward = 1024, Shield = 1025, NanoCluster = 1026, NanoResist = 1027;
+        using var rig = new Rig();
+        rig.Names.Names[Symbiant] = "Active Ocular Symbiant, Artillery Unit Aban";
+        rig.Names.Names[Cluster] = "Melee Ener Cluster - Faded (Right-Wrist)";
+        rig.Names.Names[Sword] = "Sword of Testing";
+        rig.Names.Names[Sward] = "Sward Polish";
+        rig.Names.Names[Shield] = "Shield";
+        rig.Names.Names[NanoCluster] = "The Bright NanoCluster";
+        rig.Names.Names[NanoResist] = "Bright Nano Resist";
+        PlayerMarketTerminal terminal = rig.MarketTerminal(unchecked((int)0xC0050320), new Vector3(101, 10, 101));
+
+        rig.RentA();
+        int slot = 0x41;
+        foreach (int item in new[] { Symbiant, Cluster, Sword, Sward, Shield, NanoCluster, NanoResist })
+        {
+            rig.Give(rig.Owner, slot, item);
+            Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: slot++, price: 100));
+        }
+        rig.Store();
+        rig.Shops.Tick(rig.World);
+
+        int next = 900300;
+        int[] Find(string text)
+        {
+            Player searcher = rig.Online(next, "Searcher" + next++);
+            rig.Shops.Search(searcher, new PlayerMarketSearchMessage { Identity = searcher.Identity, Terminal = terminal.Identity, Text = text });
+            PlayerMarketResultsMessage results = rig.Sent<PlayerMarketResultsMessage>(searcher).Last();
+            Assert.AreEqual(results.Entries.Count, results.Total);
+            return results.Entries.Select(e => e.LowId).ToArray();
+        }
+
+        CollectionAssert.AreEqual(new[] { Symbiant }, Find("symbaint"), "two letters swapped");
+        CollectionAssert.AreEqual(new[] { Symbiant }, Find("artilery"), "a letter left out");
+        CollectionAssert.AreEqual(new[] { Symbiant }, Find("simbiant ocular"), "a wrong letter, words in any order");
+        CollectionAssert.AreEqual(new[] { Symbiant }, Find("symb"), "the start of a word");
+        CollectionAssert.AreEqual(new[] { Symbiant }, Find("ocular active"), "words in any order");
+        CollectionAssert.AreEqual(new[] { Cluster }, Find("melee energy cluster"), "the item data's abbreviation of a whole word");
+        CollectionAssert.AreEqual(new[] { Cluster }, Find("right wrist faded"));
+        CollectionAssert.AreEqual(new[] { Shield }, Find("shild"));
+        CollectionAssert.AreEqual(new[] { Sword, Sward }, Find("sword"), "the exact name before the near one, though Sward sorts first");
+        CollectionAssert.AreEqual(new[] { Sword }, Find("sword testing"), "every word has to match");
+        CollectionAssert.AreEqual(new int[0], Find("swd"), "a short word gets no typos");
+        CollectionAssert.AreEqual(new int[0], Find("ocular dragon"));
+        CollectionAssert.AreEqual(new[] { NanoCluster, NanoResist }, Find("bright nanoclster"),
+            "one typo before an abbreviation (Nano), though Bright Nano Resist sorts first");
+
+        Assert.AreEqual(7, rig.ShopA.Listings.Count, "searching changes nothing");
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
     public void TravelIsRefusedOutOfReachOrToAShopThatIsNotOpen()
     {
         using var rig = new Rig();

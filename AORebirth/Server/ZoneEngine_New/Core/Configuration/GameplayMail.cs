@@ -35,8 +35,8 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Days an emptied or text-only letter is kept after it was sent.</summary>
         public int RetentionDays { get; init; } = 14;
 
-        /// <summary>Seconds a character waits between two letters they send.</summary>
-        public int SendCooldownSeconds { get; init; } = 10;
+        /// <summary>Seconds a character waits between two letters they send: a sent letter locks Computer Literacy this long.</summary>
+        public int SendCooldownSeconds { get; init; } = 30;
 
         internal bool IsValid => Postage >= 0
             && MaxLetters is >= 1 and <= MaxLettersLimit

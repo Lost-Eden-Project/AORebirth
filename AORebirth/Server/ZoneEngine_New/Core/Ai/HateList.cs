@@ -140,6 +140,13 @@ namespace ZoneEngine_New.Core.Ai
         public const int MaxStuckWarps = 2;
 
         /// <summary>
+        /// A scripted walk that plans no route at all (its point is on another navmesh island, or off the mesh) never
+        /// moves, so the stuck clock never starts. After this long without a route it ends as Stuck, about as long as a
+        /// stuck walk takes to give up through its warps.
+        /// </summary>
+        public const double ScriptNoRouteGiveUpSeconds = NpcFollowTarget.PathStuckWarpSeconds * (MaxStuckWarps + 1);
+
+        /// <summary>
         /// A hated target the navmesh cannot reach, standing at least this much lower than the NPC and in its line of
         /// sight within engage range, gets one direct drop attempt: the NPC runs straight at it off its ledge instead
         /// of giving up (a spawn on an island the bake could not link).

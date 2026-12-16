@@ -1,0 +1,1 @@
+- Changed: Shadow Knowledge from Shadowlands kills now depends on your standing with your own side's faction, whatever you kill: Clan with the Redeemed, Omni with the Unredeemed and Neutral with the Guardians of Shadow.

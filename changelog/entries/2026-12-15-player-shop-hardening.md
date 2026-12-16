@@ -1,0 +1,2 @@
+- Changed: A player shop can be renamed once every 10 seconds.
+- Fixed: Buying from or managing a player shop right after a server update no longer disconnects you when the shop changed during the update.

@@ -303,7 +303,14 @@ public sealed partial class CityPlotTests
         Identity = window.Identity, Token = window.Token, Index = CityService.GridClosedIndex
     };
 
-    /// <summary>One character in the Grid beside its Exit to Controller, the Grid's walk-in pads as the engine bakes them.</summary>
+    /// <summary>A walk-in beam that opens the Grid window: where it is, a spot in it and a spot beside it.</summary>
+    sealed record GridBeam(int PlayfieldId, int Instance, Vector3 At, Vector3 Beside)
+    {
+        /// <summary>The Grid's Exit to Controller (pf 152, OnEnter OrganizationGrid).</summary>
+        internal static readonly GridBeam ExitToController = new(GridPlayfield, CityPlotTests.ExitToController, AtExitToController, BesideExitToController);
+    }
+
+    /// <summary>One character beside a Grid beam (the Grid's Exit to Controller unless told), its playfield's walk-in pads as the engine bakes them.</summary>
     sealed class GridScene : IDisposable
     {
         readonly Rig _rig;
@@ -313,23 +320,26 @@ public sealed partial class CityPlotTests
         readonly ZoneEngine_New.Core.Playfield.Playfield? _left;
 
         /// <param name="landControl">The engine's land control service, as every playfield's services carry it; none when null.</param>
-        internal GridScene(Rig rig, Player player, ZoneEngine_New.Core.LandControl.LandControlService? landControl = null)
+        /// <param name="beam">The beam stepped into, from the runtime GameData's Dynels.dat; the Grid's Exit to Controller when null.</param>
+        internal GridScene(Rig rig, Player player, ZoneEngine_New.Core.LandControl.LandControlService? landControl = null, GridBeam? beam = null)
         {
             _rig = rig;
             _player = player;
+            Beam = beam ?? GridBeam.ExitToController;
+            int playfieldId = Beam.PlayfieldId;
             var data = new GameDataStore(rig.Log);
-            PlayfieldGeometryData geometry = data.GetPlayfieldGeometry(GridPlayfield);
-            if (geometry.Dynels?.Dynels.Any(d => d.IdentityInstance == ExitToController) != true)
-                Assert.Inconclusive("The runtime GameData at " + data.RootPath + " has no Grid Exit to Controller " + ExitToController.ToString("X8"));
+            PlayfieldGeometryData geometry = data.GetPlayfieldGeometry(playfieldId);
+            if (geometry.Dynels?.Dynels.Any(d => d.IdentityInstance == Beam.Instance) != true)
+                Assert.Inconclusive("The runtime GameData at " + data.RootPath + " has no Grid beam " + Beam.Instance.ToString("X8") + " on " + playfieldId);
 
             DestinationsCatalog.Instance.ConfigureRoot(data.RootPath);
-            _world = PlayfieldWorldSimulation.Create(GridPlayfield, geometry, data.GetPlayfieldMetaData(GridPlayfield), DestinationsCatalog.Instance,
+            _world = PlayfieldWorldSimulation.Create(playfieldId, geometry, data.GetPlayfieldMetaData(playfieldId), DestinationsCatalog.Instance,
                 data, rig.Log, new ItemTemplateCatalog(data, rig.Log));
 
             Grid = Blank<ZoneEngine_New.Core.Playfield.Playfield>();
             var registry = new DynelRegistry();
-            Set(Grid, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = GridPlayfield });
-            Set(Grid, "<ResourceId>k__BackingField", GridPlayfield);
+            Set(Grid, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = playfieldId });
+            Set(Grid, "<ResourceId>k__BackingField", playfieldId);
             Set(Grid, "_tickSync", new Lock());
             Set(Grid, "_lifecycleSync", new Lock());
             Set(Grid, "_inbound", new PlayfieldInboundQueue());
@@ -338,7 +348,7 @@ public sealed partial class CityPlotTests
             Set(Grid, "_logger", rig.Log);
             Set(Grid, "<Geometry>k__BackingField", geometry);
             IServiceCollection services = new ServiceCollection().AddSingleton(registry).AddSingleton(rig.Cities).AddSingleton<IGameData>(data)
-                .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(GridPlayfield, null))
+                .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(playfieldId, null))
                 .AddSingleton(new WorldSimulationAccess { Instance = _world })
                 .AddSingleton(Fake<IInventoryRepository>()).AddSingleton<IItemBuilder>(new Items());
             if (landControl != null)
@@ -349,13 +359,15 @@ public sealed partial class CityPlotTests
             _left = player.Playfield;
             _left?.GetRequiredService<DynelRegistry>().UnregisterExact(player);
             player.Playfield = Grid;
-            player.Position = BesideExitToController;
+            player.Position = Beam.Beside;
             registry.Register(player);
-            Step(BesideExitToController);
+            Step(Beam.Beside);
             rig.Log.Reset();
         }
 
         internal ZoneEngine_New.Core.Playfield.Playfield Grid { get; }
+
+        internal GridBeam Beam { get; }
 
         Session Session => (Session)_player.Session!;
 
@@ -375,13 +387,13 @@ public sealed partial class CityPlotTests
             _world.TickSoftTriggers(Grid, 0.1);
         }
 
-        /// <summary>Steps into the Exit to Controller and returns the one window it opened.</summary>
+        /// <summary>Steps into the beam and returns the one window it opened.</summary>
         internal GridDestinationSelectMessage StepIn()
         {
             int before = Windows.Count;
-            Step(AtExitToController);
+            Step(Beam.At);
             List<GridDestinationSelectMessage> windows = Windows;
-            Assert.AreEqual(before + 1, windows.Count, "stepping into the Exit to Controller opens one window. " + _rig.Log.Problems);
+            Assert.AreEqual(before + 1, windows.Count, "stepping into the Grid beam opens one window. " + _rig.Log.Problems);
             return windows[^1];
         }
 

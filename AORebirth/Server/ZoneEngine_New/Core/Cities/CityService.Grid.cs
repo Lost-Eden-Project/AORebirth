@@ -53,6 +53,7 @@ namespace ZoneEngine_New.Core.Cities
         internal const int GridClosedIndex = -1;
 
         const string NoGridDestinationText = "Your organization has no Grid House or control tower to take you to.";
+        const string NoShadowlandsGridDestinationText = "Your organization has no control tower in the Shadowlands to take you to.";
         const string GridDestinationGoneText = "That Grid destination is no longer available.";
 
         /// <summary>One row of a Grid window: the playfield and identity the client echoes back.</summary>
@@ -72,9 +73,11 @@ namespace ZoneEngine_New.Core.Cities
 
         /// <summary>
         /// The character stepped into the Grid's Exit to Controller (FunctionType.OrganizationGrid), on its playfield's
-        /// tick: the window of its organization's Grid destinations, or a line saying it has none.
+        /// tick: the window of its organization's Grid destinations, or a line saying it has none. The Grid offers only
+        /// Rubi-Ka tower fields; a Shadowlands garden's Grid beam (<paramref name="shadowlands"/>, FunctionType.ShadowlandsGrid)
+        /// offers only the Shadowlands ones, and no city.
         /// </summary>
-        public bool OpenGridDestinations(Player player)
+        public bool OpenGridDestinations(Player player, bool shadowlands = false)
         {
             ArgumentNullException.ThrowIfNull(player);
             if (player.Session == null || player.Playfield is not PlayfieldInstance playfield)
@@ -89,6 +92,8 @@ namespace ZoneEngine_New.Core.Cities
             var destinations = new List<GridDestination>();
             foreach (GridTowerSite site in landControl?.GridSites(organizationId) ?? [])
             {
+                if (IsShadowlands(site.Site.PlayfieldId) != shadowlands)
+                    continue;
                 var destination = new Identity(GridTowerType, unchecked((int)site.Controller.TowerId));
                 rows.Add(new TowerGridRow(site.Site.PlayfieldId, destination, site.Site.Site, site.Controller.TowerId));
                 destinations.Add(new GridDestination
@@ -98,7 +103,7 @@ namespace ZoneEngine_New.Core.Cities
                 });
             }
 
-            if (Enabled && TryGridHouse(organizationId, out CityPlotState plot, out CityControllerDefinition controller, out CityHouse house))
+            if (!shadowlands && Enabled && TryGridHouse(organizationId, out CityPlotState plot, out CityControllerDefinition controller, out CityHouse house))
             {
                 var destination = new Identity((IdentityType)CityIdentityType, controller.CityInstance);
                 rows.Add(new CityGridRow(plot.PlayfieldId, destination, house.HouseId, plot.ControllerIndex));
@@ -107,7 +112,7 @@ namespace ZoneEngine_New.Core.Cities
 
             if (rows.Count == 0)
             {
-                SendText(player, NoGridDestinationText);
+                SendText(player, shadowlands ? NoShadowlandsGridDestinationText : NoGridDestinationText);
                 return true;
             }
 
@@ -246,6 +251,10 @@ namespace ZoneEngine_New.Core.Cities
                 landing = new Vector3(landing.x, ground, landing.z);
             return true;
         }
+
+        /// <summary>Whether <paramref name="playfieldId"/> is in the Shadowlands, by its metadata (no metadata: Rubi-Ka).</summary>
+        bool IsShadowlands(int playfieldId)
+            => PlayfieldEntryFlags.ExpansionPlayfield(_gameData.GetPlayfieldMetaData(playfieldId)) == 1;
 
         static double Distance(Vector3 a, Vector3 b)
         {

@@ -18,6 +18,8 @@ using ZoneEngine_New.Core.Cities;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.LandControl;
 
+using Vector3 = AORebirth.Core.Vector.Vector3;
+
 /// <summary>
 /// The Grid's Exit to Controller offers the organization's tower fields on the player's path: stepping into it lists
 /// every field the organization holds with a standing control tower, before its city, as retail does (capture
@@ -177,6 +179,73 @@ public sealed partial class CityPlotTests
         rig.Member.Organization = null;
         scene.Answer(Pick(window, 0));
         Assert.AreEqual(0, scene.Transfers.Count, "an ex-member is not taken to the field");
+    }
+
+    /// <summary>The Garden of Redeemed Nascense's Grid beam (template 95351, OnTargetInVicinity function 53200), as Dynels.dat places it.</summary>
+    static readonly GridBeam GardenGridBeam = new(4676, -1073540540,
+        new Vector3(290.64148, 123.68172, 499.60205), new Vector3(284.64148, 123.68172, 499.60205));
+
+    [TestMethod]
+    public void AShadowlandsFieldIsOfferedAtAGardensGridBeamAndNotAtTheGrid()
+    {
+        using var rig = new Rig(grid: GridWithDoor());
+        using var land = new LandRig();
+        BuildGridHouse(rig);
+        rig.HostAlso(LcPlayfield);
+        rig.ShadowlandsPlayfields.Add(LcPlayfield);
+        land.Store.Put(HeldField(OrganizationId));
+        land.LandControl.SyncNow();
+        var tower = new Identity(CityService.GridTowerType, (int)GridControllerId);
+
+        // The Grid: only the city, and an answer naming the Shadowlands field moves no one.
+        using (var scene = new GridScene(rig, rig.Member, land.LandControl))
+        {
+            GridDestinationSelectMessage window = scene.StepIn();
+            Assert.AreEqual(CityService.CityGridTerminalName, window.Destinations.Single().Name, "the Grid offers no Shadowlands field");
+            scene.Answer(Edit(Pick(window, 0), m => { m.Playfield = LcPlayfield; m.Destination = tower; }));
+            Assert.AreEqual(0, scene.Transfers.Count, "the Shadowlands field cannot be asked for at the Grid");
+        }
+
+        // A garden's Grid beam: only the Shadowlands field, and it lands beside the control tower.
+        using (var scene = new GridScene(rig, rig.Member, land.LandControl, GardenGridBeam))
+        {
+            GridDestinationSelectMessage window = scene.StepIn();
+            GridDestination field = window.Destinations.Single();
+            Assert.AreEqual(LcPlayfield, field.Unknown1, "the garden offers the Shadowlands field");
+            Assert.AreEqual(tower, field.Identity);
+
+            scene.Answer(Pick(window, 0));
+            scene.Answer(Pick(window, 0));
+            var move = scene.Transfers.Single();
+            Assert.AreSame(rig.Field, move.World, "the member goes to the field's playfield, once");
+            Assert.AreEqual(60 + CityService.GridTowerClearance, move.Landing.x, 0.001, "beside the control tower, towards the field's centre");
+            Assert.AreEqual(100, move.Landing.z, 0.001);
+        }
+    }
+
+    [TestMethod]
+    public void AGardensGridBeamOffersNoRubiKaFieldAndNoCity()
+    {
+        using var rig = new Rig(grid: GridWithDoor());
+        using var land = new LandRig();
+        BuildGridHouse(rig);
+        rig.HostAlso(LcPlayfield);
+        land.Store.Put(HeldField(OrganizationId));
+        land.LandControl.SyncNow();
+
+        using var scene = new GridScene(rig, rig.Member, land.LandControl, GardenGridBeam);
+        int texts = scene.Texts;
+        scene.Step(GardenGridBeam.At);
+        Assert.AreEqual(0, scene.Windows.Count, "a Rubi-Ka field and the city are the Grid's, not the garden's");
+        Assert.AreEqual(texts + 1, scene.Texts, "the member is told there is nothing to take them to");
+
+        // A forged answer with no window open moves no one.
+        scene.Answer(new GridSelectedMessage
+        {
+            Identity = rig.Member.Identity, Token = new Identity((IdentityType)4, 1), Index = 0, Playfield = LcPlayfield,
+            Destination = new Identity(CityService.GridTowerType, (int)GridControllerId)
+        });
+        Assert.AreEqual(0, scene.Transfers.Count);
     }
 
     static GridSelectedMessage Pick(GridDestinationSelectMessage window, int index) => new()

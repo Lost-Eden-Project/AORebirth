@@ -37,13 +37,13 @@
         "type": "Direct",
         "requested": "[0.5.10, )",
         "resolved": "0.5.10",
-        "contentHash": "ZRmYe7BiAZYQ05ARibVJ1MSyvTEytW/9ngbVVlUT3YLwxmMrBfw8uu2lbR3NCDIg24Ump+dZpc/UsHvHN+CWFg=="
+        "contentHash": "LieF84FKAvPxzMaEa4QAHIDMXhgyoGGxMMvY9P39Yt/n6ztoiccRjcWPg80I/d7jM3IUTAsXQv/u3tEva65qXA=="
       },
       "LostEden.Protocol.Extensions": {
         "type": "Direct",
         "requested": "[0.5.10, )",
         "resolved": "0.5.10",
-        "contentHash": "U11al/mB78pn/zz5P/LNLlA3UQdPzZegN+lPbA2EkElYJ05B1zlt6Bw0XYNqYaZjgJtuDheUlhNwNO9B2XqteA==",
+        "contentHash": "qJKC/JfLwtLlwK0e0Cs6Pnxn37CSC3pYlRfCIkMMIKOz6TnxRzW5ADr1mi2pgz2/4IQh3WVr2EB5CHEpB/rGdg==",
         "dependencies": {
           "LostEden.Protocol": "0.5.10"
         }

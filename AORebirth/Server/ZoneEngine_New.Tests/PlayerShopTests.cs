@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Tests;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -375,6 +376,43 @@ public sealed partial class PlayerShopTests
     }
 
     [TestMethod]
+    public void RenamingRefusesANameTheNameFilterRefuses()
+    {
+        using var rig = new Rig();
+        rig.WriteNameFilter("{ \"Roots\": [\"zorgle\"] }");
+        rig.RentA();
+        rig.Store();
+        string before = rig.ShopA.Name;
+
+        // Disguised the way character and pet names are: look-alikes, separators, repeats.
+        foreach (string name in new[] { "Zorgle Mart", "Z.0.r.g.l.e", "zzzorggleee shop" })
+            Assert.AreEqual(PlayerShopResult.BadName, rig.Act(rig.Owner, PlayerShopAction.Rename, name: name), name);
+        rig.Store();
+        Assert.AreEqual(before, rig.ShopA.Name);
+        Assert.AreEqual(before, rig.Db.Shops[rig.ShopA.ShopId].Name);
+        Assert.IsFalse(rig.Sent<PlayerShopNameMessage>(rig.Other).Any(m => m.ShopName.Contains("org", StringComparison.OrdinalIgnoreCase)
+            || m.ShopName.Contains("0r", StringComparison.OrdinalIgnoreCase)), "no refused name reaches other players");
+
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Rename, name: "Delmus Armoury"));
+        rig.Store();
+        Assert.AreEqual("Delmus Armoury", rig.Db.Shops[rig.ShopA.ShopId].Name);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
+    public void ARefusedOwnerNameRentsAsPlayerShop()
+    {
+        using var rig = new Rig();
+        rig.WriteNameFilter("{ \"Roots\": [\"owner\"] }");
+        rig.RentA();
+        rig.Store();
+        Assert.AreEqual("Player Shop", rig.ShopA.Name);
+        Assert.AreEqual("Player Shop", rig.Db.Shops[rig.ShopA.ShopId].Name);
+        Assert.IsTrue(rig.Sent<PlayerShopNameMessage>(rig.Other).Any(m => m.ShopName == "Player Shop"));
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
     public void AStockClientAFarPlayerAndATraderCannotUseTheShop()
     {
         using var rig = new Rig();
@@ -609,8 +647,21 @@ public sealed partial class PlayerShopTests
             Log.Reset();
         }
 
+        /// <summary>The GameData root the shops see; a test writes Config/NameFilter.json beside it to filter names.</summary>
+        internal readonly string GameDataRoot = Path.Combine(Path.GetTempPath(), "PlayerShopRig_" + Guid.NewGuid().ToString("N"), "GameData");
+
+        internal void WriteNameFilter(string json)
+        {
+            string config = Path.Combine(Path.GetDirectoryName(GameDataRoot)!, "Config");
+            Directory.CreateDirectory(GameDataRoot);
+            Directory.CreateDirectory(config);
+            File.WriteAllText(Path.Combine(config, AORebirth.Core.Text.NameFilter.ConfigFileName), json);
+        }
+
         internal PlayerShopService NewService()
-            => new(_actions, _trades, new SnapshotRepository(Db), _items, _ids, _settings, Fake<IGameData>(), Names, Log) { Clock = () => Now };
+            => new(_actions, _trades, new SnapshotRepository(Db), _items, _ids, _settings,
+                Fake<IGameData>((method, _) => method.Name == "get_RootPath" ? GameDataRoot : throw new AssertFailedException("Unexpected call " + method.Name)),
+                Names, Log) { Clock = () => Now };
 
         /// <summary>Runs the rent writes the ticks queued, then the playfield tick's settle.</summary>
         internal void StoreRent()
@@ -768,6 +819,9 @@ public sealed partial class PlayerShopTests
         {
             _flush.Dispose();
             _services.Dispose();
+            string dir = Path.GetDirectoryName(GameDataRoot)!;
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, true);
         }
     }
 

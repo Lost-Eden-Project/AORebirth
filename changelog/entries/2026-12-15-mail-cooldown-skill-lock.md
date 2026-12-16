@@ -1,0 +1,2 @@
+- Changed: Sending a letter now locks Computer Literacy for 30 seconds, so the mail cooldown shows as a skill timer and lasts through a relog.
+- Changed: Trying to send a letter too soon now tells you how many seconds remain.

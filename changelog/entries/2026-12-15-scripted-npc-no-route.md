@@ -1,0 +1,1 @@
+- Fixed: Scripted NPCs that can't reach the spot they're sent to (such as the Sickly Chimera in Scheol) no longer freeze for good and ignore later hand-ins; they carry on with the rest of their script.

@@ -581,6 +581,21 @@
             "additionalProperties": false
           }
         },
+        "shadowKnowledgeStandings": {
+          "type": "object",
+          "properties": {
+            "neutral": {
+              "type": "integer"
+            },
+            "clan": {
+              "type": "integer"
+            },
+            "omni": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
         "ranks": {
           "type": "array",
           "items": {

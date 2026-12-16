@@ -67,6 +67,9 @@ namespace ZoneEngine_New.Core.Mail
         /// <summary>How long a read or a send may be outstanding before another may start (its tick work was dropped).</summary>
         const long InFlightMs = 30_000;
 
+        /// <summary>The skill a sent letter locks for the send cooldown, as the retail mail system did.</summary>
+        const int SendLockStat = (int)CharacterStat.ComputerLiteracy;
+
         /// <summary>Longest recipient name accepted.</summary>
         const int MaxNameLength = 32;
 
@@ -367,7 +370,9 @@ namespace ZoneEngine_New.Core.Mail
 
         /// <summary>
         /// Checks the letter, then reads the recipient off the tick (<see cref="FinishSend"/> charges and sends on the
-        /// tick once everything is checked again). One send at a time per character, at most one per cooldown.
+        /// tick once everything is checked again). One send at a time per character, at most one per cooldown: a sent
+        /// letter locks Computer Literacy for <see cref="GameplayMail.SendCooldownSeconds"/>, so the client shows the
+        /// timer and the wait survives a relog (skill locks are persisted with an absolute expiry).
         /// </summary>
         void BeginSend(Player player, Mailbox box, MailTerminal terminal, MailMessage message)
         {
@@ -376,17 +381,20 @@ namespace ZoneEngine_New.Core.Mail
                 RequirementFeedback.SendText(player, refused);
                 return;
             }
+            TimeSpan remaining = player.SkillLocks.Remaining(SendLockStat, DateTime.UtcNow);
+            if (remaining > TimeSpan.Zero)
+            {
+                int seconds = Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds));
+                RequirementFeedback.SendText(player, "You must wait " + seconds.ToString(CultureInfo.InvariantCulture)
+                    + (seconds == 1 ? " second" : " seconds") + " before sending another letter.");
+                return;
+            }
             long now = Environment.TickCount64;
             lock (box.Sync)
             {
                 if (now < box.SendingUntil)
                 {
                     RequirementFeedback.SendText(player, "Your last letter is still being sent.");
-                    return;
-                }
-                if (now < box.NextSendAt)
-                {
-                    RequirementFeedback.SendText(player, "You must wait a moment before sending another letter.");
                     return;
                 }
                 box.SendingUntil = now + InFlightMs;
@@ -567,8 +575,11 @@ namespace ZoneEngine_New.Core.Mail
                 return;
             }
 
-            lock (box.Sync)
-                box.NextSendAt = Environment.TickCount64 + _rules.SendCooldownSeconds * 1000L;
+            if (_rules.SendCooldownSeconds > 0)
+            {
+                int locked = player.LockSkill(SendLockStat, _rules.SendCooldownSeconds, DateTime.UtcNow);
+                player.ShowSkillLock(SendLockStat, _rules.SendCooldownSeconds, locked);
+            }
             player.FlushDirtyStats();
             if (item != null)
                 ModuleHooks.ItemMoved(player, item, ModuleHooks.Place(ItemPlaceKind.Inventory), ModuleHooks.Place(ItemPlaceKind.Mail, terminal.Identity));
@@ -1102,8 +1113,6 @@ namespace ZoneEngine_New.Core.Mail
 
             /// <summary>A send is between its recipient read and its commit until then; 0 when none is.</summary>
             public long SendingUntil;
-
-            public long NextSendAt;
         }
 
         internal sealed class Letter

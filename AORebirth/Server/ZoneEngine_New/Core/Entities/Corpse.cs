@@ -123,12 +123,24 @@ namespace ZoneEngine_New.Core.Entities
 
         public DateTime ReservedUntilUtc { get; set; }
 
+        /// <summary>
+        /// Members who were put on this corpse's Need or Greed rolls (bug 1088). They keep the winner's loot rights while the
+        /// corpse is reserved even after leaving the team, so a released roll is still theirs to loot when the team breaks up.
+        /// </summary>
+        readonly HashSet<int> _rollers = new();
+
+        public void ShareLootRights(IEnumerable<int> characterIds)
+        {
+            ArgumentNullException.ThrowIfNull(characterIds);
+            _rollers.UnionWith(characterIds);
+        }
+
         protected override bool CanOpenLoot(Player player)
         {
             if (LootWinner.Instance == 0 || DateTime.UtcNow >= ReservedUntilUtc)
                 return true;
 
-            if (player.Identity.Instance == LootWinner.Instance)
+            if (player.Identity.Instance == LootWinner.Instance || _rollers.Contains(player.Identity.Instance))
                 return true;
 
             // The winner's teammates share loot rights.

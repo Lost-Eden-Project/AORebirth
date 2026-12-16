@@ -194,9 +194,11 @@ namespace ZoneEngine_New.Core.Inventory
                     return (source as Player ?? target as Player) is { } disabler && criteria?.Subject is Item disablerItem
                         && disabler.Playfield?.GetService<LandControl.LandControlService>() is { } shields
                         && shields.DisableShield(disabler, disablerItem);
+                // A Shadowlands garden's Grid beam (OnTargetInVicinity): the same window, with the Shadowlands tower fields.
                 case FunctionType.OrganizationGrid:
+                case FunctionType.ShadowlandsGrid:
                     return target is Player gridPlayer && gridPlayer.Playfield?.GetService<Cities.CityService>() is { } cities
-                        && cities.OpenGridDestinations(gridPlayer);
+                        && cities.OpenGridDestinations(gridPlayer, shadowlands: spell.Is(FunctionType.ShadowlandsGrid));
                 case FunctionType.NpcStopMoving:
                     return NpcStopMoving(target);
                 case FunctionType.NpcTeleportToSpawnPoint:

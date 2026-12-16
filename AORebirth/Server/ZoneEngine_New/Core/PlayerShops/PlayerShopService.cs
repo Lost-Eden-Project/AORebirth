@@ -63,6 +63,9 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// <summary>Writes a shop may have outstanding at once; more are refused as busy (a flood of price changes).</summary>
         const int MaxPendingWrites = 16;
 
+        /// <summary>Least time between two renames of a shop: each one is stored and told to everyone on its playfield.</summary>
+        internal const int RenameIntervalSeconds = 10;
+
         /// <summary>How far from the terminal a viewer keeps receiving its updates.</summary>
         const float ViewRange = 15f;
 
@@ -234,9 +237,11 @@ namespace ZoneEngine_New.Core.PlayerShops
             }
             catch (Exception exception)
             {
+                // Memory is not known to match storage: nothing is done at the shop on it.
                 shop.RecoverFromStorage = false;
                 _logger.Error(exception, "Player shop " + shop.ShopId + " could not be read back from storage; it stays locked until the next start");
-                return false;
+                Lock(shop, "it could not be read back from storage");
+                return true;
             }
 
             PlayerShopRecord? record = snapshot.Shops.FirstOrDefault(stored => stored.ShopId == shop.ShopId);
@@ -315,6 +320,20 @@ namespace ZoneEngine_New.Core.PlayerShops
                 terminals.TryRemove(new KeyValuePair<int, PlayerShop>(shop.TerminalInstance, shop));
             if (_attended.TryGetValue(shop.AttendedPlayfield, out ConcurrentDictionary<int, PlayerShop>? lapsed))
                 lapsed.TryRemove(new KeyValuePair<int, PlayerShop>(shop.ShopId, shop));
+        }
+
+        /// <summary>
+        /// A market copy is being built on this zone instance: its shops are read back from storage on its first ticks,
+        /// before anyone can act at them. Until now another instance may have run the copy (the old instance during a
+        /// zone swap, which this one read its shops from before it stopped), so what this one remembers of them may be
+        /// stale; acting on that would have storage refuse the write and disconnect the player. Off every tick.
+        /// </summary>
+        public void ReadBackCopy(int playfieldId)
+        {
+            if (!PlayerMarkets.IsMarketCopy(playfieldId) || !_byPlayfield.TryGetValue(playfieldId, out ConcurrentDictionary<int, PlayerShop>? terminals))
+                return;
+            foreach (PlayerShop shop in terminals.Values)
+                shop.RecoverFromStorage = true;
         }
 
         ConcurrentDictionary<int, PlayerShop> Attended(int playfieldId) => _attended.GetOrAdd(playfieldId, _ => new());
@@ -530,11 +549,15 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>
         /// A lapsed shop's owner uses a free booth for it: this playfield's tick settles its writes from now on. Refused
-        /// while a write of it is still pending on another playfield.
+        /// while a write of it is still pending on another playfield. Coming from elsewhere, it is read back from storage
+        /// first: until now its writes were settled on another playfield, or on another zone instance (the old one during
+        /// a swap, which this one read it from at its start), so nothing is offered or done here on a stale memory of it.
+        /// False also when storage holds it open at a booth again, or not at all.
         /// </summary>
         bool Attend(PlayerShop shop, PlayerShopTerminal terminal)
         {
-            int here = terminal.Playfield!.Identity.Instance;
+            ZoneEngine_New.Core.Playfield.Playfield playfield = terminal.Playfield!;
+            int here = playfield.Identity.Instance;
             if (shop.AttendedPlayfield == here)
             {
                 if (!ReferenceEquals(shop.AttendedTerminal, terminal))
@@ -546,11 +569,18 @@ namespace ZoneEngine_New.Core.PlayerShops
             }
             if (shop.HasPendingWrites || shop.RecoverFromStorage)
                 return false;
-            Unplace(shop);
             shop.PruneViewers(_ => true);
-            shop.AttendedPlayfield = here;
+            Recover(playfield, shop);
+            if (!shop.IsLapsed || !_byId.TryGetValue(shop.ShopId, out PlayerShop? kept) || !ReferenceEquals(kept, shop))
+                return false;
+            if (shop.AttendedPlayfield != here)
+            {
+                // The read failed (the shop is locked): it is still attended here, where its owner sees it locked.
+                Unplace(shop);
+                shop.AttendedPlayfield = here;
+                Attended(here)[shop.ShopId] = shop;
+            }
             shop.AttendedTerminal = terminal;
-            Attended(here)[shop.ShopId] = shop;
             return true;
         }
 
@@ -637,6 +667,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             }
             PlayerShop? acted = shop ?? lapsed;
             acted?.Settle();
+            int queuedBefore = acted?.WritesQueued ?? 0;
             PlayerShopResult result;
             try
             {
@@ -670,14 +701,19 @@ namespace ZoneEngine_New.Core.PlayerShops
                 result = PlayerShopResult.Locked;
             }
 
-            acted?.Touch();
             Reply(player, terminal, message.Action, result);
             PlayerShop? now = Find(terminal)
                 ?? (LapsedOf(player) is PlayerShop own && ReferenceEquals(own.AttendedTerminal, terminal) ? own : null);
             if (now != null && message.Action != PlayerShopAction.Abandon)
                 now.AddViewer(player);
-            if (result == PlayerShopResult.Done || message.Action == PlayerShopAction.Open)
+            // Only an action that queued a write (or rented the booth) changed what the shop's viewers see. An open, a
+            // refusal or a change to what already was answers its sender alone: a client flooding them costs one view
+            // each and nothing to anyone else at the booth.
+            bool changed = result == PlayerShopResult.Done
+                && (acted != null ? acted.WritesQueued != queuedBefore : now != null);
+            if (changed)
             {
+                acted?.Touch();
                 if (now != null)
                     Refresh(terminal, now);
                 else
@@ -889,8 +925,14 @@ namespace ZoneEngine_New.Core.PlayerShops
             if (!IsShowableName(name, _rules.MaxNameLength))
                 return Refuse(player, PlayerShopResult.BadName,
                     "A shop name is 1 to " + _rules.MaxNameLength + " letters, digits, spaces or punctuation (no < or >).");
+            if (!IsAllowedName(name))
+                return Refuse(player, PlayerShopResult.BadName, "That shop name is not allowed.");
             if (string.Equals(name, shop!.Name, StringComparison.Ordinal))
                 return PlayerShopResult.Done;
+            // Each rename is a stored write and a label sent to everyone on the playfield: never a flood of them.
+            long nowMs = Clock().ToUnixTimeMilliseconds();
+            if (nowMs < shop.RenameAllowedAtMs)
+                return Refuse(player, PlayerShopResult.Busy, "You can rename your shop again in a few seconds.");
 
             PlayerShopWriteToken token = shop.Track(player, () => { });
             bool committed = _inventory.TryCommit(player, [], () => true, () => shop.Name = name,
@@ -898,6 +940,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                 stored: token.MarkStored);
             if (!committed)
                 return NotCommitted(player, shop, token, PlayerShopResult.CannotUse, "The shop could not be renamed.");
+            shop.RenameAllowedAtMs = nowMs + RenameIntervalSeconds * 1000L;
             BroadcastName(terminal, shop.Name, shop.OwnerName);
             Audit("rename", player, shop, 0, 0);
             return PlayerShopResult.Done;
@@ -1143,7 +1186,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             if (shop.Locked)
                 return Refuse(player, PlayerShopResult.Locked,
                     "This shopping booth has been locked down and can not be used until it has been unlocked or reset. Please try another booth.");
-            if (shop.Opening)
+            if (shop.Opening || shop.RecoverFromStorage)
                 return Refuse(player, PlayerShopResult.Busy, "The shop is still being set up; try again in a moment.");
             if (shop.Lapsing)
                 return Refuse(player, PlayerShopResult.Busy, "The shop is closing for unpaid rent.");
@@ -1211,11 +1254,15 @@ namespace ZoneEngine_New.Core.PlayerShops
             return true;
         }
 
+        /// <summary>Config/NameFilter.json, the same filter character and pet names pass (hot-reloaded on edit).</summary>
+        bool IsAllowedName(string name) => AORebirth.Core.Text.NameFilter.For(_gameData.RootPath).IsAllowed(name);
+
         string DefaultName(Player player)
         {
             string name = (player.Name ?? "A") + "'s Shop";
             name = IsShowableName(name, int.MaxValue) ? name : "Player Shop";
-            return name.Length <= _rules.MaxNameLength ? name : name[.._rules.MaxNameLength].TrimEnd();
+            name = name.Length <= _rules.MaxNameLength ? name : name[.._rules.MaxNameLength].TrimEnd();
+            return IsAllowedName(name) ? name : "Player Shop";
         }
 
         PlayerShop? Find(PlayerShopTerminal terminal)
@@ -1388,6 +1435,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                 return;
             }
             var published = new List<PlayerMarketListing>(shop.Count);
+            PlayerMarketWord[] shopWords = [.. PlayerMarketText.Split(shop.Name), .. PlayerMarketText.Split(shop.OwnerName)];
             foreach (PlayerShopListing listing in shop.Listings.Values)
             {
                 if (listing.Pending)
@@ -1398,10 +1446,11 @@ namespace ZoneEngine_New.Core.PlayerShops
                 if (_templates.TryGet(item.LowId, out ItemTemplate template))
                 {
                     name = template.Name ?? string.Empty;
-                    itemClass = template.Stats.GetValueOrDefault(CharacterStat.ItemClass);
+                    itemClass = PlayerMarketTerminal.SearchClass(template.Stats.GetValueOrDefault(CharacterStat.ItemClass), name);
                 }
                 published.Add(new PlayerMarketListing(shop.ShopId, shop.Name, shop.OwnerName, item.LowId, item.HighId, item.Quality,
-                    item.StackCount, listing.Price, name, itemClass));
+                    item.StackCount, listing.Price, name, itemClass, PlayerMarketText.Names(name, shop.Name, shop.OwnerName),
+                    [.. PlayerMarketText.Split(name), .. shopWords]));
             }
             shop.Published = published.ToArray();
         }
@@ -1431,9 +1480,9 @@ namespace ZoneEngine_New.Core.PlayerShops
         }
 
         /// <summary>
-        /// A market search (<see cref="PlayerMarketSearchMessage"/>), on the player's tick: every open shop's items whose
-        /// name (or shop or owner name) holds the text and that pass the item class, QL and price filters, by item name and
-        /// then cheapest first, one page from the offset.
+        /// A market search (<see cref="PlayerMarketSearchMessage"/>), on the player's tick: every open shop's items that pass
+        /// the item class, QL and price filters and whose item, shop or owner name matches the text, fuzzily
+        /// (<see cref="PlayerMarketText"/>): closest matches first, then by item name and cheapest, one page from the offset.
         /// </summary>
         public void Search(Player player, PlayerMarketSearchMessage message)
         {
@@ -1468,26 +1517,32 @@ namespace ZoneEngine_New.Core.PlayerShops
             int maxQuality = message.MaxQuality > 0 ? message.MaxQuality : int.MaxValue;
             int minPrice = Math.Max(0, message.MinPrice);
             int maxPrice = message.MaxPrice > 0 ? message.MaxPrice : int.MaxValue;
-            var matches = new List<PlayerMarketListing>();
+            string lowered = text.ToLowerInvariant();
+            PlayerMarketWord[] query = PlayerMarketText.Split(text);
+            var matches = new List<(PlayerMarketListing Listing, int Rank)>();
             foreach (ConcurrentDictionary<int, PlayerShop> terminals in _byPlayfield.Values)
             {
                 foreach (PlayerShop shop in terminals.Values)
                 {
                     foreach (PlayerMarketListing listing in shop.Published)
                     {
-                        if ((itemClass == PlayerMarketSearchMessage.AnyItemClass || listing.ItemClass == itemClass)
-                            && listing.Quality >= minQuality && listing.Quality <= maxQuality
-                            && listing.Price >= minPrice && listing.Price <= maxPrice
-                            && (text.Length == 0
-                                || listing.ItemName.Contains(text, StringComparison.OrdinalIgnoreCase)
-                                || listing.ShopName.Contains(text, StringComparison.OrdinalIgnoreCase)
-                                || listing.OwnerName.Contains(text, StringComparison.OrdinalIgnoreCase)))
-                            matches.Add(listing);
+                        if ((itemClass != PlayerMarketSearchMessage.AnyItemClass && listing.ItemClass != itemClass)
+                            || listing.Quality < minQuality || listing.Quality > maxQuality
+                            || listing.Price < minPrice || listing.Price > maxPrice)
+                            continue;
+                        int rank = text.Length == 0 ? PlayerMarketText.Exact : PlayerMarketText.Rank(lowered, query, listing);
+                        if (rank != PlayerMarketText.None)
+                            matches.Add((listing, rank));
                     }
                 }
             }
-            matches.Sort(static (a, b) =>
+            // Closer matches first (the text as typed, then by the words' match cost), each by item name and cheapest.
+            matches.Sort(static (x, y) =>
             {
+                int byRank = x.Rank.CompareTo(y.Rank);
+                if (byRank != 0)
+                    return byRank;
+                PlayerMarketListing a = x.Listing, b = y.Listing;
                 int byName = string.Compare(a.ItemName, b.ItemName, StringComparison.OrdinalIgnoreCase);
                 if (byName != 0)
                     return byName;
@@ -1498,7 +1553,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             var entries = new List<PlayerMarketEntry>(Math.Min(PlayerMarketResultsMessage.MaxEntries, matches.Count - offset));
             for (int i = offset; i < matches.Count && entries.Count < PlayerMarketResultsMessage.MaxEntries; i++)
             {
-                PlayerMarketListing match = matches[i];
+                PlayerMarketListing match = matches[i].Listing;
                 entries.Add(new PlayerMarketEntry(match.ShopId, match.ShopName, match.OwnerName, match.LowId, match.HighId, match.Quality,
                     match.Count, match.Price));
             }

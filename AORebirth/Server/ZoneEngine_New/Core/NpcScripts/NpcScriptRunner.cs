@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Core.NpcScripts;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 using AORebirth.Enums;
 
@@ -97,6 +98,7 @@ public sealed class NpcScriptRunner
     long _timerWakeMs = long.MaxValue;
     readonly int[]? _vars;
     bool _budgetWarned;
+    bool _noRouteWarned;
     bool _spawnWarned;
     bool _detached;
 
@@ -589,6 +591,9 @@ public sealed class NpcScriptRunner
                 _wakeAtMs = now;
                 Raise(NpcScriptTrigger.Arrived, _waitWaypoint);
                 return true;
+            case ScriptMoveResult.NoRoute:
+                WarnNoRoute();
+                goto case ScriptMoveResult.Stuck;
             case ScriptMoveResult.Stuck:
                 _waiting = WaitKind.None;
                 _moveDestination = null;
@@ -629,6 +634,24 @@ public sealed class NpcScriptRunner
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// A walk point the NPC has no navmesh route to is a data problem (the point is off this NPC's island): say which
+    /// program, NPC and point once, as the op-budget warning does, so the script can be fixed (or the leg made Direct).
+    /// </summary>
+    void WarnNoRoute()
+    {
+        if (_noRouteWarned)
+            return;
+
+        _noRouteWarned = true;
+        _npc.Playfield?.GetService<Logging.IZoneLogger>()?.Warn(
+            "NpcScripts: program '" + _program.Id + "' on " + _npc.Name + " (" + _npc.Identity.Instance
+            + ") has no navmesh route from " + Point(_npc.Position) + " to "
+            + (_moveDestination is Vector3 point ? Point(point) : "?") + "; the walk ends as Stuck");
+
+        static string Point(Vector3 p) => string.Create(CultureInfo.InvariantCulture, $"[{p.x:0.##}, {p.y:0.##}, {p.z:0.##}]");
     }
 
     /// <summary>The op the running handler executes next is a walk (through any Gotos, as a patrol loop jumps back).</summary>

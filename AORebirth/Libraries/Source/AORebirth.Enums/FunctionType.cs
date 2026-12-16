@@ -728,6 +728,13 @@ namespace AORebirth.Enums
         SetState = 53058,
 
         /// <summary>
+        /// The Grid beam in every Shadowlands garden (template 95351, OnTargetInVicinity with argument 4310): the
+        /// organization's Shadowlands tower fields, as the Grid's Exit to Controller (<see cref="OrganizationGrid"/>)
+        /// offers the Rubi-Ka ones. The name is ours; neither AODB nor the client names 53200.
+        /// </summary>
+        ShadowlandsGrid = 53200,
+
+        /// <summary>
         /// </summary>
         Shophash = 0,
 

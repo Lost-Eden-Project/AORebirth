@@ -472,6 +472,12 @@ namespace ZoneEngine_New.Core.Configuration
         ];
 
         /// <summary>
+        /// The standing that scales a player's Shadow Knowledge from every Shadowlands kill, by the player's side, whatever
+        /// the monster's faction: Clan reads The Redeemed, Omni The Unredeemed, Neutral Guardian of Shadow.
+        /// </summary>
+        public GameplayShadowKnowledgeStandings ShadowKnowledgeStandings { get; init; } = new();
+
+        /// <summary>
         /// Standing ranks, lowest first, named in the rank-change messages. Empty sends none. Shared by every standing.
         /// </summary>
         public IReadOnlyList<GameplayFactionRank> Ranks { get; init; } = [];
@@ -503,6 +509,9 @@ namespace ZoneEngine_New.Core.Configuration
                 if (!mobStats.Add(rule.MobStat))
                     throw new InvalidDataException(path + ": factions.kills has mobStat " + rule.MobStat + " more than once.");
             }
+            if (ShadowKnowledgeStandings == null)
+                throw new InvalidDataException(path + ": factions.shadowKnowledgeStandings must be an object.");
+            ShadowKnowledgeStandings.Validate(path);
             if (Ranks == null)
                 throw new InvalidDataException(path + ": factions.ranks must be a list (it may be empty).");
             for (int i = 0; i < Ranks.Count; i++)
@@ -546,6 +555,41 @@ namespace ZoneEngine_New.Core.Configuration
         internal CharacterStat LoseStat => (CharacterStat)Lose;
 
         internal static bool IsFactionStat(int stat) => stat >= FirstFactionStat && stat <= LastFactionStat;
+    }
+
+    /// <summary>
+    /// factions.shadowKnowledgeStandings: the faction stat whose standing scales each side's Shadow Knowledge. 0 for a side
+    /// pays that side full SK. Any other side (GM, advisor) has none and is paid in full.
+    /// </summary>
+    public sealed class GameplayShadowKnowledgeStandings
+    {
+        /// <summary>Neutral (side 0): Faction with Guardian of Shadow.</summary>
+        public int Neutral { get; init; } = (int)CharacterStat.GOS;
+
+        /// <summary>Clan (side 1): Faction with The Redeemed.</summary>
+        public int Clan { get; init; } = (int)CharacterStat.ClanRedeemed;
+
+        /// <summary>Omni (side 2): Faction with The Unredeemed.</summary>
+        public int Omni { get; init; } = (int)CharacterStat.OTUnredeemed;
+
+        /// <summary>The standing stat for <paramref name="side"/>'s Shadow Knowledge; 0 for none.</summary>
+        internal int ForSide(int side) => side switch
+        {
+            0 => Neutral,
+            1 => Clan,
+            2 => Omni,
+            _ => 0,
+        };
+
+        internal void Validate(string path)
+        {
+            foreach (int stat in new[] { Neutral, Clan, Omni })
+            {
+                if (stat != 0 && !GameplayFactionKillRule.IsFactionStat(stat))
+                    throw new InvalidDataException(path + ": factions.shadowKnowledgeStandings neutral, clan and omni must be 0 or faction stats ("
+                        + GameplayFactionKillRule.FirstFactionStat + " to " + GameplayFactionKillRule.LastFactionStat + ").");
+            }
+        }
     }
 
     /// <summary>

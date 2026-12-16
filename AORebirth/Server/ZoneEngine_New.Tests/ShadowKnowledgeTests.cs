@@ -57,6 +57,11 @@ public sealed class ShadowKnowledgeTests
 
     const int Redeemed = 572;
     const int Unredeemed = 569;
+    const int Guardian = 566;
+
+    const int NeutralSide = 0;
+    const int ClanSide = 1;
+    const int OmniSide = 2;
 
     [TestMethod]
     public void GreyKillAtLevel200RecoupsOneSkFromThePoolAndLeavesXpAlone()
@@ -189,31 +194,39 @@ public sealed class ShadowKnowledgeTests
     }
 
     [TestMethod]
-    public void TheKillsFactionStandingScalesItsSkLinearly()
+    public void EachSidesSkReadsItsOwnFactionWhateverTheMonster()
     {
-        using var rig = new Rig(level: 200, sk: 0, pool: 0);
-        Player monster = rig.Monster(Unredeemed, 2_000);
-        rig.Player.Stats.Set((CharacterStat)Redeemed, 25_000, StatDetail.Base);
+        // Clan reads The Redeemed, Omni The Unredeemed, Neutral Guardian of Shadow, on every kill: an Unredeemed, a
+        // Redeemed, a Guardian of Shadow and an unsided monster alike.
+        foreach ((int side, int own) in new[] { (ClanSide, Redeemed), (OmniSide, Unredeemed), (NeutralSide, Guardian) })
+        {
+            foreach ((int mobStat, int mobValue) in new[] { (Unredeemed, 2_000), (Redeemed, 2_000), (Guardian, 2_000), (0, 0) })
+            {
+                using var rig = new Rig(level: 200, sk: 0, pool: 0);
+                rig.Player.Stats.Set(CharacterStat.Side, side, StatDetail.Base);
+                // Full standing with every other faction, a quarter of the max with the side's own.
+                foreach (int other in new[] { Redeemed, Unredeemed, Guardian })
+                    rig.Player.Stats.Set((CharacterStat)other, other == own ? 12_500 : 50_000, StatDetail.Base);
 
-        int percent = KillFaction.ShadowKnowledgePercent(new GameplayFactions(), monster, rig.Player, out int faction);
-        rig.Player.AwardXp(1_000_000, XpSource.Kill, percent, faction);
+                rig.Kill(rig.Monster(mobStat, mobValue));
 
-        // An Unredeemed monster reads Redeemed standing: 25,000 of 50,000 is half the SK.
-        Assert.AreEqual(Redeemed, faction);
-        Assert.AreEqual(50, percent);
-        Assert.AreEqual(500, rig.Stat(CharacterStat.SK));
+                string what = "side " + side + " killing mob stat " + mobStat;
+                Assert.AreEqual(250, rig.Stat(CharacterStat.SK), what + ": 12,500 of 50,000 own-side standing is a quarter of 1,000 SK");
+            }
+        }
     }
 
     [TestMethod]
-    public void NoStandingWithTheKillsSidePaysNothingAndNamesTheFaction()
+    public void OmniWithRedeemedButNoUnredeemedStandingEarnsNoSkAndIsToldUnredeemed()
     {
+        // The old rule paid an omni full SK off Unredeemed monsters for Redeemed standing; an omni now needs Unredeemed.
         using var rig = new Rig(level: 200, sk: 0, pool: 40);
-        Player monster = rig.Monster(Redeemed, 2_000);
+        rig.Player.Stats.Set(CharacterStat.Side, OmniSide, StatDetail.Base);
+        rig.Player.Stats.Set((CharacterStat)Redeemed, 50_000, StatDetail.Base);
+        rig.Player.Stats.Set((CharacterStat)Guardian, 50_000, StatDetail.Base);
 
-        int percent = KillFaction.ShadowKnowledgePercent(new GameplayFactions(), monster, rig.Player, out int faction);
-        rig.Player.AwardXp(1_000_000, XpSource.Kill, percent, faction);
+        rig.Kill(rig.Monster(Unredeemed, 2_000));
 
-        Assert.AreEqual(0, percent);
         Assert.AreEqual(0, rig.Stat(CharacterStat.SK));
         Assert.AreEqual(40, rig.Pool, "a kill that earns no SK recoups none either");
         CollectionAssert.Contains(rig.Texts(), ClientFeedback.FormatText(ClientFeedback.ShadowKnowledgeNeedsFaction,
@@ -221,16 +234,75 @@ public sealed class ShadowKnowledgeTests
     }
 
     [TestMethod]
-    public void AnUnsidedMonsterPaysAllOfItsSk()
+    public void NeutralWithNoGuardianStandingEarnsNothingEvenFromAnUnsidedMonster()
     {
         using var rig = new Rig(level: 200, sk: 0, pool: 0);
-        Player monster = rig.Monster(0, 0);
+        rig.Player.Stats.Set(CharacterStat.Side, NeutralSide, StatDetail.Base);
+        rig.Player.Stats.Set((CharacterStat)Redeemed, 50_000, StatDetail.Base);
+        rig.Player.Stats.Set((CharacterStat)Unredeemed, 50_000, StatDetail.Base);
 
-        int percent = KillFaction.ShadowKnowledgePercent(new GameplayFactions(), monster, rig.Player, out int faction);
+        rig.Kill(rig.Monster(0, 0));
 
-        Assert.AreEqual(100, percent);
-        Assert.AreEqual(0, faction);
+        Assert.AreEqual(0, rig.Stat(CharacterStat.SK));
+        CollectionAssert.Contains(rig.Texts(), ClientFeedback.FormatText(ClientFeedback.ShadowKnowledgeNeedsFaction,
+            new ClientFeedback.TextReference(ClientFeedback.FactionNameCategoryId, Guardian)));
     }
+
+    [TestMethod]
+    public void StandingAboveTheMaxNeverPaysMoreThanTheFullSk()
+    {
+        using var rig = new Rig(level: 200, sk: 0, pool: 0);
+        rig.Player.Stats.Set(CharacterStat.Side, ClanSide, StatDetail.Base);
+        rig.Player.Stats.Set((CharacterStat)Redeemed, 900_000, StatDetail.Base);
+
+        rig.Kill(rig.Monster(Unredeemed, 2_000));
+
+        Assert.AreEqual(1_000, rig.Stat(CharacterStat.SK));
+    }
+
+    [TestMethod]
+    public void ASideWithoutAStandingAndAGmArePaidTheFullSk()
+    {
+        // A side set to 0 in Gameplay.json has no scale; a GM (side 6) has no side faction at all.
+        var rules = new GameplayFactions { ShadowKnowledgeStandings = new GameplayShadowKnowledgeStandings { Clan = 0 } };
+        foreach (int side in new[] { ClanSide, 6 })
+        {
+            using var rig = new Rig(level: 200, sk: 0, pool: 0);
+            rig.Player.Stats.Set(CharacterStat.Side, side, StatDetail.Base);
+
+            rig.Kill(rig.Monster(Unredeemed, 2_000), rules);
+
+            Assert.AreEqual(1_000, rig.Stat(CharacterStat.SK), "side " + side);
+        }
+    }
+
+    [TestMethod]
+    public void GameplayJsonTiesEachSidesSkToItsFactionAndRejectsANonFactionStat()
+    {
+        GameplaySettings shipped = GameplaySettings.Load(RepoGameplayJson());
+        GameplayShadowKnowledgeStandings standings = shipped.Factions.ShadowKnowledgeStandings;
+        Assert.AreEqual(Guardian, standings.Neutral);
+        Assert.AreEqual(Redeemed, standings.Clan);
+        Assert.AreEqual(Unredeemed, standings.Omni);
+
+        foreach (string bad in new[] { """{ "clan": 1 }""", """{ "omni": 600 }""", "null" })
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gameplay-sk-" + Guid.NewGuid().ToString("N") + ".json");
+            System.IO.File.WriteAllText(path, "{ \"schemaVersion\": 1, \"stuckLocation\": { \"playfield\": 566, \"x\": 440, \"y\": 29, \"z\": 285 }"
+                + ", \"factions\": { \"shadowKnowledgeStandings\": " + bad + " } }");
+            try
+            {
+                Assert.ThrowsExactly<System.IO.InvalidDataException>(() => GameplaySettings.Load(path), bad);
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+    }
+
+    static string RepoGameplayJson([CallerFilePath] string here = "")
+        => System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(here)!, "..", "..", "Config", GameplaySettings.ConfigFileName));
 
     [TestMethod]
     public void ADeathAtAShadowlevelLosesTheSkSinceTheLastSaveIntoThePool()
@@ -554,6 +626,16 @@ public sealed class ShadowKnowledgeTests
             if (factionStat > 0)
                 monster.Stats.Set((CharacterStat)factionStat, value, StatDetail.Base);
             return monster;
+        }
+
+        /// <summary>
+        /// A 1,000,000 XP Shadowlands kill of <paramref name="monster"/>, scaled and named as the kill reward does it
+        /// (Character's kill share: <see cref="KillFaction.ShadowKnowledgePercent"/>, then AwardXp).
+        /// </summary>
+        internal void Kill(Player monster, GameplayFactions? rules = null)
+        {
+            int percent = KillFaction.ShadowKnowledgePercent(rules ?? new GameplayFactions(), Player, out int faction);
+            Player.AwardXp(1_000_000, XpSource.Kill, percent, faction);
         }
 
         /// <summary>The level bar and SK a zone-in sets from the stored stats (PlayerHydrator.ApplyXpThresholds).</summary>

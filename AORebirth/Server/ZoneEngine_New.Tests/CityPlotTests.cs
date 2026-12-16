@@ -1507,6 +1507,9 @@ public sealed partial class CityPlotTests
         internal readonly int Form;
         internal readonly Templates Templates = new();
         internal readonly ConcurrentDictionary<string, HashInstance> Hashes = new();
+
+        /// <summary>Playfields the rig's game data calls Shadowlands (metadata's Shadowlands bit); every other one is Rubi-Ka.</summary>
+        internal readonly HashSet<int> ShadowlandsPlayfields = [];
         readonly OrganizationRules _rules;
         readonly OrgRow _leaderRow;
         List<OrgMemberRow> _members;
@@ -1550,6 +1553,10 @@ public sealed partial class CityPlotTests
                 "get_RootPath" => root,
                 nameof(IGameData.TryGetHashInstance) => TryGetHash(args!),
                 nameof(IGameData.GetPlayfieldGeometry) => geometry ?? new PlayfieldGeometryData(),
+                nameof(IGameData.GetPlayfieldMetaData) => new PlayfieldMetaData
+                {
+                    UnknownV9A = ShadowlandsPlayfields.Contains((int)args![0]!) ? PlayfieldEntryFlags.ShadowlandsMetaDataBit : 0
+                },
                 // Lowering the cloak schedules a raid; no director template here, so it stops before any spawn.
                 nameof(IGameData.TryResolveMobTemplate) => false,
                 _ => throw new AssertFailedException("Unexpected game data call " + method.Name)

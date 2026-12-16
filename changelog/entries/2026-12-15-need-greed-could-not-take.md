@@ -1,0 +1,2 @@
+- Fixed: When the Need or Greed winner can't take an item (for example because their bags are full), Team Loot now names them instead of saying nobody won.
+- Fixed: Team members who rolled on a corpse can still loot it after the team breaks up, while it is still reserved to the team that got the kill.

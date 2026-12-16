@@ -18,7 +18,7 @@
   "threat": { "healThreatPercent": 50, "bossLowHealthPercent": 15, "bossSittingAggroPercent": 25, "immobileFightsInReach": true },
   "shops": { "preferDatabaseStock": true },
   "playerShops": { "rentCost": 100000, "rentPeriodDays": 7, "maxPrepaidPeriods": 4, "rentWarningHours": 24, "maxItems": 50, "maxNameLength": 40, "marketTerminalItems": [ 257705 ] },
-  "mail": { "postage": 200000, "maxLetters": 50, "maxSubjectLength": 64, "maxBodyLength": 1000, "retentionDays": 14, "sendCooldownSeconds": 10 },
+  "mail": { "postage": 200000, "maxLetters": 50, "maxSubjectLength": 64, "maxBodyLength": 1000, "retentionDays": 14, "sendCooldownSeconds": 30 },
   "cities": { "purchaseCostModifier": 0.1, "upkeepCostModifier": 0.1 },
   "loot": { "qualityVariancePercent": 25, "containerQualityBelowPercent": 25, "needGreedRollSeconds": 45, "needGreedRange": 100 },
   "xp": {
@@ -140,6 +140,7 @@
       { "mobStat": 572, "gain": 569, "lose": 572 },
       { "mobStat": 566, "gain": 566 }
     ],
+    "shadowKnowledgeStandings": { "neutral": 566, "clan": 572, "omni": 569 },
     "ranks": [
       { "min": -50000, "raised": "dreaded by", "lowered": "dreaded and hated foe to" },
       { "min": -30000, "raised": "a hated enemy to", "lowered": "hated enemy to" },

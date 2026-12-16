@@ -261,8 +261,22 @@ public sealed class MailTests
 
         using var slow = new Rig();
         slow.Send(slow.Alice, "Bob", subject: "1");
+        // The cooldown is a Computer Literacy skill lock: the client is shown its timer (SpecialUsed) and it outlives a relog.
+        Assert.IsTrue(slow.Alice.SkillLocks.IsLocked((int)CharacterStat.ComputerLiteracy, DateTime.UtcNow), "Computer Literacy locked");
+        TimeSpan remaining = slow.Alice.SkillLocks.Remaining((int)CharacterStat.ComputerLiteracy, DateTime.UtcNow);
+        Assert.IsTrue(remaining > TimeSpan.FromSeconds(28) && remaining <= TimeSpan.FromSeconds(30), "30 s lock, got " + remaining);
+        Assert.IsTrue(slow.Sent<CharacterActionMessage>(slow.Alice).Any(m => m.Action == CharacterActionType.SpecialUsed
+            && m.Parameter1 == (int)CharacterStat.ComputerLiteracy && m.Parameter2 == 30), "client shown the 30 s lock");
         slow.Send(slow.Alice, "Bob", subject: "2");
         Assert.AreEqual(StartCash - Postage, slow.Cash(slow.Alice), "one letter per cooldown");
+        StringAssert.Matches(slow.Text(slow.Alice), new System.Text.RegularExpressions.Regex(@"You must wait (29|30) seconds before sending another letter\."));
+        Assert.AreEqual(1, slow.Sent<MailMessage>(slow.Alice).Count(m => m.Action == MailAction.SendAccepted), "second letter not accepted");
+        slow.Store();
+        slow.AssertStorageMatchesMemory();
+        // Once the lock runs out the next letter goes.
+        slow.WaitCooldown();
+        slow.Send(slow.Alice, "Bob", subject: "2");
+        Assert.AreEqual(StartCash - 2 * Postage, slow.Cash(slow.Alice), "a letter after the cooldown");
         slow.Store();
         slow.AssertStorageMatchesMemory();
     }
@@ -461,7 +475,7 @@ public sealed class MailTests
         Assert.IsTrue(moved > 20, "the soak delivers items to other characters (" + moved + ")");
     }
 
-    sealed class Rig : IDisposable
+    internal sealed class Rig : IDisposable
     {
         internal readonly Player Alice;
         internal readonly Player Bob;
@@ -617,13 +631,11 @@ public sealed class MailTests
             }
         }
 
-        /// <summary>The send cooldown has passed (it is measured in Environment.TickCount64).</summary>
+        /// <summary>The send cooldown has passed: the Computer Literacy lock a sent letter put on each player is cleared.</summary>
         internal void WaitCooldown()
         {
             foreach (Player player in _players.Values)
-                if (Service.TryGetMailbox(player, out MailService.Mailbox box))
-                    lock (box.Sync)
-                        box.NextSendAt = 0;
+                player.SkillLocks.Lock((int)CharacterStat.ComputerLiteracy, 0, DateTime.UtcNow);
         }
 
         /// <summary>Runs the lanes (all, or the given ones in that order).</summary>
@@ -945,7 +957,7 @@ public sealed class MailTests
         }
     }
 
-    sealed class Logger : IZoneLogger
+    internal sealed class Logger : IZoneLogger
     {
         readonly object _sync = new();
         string _problems = string.Empty;

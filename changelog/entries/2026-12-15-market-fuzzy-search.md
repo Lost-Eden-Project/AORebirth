@@ -1,0 +1,1 @@
+- Changed: The Market Terminal search forgives typos, finds words in any order and from their first few letters, and lists the closest matches first.

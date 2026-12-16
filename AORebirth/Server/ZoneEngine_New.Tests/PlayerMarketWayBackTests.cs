@@ -89,6 +89,54 @@ public sealed class PlayerMarketWayBackTests
         Assert.IsTrue(fromTerminal is > 1 and < 10, "lands in front of the terminal: " + fromTerminal);
     }
 
+    /// <summary>
+    /// Lost Eden's market entrance is 655's Phasefront Display (door C022028F): walking into it opens the market, and
+    /// walking out of the market's door lands the character in front of the display.
+    /// </summary>
+    [TestMethod]
+    public void WalkingIntoThePhasefrontDisplayOpensTheMarketAndItsDoorLeadsBackOutInFrontOfIt()
+    {
+        const int Pf655 = 655;
+        const uint PhasefrontDisplay = 0xC022028Fu;
+        PlayerMarkets.Reset();
+        var route = new TeleportRoute
+        {
+            Playfield = Pf655, StatelType = (int)IdentityType.Door, StatelInstance = PhasefrontDisplay,
+            DestinationPlayfield = Market, DestinationType = (int)IdentityType.Door, DestinationInstance = MarketDoor
+        };
+        var data = new GameDataStore(new Logger(), new TeleportDestinationCatalog(new[] { route }));
+        PlayfieldDynel? display = data.GetPlayfieldGeometry(Pf655).Dynels?.Dynels.SingleOrDefault(d =>
+            d.IdentityType == (int)IdentityType.Door && unchecked((uint)d.IdentityInstance) == PhasefrontDisplay);
+        PlayfieldDynel? door = data.GetPlayfieldGeometry(Market).Dynels?.Dynels.SingleOrDefault(d =>
+            d.IdentityType == (int)IdentityType.Door && unchecked((uint)d.IdentityInstance) == MarketDoor);
+        if (display == null || door == null)
+            Assert.Inconclusive("655's or the market's Dynels.dat is not in this GameData.");
+
+        Assert.IsTrue(PlayerMarkets.TryGetMarket(data, out PlayerMarkets.Market market));
+        Assert.AreEqual(Market, market.PlayfieldId);
+        Assert.AreEqual(unchecked((int)MarketDoor), market.EntranceDoor);
+
+        DestinationsCatalog.Instance.ConfigureRoot(data.RootPath);
+        using var outside = PlayfieldWorldSimulation.Create(Pf655, data.GetPlayfieldGeometry(Pf655),
+            data.GetPlayfieldMetaData(Pf655), DestinationsCatalog.Instance, data, new Logger());
+        var at = new AORebirth.Core.Vector.Vector3(display!.Position.X, display.Position.Y, display.Position.Z);
+        Assert.IsTrue(outside.TryResolveZoneCrossing(display.Position.X, display.Position.Z, at, new HashSet<int>(), default, out ZoneCrossing entry),
+            "walking into the Phasefront Display crosses");
+        Assert.AreEqual(Market, entry.DestPlayfieldId);
+        Assert.IsTrue(entry.Trigger.RecordsReturn, "the crossing records the way back");
+
+        using var inside = PlayfieldWorldSimulation.Create(Market, data.GetPlayfieldGeometry(Market),
+            data.GetPlayfieldMetaData(Market), DestinationsCatalog.Instance, data, new Logger());
+        inside.RegisterExitProxyDoor(unchecked((int)MarketDoor));
+        var atDoor = new AORebirth.Core.Vector.Vector3(door!.Position.X, door.Position.Y, door.Position.Z);
+        var cameIn = new ProxyReturn { PlayfieldId = Pf655, DoorInstance = unchecked((int)PhasefrontDisplay) };
+        Assert.IsTrue(inside.TryResolveZoneCrossing(door.Position.X, door.Position.Z, atDoor, new HashSet<int>(), cameIn, out ZoneCrossing exit),
+            "walking out of the market's door crosses");
+        Assert.AreEqual(Pf655, exit.DestPlayfieldId);
+        double fromDisplay = Distance(exit.Landing, display.Position.X, display.Position.Z);
+        Assert.IsTrue(fromDisplay is > 1 and < 10, "lands in front of the display: " + fromDisplay);
+    }
+
     static double Distance(AORebirth.Core.Vector.Vector3 landing, float x, float z)
         => Math.Sqrt((landing.x - x) * (landing.x - x) + (landing.z - z) * (landing.z - z));
 

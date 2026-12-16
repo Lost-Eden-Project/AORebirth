@@ -1,0 +1,1 @@
+- Changed: The Grid's Exit to Controller no longer offers your organization's Shadowlands tower fields. Step into the Grid beam in any Shadowlands garden to travel to them instead.

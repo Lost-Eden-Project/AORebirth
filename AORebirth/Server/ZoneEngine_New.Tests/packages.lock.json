@@ -117,15 +117,15 @@
       },
       "LostEden.Protocol": {
         "type": "Transitive",
-        "resolved": "0.5.5",
-        "contentHash": "efkuVRCxyEfnFu2Ivw+KlsfK7jgDliqM3P0fnALzQ20W/tyZJ52PervgVSnmGesYenL5YBOo1UvSvEipB5x6Yg=="
+        "resolved": "0.5.9",
+        "contentHash": "tdUwrsar+DNQO2iK3YOBQhcY9fKu0rRldk86kZpodIuM3Kr3uqESTheSgfT5N4A9Xao7SE15vhn6dL2Q7vJNMw=="
       },
       "LostEden.Protocol.Extensions": {
         "type": "Transitive",
-        "resolved": "0.5.5",
-        "contentHash": "5AS7Am1sgM11xdVyGmWZDoYi6edCA3gU07cb5zrsCwdOGYOzl5ruusFk88Xy1al/9uOIBp/LlZjvquUsi67DDA==",
+        "resolved": "0.5.9",
+        "contentHash": "7sMiLuL6W5QUjBrtDBbgbbQ1AypIMbIhNRSspQvIgBJo9Ou3F5+MeYwdz5NckaYu+2REURiQHkmMK+kJywFzoA==",
         "dependencies": {
-          "LostEden.Protocol": "0.5.5"
+          "LostEden.Protocol": "0.5.9"
         }
       },
       "MathNet.Numerics": {
@@ -500,8 +500,8 @@
           "Dapper": "[2.1.66, )",
           "DotNetZip": "[1.16.0, )",
           "GroveGames.BehaviourTree": "[1.1.1, )",
-          "LostEden.Protocol": "[0.5.5, )",
-          "LostEden.Protocol.Extensions": "[0.5.5, )",
+          "LostEden.Protocol": "[0.5.9, )",
+          "LostEden.Protocol.Extensions": "[0.5.9, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.0, )",
           "ModelContextProtocol.AspNetCore": "[2.2.0, )",
           "MsgPack.Cli": "[1.0.1, )",

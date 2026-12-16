@@ -184,6 +184,10 @@ namespace ZoneEngine_New.Core.Loot
                     });
             }
 
+            // The rollers keep the corpse's loot rights if the team breaks up: a roll released as free loot stays theirs.
+            if (opened > 0 && source is Corpse corpse)
+                corpse.ShareLootRights(rollers);
+
             if (opened > 0)
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,
                     "Need or Greed {0}={1} team={2} rolls={3} rollers={4}", source is Chest ? "chest" : "corpse",
@@ -296,6 +300,7 @@ namespace ZoneEngine_New.Core.Loot
 
             Player? winner = null;
             LootRollEntry won = default;
+            var couldNotTake = new List<string>();
             if (inCorpse)
             {
                 // Need before Greed, then the higher roll; equal rolls go to whoever answered first.
@@ -311,6 +316,7 @@ namespace ZoneEngine_New.Core.Loot
                         won = candidate;
                         break;
                     }
+                    couldNotTake.Add(NameIn(roll, candidate.CharacterId));
                 }
             }
 
@@ -327,8 +333,12 @@ namespace ZoneEngine_New.Core.Loot
             else
             {
                 // Nobody wanted it, or nobody who wanted it could take it: it is ordinary loot in the corpse or chest now.
+                // Bug 1088: say who wanted it and could not take it (their own feedback said why), not that nobody won.
                 Release(roll);
-                text = string.Format(CultureInfo.InvariantCulture, "Nobody won {0}; it is free to loot.", roll.ItemName);
+                text = couldNotTake.Count == 0
+                    ? string.Format(CultureInfo.InvariantCulture, "Nobody won {0}; it is free to loot.", roll.ItemName)
+                    : string.Format(CultureInfo.InvariantCulture, "{0} could not take {1}; it is free to loot.",
+                        string.Join(", ", couldNotTake), roll.ItemName);
             }
 
             var result = new LootRollResultMessage

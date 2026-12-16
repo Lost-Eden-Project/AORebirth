@@ -842,7 +842,7 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// Whether a grant at a shadowlevel pays anything: a daily XP reward always; otherwise only an NPC kill (not quests,
         /// missions, tradeskills or door picks), only on a Shadowlands playfield ("No Shadowknowledge is learned! You are not in the Shadowlands!"),
-        /// and only with some standing with the side the kill serves ("You need to increase your faction standing with %s
+        /// and only with some standing with the player's own side's faction ("You need to increase your faction standing with %s
         /// to gain Shadow Knowledge.", as live sent it at level 200 with none, capture 2026-11-29T05:59:06Z).
         /// </summary>
         bool CanEarnShadowKnowledge(XpSource source, int percent, int factionStat)
@@ -1502,11 +1502,11 @@ namespace ZoneEngine_New.Core.Entities
                     using var kill = Modules.StatChangeScope.Default(AORebirth.Modules.Events.StatChangeReason.Kill,
                         KillSource(victim, recipients[r], killer));
 
-                    // At a shadowlevel the kill pays SK scaled by the recipient's standing with the side it serves.
+                    // At a shadowlevel the kill pays SK scaled by the recipient's standing with their own side's faction.
                     int skPercent = 100;
                     int skFaction = 0;
                     if (recipients[r].Stats.GetOrOne(CharacterStat.Level) >= ShadowLevelStart && factionRules != null)
-                        skPercent = Factions.KillFaction.ShadowKnowledgePercent(factionRules, this, recipients[r], out skFaction);
+                        skPercent = Factions.KillFaction.ShadowKnowledgePercent(factionRules, recipients[r], out skFaction);
 
                     if (IsGreyFor(recipients[r], victimLevel, gameData))
                     {

@@ -168,8 +168,15 @@ namespace ZoneEngine_New.Core.PlayerShops
         {
             var token = new PlayerShopWriteToken(actor, onStored);
             _pending.Add(token);
+            WritesQueued++;
             return token;
         }
+
+        /// <summary>Writes ever tracked: an action that moved it changed the shop, one that did not changed nothing.</summary>
+        internal int WritesQueued { get; private set; }
+
+        /// <summary>When the owner may rename it again (Unix milliseconds); 0 before its first rename.</summary>
+        internal long RenameAllowedAtMs { get; set; }
 
         internal void Untrack(PlayerShopWriteToken token) => _pending.Remove(token);
 

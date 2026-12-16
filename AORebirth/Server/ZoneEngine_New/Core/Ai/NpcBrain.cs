@@ -25,7 +25,10 @@ namespace ZoneEngine_New.Core.Ai
         None = 0,
         Arrived = 1,
         Stuck = 2,
-        Interrupted = 3
+        Interrupted = 3,
+
+        /// <summary>No navmesh route reaches the point from where the NPC stands; the program sees Stuck.</summary>
+        NoRoute = 4
     }
 
     public sealed class NpcBrain
@@ -304,6 +307,14 @@ namespace ZoneEngine_New.Core.Ai
         Vector3? _scriptedAnchor;
         ScriptMoveResult _scriptedResult;
 
+        /// <summary>
+        /// Since when the held scripted walk has planned no route (default while it has one). Diagnostics and tests.
+        /// </summary>
+        internal DateTime ScriptNoRouteSinceUtc { get; set; }
+
+        /// <summary>The last route <see cref="PathTo(Vector3, float?)"/> planned ended under the NPC: nothing to walk.</summary>
+        bool _lastPlanRouteless;
+
         /// <summary>Where a chained leg's route passes first: the end of the leg it took over from.</summary>
         Vector3? _scriptedVia;
 
@@ -370,6 +381,8 @@ namespace ZoneEngine_New.Core.Ai
             _scriptedDirect = direct;
             _scriptedAnchor = _scriptedDestination;
             _scriptedResult = ScriptMoveResult.None;
+            ScriptNoRouteSinceUtc = default;
+            _lastPlanRouteless = false;
         }
 
         /// <summary>
@@ -438,6 +451,39 @@ namespace ZoneEngine_New.Core.Ai
             }
 
             PathTo(destination);
+            WatchScriptedNoRoute();
+        }
+
+        /// <summary>
+        /// A scripted walk whose point no route reaches plans nothing: no path is set or announced, so the stuck clock
+        /// (<see cref="IsStuck"/>) never runs and the program would wait on it for good. After
+        /// <see cref="NpcAiRules.ScriptNoRouteGiveUpSeconds"/> without a route the walk ends as
+        /// <see cref="ScriptMoveResult.NoRoute"/>, which the program reads as Stuck. Rooted, the NPC is only held up.
+        /// </summary>
+        void WatchScriptedNoRoute()
+        {
+            if (_scriptedDestination is null || Npc.Motor.HasPath || !_lastPlanRouteless || Npc.IsRooted)
+            {
+                ScriptNoRouteSinceUtc = default;
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            if (ScriptNoRouteSinceUtc == default)
+            {
+                ScriptNoRouteSinceUtc = now;
+                return;
+            }
+
+            if ((now - ScriptNoRouteSinceUtc).TotalSeconds < NpcAiRules.ScriptNoRouteGiveUpSeconds)
+                return;
+
+            ScriptNoRouteSinceUtc = default;
+            _scriptedDestination = null;
+            _scriptedVia = null;
+            _scriptedResult = ScriptMoveResult.NoRoute;
+            if (Npc.Motor.State == Movement.MovementState.Walk)
+                Npc.Motor.ApplyAction(Movement.MovementAction.SwitchToRun);
         }
 
         /// <summary>Hate, leash or evade took over: the lease is gone; the runner re-requests the walk when free.</summary>
@@ -2209,7 +2255,12 @@ namespace ZoneEngine_New.Core.Ai
             if (PathEndsUnderNpc(
                 new System.Numerics.Vector3((float)start.x, (float)start.y, (float)start.z),
                 new System.Numerics.Vector3((float)routeEnd.x, (float)routeEnd.y, (float)routeEnd.z)))
+            {
+                _lastPlanRouteless = true;
                 return;
+            }
+
+            _lastPlanRouteless = false;
 
             // A direct scripted leg is one straight line with nothing to re-plan around: the whole leg goes out as one
             // segment (observers get the destination itself), not a lookahead's worth re-sent as the NPC walks.
