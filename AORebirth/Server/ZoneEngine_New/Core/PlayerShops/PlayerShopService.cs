@@ -1517,6 +1517,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// A travel to a shop (<see cref="PlayerMarketTravelMessage"/>), on the player's tick: they go to the market copy
         /// that holds it, landing at the market's entrance door, and walking out of that door brings them back in front
         /// of this terminal (the way back is the terminal's playfield and instance).
+        /// The answer to a travel that went names the shop's terminal in that copy.
         /// </summary>
         public void Travel(Player player, PlayerMarketTravelMessage message)
         {
@@ -1524,7 +1525,11 @@ namespace ZoneEngine_New.Core.PlayerShops
             ArgumentNullException.ThrowIfNull(message);
             if (!TryGetMarketTerminal(player, message.Terminal, out PlayerMarketTerminal terminal))
                 return;
-            ReplyMarket(player, terminal, PlayerMarketAction.Travel, TryTravel(player, terminal, message.ShopId));
+            PlayerMarketResult result = TryTravel(player, terminal, message.ShopId);
+            Identity shopTerminal = result == PlayerMarketResult.Done && _byId.TryGetValue(message.ShopId, out PlayerShop? shop)
+                ? new Identity { Type = PlayerShopTerminal.TerminalType, Instance = shop.TerminalInstance }
+                : default;
+            ReplyMarket(player, terminal, PlayerMarketAction.Travel, result, shopTerminal);
         }
 
         PlayerMarketResult TryTravel(Player player, PlayerMarketTerminal terminal, int shopId)
@@ -1599,13 +1604,16 @@ namespace ZoneEngine_New.Core.PlayerShops
             return result;
         }
 
-        static void ReplyMarket(Player player, PlayerMarketTerminal terminal, PlayerMarketAction action, PlayerMarketResult result)
+        /// <summary><paramref name="shopTerminal"/>: for a travel that went, the shop's terminal in its market copy.</summary>
+        static void ReplyMarket(Player player, PlayerMarketTerminal terminal, PlayerMarketAction action, PlayerMarketResult result,
+            Identity shopTerminal = default)
             => player.Session?.Send(new PlayerMarketResultMessage
             {
                 Identity = player.Identity,
                 Terminal = terminal.Identity,
                 Action = action,
-                Result = result
+                Result = result,
+                ShopTerminal = shopTerminal
             });
 
 
