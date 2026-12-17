@@ -741,6 +741,7 @@ namespace ZoneEngine_New.Core.World
         /// <summary>The module handoff hook's answer for a login handoff to this zone; admit when there is no hook.</summary>
         AdmitClientReply AdmitClient(AdmitClient request)
         {
+            LoginClientVersions.Remember(request.CharacterId, request.ClientVersion);
             AORebirth.Modules.Network.HandoffDecision decision = _modules?.DecideHandoff(
                     new AORebirth.Modules.Network.HandoffRequest(request.Account, request.CharacterId, request.ClientVersion))
                 ?? AORebirth.Modules.Network.HandoffDecision.Admit();

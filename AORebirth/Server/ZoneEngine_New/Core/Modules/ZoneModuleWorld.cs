@@ -113,7 +113,8 @@ namespace ZoneEngine_New.Core.Modules
                 CharacterId = characterId,
                 AccountName = session.AccountName,
                 RemoteAddress = session.RemoteAddress()?.ToString() ?? string.Empty,
-                ConnectedAtUtc = session.ConnectedAtUtc
+                ConnectedAtUtc = session.ConnectedAtUtc,
+                ClientVersion = ZoneEngine_New.Core.World.LoginClientVersions.For(characterId)
             };
         }
 

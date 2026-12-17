@@ -88,6 +88,14 @@ namespace AORebirth.Modules.World
 
         /// <summary>When this connection was accepted (a zone change opens a new one).</summary>
         public DateTime ConnectedAtUtc { get; init; }
+
+        /// <summary>
+        /// The version string the character's client sent at login, NULs trimmed (module API 1.24). The Lost Eden client
+        /// ends it with <c>_LE&lt;n&gt;</c>. Empty when unknown: the zone learns it from World's login handoff, which World
+        /// only sends to a zone with a module handoff hook, and a character who reached this zone another way (a zone
+        /// swap's transfer) has none until their next login.
+        /// </summary>
+        public string ClientVersion { get; init; } = string.Empty;
     }
 
     /// <summary>An entity identity: the AO identity type (50000 for characters) and instance.</summary>
