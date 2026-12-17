@@ -222,7 +222,11 @@ namespace ZoneEngine_New.Core.Nanos
         public IReadOnlyList<ItemSpell> TerminateSpells
             => SpellList.TryGetValue(EventType.OnTerminate, out List<ItemSpell>? spells) ? spells : [];
 
-        public static Buff Create(NanoSpell spell, Identity source, int nanoInstance, DateTime nowUtc)
+        /// <param name="untilRemoved">
+        /// The entry ignores its TimeExist and lasts until something removes it (an NPC's death for a
+        /// <see cref="NanoSpell.LastsUntilNpcDeath"/> nano).
+        /// </param>
+        public static Buff Create(NanoSpell spell, Identity source, int nanoInstance, DateTime nowUtc, bool untilRemoved = false)
         {
             ArgumentNullException.ThrowIfNull(spell);
 
@@ -232,7 +236,8 @@ namespace ZoneEngine_New.Core.Nanos
                     "Nano " + spell.Id + " is not a buff and cannot occupy NCU.");
             }
 
-            var buff = new Buff(spell, source, nanoInstance, nowUtc.AddMilliseconds(ClampedDuration(spell) * 10L));
+            int duration = untilRemoved ? MaxDurationCentiseconds : ClampedDuration(spell);
+            var buff = new Buff(spell, source, nanoInstance, nowUtc.AddMilliseconds(duration * 10L));
             // The land runs the initial hit.
             buff.SchedulePeriodic(nowUtc, nowUtc, hitsAlreadyDone: 1);
             return buff;

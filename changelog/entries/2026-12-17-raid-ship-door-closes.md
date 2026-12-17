@@ -1,0 +1,1 @@
+- Changed: When a city raid ship's boss dies, the ship's door on the city closes at once and nobody else can board. Players already inside can still loot, take the Exit Portal or the exit door, and come out at the ship's landing.

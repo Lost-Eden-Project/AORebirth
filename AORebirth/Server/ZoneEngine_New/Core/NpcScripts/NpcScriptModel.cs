@@ -220,7 +220,13 @@ public enum ScriptOpCode : byte
     /// <see cref="ScriptOp.None"/>: the NPC's own position) that stands C seconds. Only when the raid group has at least
     /// D members on the playfield. Does not block.
     /// </summary>
-    OpenRaidShip
+    OpenRaidShip,
+
+    /// <summary>
+    /// Ends the city raid ship whose dungeon this NPC stands in (<see cref="Cities.CityRaidShipService.Close"/>): its door
+    /// comes off the city and nobody boards any more; players inside stay. Nothing outside a raid ship. Does not block.
+    /// </summary>
+    CloseRaidShip
 }
 
 /// <summary>Whom an <see cref="ScriptOpCode.Aggro"/> op attacks first.</summary>

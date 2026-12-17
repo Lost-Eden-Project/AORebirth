@@ -1,0 +1,6 @@
+- Fixed: Pyramid of Home's Energy Vortexes and Gateways now let raid members through and tell anyone not in a raid that they must be in one.
+- Fixed: The Altar of Purification now cleanses Festering Skin and Call of Rust from players who step onto it during Azdaja the Joyous.
+- Fixed: Each Pyramid of Home boss now opens its Energy Vortex when it dies, instead of a few seconds after it appears, and the Nameless One's death brings Phobettor.
+- Fixed: Hiisi Berserkers' Aggressive Parasites now makes its target turn and attack the Berserker.
+- Fixed: Leading Phobettor into an Unstable Rift now shatters his Mirror of the Xan.
+- Fixed: Kanura's Deserter Remover, Wake Up, Freedom and other items that remove an effect now remove it.

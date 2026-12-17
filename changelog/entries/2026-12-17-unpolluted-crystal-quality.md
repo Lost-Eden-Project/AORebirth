@@ -1,0 +1,1 @@
+- Fixed: Items that turn into another item when used, such as a charged Unpolluted Crystal, give it at exactly their own quality again, instead of at a random quality up to a quarter below it.

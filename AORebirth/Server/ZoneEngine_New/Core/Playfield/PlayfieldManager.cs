@@ -98,11 +98,13 @@ namespace ZoneEngine_New.Core.Playfield
             ZoneEngine_New.Core.Cities.CityService? cities = null,
             ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null,
             ZoneEngine_New.Core.LandControl.LandControlService? landControl = null,
-            TeamPlayfieldCatalog? teamPlayfields = null)
+            TeamPlayfieldCatalog? teamPlayfields = null,
+            ZoneEngine_New.Core.Cities.CityRaidShipService? raidShips = null)
         {
             World = world;
             TeamPlayfields = teamPlayfields;
             Cities = cities;
+            RaidShips = raidShips;
             LandControl = landControl;
             PlayerShops = playerShops;
             Summons = summons;
@@ -194,6 +196,12 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>Org cities (city controllers, houses), forwarded into every playfield container.</summary>
         public ZoneEngine_New.Core.Cities.CityService? Cities { get; }
+
+        /// <summary>
+        /// City raid ships, forwarded into every playfield container: a won raid's director opens its ship from the city
+        /// playfield, the ship's door is used there, and the ship's own boss closes it from inside the ship.
+        /// </summary>
+        public ZoneEngine_New.Core.Cities.CityRaidShipService? RaidShips { get; }
 
         /// <summary>Notum Wars land control (tower planting, sites, gas), forwarded into every playfield container.</summary>
         public ZoneEngine_New.Core.LandControl.LandControlService? LandControl { get; }

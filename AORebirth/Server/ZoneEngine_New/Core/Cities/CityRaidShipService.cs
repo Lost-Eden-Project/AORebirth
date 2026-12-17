@@ -33,7 +33,9 @@ namespace ZoneEngine_New.Core.Cities
     /// 382, Alien ACG (dng)) with a boss floor. The ship is a mission dungeon with no quest behind it: its parameters are
     /// planned once when the door opens (Missions.json names its layout, population and chests), it is built on the first
     /// entry and rebuilt from the same seed if it was released, and only the raid group the door opened for may enter.
-    /// Ships live in memory: a restart closes every door, and a login inside a ship that is gone comes out at its door.
+    /// The door goes when its lifetime ends, or at once when the ship's boss dies (NPC script CloseRaidShip): the run is
+    /// over, so nobody boards any more, while those inside finish and walk out. Ships live in memory: a restart closes
+    /// every door, and a login inside a ship that is gone comes out at its door.
     /// </summary>
     public sealed class CityRaidShipService : IDisposable
     {
@@ -64,9 +66,19 @@ namespace ZoneEngine_New.Core.Cities
             public required HashSet<int> Roster { get; init; }
             public required int CityPlayfield { get; init; }
             public required Identity Door { get; init; }
+            /// <summary>
+            /// When the door's lifetime ends. A ship closed before then (<see cref="Closed"/>) is still remembered until
+            /// this, so a login inside it still comes out at its landing.
+            /// </summary>
             public required long ExpiresAtUtcTicks { get; init; }
 
             public int DoorRemoved;
+
+            /// <summary>1 once the ship is over before its time (its boss died): nobody boards any more.</summary>
+            public int Closed;
+
+            /// <summary>Whether the door still takes the raid group in: not closed and its lifetime not over.</summary>
+            public bool IsOpen(long nowUtcTicks) => Volatile.Read(ref Closed) == 0 && ExpiresAtUtcTicks > nowUtcTicks;
         }
 
         readonly DungeonLayoutGenerator _layouts;
@@ -172,15 +184,27 @@ namespace ZoneEngine_New.Core.Cities
 
             // The captured door stood open (Flags 0x80081401: the template's 0x80081001 and the open bit), unturned.
             int flags = doorTemplate.Stats.TryGetValue(CharacterStat.Flags, out int baseFlags) ? baseFlags : 0;
-            var door = new Door(doorIdentity, DoorTemplate, (flags & ~Door.LockedFlag) | Door.OpenFlag, roomLink: 0)
+            StandDoor(city, doorIdentity, (flags & ~Door.LockedFlag) | Door.OpenFlag, at, roster, questId, parameters, entrance, doorLifetime);
+            return null;
+        }
+
+        /// <summary>
+        /// The planned ship's door stands on <paramref name="city"/> at <paramref name="at"/> for
+        /// <paramref name="doorLifetime"/>, and <paramref name="roster"/> may enter it. Runs on the city's tick.
+        /// </summary>
+        internal void StandDoor(PlayfieldInstance city, Identity doorIdentity, int doorFlags, Vector3 at, IReadOnlyCollection<int> roster,
+            string questId, QuestDungeonParameters parameters, MissionEntrancePlacement entrance, TimeSpan doorLifetime)
+        {
+            var door = new Door(doorIdentity, DoorTemplate, doorFlags, roomLink: 0)
             {
                 Playfield = city,
                 Position = at,
                 Rotation = new AORebirth.Core.Vector.Quaternion(0, 0, 0, 1)
             };
-            registry.Register(door);
+            city.GetRequiredService<DynelRegistry>().Register(door);
             city.GetRequiredService<PlayfieldLocality>().RegisterDynel(door);
 
+            int dungeonPlayfield = parameters.DungeonPlayfield;
             var ship = new Ship
             {
                 QuestId = questId,
@@ -198,9 +222,8 @@ namespace ZoneEngine_New.Core.Cities
                 _stepInArmed[member] = 0;
             _logger.Info(string.Format(CultureInfo.InvariantCulture,
                 "City raid ship opened city={0} door={1} at ({2:0.#}, {3:0.#}, {4:0.#}) dungeon={5} level={6} floors={7} size={8} roster={9} lifetime={10:0}s",
-                city.Identity.Instance, doorIdentity.Instance, at.xf, at.yf, at.zf, dungeonPlayfield, quality,
+                city.Identity.Instance, doorIdentity.Instance, at.xf, at.yf, at.zf, dungeonPlayfield, parameters.Quality,
                 parameters.LayoutPlan?.FloorCount, parameters.LayoutPlan?.FloorSize, string.Join(",", roster), doorLifetime.TotalSeconds));
-            return null;
         }
 
         /// <summary>
@@ -223,7 +246,7 @@ namespace ZoneEngine_New.Core.Cities
                 if (dx * dx + dz * dz > EntryHorizontalRange * EntryHorizontalRange
                     || Math.Abs(player.Position.yf - ship.Entrance.LocalY) > EntryVerticalRange)
                     return true;
-                if (ship.ExpiresAtUtcTicks <= DateTime.UtcNow.Ticks)
+                if (!ship.IsOpen(DateTime.UtcNow.Ticks))
                 {
                     SendText(player, "The alien ship has left.");
                     return true;
@@ -331,7 +354,7 @@ namespace ZoneEngine_New.Core.Cities
 
                 foreach (Ship ship in _byDoor.Values)
                 {
-                    if (ship.ExpiresAtUtcTicks <= now || Volatile.Read(ref ship.DoorRemoved) != 0
+                    if (!ship.IsOpen(now) || Volatile.Read(ref ship.DoorRemoved) != 0
                         || !playfields.TryGet(ship.CityPlayfield, out PlayfieldInstance? city) || city == null)
                         continue;
                     city.Dispatch(() =>
@@ -370,14 +393,15 @@ namespace ZoneEngine_New.Core.Cities
 
         /// <summary>
         /// Login inside a ship's dungeon id that is not live here (QuestDungeonService asks): the ship rebuilt from its
-        /// seed while its door still stands, else in front of its door. Null when the id is not a ship's.
+        /// seed while its door still stands, else in front of its door. A closed ship is never rebuilt (that would bring
+        /// its boss back). Null when the id is not a ship's.
         /// </summary>
         (PlayfieldInstance Playfield, Vector3? Position, PlayfieldAdmission? Admission)? ResolveLogin(int storedPlayfield)
         {
             if (!_byDungeon.TryGetValue(storedPlayfield, out Ship? ship))
                 return null;
             PlayfieldManager playfields = _playfields.Value;
-            if (ship.ExpiresAtUtcTicks > DateTime.UtcNow.Ticks)
+            if (ship.IsOpen(DateTime.UtcNow.Ticks))
             {
                 try
                 {
@@ -418,15 +442,41 @@ namespace ZoneEngine_New.Core.Cities
                     "dungeon {0} city {1} door at ({2:0}, {3:0}, {4:0}) level {5} floors {6} team {7} {8} {9}",
                     ship.Parameters.DungeonPlayfield, ship.CityPlayfield, ship.Entrance.LocalX, ship.Entrance.LocalY, ship.Entrance.LocalZ,
                     ship.Parameters.Quality, ship.Parameters.LayoutPlan?.FloorCount, ship.Roster.Count,
-                    ship.ExpiresAtUtcTicks > now ? ((ship.ExpiresAtUtcTicks - now) / TimeSpan.TicksPerMinute) + " min left" : "door gone",
+                    ship.IsOpen(now) ? ((ship.ExpiresAtUtcTicks - now) / TimeSpan.TicksPerMinute) + " min left"
+                        : Volatile.Read(ref ship.Closed) != 0 ? "closed, door gone" : "door gone",
                     live ? "live" : "not built"));
             }
             return lines;
         }
 
         /// <summary>
-        /// Takes down the doors of ships whose time is up, and forgets a ship once its door is gone and its dungeon is not
-        /// live (an occupied one keeps running until its last player leaves and the empty-dungeon sweep releases it).
+        /// The ship whose dungeon is <paramref name="dungeonPlayfield"/> is over before its time (NPC script CloseRaidShip:
+        /// its boss died): its door comes off the city at once and nobody boards any more, not even by a login rebuilding
+        /// it. Players inside are left where they are and leave by its exits to its landing as before. False when the id
+        /// is not an open ship's here.
+        /// </summary>
+        public bool Close(int dungeonPlayfield, string reason)
+        {
+            if (!_byDungeon.TryGetValue(dungeonPlayfield, out Ship? ship) || Interlocked.Exchange(ref ship.Closed, 1) != 0)
+                return false;
+            _logger.Info(string.Format(CultureInfo.InvariantCulture, "City raid ship closed city={0} door={1} dungeon={2}: {3}",
+                ship.CityPlayfield, ship.Door.Instance, dungeonPlayfield, reason));
+            TakeDownDoor(ship, _playfields.Value);
+            return true;
+        }
+
+        /// <summary>Takes the ship's door off its city, on the city's tick; once only.</summary>
+        static void TakeDownDoor(Ship ship, PlayfieldManager playfields)
+        {
+            if (Interlocked.Exchange(ref ship.DoorRemoved, 1) == 0
+                && playfields.TryGet(ship.CityPlayfield, out PlayfieldInstance? city) && city != null)
+                city.Dispatch(() => RemoveDoor(city, ship.Door));
+        }
+
+        /// <summary>
+        /// Takes down the doors of ships whose time is up, and forgets a ship once its time is up and its dungeon is not
+        /// live (an occupied one keeps running until its last player leaves and the empty-dungeon sweep releases it). A
+        /// closed ship is remembered until its time is up, so a login inside it still comes out at its landing.
         /// </summary>
         void Sweep()
         {
@@ -441,12 +491,10 @@ namespace ZoneEngine_New.Core.Cities
                 PlayfieldManager playfields = _playfields.Value;
                 foreach (Ship ship in _byDungeon.Values.ToArray())
                 {
-                    if (ship.ExpiresAtUtcTicks > now)
+                    if (ship.IsOpen(now))
                         continue;
-                    if (Interlocked.Exchange(ref ship.DoorRemoved, 1) == 0
-                        && playfields.TryGet(ship.CityPlayfield, out PlayfieldInstance? city) && city != null)
-                        city.Dispatch(() => RemoveDoor(city, ship.Door));
-                    if (!playfields.TryGetQuestDungeon(ship.Parameters.DungeonPlayfield, out _))
+                    TakeDownDoor(ship, playfields);
+                    if (ship.ExpiresAtUtcTicks <= now && !playfields.TryGetQuestDungeon(ship.Parameters.DungeonPlayfield, out _))
                     {
                         _byDungeon.TryRemove(ship.Parameters.DungeonPlayfield, out _);
                         _byDoor.TryRemove(ship.Door.Instance, out _);

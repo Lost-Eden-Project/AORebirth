@@ -28,9 +28,19 @@ namespace ZoneEngine_New.Core.Cities
         public void OpenRaidShip(NpcCharacter director, Vector3 at, string mission, TimeSpan doorLifetime, int minMembers)
         {
             ArgumentNullException.ThrowIfNull(director);
-            if (director.Playfield is not PlayfieldInstance playfield
-                || !_raidInitiators.TryGetValue(director.Identity.Instance, out int initiatorId))
+            if (director.Playfield is not PlayfieldInstance playfield)
+            {
+                _logger.Warn("City raid ship not opened director=" + director.Identity.Instance + ": the director is on no playfield");
                 return;
+            }
+
+            if (!_raidInitiators.TryGetValue(director.Identity.Instance, out int initiatorId))
+            {
+                _logger.Warn(string.Format(CultureInfo.InvariantCulture,
+                    "City raid ship not opened director={0} playfield={1}: no raid of this director is running (not started by a raid, or stopped)",
+                    director.Identity.Instance, playfield.Identity.Instance));
+                return;
+            }
 
             var roster = new List<int>();
             int highest = 0, levelSum = 0;
@@ -61,7 +71,12 @@ namespace ZoneEngine_New.Core.Cities
             int average = (int)Math.Round(levelSum / (double)roster.Count, MidpointRounding.AwayFromZero);
             int shipLevel = Math.Max(average, (int)Math.Round(highest * RaidShipFloorPercentOfHighest / 100.0, MidpointRounding.AwayFromZero));
             if (playfield.GetService<CityRaidShipService>() is not { } ships)
+            {
+                _logger.Warn(string.Format(CultureInfo.InvariantCulture,
+                    "City raid ship not opened director={0} playfield={1}: the playfield has no raid ship service",
+                    director.Identity.Instance, playfield.Identity.Instance));
                 return;
+            }
             string? refused = ships.Open(playfield, at, roster, shipLevel, mission, doorLifetime);
             if (refused != null)
                 _logger.Warn("City raid ship not opened director=" + director.Identity.Instance + ": " + refused);

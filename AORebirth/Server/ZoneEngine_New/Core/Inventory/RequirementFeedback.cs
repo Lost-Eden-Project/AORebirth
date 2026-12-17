@@ -309,6 +309,7 @@ namespace ZoneEngine_New.Core.Inventory
                 Operator.IsPetOverEquipped => "needs an over-equipped pet",
                 Operator.MustAlliedCombat => "an ally must be in combat",
                 Operator.MustNotAlliedCombat => "no ally may be in combat",
+                Operator.MustBeInRaid => "must be in a raid",
                 Operator.NeedFreeInventorySlots => "needs " + Math.Max(requirement.Value, 1).ToString(CultureInfo.InvariantCulture)
                     + " free inventory slot(s)",
                 _ => null

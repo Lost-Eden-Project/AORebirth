@@ -266,6 +266,12 @@ namespace AORebirth.Enums
         MustBeCastersPet = 118,
 
         /// <summary>
+        /// The character's team is a raid (client "MustBeInRaid"; FullCharacter InRaid). Every Pyramid of Home Energy
+        /// Vortex (302883) needs it to use, and the 8030 Gateway 302806 says "You must be in a raid." without it.
+        /// </summary>
+        MustBeInRaid = 121,
+
+        /// <summary>
         /// The user can teleport now (client ConvertCriteria "MustBeAbleToTeleport", Gamecode.dll FUN_100588c4). On the
         /// ToUse of teleport nanos (Fixer grid 142712, NT teleports 227421), breed/gender changes and recall beacons.
         /// </summary>

@@ -514,6 +514,13 @@ public sealed class NpcScriptCompiler
                 CompileOpenRaidShip(value, ctx);
                 return;
 
+            case "CloseRaidShip":
+                if (value.ValueKind != JsonValueKind.True)
+                    ctx.Error("CloseRaidShip takes true");
+                else
+                    ctx.Ops.Add(new ScriptOp(ScriptOpCode.CloseRaidShip));
+                return;
+
             case "CompleteQuest":
                 CompileCompleteQuest(value, ctx);
                 return;

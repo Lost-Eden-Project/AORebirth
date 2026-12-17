@@ -354,6 +354,13 @@ namespace ZoneEngine_New.Core.Teams
                     : null;
         }
 
+        /// <summary>The player's team is a raid: what FullCharacter InRaid carries and requirement operator 121 tests.</summary>
+        public bool IsInRaid(Player player)
+        {
+            lock (_sync)
+                return Owns(player) && _membership.TryGetValue(player.Identity.Instance, out Team? team) && team.IsRaid;
+        }
+
         /// <summary>One member of a team roster: name and Side stat (0 neutral, 1 clan, 2 omni) as this instance knows them.</summary>
         public readonly record struct RosterMember(int CharacterId, string Name, int Side);
 

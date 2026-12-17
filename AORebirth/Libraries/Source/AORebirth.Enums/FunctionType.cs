@@ -128,8 +128,17 @@ namespace AORebirth.Enums
         CastNano = 53051,
 
         /// <summary>
+        /// Client "CastBuff", argument the nano id: ends that nano on the row's target (Altar of Purification 302691 takes
+        /// Festering Skin 302677 and Call of Rust 302702 off a player who steps in; Kanura's Deserter Remover 302040). Live
+        /// capture 2026-12-13: only the Buff end comes, no cast.
         /// </summary>
         CastNano2 = 53242,
+
+        /// <summary>
+        /// No arguments: the target stops its fight and attacks the caster (Hiisi Berserker's Aggressive Parasites
+        /// 302838; live capture 2026-12-13: StopFight on the player, then its Attack on the Berserker).
+        /// </summary>
+        AttackCaster = 53241,
 
         /// <summary>
         /// </summary>

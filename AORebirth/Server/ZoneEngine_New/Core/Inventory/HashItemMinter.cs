@@ -173,27 +173,6 @@ namespace ZoneEngine_New.Core.Inventory
         public bool SpansQualities(int lowId, int highId)
             => lowId > 0 && highId > 0 && lowId != highId && CatalogQuality(lowId) != CatalogQuality(highId);
 
-        /// <summary>
-        /// True when a leaf family under <paramref name="hash"/> holds <paramref name="lowId"/> or <paramref name="highId"/>:
-        /// the row gives the item itself at another QL, as the Nano Input Hoods do (Phasing 248813/248814 asks PHNA at its
-        /// own QL + 1, then destroys itself).
-        /// </summary>
-        public bool HashHoldsItem(string hash, int lowId, int highId)
-        {
-            if (string.IsNullOrEmpty(hash))
-                return false;
-
-            LeafRange[] leaves = _leafRanges.GetOrAdd(hash, BuildLeafRanges);
-            for (int i = 0; i < leaves.Length; i++)
-            {
-                int[] ids = leaves[i].Instance.TemplateIds;
-                if (Array.IndexOf(ids, lowId) >= 0 || Array.IndexOf(ids, highId) >= 0)
-                    return true;
-            }
-
-            return false;
-        }
-
         /// <summary>Some leaf family under <paramref name="hash"/> has a QL range overlapping <paramref name="min"/>..<paramref name="max"/>.</summary>
         bool HasFamilyInWindow(string hash, int min, int max)
         {

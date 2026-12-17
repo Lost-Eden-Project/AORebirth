@@ -127,6 +127,15 @@ namespace ZoneEngine_New.Core.Inventory
                     return target is Player teamSummoner && Teams.SummonService.SummonTeam(teamSummoner);
                 case FunctionType.SpawnMonster2:
                     return SpawnMonster2(target, spell);
+                // SpawnMonster2's fields plus Unk151, the heading (The Nameless One's Waking Nightmare 302796 brings
+                // Phobettor IMOL at (107, 50, 163) facing 180).
+                case FunctionType.SpawnMonsterRot:
+                    return SpawnMonster2(target, spell, headingArgument: SpawnMonsterRotHeadingArgument);
+                // Client CastBuff: ends the named nano on the target (Altar of Purification 302691).
+                case FunctionType.CastNano2:
+                    return RemoveNano(target, spell);
+                case FunctionType.AttackCaster:
+                    return source != null && target.ForceAttack(source);
                 case FunctionType.SummonPet:
                     return SummonPet(target, spell, sourceTemplate);
                 case FunctionType.DestroyItem:
@@ -803,17 +812,29 @@ namespace ZoneEngine_New.Core.Inventory
         /// Catalog shape: hash, max QL, min QL (aodb HighItemIdMinQl), then TimeExist, Flags and Rel (below). One row grants
         /// one item from the QL window min..max (<see cref="HashItemMinter.MintSpawnItem"/>; the max scales with the casting
         /// item's QL): a category gives any of its families the window allows, a leaf family its highest QL at or below the
-        /// max. A row of an item with a QL range gives from loot.containerQualityBelowPercent under its QL up to it
-        /// instead (<see cref="SpawnQualityVariance"/>). A player gets it in inventory; an NPC carries it and its corpse drops it alongside the item table loot.
+        /// max. A random-loot row (Flags bit 2) of an item with a QL range gives from loot.containerQualityBelowPercent under
+        /// its QL up to it instead (<see cref="SpawnQualityVariance"/>). A player gets it in inventory; an NPC carries it and its corpse drops it alongside the item table loot.
         /// </summary>
         /// <summary>SpawnItem Flags: the item goes to the user's inventory rather than the world.</summary>
         const int SpawnItemIntoInventory = 1;
+
+        /// <summary>
+        /// SpawnItem Flags: the row is a random loot roll (Soul Capsule 236635, Personal Safe 156696/156695, Collector chests
+        /// 286438: 3). Without it the row gives a fixed item at the QL it asks (Unpolluted Crystal 235298/235299, Nano Input
+        /// Hoods 248813, 248757, 248763: 1).
+        /// </summary>
+        const int SpawnItemRandomLoot = 2;
 
         /// <summary>SpawnItem Flags: RelX/Y/Z is a playfield position, not an offset from the user.</summary>
         const int SpawnItemAbsolutePosition = 4;
 
         /// <summary>SpawnMonster2 Flags: RelX/Y/Z is a playfield position.</summary>
         const int SpawnMonsterAtWorldPosition = 1;
+
+        /// <summary>
+        /// SpawnMonsterRot's Unk151, after Hash, level, TimeExist, Flags, RelX/Y/Z and Unk1-3: the spawn's heading in degrees.
+        /// </summary>
+        const int SpawnMonsterRotHeadingArgument = 10;
 
         internal static bool SpawnItem(Character target, ItemSpell spell, SpellCriteria? criteria)
         {
@@ -832,7 +853,9 @@ namespace ZoneEngine_New.Core.Inventory
             // An items.dat without these arguments keeps the inventory behaviour. The same holds for an NPC user: The
             // Beast's Pandemonium 4 (245412) ends with Energy Vortex EEVR at Flags 0, so it lands on the floor beside it;
             // the inventory case is carried loot its corpse drops.
-            bool intoWorld = spell.TryReadInt(4, out int spawnFlags) && (spawnFlags & SpawnItemIntoInventory) == 0;
+            bool hasFlags = spell.TryReadInt(4, out int spawnFlags);
+            bool intoWorld = hasFlags && (spawnFlags & SpawnItemIntoInventory) == 0;
+            bool randomLoot = hasFlags && (spawnFlags & SpawnItemRandomLoot) != 0;
 
             // A SpawnAll hash makes one item per child branch; any other hash makes one.
             var minted = new List<Item>();
@@ -844,7 +867,7 @@ namespace ZoneEngine_New.Core.Inventory
                 HashItemMinter npcMinter = npc.Playfield.GetRequiredService<HashItemMinter>();
                 npcMinter.MintSpawnItem(
                     hash, minQuality, quality, intoWorld ? ItemSource.Other : ItemSource.Loot, minted,
-                    SpawnQualityVariance(npc.Playfield.GetService<Configuration.GameplaySettings>(), npcMinter, hash, criteria));
+                    SpawnQualityVariance(npc.Playfield.GetService<Configuration.GameplaySettings>(), npcMinter, randomLoot, criteria));
                 bool carriedAny = false;
                 foreach (Item carried in minted)
                 {
@@ -866,7 +889,7 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
 
             HashItemMinter minter = player.Playfield.GetRequiredService<HashItemMinter>();
-            int variance = SpawnQualityVariance(player.Playfield.GetService<Configuration.GameplaySettings>(), minter, hash, criteria);
+            int variance = SpawnQualityVariance(player.Playfield.GetService<Configuration.GameplaySettings>(), minter, randomLoot, criteria);
             minter.MintSpawnItem(hash, minQuality, quality, ItemSource.Other, minted, variance);
             if (minted.Count == 0)
                 return false;
@@ -879,17 +902,16 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// How far below its QL a SpawnItem row may roll (percent), or -1 for the row's own min..max window. A row of an
-        /// item with a QL range (Soul Capsule 236635/238946, Personal Safe 156696/156695: its QL follows the item's) gives
-        /// from loot.containerQualityBelowPercent under the row's QL up to it, never above; a one-id item (the Collector
-        /// chests, constant QL 300) gives any child its window allows. Team request #154. A row whose hash holds the item
-        /// itself (the Nano Input Hoods 248813, 248757, 248763 give themselves at their QL + 1) keeps the row's window, so
-        /// it gives exactly the QL it asks (bug #1070).
+        /// How far below its QL a SpawnItem row may roll (percent), or -1 for the row's own min..max window. A random-loot
+        /// row (<see cref="SpawnItemRandomLoot"/>) of an item with a QL range (Soul Capsule 236635/238946, Personal Safe
+        /// 156696/156695: its QL follows the item's) gives from loot.containerQualityBelowPercent under the row's QL up to
+        /// it, never above; a one-id item (the Collector chests, constant QL 300) gives any child its window allows. Team
+        /// request #154. A fixed row keeps its window, so it gives exactly the QL it asks: the Unpolluted Crystal gives a
+        /// Purified Crystal at its own QL, a Nano Input Hood itself at its QL + 1 (bug #1070).
         /// </summary>
-        static int SpawnQualityVariance(Configuration.GameplaySettings? gameplay, HashItemMinter minter, string hash, SpellCriteria? criteria)
+        static int SpawnQualityVariance(Configuration.GameplaySettings? gameplay, HashItemMinter minter, bool randomLoot, SpellCriteria? criteria)
         {
-            if (criteria?.Subject is not Item subject || !minter.SpansQualities(subject.LowId, subject.HighId)
-                || minter.HashHoldsItem(hash, subject.LowId, subject.HighId))
+            if (!randomLoot || criteria?.Subject is not Item subject || !minter.SpansQualities(subject.LowId, subject.HighId))
                 return -1;
 
             return gameplay?.Loot.ContainerQualityBelowPercent ?? new Configuration.GameplayLoot().ContainerQualityBelowPercent;
@@ -1609,8 +1631,13 @@ namespace ZoneEngine_New.Core.Inventory
         /// RelX, RelY, RelZ. Flags 1 makes Rel a world position: the Sector 7 Strange Device 287902 spawns its Prison Leet
         /// POLT at (17, 1, 13), the Alien Distress Beacon its four 1KSD at the ship's corners (live capture 2026-12-05,
         /// team request #93). Without it they come at the user, as the spider trap's (Flags 0, Rel 0) do.
+        /// <para>
+        /// SpawnMonsterRot (53192) carries the same fields, then Unk1-3 and Unk151 (<paramref name="headingArgument"/>): the
+        /// spawn's heading in degrees on world axes (0, 90, 180, 270 in stock data). Without it the spawn faces as the user
+        /// does.
+        /// </para>
         /// </summary>
-        internal static bool SpawnMonster2(Character target, ItemSpell spell)
+        internal static bool SpawnMonster2(Character target, ItemSpell spell, int headingArgument = -1)
         {
             Playfield? playfield = target.Playfield;
             if (playfield == null)
@@ -1632,12 +1659,19 @@ namespace ZoneEngine_New.Core.Inventory
                 && spell.TryReadInt(4, out int relX) && spell.TryReadInt(5, out int relY) && spell.TryReadInt(6, out int relZ))
                 at = new Vector3(relX, relY, relZ);
 
+            Quaternion heading = target.Rotation;
+            if (headingArgument >= 0 && spell.TryReadInt(headingArgument, out int degrees))
+            {
+                double half = degrees * Math.PI / 360.0;
+                heading = new Quaternion(0, Math.Sin(half), 0, Math.Cos(half));
+            }
+
             try
             {
                 IReadOnlyList<NpcCharacter> spawned = playfield.GetRequiredService<SpawnService>().SpawnBranches(
                     hash,
                     at,
-                    target.Rotation,
+                    heading,
                     level,
                     SpawnSource.ItemSpawn);
                 if (lifetimeSeconds > 0)

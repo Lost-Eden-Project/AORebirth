@@ -51,6 +51,7 @@ public sealed class RequirementFeedbackLineTests
     const int TargetMustBeSitting = 248158311;          // "Target must be sitting on ground in order to perform this action."
     const int TargetIsNotYourPet = 90448100;            // "Target is not your pet."
     const int ProfessionNanodeckRequired = 227798683;   // "This action requires that you are wielding your profession's Nanodeck!"
+    const int StatAtLeast = 147700404;                  // "%s %s is required to be at least %d!"
 
     /// <summary>#890: a stim used on a monster gets the client's "Target must be player character." and no raw stat line.</summary>
     [TestMethod]
@@ -125,6 +126,47 @@ public sealed class RequirementFeedbackLineTests
         Use(recharger, user, teammate);
 
         Assert.AreEqual(0, world.Session(user).Sent.Count);
+    }
+
+    /// <summary>
+    /// #1107: the recharger needs Treatment or First Aid. A sitting user with the Treatment and no First Aid, the kit
+    /// aimed at a selected teammate who stands, is told only that the target must sit: not "Your First Aid is required to
+    /// be at least ...!", a check whose Or passed.
+    /// </summary>
+    [TestMethod]
+    public void ARechargerOnAStandingTeammateNamesOnlyTheSittingNotTheFirstAidTheTreatmentCovers()
+    {
+        ItemTemplate recharger = RealTemplate(HealthAndNanoRecharger);
+        using var world = new World();
+        Player user = world.Player(1, firstAid: 0, treatment: 100);
+        Player teammate = world.Player(2, firstAid: 0);
+        user.Stats.Set(CharacterStat.WaitState, 2, StatDetail.Base);
+        user.SetTarget(teammate.Identity);
+
+        Assert.IsFalse(UseIsAllowed(recharger, user, teammate), "the selected teammate stands");
+        Use(recharger, user, teammate);
+
+        CollectionAssert.AreEqual(new[] { TargetMustBeSitting }, world.FeedbackIds(user));
+        Assert.AreEqual(0, world.PlainLines(user).Length, string.Join(" | ", world.PlainLines(user)));
+    }
+
+    /// <summary>With neither skill, both sides of the Or are named, and a sitting teammate adds nothing.</summary>
+    [TestMethod]
+    public void ARechargerWithNeitherTreatmentNorFirstAidNamesBoth()
+    {
+        ItemTemplate recharger = RealTemplate(HealthAndNanoRecharger);
+        using var world = new World();
+        Player user = world.Player(1, firstAid: 0, treatment: 0);
+        Player teammate = world.Player(2, firstAid: 0);
+        user.Stats.Set(CharacterStat.WaitState, 2, StatDetail.Base);
+        teammate.Stats.Set(CharacterStat.WaitState, 2, StatDetail.Base);
+        user.SetTarget(teammate.Identity);
+
+        Assert.IsFalse(UseIsAllowed(recharger, user, teammate));
+        Use(recharger, user, teammate);
+
+        CollectionAssert.AreEqual(new[] { StatAtLeast, StatAtLeast }, world.FeedbackIds(user), "Treatment and First Aid");
+        Assert.AreEqual(0, world.PlainLines(user).Length, string.Join(" | ", world.PlainLines(user)));
     }
 
     /// <summary>Lines the client has for the remaining checks: a target that must sit, a target that must be your pet.</summary>
@@ -298,8 +340,8 @@ public sealed class RequirementFeedbackLineTests
         /// <summary>The message id of a "~&amp;" formatted text, among the lines these tests expect.</summary>
         static bool TryFormattedId(string message, out int id)
         {
-            foreach (int candidate in new[] { TargetMustBePlayerCharacter, TargetMustBeSitting, TargetIsNotYourPet, ProfessionNanodeckRequired, ClientFeedback.PlainText,
-                         ClientFeedback.CheckItemRequirements })
+            foreach (int candidate in new[] { TargetMustBePlayerCharacter, TargetMustBeSitting, TargetIsNotYourPet, ProfessionNanodeckRequired, StatAtLeast,
+                         ClientFeedback.PlainText, ClientFeedback.CheckItemRequirements })
             {
                 if (message.StartsWith(Head(candidate), StringComparison.Ordinal))
                 {

@@ -359,6 +359,10 @@
             "MinMembers": { "type": "integer", "minimum": 1, "default": 1, "description": "Raid group members on the playfield needed for a ship." }
           }
         },
+        "CloseRaidShip": {
+          "const": true,
+          "description": "The city raid ship this NPC stands in is over (its boss died): the ship's door comes off the city at once and nobody boards any more. Players inside stay, and leave by the ship's exits to its landing as before. Does nothing outside a raid ship. A Death handler may close; it does not block."
+        },
         "CompleteQuest": {
           "type": "object",
           "description": "Completes the Quests.json step Hash, as an NPC turn-in does (reward, mission bit, NextStep given), for every living player of the same playfield instance within Radius metres, edge to edge, who holds it active. Players without the step are left alone. Does not block. A Death handler may complete; any other handler does nothing once the NPC is dead.",

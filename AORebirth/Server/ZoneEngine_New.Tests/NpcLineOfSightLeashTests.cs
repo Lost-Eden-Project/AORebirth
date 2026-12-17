@@ -132,6 +132,39 @@ public sealed class NpcLineOfSightLeashTests
         Assert.IsTrue(decision is BuffApplyDecision.Apply or BuffApplyDecision.Replace, "fixture: the root lands (" + decision + ")");
     }
 
+    /// <summary>
+    /// Players outran a monster: it chased them far past its leash range and only went home after it caught up and
+    /// hit them. A chase in progress resumed every think without checking the leash, which ran only once the chase
+    /// ended in reach of the target.
+    /// </summary>
+    [TestMethod]
+    public void MonsterChasingAPlayerOutOfReachLeashesOnceItPassesTheLeashRange()
+    {
+        using var rig = new Rig();
+        Player player = rig.Player(54, InTheOpen);
+        rig.Npc.Stats.Set(CharacterStat.Health, 400);
+        rig.Brain.AddThreat(player.Identity, 50f);
+
+        rig.Tick();
+        Assert.IsFalse(rig.Brain.IsEvading, "fixture: the chase is on");
+        Assert.AreEqual(player.Identity, rig.Npc.FightingTarget);
+        Assert.IsFalse(rig.Brain.IsInAttackRange(player), "fixture: the player is out of reach, so the chase keeps going");
+
+        // The player keeps running and the monster follows, 82 m from home (past the 70 m indoor leash), the player
+        // still in sight and 20 m ahead, out of its reach.
+        rig.Npc.Position = new Vector3(10, 0, -90);
+        player.Position = new Vector3(10, 0, -110);
+        Assert.IsTrue(rig.Npc.HasLineOfSightTo(player), "fixture: the player is in sight");
+        Assert.IsFalse(rig.Brain.IsInAttackRange(player), "fixture: and still out of reach");
+
+        rig.Tick();
+
+        Assert.IsTrue(rig.Brain.IsEvading, "past its leash range the monster gives up without reaching the player");
+        Assert.IsTrue(rig.Brain.Hate.IsEmpty);
+        Assert.AreEqual(Identity.None, rig.Npc.FightingTarget, "it stops attacking");
+        Assert.AreEqual(1000, rig.Npc.Stats.GetOrZero(CharacterStat.Health), "a leash resets the monster");
+    }
+
     [TestMethod]
     public void MonsterKeepsChasingAPlayerItCanSee()
     {

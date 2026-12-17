@@ -1,0 +1,1 @@
+- Fixed: A kit or item that needs one skill or another (such as Treatment or First Aid on the Health and Nano Recharger) no longer tells you that you lack the skill you don't need when it is refused for another reason.

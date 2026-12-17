@@ -747,6 +747,14 @@ namespace ZoneEngine_New.Core.Ai
                 return;
             }
 
+            // The tree's root Selector resumes a Running branch (a chase still short of its target) without going back to
+            // the leash check before it, so a monster chased a player who outran it far past its leash range and turned
+            // home only once it caught up and hit them. Check the leash every think while there is a fight; when it
+            // fires mid-chase, start the tree over so the leash branch takes over on this think. A pet's tree has no
+            // leash branch.
+            if (Pet == null && !_leashing && !Hate.IsEmpty && ShouldLeash())
+                _tree.Reset();
+
             // A wanderer drops its stroll and runs as soon as it has anything to fight or flee.
             _wanderedThisThink = false;
             _patrolledThisThink = false;

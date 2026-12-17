@@ -1,0 +1,1 @@
+- Fixed: Monsters chasing a player who outruns them now give up and return home once they pass their reset range, instead of following until they land a hit.

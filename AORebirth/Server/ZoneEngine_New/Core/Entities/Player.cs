@@ -355,6 +355,8 @@ namespace ZoneEngine_New.Core.Entities
                 Operator.HasNotWieldedItem => !Inventory.IsEquipped(id, wieldedOnly: true),
                 Operator.MustNotAlliedCombat => !IsAlliedInCombat(),
                 Operator.MustAlliedCombat => IsAlliedInCombat(),
+                // The Pyramid of Home vortexes and gateways: the team this player is in is a raid.
+                Operator.MustBeInRaid => Playfield?.GetService<Teams.TeamService>()?.IsInRaid(this) == true,
                 // The client asks for one free slot when the value is under 2, else for that many.
                 Operator.NeedFreeInventorySlots => Inventory.HasFreeInventorySlots(Math.Max(id, 1)),
                 // The client passes ObtainedItem without looking (Gamecode.dll FUN_100065d8 case 0x6c), so an effect

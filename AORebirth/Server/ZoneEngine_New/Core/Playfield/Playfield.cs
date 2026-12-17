@@ -1023,6 +1023,9 @@ namespace ZoneEngine_New.Core.Playfield
                 services.AddSingleton(_playfieldManager.Summons);
             if (_playfieldManager.Cities != null)
                 services.AddSingleton(_playfieldManager.Cities);
+            // Without it a won raid's ship never opened and using its door did nothing (team request 167).
+            if (_playfieldManager.RaidShips != null)
+                services.AddSingleton(_playfieldManager.RaidShips);
             if (_playfieldManager.LandControl != null)
                 services.AddSingleton(_playfieldManager.LandControl);
             if (_playfieldManager.PlayerShops != null)

@@ -1307,8 +1307,9 @@ namespace ZoneEngine_New.Core.Configuration
         public int QualityVariancePercent { get; init; } = 25;
 
         /// <summary>
-        /// A container with a QL range (Soul Capsule, Personal Safe: its SpawnItem row's QL follows its own) gives an item
-        /// from this percent below the row's QL up to the row's QL, never above it. 0 gives the row's QL only. A one-QL
+        /// A container with a QL range whose SpawnItem row is a random-loot roll (Flags bit 2; Soul Capsule, Personal Safe:
+        /// the row's QL follows its own) gives an item from this percent below the row's QL up to the row's QL, never above
+        /// it. A fixed row (Flags without bit 2: Unpolluted Crystal, Nano Input Hoods) gives exactly the QL it asks. 0 gives the row's QL only. A one-QL
         /// container (the Collector chests) gives any item its row's min..max allows instead. 25 is a placeholder until
         /// measured: retail observations (QL 250 capsules giving 240-250) point to about 5.
         /// </summary>

@@ -88,6 +88,13 @@ public sealed class NpcScriptRunner
     int _suspendedPc;
     WaitKind _suspendedWaiting;
     int _suspendedWaypoint;
+    // What the suspended handler was waiting for, so it resumes with the same wait (team request #168): a Wait's due
+    // time, and a WaitWave's own tag, deadline and cleared state, whatever the interrupting handler waits on.
+    long _suspendedWakeAtMs;
+    int _suspendedWaveTag;
+    long _suspendedWaveDeadlineMs;
+    bool _suspendedWaveCleared;
+    int _suspendedWaveAfterClearMs;
 
     ulong _onceFired;
     ulong _healthFired;
@@ -382,6 +389,11 @@ public sealed class NpcScriptRunner
         _suspendedPc = _pc;
         _suspendedWaiting = _waiting;
         _suspendedWaypoint = _waitWaypoint;
+        _suspendedWakeAtMs = _wakeAtMs;
+        _suspendedWaveTag = _waveTag;
+        _suspendedWaveDeadlineMs = _waveDeadlineMs;
+        _suspendedWaveCleared = _waveCleared;
+        _suspendedWaveAfterClearMs = _waveAfterClearMs;
         if (_waiting == WaitKind.Arrive)
             _npc.Brain?.ScriptReleaseMovement();
         _handler = -1;
@@ -407,7 +419,21 @@ public sealed class NpcScriptRunner
                 _pc--;
             }
 
+            // A Wait ends when it was due, or at once if that passed during the interruption. A WaitWave takes back
+            // its own state and polls now: its deadline and grace are absolute times, so they too run on as they were.
             _wakeAtMs = now;
+            if (_waiting == WaitKind.Delay)
+            {
+                _wakeAtMs = Math.Max(now, _suspendedWakeAtMs);
+            }
+            else if (_waiting == WaitKind.Wave)
+            {
+                _waveTag = _suspendedWaveTag;
+                _waveDeadlineMs = _suspendedWaveDeadlineMs;
+                _waveCleared = _suspendedWaveCleared;
+                _waveAfterClearMs = _suspendedWaveAfterClearMs;
+            }
+
             ArmPendingWake(now);
             return;
         }
@@ -765,6 +791,12 @@ public sealed class NpcScriptRunner
 
                 case ScriptOpCode.OpenRaidShip:
                     DoOpenRaidShip(op);
+                    break;
+
+                case ScriptOpCode.CloseRaidShip:
+                    if (_npc.Playfield is Playfield shipPlayfield)
+                        shipPlayfield.GetService<Cities.CityRaidShipService>()?.Close(shipPlayfield.Identity.Instance,
+                            "closed by " + (_npc.SpawnHash ?? _npc.Name) + " " + _npc.Identity.Instance + (_npc.IsDead ? " at its death" : string.Empty));
                     break;
 
                 case ScriptOpCode.Aggro:
@@ -1165,10 +1197,18 @@ public sealed class NpcScriptRunner
     /// </summary>
     void DoOpenRaidShip(ScriptOp op)
     {
+        // A program runs on its NPC's playfield tick, so a director with no playfield has left it: nothing to open on.
         Playfield? playfield = _npc.Playfield;
-        string? mission = StringValue(op.A);
-        if (playfield == null || string.IsNullOrEmpty(mission))
+        if (playfield == null)
             return;
+        string? mission = StringValue(op.A);
+        if (string.IsNullOrEmpty(mission))
+        {
+            playfield.GetService<Logging.IZoneLogger>()?.Warn("City raid ship not opened director=" + _npc.Identity.Instance
+                + ": program '" + _program.Id + "' names no mission");
+            return;
+        }
+
         Vector3 at = _npc.Position;
         if (VectorValue(op.B) is Vector3 offset)
         {
@@ -1176,7 +1216,14 @@ public sealed class NpcScriptRunner
             at = new Vector3(at.x + turned.x, at.y + turned.y, at.z + turned.z);
         }
 
-        playfield.GetService<Cities.CityService>()?.OpenRaidShip(_npc, at, mission, TimeSpan.FromSeconds(op.C), op.D);
+        if (playfield.GetService<Cities.CityService>() is not { } cities)
+        {
+            playfield.GetService<Logging.IZoneLogger>()?.Warn("City raid ship not opened director=" + _npc.Identity.Instance
+                + " playfield=" + playfield.Identity.Instance + ": the playfield has no city service");
+            return;
+        }
+
+        cities.OpenRaidShip(_npc, at, mission, TimeSpan.FromSeconds(op.C), op.D);
     }
 
     /// <summary>The Set function type (0xCF22): the effect identity type of a SetStat Show.</summary>

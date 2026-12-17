@@ -33,8 +33,9 @@ namespace ZoneEngine_New.Tests;
 /// own QL gave items from QL 1 up, because nearly every row's min QL is 0. A QL 260 Soul Capsule gave a QL 15 spirit. A
 /// container with a QL range (its low and high ids differ in QL) now gives from loot.containerQualityBelowPercent (25) under
 /// the row's QL up to it, never above (retail: QL 250 capsules gave 240-250, QL 300 ones 290-300); a one-id container (the
-/// Collector chests, constant QL 300) still gives any child its window allows. Each test uses the container from the
-/// inventory the way a client Use does.
+/// Collector chests, constant QL 300) still gives any child its window allows. Only a random-loot row (Flags 3, bit 2 set,
+/// as every one of these containers carries) rolls that way; a fixed row (Flags 1: Unpolluted Crystal, Nano Input Hoods)
+/// gives exactly the QL it asks. Each test uses the container from the inventory the way a client Use does.
 /// </summary>
 [TestClass]
 public sealed class SpawnItemQualityRangeTests
@@ -50,6 +51,16 @@ public sealed class SpawnItemQualityRangeTests
     const int BronzeChest = 286438;
     const int HoodLow = 248813;
     const int HoodHigh = 248814;
+    const int UnpollutedCrystalLow = 235298;
+    const int UnpollutedCrystalHigh = 235299;
+    const int PurifiedCrystalLow = 229603;
+    const int PurifiedCrystalHigh = 229604;
+
+    /// <summary>SpawnItem Flags of a random loot roll into the inventory (Soul Capsule, Personal Safe, Collector chests).</summary>
+    const int RandomLootRow = 3;
+
+    /// <summary>SpawnItem Flags of a fixed item into the inventory (Unpolluted Crystal, Nano Input Hoods).</summary>
+    const int FixedRow = 1;
 
     /// <summary>Spirits at one fixed QL each (template id 90000 + QL), as the capsule's 5D6N ladder holds them.</summary>
     static readonly int[] SpiritQualities = [1, 5, 15, 100, 186, 187, 220, 240, 250, 260, 300];
@@ -67,7 +78,7 @@ public sealed class SpawnItemQualityRangeTests
         var seen = new HashSet<int>();
         for (int i = 0; i < Rolls; i++)
         {
-            Item spirit = rig.UseContainer(CapsuleLow, CapsuleHigh, 250, "5D6N", rowQuality: 250);
+            Item spirit = rig.UseContainer(CapsuleLow, CapsuleHigh, 250, "5D6N", rowQuality: 250, RandomLootRow);
             Assert.IsTrue(spirit.Quality is >= 187 and <= 250, "QL 250 capsule gave a QL " + spirit.Quality + " spirit");
             Assert.AreEqual(90000 + spirit.Quality, spirit.LowId, "a spirit comes at its own QL");
             seen.Add(spirit.Quality);
@@ -84,7 +95,7 @@ public sealed class SpawnItemQualityRangeTests
         for (int i = 0; i < Rolls; i++)
         {
             // A QL 100 safe asks its INDI row at QL 80 (low/high pair 30 / 80).
-            Item disc = rig.UseContainer(SafeLow, SafeHigh, 100, "INDI", rowQuality: 80);
+            Item disc = rig.UseContainer(SafeLow, SafeHigh, 100, "INDI", rowQuality: 80, RandomLootRow);
             Assert.IsTrue(disc.Quality is >= 60 and <= 80, "QL 80 safe row gave a QL " + disc.Quality + " disc");
             seen.Add(disc.Quality);
         }
@@ -99,7 +110,7 @@ public sealed class SpawnItemQualityRangeTests
         var seen = new HashSet<int>();
         for (int i = 0; i < Rolls; i++)
         {
-            Item item = rig.UseContainer(BronzeChest, BronzeChest, 1, "7LEH", rowQuality: 300);
+            Item item = rig.UseContainer(BronzeChest, BronzeChest, 1, "7LEH", rowQuality: 300, RandomLootRow);
             seen.Add(item.Quality);
         }
 
@@ -114,7 +125,7 @@ public sealed class SpawnItemQualityRangeTests
         using var rig = new Rig(Catalog("5D6N", low, 90000), SpiritTemplates());
         for (int i = 0; i < 50; i++)
         {
-            Item spirit = rig.UseContainer(CapsuleLow, CapsuleHigh, 250, "5D6N", rowQuality: 250);
+            Item spirit = rig.UseContainer(CapsuleLow, CapsuleHigh, 250, "5D6N", rowQuality: 250, RandomLootRow);
             CollectionAssert.Contains(low, spirit.Quality);
         }
     }
@@ -123,16 +134,52 @@ public sealed class SpawnItemQualityRangeTests
     public void ANanoInputHoodGivesItselfAtExactlyTheQlItsRowAsks()
     {
         // Bug #1070: Phasing Nano Input Hood 248813/248814 (QL 1/220) asks its own family PHNA at its QL + 1, then destroys
-        // itself. The hash holds the hood itself, so the container window does not apply: QL 150 gives QL 151, every time.
+        // itself. Its row is a fixed one (Flags 1), so the container window does not apply: QL 150 gives QL 151, every time.
         using var rig = new Rig("{ \"PHNA\": { \"Templates\": [248813, 248814] } }",
             [.. Containers, (HoodLow, 1), (HoodHigh, 220)]);
         for (int i = 0; i < 50; i++)
         {
-            Item hood = rig.UseContainer(HoodLow, HoodHigh, 150, "PHNA", rowQuality: 151);
+            Item hood = rig.UseContainer(HoodLow, HoodHigh, 150, "PHNA", rowQuality: 151, FixedRow);
             Assert.AreEqual(151, hood.Quality, "a QL 150 hood gave a QL " + hood.Quality + " hood");
             Assert.AreEqual(HoodLow, hood.LowId);
             Assert.AreEqual(HoodHigh, hood.HighId);
         }
+    }
+
+    [TestMethod]
+    public void AnUnpollutedCrystalGivesAPurifiedCrystalAtExactlyItsOwnQl()
+    {
+        // Unpolluted Crystal 235298/235299 (QL 1/300) asks PRCR, the Purified Crystal 229603/229604, at its own QL with a
+        // fixed row (Flags 1). The hash holds a different item, which the old hash-holds-the-item rule missed: a QL 250
+        // crystal rolled QL 187-250. It gives QL 250, every time.
+        using var rig = new Rig("{ \"PRCR\": { \"Templates\": [229603, 229604] } }",
+            [.. Containers, (UnpollutedCrystalLow, 1), (UnpollutedCrystalHigh, 300), (PurifiedCrystalLow, 1), (PurifiedCrystalHigh, 300)]);
+        for (int i = 0; i < 50; i++)
+        {
+            Item crystal = rig.UseContainer(UnpollutedCrystalLow, UnpollutedCrystalHigh, 250, "PRCR", rowQuality: 250, FixedRow);
+            Assert.AreEqual(250, crystal.Quality, "a QL 250 Unpolluted Crystal gave a QL " + crystal.Quality + " Purified Crystal");
+            Assert.AreEqual(PurifiedCrystalLow, crystal.LowId);
+            Assert.AreEqual(PurifiedCrystalHigh, crystal.HighId);
+        }
+    }
+
+    [TestMethod]
+    public void ARandomLootRowWhoseHashHoldsTheContainerItselfStillRolls()
+    {
+        // The Flags bit decides, not whether the hash holds the container: a QL 250 capsule whose 5D6N ladder also holds the
+        // capsule's own ids still rolls its random-loot row from a quarter below its QL.
+        using var rig = new Rig(Catalog("5D6N", SpiritQualities, 90000).Replace("\"L001\": { \"Templates\": [90001] }",
+            "\"L001\": { \"Templates\": [90001] }, \"SELF\": { \"Templates\": [236635, 238946] }").Replace("\"Children\": [", "\"Children\": [\"SELF\", "),
+            SpiritTemplates());
+        var seen = new HashSet<int>();
+        for (int i = 0; i < Rolls; i++)
+        {
+            Item item = rig.UseContainer(CapsuleLow, CapsuleHigh, 250, "5D6N", rowQuality: 250, RandomLootRow);
+            Assert.IsTrue(item.Quality is >= 187 and <= 250, "QL 250 capsule gave a QL " + item.Quality + " item");
+            seen.Add(item.Quality);
+        }
+
+        Assert.IsTrue(seen.Count > 1, "a random-loot row rolls, it does not give one fixed QL");
     }
 
     static string Catalog(string hash, int[] qualities, int idBase)
@@ -235,11 +282,11 @@ public sealed class SpawnItemQualityRangeTests
 
         /// <summary>
         /// Puts a container of ids <paramref name="lowId"/>/<paramref name="highId"/> at QL <paramref name="quality"/> in the
-        /// inventory, its OnUse SpawnItem row asking <paramref name="hash"/> at <paramref name="rowQuality"/>, min 0, Flags 1
-        /// (into the inventory), then DestroyItem; uses it as a client Use does and returns (and takes back out) the one item
+        /// inventory, its OnUse SpawnItem row asking <paramref name="hash"/> at <paramref name="rowQuality"/>, min 0, Flags
+        /// <paramref name="flags"/> (bit 1 into the inventory, bit 2 a random loot roll), then DestroyItem; uses it as a client Use does and returns (and takes back out) the one item
         /// it gave, so the next roll starts from an empty inventory.
         /// </summary>
-        internal Item UseContainer(int lowId, int highId, int quality, string hash, int rowQuality)
+        internal Item UseContainer(int lowId, int highId, int quality, string hash, int rowQuality, int flags)
         {
             var template = new ItemTemplate
             {
@@ -254,7 +301,7 @@ public sealed class SpawnItemQualityRangeTests
                         new ItemSpell
                         {
                             FunctionType = (int)FunctionType.SpawnItem, Target = (int)ItemTarget.User,
-                            Arguments = [hash, rowQuality, 0, 0, 1, 0, 0, 0]
+                            Arguments = [hash, rowQuality, 0, 0, flags, 0, 0, 0]
                         },
                         new ItemSpell { FunctionType = (int)FunctionType.DestroyItem, Target = (int)ItemTarget.User, Arguments = [] }
                     ]

@@ -123,7 +123,7 @@ namespace ZoneEngine_New.Core.Nanos
             {
                 bool launches = (FunctionType)spell.FunctionType is FunctionType.CastNano or FunctionType.TeamCastNano
                     or FunctionType.AreaCastNano or FunctionType.CastChance or FunctionType.SummonPet
-                    or FunctionType.SpawnItem or FunctionType.SpawnMonster2
+                    or FunctionType.SpawnItem or FunctionType.SpawnMonster2 or FunctionType.SpawnMonsterRot
                     || (!IsHostile && spell.Is(FunctionType.Hit));
                 // Only a delayed cast or hit makes a launch an NCU entry; a delayed spawn stays the one-shot it always was.
                 if (!launches || (spell.TickCount > 1 && spell.TickInterval > 0) || (Buff.IsDelayedOnce(spell) && Buff.IsTimedFunction(spell)))
@@ -257,6 +257,9 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary><see cref="NanoFlags.DontRemoveOnDeath"/>: the NCU entry stays when its owner dies (239825).</summary>
         public bool SurvivesDeath { get; }
+
+        /// <summary><see cref="NanoFlags.LastsUntilNpcDeath"/>: on a non-pet NPC the NCU entry runs until the NPC dies.</summary>
+        public bool LastsUntilNpcDeath => ((NanoFlags)Flags & NanoFlags.LastsUntilNpcDeath) != 0;
 
         /// <summary>Friendly buffs that occupy NCU. Hostile and NoRemoveNoNCUFriendly do not.</summary>
         public bool ConsumesNcu => !IsHostile && !IgnoresNcu;

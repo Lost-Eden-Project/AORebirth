@@ -1,0 +1,2 @@
+- Fixed: Winning a city raid opens the alien ship again. When a team of four or more kills the General, the ship's door appears at the landing about half a minute later.
+- Fixed: Using a city raid ship's door takes your raid group in, the same as walking up to it.

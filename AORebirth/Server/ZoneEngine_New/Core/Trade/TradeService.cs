@@ -408,7 +408,8 @@ namespace ZoneEngine_New.Core.Trade
             if (!TryResolveOfferedSource(player, source, out Container page, out int slot, out Item item))
             {
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,
-                    "Trade add names nothing player={0} source={1}/{2}", player.Identity.Instance, source.Type, source.Instance));
+                    "Trade add names nothing player={0} source={1}/{2} reason={3}",
+                    player.Identity.Instance, source.Type, source.Instance, DescribeUnresolvedSource(player, source)));
                 return;
             }
 
@@ -513,6 +514,41 @@ namespace ZoneEngine_New.Core.Trade
             }
 
             return page.Content.TryGetValue(slot, out item!);
+        }
+
+        /// <summary>
+        /// Why <see cref="TryResolveOfferedSource"/> named nothing, for the refusal's log line: which of handle, bag,
+        /// page or slot did not resolve. A handle at or above <c>next</c> was never issued to this client in this session.
+        /// </summary>
+        internal static string DescribeUnresolvedSource(Player player, Identity source)
+        {
+            PlayerInventory inventory = player.Inventory;
+            switch (source.Type)
+            {
+                case IdentityType.Inventory:
+                    return "inventory-slot-empty";
+                case IdentityType.Backpack:
+                    int handle = InventoryMoveService.DecodeBackpackHandle(source);
+                    int slot = InventoryMoveService.DecodeBackpackSlot(source);
+                    string named = string.Format(CultureInfo.InvariantCulture, "handle={0} slot={1} next={2}",
+                        handle, slot, inventory.NextClientContainerHandle);
+                    if (handle == 0)
+                        return "no-handle " + named;
+                    if (inventory.TryGetLootByHandle(handle, out Identity loot))
+                        return "handle-names-loot " + named + " loot=" + loot.Instance.ToString(CultureInfo.InvariantCulture);
+                    if (!inventory.TryGetBackpackPageByHandle(handle, out Container page))
+                        return "handle-unknown " + named;
+                    string bag = " bag=" + page.Identity.Instance.ToString(CultureInfo.InvariantCulture);
+                    if (page.LinkedItem is not Item bagItem)
+                        return "bag-has-no-item " + named + bag;
+                    if (!inventory.ContainsCarriedItem(bagItem))
+                        return "bag-not-carried " + named + bag;
+                    if (!page.IsHydrated)
+                        return "bag-not-loaded " + named + bag;
+                    return "bag-slot-empty " + named + bag;
+                default:
+                    return "source-not-offerable";
+            }
         }
 
         void HandleRemoveItem(Player player, TradeSession session, TradeMessage message)

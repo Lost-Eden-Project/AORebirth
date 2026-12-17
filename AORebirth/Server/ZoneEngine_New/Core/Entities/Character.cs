@@ -3261,6 +3261,26 @@ namespace ZoneEngine_New.Core.Entities
             SetFightingTarget(Identity.None);
         }
 
+        /// <summary>
+        /// AttackCaster (53241): this character drops its fight and attacks <paramref name="opponent"/>. Retail (Hiisi
+        /// Berserker's Aggressive Parasites 302838, capture 2026-12-13) sends StopFight (Unknown1 1) on the target, then
+        /// its Attack on the caster, whether or not it was already fighting the caster. False when it may not attack them
+        /// (StartFighting's own CombatRules check), and then it keeps its fight.
+        /// </summary>
+        internal bool ForceAttack(Character opponent)
+        {
+            ArgumentNullException.ThrowIfNull(opponent);
+            if (IsDead || opponent.IsDead || ReferenceEquals(opponent, this) || !ReferenceEquals(opponent.Playfield, Playfield)
+                || !CombatRules.CanAttack(this, opponent))
+                return false;
+
+            StopFightForMindControl();
+            if (this is NpcCharacter { Brain: { } brain })
+                brain.AddThreatFrom(opponent, Ai.NpcAiRules.ProximityHate);
+            StartFighting(opponent.Identity, 0);
+            return true;
+        }
+
         bool _applyingVitalFromPercent;
 
         bool _applyingDamage;
@@ -3488,6 +3508,8 @@ namespace ZoneEngine_New.Core.Entities
                 // Gamecode.dll FUN_100588c4 (case 0x7c): the client refuses while dead or mid-teleport from its own
                 // character state before it sends the use; the server needs the character alive on a playfield.
                 Operator.MustBeAbleToTeleport => !IsDead && Playfield != null,
+                // Only a player can be in a raid (Player answers it from its team).
+                Operator.MustBeInRaid => false,
                 _ => null
             };
         }
@@ -3868,7 +3890,9 @@ namespace ZoneEngine_New.Core.Entities
                 RevokeAbsorbs(replaced[i]);
             }
 
-            applied = Buff.Create(spell, source, ++_nextNanoInstance, nowUtc);
+            // A LastsUntilNpcDeath nano on a monster (not a pet) runs until the monster dies; death ends it with its OnTerminate.
+            applied = Buff.Create(spell, source, ++_nextNanoInstance, nowUtc,
+                untilRemoved: spell.LastsUntilNpcDeath && this is NpcCharacter { Pet: null });
             _buffs.Add(applied);
             GrantAbsorbs(applied);
 

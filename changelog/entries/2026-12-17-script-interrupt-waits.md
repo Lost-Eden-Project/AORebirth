@@ -1,0 +1,1 @@
+- Fixed: Scripted bosses and city raids no longer cut a pause short when another of their abilities breaks in, so their phases keep their intended timing.

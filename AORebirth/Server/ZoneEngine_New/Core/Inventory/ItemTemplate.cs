@@ -220,6 +220,9 @@ namespace ZoneEngine_New.Core.Inventory
             if (action == null || MeetsRequirements(action.Requirements, getStat, resolve, getTargetStat, resolveTarget))
                 return [];
 
+            if (TryUnmetPostfix(action.Requirements, getStat, resolve, getTargetStat, resolveTarget, out List<UnmetRequirement> blamed))
+                return blamed;
+
             var unmet = new List<UnmetRequirement>();
             bool onTarget = false;
             foreach (ItemRequirement requirement in action.Requirements)
@@ -247,6 +250,89 @@ namespace ZoneEngine_New.Core.Inventory
             }
 
             return unmet;
+        }
+
+        /// <summary>
+        /// The failing checks of a postfix expression (see <see cref="TryEvaluatePostfix"/>) that are why it fails: a leaf
+        /// under an Or that passed is not named. A QL 51 Health and Nano Recharger needs Treatment or First Aid 383; a user
+        /// with the Treatment and a standing target was told "Your First Aid is required to be at least 383!" as well as
+        /// "Target must be sitting" (bug #1107). A Not that fails names nothing (its subtree passed, no leaf to blame).
+        /// False for the older ChildOperator fold or an expression that does not reduce to one value.
+        /// </summary>
+        static bool TryUnmetPostfix(IReadOnlyList<ItemRequirement> requirements, Func<CharacterStat, int> getStat,
+            Func<ItemRequirement, bool?>? resolve, Func<CharacterStat, int>? getTargetStat,
+            Func<ItemRequirement, bool?>? resolveTarget, out List<UnmetRequirement> unmet)
+        {
+            unmet = [];
+            bool hasLeaf = false;
+            bool hasLink = false;
+            foreach (ItemRequirement requirement in requirements)
+            {
+                if (IsRequirementLinkOperator(requirement))
+                    hasLink = true;
+                else if (!IsSubjectSelector(requirement))
+                {
+                    if (requirement.ChildOperator != 0)
+                        return false;
+                    hasLeaf = true;
+                }
+            }
+            if (!hasLeaf || !hasLink)
+                return false;
+
+            var values = new Stack<(bool Pass, List<UnmetRequirement> Blame)>();
+            bool onTarget = false;
+            foreach (ItemRequirement requirement in requirements)
+            {
+                // A selector holds until the next selector, as in TryEvaluatePostfix.
+                if (IsSubjectSelector(requirement))
+                {
+                    onTarget = (Operator)requirement.Operator is Operator.OnTarget or Operator.OnFightingTarget
+                        && getTargetStat != null;
+                    continue;
+                }
+
+                if (!IsRequirementLinkOperator(requirement))
+                {
+                    bool leafOnTarget = onTarget && !IsEventCriterion(requirement);
+                    Func<CharacterStat, int> reader = leafOnTarget ? getTargetStat! : getStat;
+                    bool pass = EvaluateLeaf(requirement, reader, leafOnTarget ? resolveTarget ?? resolve : resolve);
+                    // As EvaluateLeaf reads it: a stat never set is 0, not the Unset sentinel (1234567890).
+                    values.Push((pass, pass ? [] :
+                        [new UnmetRequirement(requirement, StatCollection.Normalize(reader((CharacterStat)requirement.StatNumber)), leafOnTarget)]));
+                    continue;
+                }
+
+                if (values.Count == 0)
+                    return false;
+                (bool Pass, List<UnmetRequirement> Blame) right = values.Pop();
+                if ((Operator)requirement.Operator == Operator.Not)
+                {
+                    values.Push((!right.Pass, []));
+                    continue;
+                }
+
+                if (values.Count == 0)
+                    return false;
+                (bool Pass, List<UnmetRequirement> Blame) left = values.Pop();
+                bool or = (Operator)requirement.Operator == Operator.Or;
+                bool result = or ? left.Pass || right.Pass : left.Pass && right.Pass;
+                var blame = new List<UnmetRequirement>();
+                if (!result)
+                {
+                    // A failed Or: both sides failed. A failed And: each side that failed.
+                    if (!left.Pass)
+                        blame.AddRange(left.Blame);
+                    if (!right.Pass)
+                        blame.AddRange(right.Blame);
+                }
+                values.Push((result, blame));
+            }
+
+            if (values.Count != 1)
+                return false;
+            unmet = values.Pop().Blame;
+            return true;
         }
 
         /// <summary>

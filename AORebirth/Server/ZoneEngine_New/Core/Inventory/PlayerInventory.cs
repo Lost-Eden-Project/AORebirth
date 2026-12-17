@@ -771,6 +771,9 @@ namespace ZoneEngine_New.Core.Inventory
             return 0;
         }
 
+        /// <summary>The handle the next bag or loot open would try first (diagnostics: a handle at or above it was never issued).</summary>
+        public int NextClientContainerHandle => _nextClientHandle;
+
         /// <summary>Pins the next handle this player is given; tests replay captured handle numbers with it.</summary>
         internal void SeedClientContainerHandle(int next)
         {
