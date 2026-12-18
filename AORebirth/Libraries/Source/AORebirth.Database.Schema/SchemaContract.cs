@@ -48,7 +48,8 @@ public static class SchemaContract
         "20261203_account_gm_roles.sql",
         "20261213_item_instances_expiry.sql",
         "20261215_player_market_rent.sql",
-        "20261215_mail.sql"
+        "20261215_mail.sql",
+        "20261218_player_shop_sales.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -75,7 +76,7 @@ public static class SchemaContract
         "org_organizations", "org_members", "org_votes", "org_vote_ballots",
         "module_schema_migrations", "staticdungeoninstances",
         "city_plots", "city_houses",
-        "player_shops", "player_shop_items",
+        "player_shops", "player_shop_items", "player_shop_sales",
         "lc_sites", "lc_towers", "lc_contracts",
         "mail"
     });
@@ -110,7 +111,7 @@ public static class SchemaContract
         ("city_plots", "PlayfieldId,ControllerIndex"), ("city_plots", "OrganizationId"),
         ("city_houses", "HouseId"), ("city_houses", "PlayfieldId,ControllerIndex,TileX,TileZ"),
         ("player_shops", "ShopId"), ("player_shops", "PlayfieldId,TerminalInstance"), ("player_shops", "OwnerId"),
-        ("player_shop_items", "ItemInstanceId"),
+        ("player_shop_items", "ItemInstanceId"), ("player_shop_sales", "SaleId"),
         ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot"),
         ("mail", "MailId"), ("mail", "ItemInstanceId")
     });
@@ -250,6 +251,10 @@ public static class SchemaContract
         Add("player_shops", "bigint", "Balance PaidUntil", false);
         Add("player_shops", "datetime", "RentedAtUtc LapsedAtUtc");
         Add("player_shop_items", "int", "ItemInstanceId ShopId Price", false);
+        Add("player_shop_sales", "bigint", "SaleId SoldAt", false);
+        Add("player_shop_sales", "int", "ShopId OwnerId BuyerId LowId HighId Quality StackCount Price", false);
+        Add("player_shop_sales", "varchar", "BuyerName");
+        Add("player_shop_sales", "tinyint", "Notified", false);
         Add("mail", "int", "MailId RecipientId SenderId ItemInstanceId", false);
         Add("mail", "varchar", "SenderName Subject");
         Add("mail", "text", "Body");

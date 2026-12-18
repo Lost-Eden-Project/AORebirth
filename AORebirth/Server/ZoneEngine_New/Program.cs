@@ -134,7 +134,7 @@ namespace ZoneEngine_New
                 rootServices.GetRequiredService<ZoneEngine_New.Core.Cities.CityService>().Start();
                 // Loads every tower site and starts the sync, gas and tower timers, before any client connects.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.LandControl.LandControlService>().Start();
-                // Loads every rented player shop and what it holds, before any client connects.
+                // Loads every rented player shop, what it holds and what it sold, and hooks logins (sale notices), before any client connects.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.PlayerShops.PlayerShopService>().Start();
                 // Hooks logins (the unread mail envelope) and other instances' deliveries; starts the empty-letter sweep.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.Mail.MailService>().Start();

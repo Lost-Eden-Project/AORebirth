@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Core.PlayerShops
     using System.Collections.Generic;
     using System.Threading;
 
+    using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
 
@@ -23,6 +24,9 @@ namespace ZoneEngine_New.Core.PlayerShops
         readonly SortedDictionary<int, PlayerShopListing> _listings = new();
         readonly List<PlayerShopWriteToken> _pending = new();
         readonly List<Player> _viewers = new();
+
+        /// <summary>Its most recent stored sales, newest first; only stored sales are ever added.</summary>
+        readonly List<PlayerShopSaleRecord> _sales = new();
 
         /// <summary>
         /// Slots a sale or take-back emptied whose write is not stored yet: the sold item's row still holds the slot in
@@ -125,6 +129,23 @@ namespace ZoneEngine_New.Core.PlayerShops
         public int PendingWriteCount => _pending.Count;
 
         internal IReadOnlyList<Player> Viewers => _viewers;
+
+        /// <summary>Its most recent stored sales, newest first (its owner's sales history).</summary>
+        public IReadOnlyList<PlayerShopSaleRecord> Sales => _sales;
+
+        /// <summary>
+        /// A stored sale joins the history in order of when it sold (two lanes may store out of order), and the oldest
+        /// beyond <paramref name="kept"/> go, as storage prunes them.
+        /// </summary>
+        internal void AddSale(PlayerShopSaleRecord sale, int kept)
+        {
+            int at = 0;
+            while (at < _sales.Count && _sales[at].SoldAt > sale.SoldAt)
+                at++;
+            _sales.Insert(at, sale);
+            if (_sales.Count > kept)
+                _sales.RemoveRange(kept, _sales.Count - kept);
+        }
 
         internal bool TryGetListing(int slot, int itemInstance, out PlayerShopListing listing)
             => _listings.TryGetValue(slot, out listing!) && listing.Item.InstanceId == itemInstance;
@@ -231,7 +252,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         static bool LaneClosed(Player actor) => !actor.Lane.HasQueuedWork && actor.Lane.Driver.CurrentCount == 1;
 
         /// <summary>
-        /// Replaces memory with what storage holds: no listings (the caller adds the stored ones), no reserved slots, no
+        /// Replaces memory with what storage holds: no listings or sales (the caller adds the stored ones), no reserved slots, no
         /// pending writes, the stored balance and name, and the shop open and unlocked.
         /// </summary>
         internal void ResetFromStorage(string name, long balance, long paidUntil)
@@ -241,6 +262,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             _listings.Clear();
             _reserved.Clear();
             _pending.Clear();
+            _sales.Clear();
             Name = name ?? string.Empty;
             Balance = balance;
             PaidUntil = paidUntil;

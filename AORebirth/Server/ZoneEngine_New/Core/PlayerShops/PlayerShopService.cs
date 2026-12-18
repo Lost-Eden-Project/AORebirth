@@ -22,6 +22,7 @@ namespace ZoneEngine_New.Core.PlayerShops
     using ZoneEngine_New.Core.Network;
     using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Trade;
+    using ZoneEngine_New.Core.World;
     using ZoneEngine_New.Core.WorldSimulation;
 
     /// <summary>
@@ -57,6 +58,14 @@ namespace ZoneEngine_New.Core.PlayerShops
     /// Market Terminals (<see cref="PlayerMarketTerminal"/>) search what every open shop has for sale, from snapshots each
     /// shop publishes on its own tick, and send a player to the copy that holds a shop.
     /// </para>
+    /// <para>
+    /// Every sale leaves a row (player_shop_sales) in the buyer's own sale transaction, so only a stored sale is ever
+    /// shown or announced. The shop keeps its newest <see cref="GameplayPlayerShops.SalesHistory"/> sales in memory for its
+    /// owner's history at the booth, served from memory a page at a time. Its owner is told of each sale once: the zone
+    /// instance they are on claims their unannounced rows (read and marked in one transaction) off the tick and prints
+    /// them on their tick, when a sale stores (another instance is asked through World, <see cref="SoldCommand"/>) and
+    /// when they log in, for what sold while they were away.
+    /// </para>
     /// </remarks>
     public sealed class PlayerShopService
     {
@@ -74,6 +83,18 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>Least time between one player's market searches.</summary>
         const long SearchIntervalMs = 500;
+
+        /// <summary>World command: a sale of the shop owned by the character whose id is the argument stored.</summary>
+        public const string SoldCommand = "playershop.sold";
+
+        /// <summary>Sales one history page holds.</summary>
+        internal const int HistoryPageSize = 25;
+
+        /// <summary>Least time between one player's history pages.</summary>
+        const long HistoryIntervalMs = 250;
+
+        /// <summary>Sales a notice names one by one; the rest are summed up.</summary>
+        internal const int NoticeLines = 5;
 
         readonly InventoryActionService _inventory;
         readonly TradeService _trades;
@@ -106,6 +127,15 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// <summary>Owner → when they were last warned of their shop's rent at login (Unix seconds).</summary>
         readonly ConcurrentDictionary<int, long> _warned = new();
 
+        /// <summary>Character → when they last asked for a history page (Environment.TickCount64).</summary>
+        readonly ConcurrentDictionary<int, long> _lastHistory = new();
+
+        /// <summary>Owner → a claim of their sales is running (1), and another was asked for meanwhile (2).</summary>
+        readonly ConcurrentDictionary<int, int> _claims = new();
+
+        readonly Lazy<PlayfieldManager>? _playfields;
+        readonly WorldCommands? _commands;
+
         readonly List<Player> _players = new();
         readonly object _rentSync = new();
         Task _rentWrites = Task.CompletedTask;
@@ -113,7 +143,7 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         public PlayerShopService(InventoryActionService inventory, TradeService trades, IPlayerShopRepository repository,
             IItemBuilder items, IItemInstanceIdAllocator ids, GameplaySettings settings, IGameData gameData,
-            IItemTemplateCatalog templates, IZoneLogger logger)
+            IItemTemplateCatalog templates, IZoneLogger logger, Lazy<PlayfieldManager>? playfields = null, WorldCommands? commands = null)
         {
             _inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
             _trades = trades ?? throw new ArgumentNullException(nameof(trades));
@@ -124,8 +154,22 @@ namespace ZoneEngine_New.Core.PlayerShops
             _gameData = gameData ?? throw new ArgumentNullException(nameof(gameData));
             _templates = templates ?? throw new ArgumentNullException(nameof(templates));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _playfields = playfields;
+            _commands = commands;
+            FindOnline = id => _playfields != null && _playfields.Value.FindPlayer(id, out Player player) ? player : null;
+            Background = work => Task.Run(work);
+            Dispatch = DispatchOnTick;
             PlayerMarkets.ConfigureTerminals(_rules.MarketTerminalItems);
         }
+
+        /// <summary>The character's authoritative player on this instance, or null. Tests replace it.</summary>
+        internal Func<int, Player?> FindOnline { get; set; }
+
+        /// <summary>Runs a blocking read off the tick. Tests run it at once.</summary>
+        internal Action<Action> Background { get; set; }
+
+        /// <summary>Runs an action on the player's tick, if they are still in play here. Tests run it at once.</summary>
+        internal Action<Player, Action> Dispatch { get; set; }
 
         public GameplayPlayerShops Rules => _rules;
 
@@ -185,6 +229,16 @@ namespace ZoneEngine_New.Core.PlayerShops
                 if (!priced.Contains(itemId) && byId.TryGetValue(shopId, out PlayerShop? shop))
                     Lock(shop, "price row for item " + itemId + " has no item");
             }
+            foreach (PlayerShopSaleRecord sale in snapshot.KeptSales)
+            {
+                if (byId.TryGetValue(sale.ShopId, out PlayerShop? shop))
+                    shop.AddSale(sale, _rules.SalesHistory);
+            }
+
+            // Owners are told of what sold while they were away when they log in, and of sales another instance stored.
+            if (_playfields != null)
+                _playfields.Value.PlayerRegistered += OnPlayerRegistered;
+            _commands?.Register(SoldCommand, OnSoldElsewhere);
 
             // Searchable before any copy is entered: a copy's tick republishes a shop only when it changes.
             foreach (PlayerShop shop in byId.Values)
@@ -296,6 +350,11 @@ namespace ZoneEngine_New.Core.PlayerShops
                     Lock(shop, "price row for item " + itemId + " has no item");
                     return true;
                 }
+            }
+            foreach (PlayerShopSaleRecord sale in snapshot.KeptSales)
+            {
+                if (sale.ShopId == shop.ShopId)
+                    shop.AddSale(sale, _rules.SalesHistory);
             }
             _logger.Info("Player shop " + shop.ShopId + " read back from storage: items=" + shop.Count
                 + " balance=" + shop.Balance.ToString(CultureInfo.InvariantCulture) + " lapsed=" + shop.IsLapsed);
@@ -645,6 +704,12 @@ namespace ZoneEngine_New.Core.PlayerShops
             {
                 Find(terminal)?.RemoveViewer(player);
                 LapsedOf(player)?.RemoveViewer(player);
+                return;
+            }
+
+            if (message.Action == PlayerShopAction.History)
+            {
+                Reply(player, terminal, message.Action, SendHistory(player, terminal, message.Slot));
                 return;
             }
 
@@ -1111,11 +1176,15 @@ namespace ZoneEngine_New.Core.PlayerShops
                 return Refuse(player, PlayerShopResult.UniqueHeld, "You already have one of those.");
 
             var shopContainer = new Identity { Type = IdentityType.PlayerShopInventory, Instance = shop.ShopId };
+            var sale = new PlayerShopSaleRecord(shop.ShopId, shop.OwnerId, player.Identity.Instance, BuyerName(player), item.LowId, item.HighId,
+                item.Quality, item.StackCount, price, Now);
             PlayerShopWriteToken token = shop.Track(player, () =>
             {
                 shop.PendingSales -= price;
                 shop.Balance += price;
                 shop.ReleaseSlot(slot);
+                shop.AddSale(sale, _rules.SalesHistory);
+                SaleStored(shop.OwnerId);
             });
             bool committed = _inventory.TryCommit(player,
                 [new InventoryRowChange(item, page.Identity, free, item.StackCount)],
@@ -1134,7 +1203,8 @@ namespace ZoneEngine_New.Core.PlayerShops
                 [item.ToRecord(shopContainer, slot, item.StackCount)],
                 new PlayerShopWrite(PlayerShopWriteKind.Sale, shop.ShopId, shop.OwnerId)
                 {
-                    ItemInstanceId = itemInstance, ExpectedPrice = price, MaxBalance = TradeRules.MaxCash
+                    ItemInstanceId = itemInstance, ExpectedPrice = price, MaxBalance = TradeRules.MaxCash, Sale = sale,
+                    SalesKept = _rules.SalesHistory
                 },
                 token.MarkStored);
             if (!committed)
@@ -1413,6 +1483,189 @@ namespace ZoneEngine_New.Core.PlayerShops
             ShopName = name,
             OwnerName = ownerName
         };
+
+        // ------------------------------------------------------------------------------------------------ sales
+
+        /// <summary>The buyer's name as a sale row keeps it (player_shop_sales.BuyerName holds 32).</summary>
+        static string BuyerName(Player player)
+        {
+            string name = player.Name ?? string.Empty;
+            return name.Length <= 32 ? name : name[..32];
+        }
+
+        /// <summary>
+        /// The owner's history page: their shop's kept sales, newest first, from <paramref name="offset"/>, served from
+        /// memory. Only the owner, at their open shop's booth or at the free booth their lapsed shop is shown at.
+        /// </summary>
+        PlayerShopResult SendHistory(Player player, PlayerShopTerminal terminal, int offset)
+        {
+            if (!CanAct(player, terminal))
+                return PlayerShopResult.CannotUse;
+            PlayerShop? shop = Find(terminal);
+            if (shop == null && LapsedOf(player) is PlayerShop lapsed)
+            {
+                if (!Attend(lapsed, terminal))
+                    return Refuse(player, PlayerShopResult.Busy, "Your shop is still being changed; try again in a moment.");
+                shop = lapsed;
+            }
+            if (shop == null)
+                return Refuse(player, PlayerShopResult.NotAvailable, "Nobody rents this shop terminal.");
+            if (shop.OwnerId != player.Identity.Instance)
+                return Refuse(player, PlayerShopResult.NotOwner, "Only the shop's owner can see what it sold.");
+            long tick = Environment.TickCount64;
+            int id = player.Identity.Instance;
+            if (_lastHistory.TryGetValue(id, out long last) && tick - last < HistoryIntervalMs)
+                return PlayerShopResult.Busy;
+            _lastHistory[id] = tick;
+
+            IReadOnlyList<PlayerShopSaleRecord> sales = shop.Sales;
+            int start = Math.Clamp(offset, 0, sales.Count);
+            var page = new List<PlayerShopSale>(Math.Min(HistoryPageSize, sales.Count - start));
+            for (int i = start; i < sales.Count && page.Count < HistoryPageSize; i++)
+            {
+                PlayerShopSaleRecord sale = sales[i];
+                page.Add(new PlayerShopSale((int)Math.Clamp(sale.SoldAt, 0, int.MaxValue), sale.BuyerName, sale.LowId, sale.HighId, sale.Quality,
+                    sale.StackCount, sale.Price));
+            }
+            player.Session?.Send(new PlayerShopHistoryMessage
+            {
+                Identity = player.Identity,
+                Terminal = terminal.Identity,
+                Offset = start,
+                Total = sales.Count,
+                Kept = _rules.SalesHistory,
+                Sales = page
+            });
+            return PlayerShopResult.Done;
+        }
+
+        /// <summary>A sale of the owner's shop stored: the instance they are on tells them (World finds it when it is not this one).</summary>
+        void SaleStored(int ownerId)
+        {
+            if (FindOnline(ownerId) != null)
+                Announce(ownerId, login: false);
+            else if (_commands != null)
+                _ = _commands.ToCharacterAsync(ownerId, SoldCommand, ownerId.ToString(CultureInfo.InvariantCulture));
+        }
+
+        void OnSoldElsewhere(AORebirth.World.Contracts.V1.InstanceCommand command)
+        {
+            if (command.Arguments.Count == 1 && int.TryParse(command.Arguments[0], NumberStyles.None, CultureInfo.InvariantCulture, out int id)
+                && id > 0)
+                Announce(id, login: false);
+        }
+
+        /// <summary>Login, reconnect or arrival from another instance: what sold while nobody could tell them.</summary>
+        internal void OnPlayerRegistered(Player player)
+        {
+            if (player.Identity.Instance > 0)
+                Announce(player.Identity.Instance, login: true);
+        }
+
+        /// <summary>
+        /// Claims the owner's unannounced sales off the tick and prints them on their tick. One claim per owner at a time;
+        /// one asked for meanwhile runs once after it (a burst of sales is one claim, or two).
+        /// </summary>
+        void Announce(int ownerId, bool login)
+        {
+            if (FindOnline(ownerId) == null)
+                return;
+            while (!_claims.TryAdd(ownerId, 1))
+            {
+                if (_claims.TryUpdate(ownerId, 2, 1) || (_claims.TryGetValue(ownerId, out int state) && state == 2))
+                    return;
+            }
+            Background(() => Claim(ownerId, login));
+        }
+
+        void Claim(int ownerId, bool login)
+        {
+            while (true)
+            {
+                try
+                {
+                    if (FindOnline(ownerId) is Player owner)
+                    {
+                        IReadOnlyList<PlayerShopSaleRecord> sales = _repository.ClaimUnnotifiedSales(ownerId, _rules.SalesHistory);
+                        if (sales.Count > 0)
+                        {
+                            string[] lines = Notice(ownerId, sales, login);
+                            Dispatch(owner, () =>
+                            {
+                                foreach (string line in lines)
+                                    RequirementFeedback.SendText(owner, line);
+                            });
+                        }
+                    }
+                }
+                catch (Exception exception)
+                {
+                    // Unclaimed rows stay unannounced: the next sale or login tells them.
+                    _logger.Error(exception, "Player shop sales could not be claimed owner=" + ownerId);
+                }
+                if (_claims.TryRemove(new KeyValuePair<int, int>(ownerId, 1)))
+                    return;
+                _claims[ownerId] = 1;
+                login = false;
+            }
+        }
+
+        /// <summary>
+        /// The chat lines telling an owner what sold, oldest first: each sale when there are few, else the total, the
+        /// newest few and a pointer to the history at the booth.
+        /// </summary>
+        internal string[] Notice(int ownerId, IReadOnlyList<PlayerShopSaleRecord> sales, bool login)
+        {
+            string prefix = login ? "While you were away, your shop" : "Your shop";
+            if (_byOwner.TryGetValue(ownerId, out PlayerShop? shop) && sales.All(sale => sale.ShopId == shop.ShopId) && shop.Name.Length > 0)
+                prefix += " \"" + shop.Name + "\"";
+            if (sales.Count == 1)
+                return [prefix + " sold " + Describe(sales[0]) + "."];
+
+            long total = sales.Sum(sale => (long)sale.Price);
+            var lines = new List<string>(NoticeLines + 2)
+            {
+                prefix + " sold " + sales.Count.ToString(CultureInfo.InvariantCulture) + " items for "
+                    + total.ToString("N0", CultureInfo.InvariantCulture) + " credits:"
+            };
+            int first = Math.Max(0, sales.Count - NoticeLines);
+            for (int i = first; i < sales.Count; i++)
+                lines.Add("- " + Describe(sales[i]));
+            if (first > 0)
+                lines.Add("...and " + first.ToString(CultureInfo.InvariantCulture) + " more. The shop's booth shows its sales history.");
+            return lines.ToArray();
+        }
+
+        /// <summary>"3x Item Name (QL 100) to Buyer for 1,000 credits".</summary>
+        string Describe(PlayerShopSaleRecord sale)
+        {
+            string name = _templates.TryGet(sale.LowId, out ItemTemplate template) && !string.IsNullOrWhiteSpace(template.Name)
+                ? template.Name!
+                : "an item";
+            string count = sale.StackCount > 1 ? sale.StackCount.ToString(CultureInfo.InvariantCulture) + "x " : string.Empty;
+            string buyer = sale.BuyerName.Length > 0 ? sale.BuyerName : "someone";
+            return count + name + " (QL " + sale.Quality.ToString(CultureInfo.InvariantCulture) + ") to " + buyer + " for "
+                + sale.Price.ToString("N0", CultureInfo.InvariantCulture) + " credits";
+        }
+
+        void DispatchOnTick(Player player, Action action)
+        {
+            if (player.Playfield is not ZoneEngine_New.Core.Playfield.Playfield playfield)
+                return;
+            playfield.DispatchPlayerProjection(player, () =>
+            {
+                if (!ReferenceEquals(player.Playfield, playfield) || player.Session == null || FindOnline(player.Identity.Instance) != player)
+                    return;
+                try
+                {
+                    action();
+                }
+                catch (Exception exception)
+                {
+                    _logger.Error(exception, "Player shop sale notice failed char=" + player.Identity.Instance);
+                }
+            });
+        }
 
         // ------------------------------------------------------------------------------------------------ market search
 

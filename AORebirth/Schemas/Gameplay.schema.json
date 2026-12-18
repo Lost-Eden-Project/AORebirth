@@ -398,6 +398,9 @@
         "maxNameLength": {
           "type": "integer"
         },
+        "salesHistory": {
+          "type": "integer"
+        },
         "marketTerminalItems": {
           "type": "array",
           "items": {

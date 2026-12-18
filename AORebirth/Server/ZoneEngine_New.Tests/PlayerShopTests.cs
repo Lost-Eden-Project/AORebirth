@@ -609,7 +609,7 @@ public sealed partial class PlayerShopTests
         readonly InventoryFlushService _flush;
         readonly InventoryActionService _actions;
         readonly TradeService _trades;
-        readonly GameplaySettings _settings = new();
+        readonly GameplaySettings _settings;
         readonly ServiceProvider _services;
 
         /// <summary>Now, for the shops' rent; tests move it on.</summary>
@@ -618,8 +618,9 @@ public sealed partial class PlayerShopTests
         internal readonly Templates Names = new();
         internal readonly ZoneEngine_New.Core.Playfield.Playfield World;
 
-        internal Rig(int playfieldId = PlayfieldId)
+        internal Rig(int playfieldId = PlayfieldId, GameplaySettings? settings = null)
         {
+            _settings = settings ?? new GameplaySettings();
             World = _world;
             Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = playfieldId });
             Set(_world, "<ResourceId>k__BackingField", MarketPlayfield);
@@ -658,10 +659,19 @@ public sealed partial class PlayerShopTests
             File.WriteAllText(Path.Combine(config, AORebirth.Core.Text.NameFilter.ConfigFileName), json);
         }
 
+        /// <summary>Characters whose client is gone: the shops cannot find them online (their lanes still run).</summary>
+        internal readonly HashSet<int> Offline = new();
+
         internal PlayerShopService NewService()
             => new(_actions, _trades, new SnapshotRepository(Db), _items, _ids, _settings,
                 Fake<IGameData>((method, _) => method.Name == "get_RootPath" ? GameDataRoot : throw new AssertFailedException("Unexpected call " + method.Name)),
-                Names, Log) { Clock = () => Now };
+                Names, Log)
+            {
+                Clock = () => Now,
+                FindOnline = id => !Offline.Contains(id) && _players.TryGetValue(id, out Player? player) ? player : null,
+                Background = work => work(),
+                Dispatch = (_, action) => action()
+            };
 
         /// <summary>Runs the rent writes the ticks queued, then the playfield tick's settle.</summary>
         internal void StoreRent()
@@ -798,6 +808,9 @@ public sealed partial class PlayerShopTests
                 Assert.AreEqual((shop.PlayfieldId, shop.TerminalInstance), (row.PlayfieldId, row.TerminalInstance), "booth");
                 Assert.IsFalse(shop.Lapsing || shop.HasPendingWrites, "a write is still pending");
                 Assert.AreEqual(0, shop.PendingSales);
+                // The owner's sales history holds exactly the stored sales.
+                CollectionAssert.AreEquivalent(Db.Sales.Where(r => r.Sale.ShopId == shop.ShopId).Select(r => r.Sale).ToList(), shop.Sales.ToList(),
+                    "sales history");
                 foreach (PlayerShopListing listing in shop.Listings.Values)
                 {
                     Assert.IsFalse(listing.Pending, "pending; locked=" + shop.Locked + " writes=" + shop.PendingWriteCount + " " + Log.Problems);
@@ -807,6 +820,7 @@ public sealed partial class PlayerShopTests
                 }
             }
             Assert.AreEqual(Db.Prices.Count, expected.Values.Count(v => v.Type == (int)IdentityType.PlayerShopInventory), "a price row without its item");
+            Assert.IsTrue(Db.Sales.All(r => Db.Shops.ContainsKey(r.Sale.ShopId)), "a sale row outlived its shop");
             foreach ((int id, var at) in expected)
             {
                 Assert.IsTrue(Db.Items.TryGetValue(id, out MemoryDb.Row row), "item " + id + " is stored");
@@ -841,6 +855,13 @@ public sealed partial class PlayerShopTests
         internal Dictionary<int, ShopRow> Shops = new();
         internal Dictionary<int, (int ShopId, int Price)> Prices = new();
         internal Dictionary<int, int> Cash = new();
+
+        /// <summary>A player_shop_sales row.</summary>
+        internal sealed record SaleRow(long SaleId, PlayerShopSaleRecord Sale, bool Notified);
+
+        /// <summary>player_shop_sales, by SaleId (insertion order).</summary>
+        internal List<SaleRow> Sales = new();
+        long _lastSale;
         internal Func<InventoryMutationBatch, bool>? Refuse;
         internal Func<PlayerShopRentWrite, bool>? RefuseRent;
 
@@ -873,6 +894,18 @@ public sealed partial class PlayerShopTests
                     default:
                         throw new ArgumentOutOfRangeException(nameof(write));
                 }
+            }
+        }
+
+        /// <summary>ClaimUnnotifiedPlayerShopSales: the owner's oldest unannounced rows, marked announced in the same transaction.</summary>
+        internal IReadOnlyList<PlayerShopSaleRecord> Claim(int ownerId, int limit)
+        {
+            lock (_sync)
+            {
+                SaleRow[] claimed = Sales.Where(row => row.Sale.OwnerId == ownerId && !row.Notified).OrderBy(row => row.SaleId).Take(limit).ToArray();
+                foreach (SaleRow row in claimed)
+                    Sales[Sales.IndexOf(row)] = row with { Notified = true };
+                return claimed.Select(row => row.Sale).ToArray();
             }
         }
 
@@ -920,6 +953,8 @@ public sealed partial class PlayerShopTests
                 var shops = new Dictionary<int, ShopRow>(Shops);
                 var prices = new Dictionary<int, (int, int)>(Prices);
                 var cash = new Dictionary<int, int>(Cash);
+                var sales = new List<SaleRow>(Sales);
+                long lastSale = _lastSale;
                 try
                 {
                     write(items);
@@ -932,6 +967,8 @@ public sealed partial class PlayerShopTests
                     Shops = shops;
                     Prices = prices;
                     Cash = cash;
+                    Sales = sales;
+                    _lastSale = lastSale;
                     throw;
                 }
             }
@@ -997,6 +1034,7 @@ public sealed partial class PlayerShopTests
                     if (Owned().Balance != 0 || shopItems(shop.ShopId) != 0 || Prices.Values.Any(p => p.ShopId == shop.ShopId))
                         throw new InvalidOperationException("The shop is not empty.");
                     Shops.Remove(shop.ShopId);
+                    Sales.RemoveAll(row => row.Sale.ShopId == shop.ShopId);
                     return;
                 case PlayerShopWriteKind.Stock:
                     Owned(open: true);
@@ -1024,6 +1062,17 @@ public sealed partial class PlayerShopTests
                         throw new InvalidOperationException("The item was not for sale at that price.");
                     Prices.Remove(shop.ItemInstanceId);
                     Shops[shop.ShopId] = sold with { Balance = sold.Balance + shop.ExpectedPrice };
+                    if (shop.Sale is PlayerShopSaleRecord sale)
+                    {
+                        // WriteSaleRow: the row describes this sale, then the shop keeps only its newest SalesKept rows.
+                        if (sale.ShopId != shop.ShopId || sale.OwnerId != shop.OwnerId || sale.BuyerId != characterId
+                            || sale.Price != shop.ExpectedPrice || sale.StackCount <= 0 || sale.SoldAt <= 0 || shop.SalesKept <= 0)
+                            throw new ArgumentException("The sale's record does not match the sale.");
+                        Sales.Add(new SaleRow(++_lastSale, sale, false));
+                        SaleRow[] kept = Sales.Where(row => row.Sale.ShopId == shop.ShopId).OrderByDescending(row => row.SaleId).ToArray();
+                        foreach (SaleRow pruned in kept.Skip(shop.SalesKept))
+                            Sales.Remove(pruned);
+                    }
                     return;
                 case PlayerShopWriteKind.Withdraw:
                     ShopRow source = Owned();
@@ -1052,10 +1101,12 @@ public sealed partial class PlayerShopTests
                     StackCount = r.Count, Source = r.Record.Source
                 }).ToArray();
             return new PlayerShopSnapshot(shops, items, db.Prices.ToDictionary(p => p.Key, p => p.Value.Price),
-                db.Prices.ToDictionary(p => p.Key, p => p.Value.ShopId));
+                db.Prices.ToDictionary(p => p.Key, p => p.Value.ShopId), db.Sales.OrderBy(row => row.SaleId).Select(row => row.Sale).ToArray());
         }
 
         public void WriteRent(PlayerShopRentWrite write) => db.WriteRent(write);
+
+        public IReadOnlyList<PlayerShopSaleRecord> ClaimUnnotifiedSales(int ownerId, int limit) => db.Claim(ownerId, limit);
     }
 
     sealed class Logger : IZoneLogger

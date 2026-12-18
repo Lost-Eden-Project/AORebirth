@@ -37,7 +37,18 @@ namespace ZoneEngine_New.Core.Data
         public long PaidUntil { get; init; }
         /// <summary>PayRent: how far the rent paid moves on (seconds).</summary>
         public int PeriodSeconds { get; init; }
+        /// <summary>Sale: the sale's row for its owner's notice and the shop's history; null stores none.</summary>
+        public PlayerShopSaleRecord? Sale { get; init; }
+        /// <summary>Sale: how many of the shop's newest sale rows storage keeps.</summary>
+        public int SalesKept { get; init; }
     }
+
+    /// <summary>
+    /// One stored sale of a shop (player_shop_sales): the item by value (it is the buyer's now), the buyer's name at the
+    /// sale, the credits the balance took and when (Unix seconds).
+    /// </summary>
+    public sealed record PlayerShopSaleRecord(int ShopId, int OwnerId, int BuyerId, string BuyerName, int LowId, int HighId,
+        int Quality, int StackCount, int Price, long SoldAt);
 
     /// <summary>What a <see cref="PlayerShopRentWrite"/> does.</summary>
     public enum PlayerShopRentWriteKind
@@ -60,9 +71,16 @@ namespace ZoneEngine_New.Core.Data
     public sealed record PlayerShopRecord(int ShopId, int PlayfieldId, int TerminalInstance, int OwnerId, string OwnerName,
         string Name, long Balance, long PaidUntil = 0);
 
-    /// <summary>Every rented shop, its items' rows (item_instances, container 0x790) and their asking prices.</summary>
+    /// <summary>
+    /// Every rented shop, its items' rows (item_instances, container 0x790), their asking prices and the shops' kept
+    /// sales (oldest first; none when the store keeps no history).
+    /// </summary>
     public sealed record PlayerShopSnapshot(IReadOnlyList<PlayerShopRecord> Shops, IReadOnlyList<ItemInstanceRecord> Items,
-        IReadOnlyDictionary<int, int> PricesByItem, IReadOnlyDictionary<int, int> ShopByItem);
+        IReadOnlyDictionary<int, int> PricesByItem, IReadOnlyDictionary<int, int> ShopByItem,
+        IReadOnlyList<PlayerShopSaleRecord>? Sales = null)
+    {
+        public IReadOnlyList<PlayerShopSaleRecord> KeptSales => Sales ?? [];
+    }
 
     /// <summary>
     /// Reads every player shop at startup. A character's changes go through their lane, never through here; only the
@@ -74,6 +92,12 @@ namespace ZoneEngine_New.Core.Data
 
         /// <summary>Stores a rent change; throws when storage refuses it (the shop's row is not what memory says).</summary>
         void WriteRent(PlayerShopRentWrite write);
+
+        /// <summary>
+        /// Up to <paramref name="limit"/> of the owner's sales nobody has told them of yet, oldest first, marked told in
+        /// the same transaction: whichever zone instance claims them, each sale is announced once. Off the tick.
+        /// </summary>
+        IReadOnlyList<PlayerShopSaleRecord> ClaimUnnotifiedSales(int ownerId, int limit);
 
         /// <summary>
         /// One shop as stored (its row, if any, its item rows and their prices), for a shop whose memory can no longer
@@ -100,7 +124,11 @@ namespace ZoneEngine_New.Core.Data
             foreach (ItemInstanceRecord item in all.Items)
                 if (item.ContainerInstance == shopId)
                     items.Add(item);
-            return new PlayerShopSnapshot(shops, items, prices, shopByItem);
+            var sales = new List<PlayerShopSaleRecord>();
+            foreach (PlayerShopSaleRecord sale in all.KeptSales)
+                if (sale.ShopId == shopId)
+                    sales.Add(sale);
+            return new PlayerShopSnapshot(shops, items, prices, shopByItem, sales);
         }
     }
 }

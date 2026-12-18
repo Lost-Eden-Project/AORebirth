@@ -35,8 +35,17 @@ namespace ZoneEngine_New.Core.Data
                 shopByItem[price.ItemInstanceId] = price.ShopId;
             }
             ItemInstanceRecord[] items = _persistence.LoadPlayerShopItems().Select(Map).ToArray();
-            return new PlayerShopSnapshot(shops, items, prices, shopByItem);
+            PlayerShopSaleRecord[] sales = Sales.LoadPlayerShopSales(0).Select(MapSale).ToArray();
+            return new PlayerShopSnapshot(shops, items, prices, shopByItem, sales);
         }, _logger);
+
+        public IReadOnlyList<PlayerShopSaleRecord> ClaimUnnotifiedSales(int ownerId, int limit) => Run(()
+            => (IReadOnlyList<PlayerShopSaleRecord>)Sales.ClaimUnnotifiedPlayerShopSales(ownerId, limit).Select(MapSale).ToArray(), _logger);
+
+        IPlayerShopSalesPersistenceDao Sales => (IPlayerShopSalesPersistenceDao)_persistence;
+
+        static PlayerShopSaleRecord MapSale(PlayerShopSaleData v) => new(v.ShopId, v.OwnerId, v.BuyerId, v.BuyerName ?? string.Empty,
+            v.LowId, v.HighId, v.Quality, v.StackCount, v.Price, v.SoldAt);
 
         public void WriteRent(PlayerShopRentWrite write) => Run(() =>
         {

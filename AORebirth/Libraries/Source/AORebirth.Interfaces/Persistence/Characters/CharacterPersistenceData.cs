@@ -161,6 +161,43 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public long PaidUntil { get; set; }
         /// <summary>PayRent: how far the rent paid moves on (seconds).</summary>
         public int PeriodSeconds { get; set; }
+        /// <summary>
+        /// Sale: the row the sale leaves in player_shop_sales (its owner's notice and history); null stores none. The
+        /// transaction then keeps only the shop's newest <see cref="SalesKept"/> rows.
+        /// </summary>
+        public PlayerShopSaleData Sale { get; set; }
+        /// <summary>Sale: how many of the shop's newest sale rows are kept (1 or more).</summary>
+        public int SalesKept { get; set; }
+    }
+
+    /// <summary>One stored sale of a player shop (player_shop_sales): what sold, to whom, for how much and when.</summary>
+    public sealed class PlayerShopSaleData
+    {
+        public int ShopId { get; set; }
+        public int OwnerId { get; set; }
+        public int BuyerId { get; set; }
+        public string BuyerName { get; set; } = string.Empty;
+        public int LowId { get; set; }
+        public int HighId { get; set; }
+        public int Quality { get; set; }
+        public int StackCount { get; set; }
+        public int Price { get; set; }
+        /// <summary>Unix seconds (UTC).</summary>
+        public long SoldAt { get; set; }
+    }
+
+    /// <summary>
+    /// The player_shop_sales reads: every shop's kept sales at startup, one shop's when it is read back, and an owner's
+    /// unnotified sales, claimed (read and marked notified in one transaction) so each is announced once. Rows are
+    /// written only by the sale's own transaction (<see cref="PlayerShopMutationData.Sale"/>).
+    /// </summary>
+    public interface IPlayerShopSalesPersistenceDao
+    {
+        /// <summary>The kept sales of every shop (<paramref name="shopId"/> 0) or of one shop, oldest first.</summary>
+        IList<PlayerShopSaleData> LoadPlayerShopSales(int shopId);
+
+        /// <summary>Up to <paramref name="limit"/> of the owner's sales not yet announced, oldest first, now marked announced.</summary>
+        IList<PlayerShopSaleData> ClaimUnnotifiedPlayerShopSales(int ownerId, int limit);
     }
 
     /// <summary>What a <see cref="PlayerShopRentMutationData"/> does: the server's own rent changes, with no character.</summary>

@@ -138,6 +138,7 @@ namespace AORebirth.Database.Domain.Characters
                     if (Execute(c, t, "DELETE FROM player_shops WHERE ShopId=@Shop AND OwnerId=@Owner AND Balance=0",
                             "@Shop", shop.ShopId, "@Owner", shop.OwnerId) != 1)
                         throw new InvalidOperationException("The shop changed before it could be abandoned.");
+                    Execute(c, t, "DELETE FROM player_shop_sales WHERE ShopId=@Shop", "@Shop", shop.ShopId);
                     return;
                 case PlayerShopMutationKind.Stock:
                     if (shop.ItemInstanceId <= 0 || shop.Price <= 0 || shop.MaxItems <= 0)
@@ -214,6 +215,32 @@ namespace AORebirth.Database.Domain.Characters
             if (Execute(c, t, "UPDATE player_shops SET Balance=Balance+@Price WHERE ShopId=@Shop",
                     "@Price", (long)shop.ExpectedPrice, "@Shop", shop.ShopId) != 1)
                 throw new InvalidOperationException("The shop's balance could not take the sale.");
+            if (shop.Sale != null)
+                WriteSaleRow(c, t, buyerId, shop);
+        }
+
+        /// <summary>
+        /// The sale's player_shop_sales row (unnotified), then the shop's rows beyond its newest
+        /// <see cref="PlayerShopMutationData.SalesKept"/> go. The shop row is already locked FOR UPDATE, so sales of one
+        /// shop never prune each other's rows out of order.
+        /// </summary>
+        private static void WriteSaleRow(IDbConnection c, IDbTransaction t, int buyerId, PlayerShopMutationData shop)
+        {
+            PlayerShopSaleData sale = shop.Sale;
+            if (sale.ShopId != shop.ShopId || sale.OwnerId != shop.OwnerId || sale.BuyerId != buyerId || sale.Price != shop.ExpectedPrice
+                || sale.StackCount <= 0 || sale.SoldAt <= 0 || shop.SalesKept <= 0)
+                throw new ArgumentException("The sale's record does not match the sale.", nameof(shop));
+            string buyer = sale.BuyerName ?? string.Empty;
+            if (buyer.Length > 32)
+                buyer = buyer.Substring(0, 32);
+            Execute(c, t, "INSERT INTO player_shop_sales (ShopId,OwnerId,BuyerId,BuyerName,LowId,HighId,Quality,StackCount,Price,SoldAt,Notified) "
+                + "VALUES (@Shop,@Owner,@Buyer,@Name,@Low,@High,@Ql,@Count,@Price,@At,0)",
+                "@Shop", sale.ShopId, "@Owner", sale.OwnerId, "@Buyer", buyerId, "@Name", buyer, "@Low", sale.LowId, "@High", sale.HighId,
+                "@Ql", sale.Quality, "@Count", sale.StackCount, "@Price", sale.Price, "@At", sale.SoldAt);
+            // The derived table is materialized first, so MySQL lets the delete read the rows it prunes.
+            Execute(c, t, "DELETE FROM player_shop_sales WHERE ShopId=@Shop AND SaleId<(SELECT Oldest FROM (SELECT SaleId AS Oldest "
+                + "FROM player_shop_sales WHERE ShopId=@Shop ORDER BY SaleId DESC LIMIT 1 OFFSET @Skip) kept)",
+                "@Shop", sale.ShopId, "@Skip", shop.SalesKept - 1);
         }
 
         /// <summary>
@@ -363,6 +390,56 @@ namespace AORebirth.Database.Domain.Characters
     /// (<see cref="WriteMail"/>), and a send only inserts. The reads here and the expiry sweep run on their own; the sweep
     /// deletes only letters that hold nothing, which no character's change depends on.
     /// </summary>
+    public sealed partial class MySqlCharacterPersistenceDao : IPlayerShopSalesPersistenceDao
+    {
+        private const string SaleColumns = "ShopId,OwnerId,BuyerId,BuyerName,LowId,HighId,Quality,StackCount,Price,SoldAt";
+
+        public IList<PlayerShopSaleData> LoadPlayerShopSales(int shopId)
+        {
+            if (shopId < 0) throw new ArgumentOutOfRangeException(nameof(shopId));
+            return shopId == 0
+                ? Query("SELECT " + SaleColumns + " FROM player_shop_sales ORDER BY SaleId", ReadSale)
+                : Query("SELECT " + SaleColumns + " FROM player_shop_sales WHERE ShopId=@Shop ORDER BY SaleId", ReadSale, "@Shop", shopId);
+        }
+
+        public IList<PlayerShopSaleData> ClaimUnnotifiedPlayerShopSales(int ownerId, int limit)
+        {
+            if (ownerId <= 0 || limit <= 0) throw new ArgumentOutOfRangeException(nameof(ownerId));
+            return Transaction<IList<PlayerShopSaleData>>((c, t) =>
+            {
+                var sales = new List<PlayerShopSaleData>();
+                long last = 0;
+                // Locked: a claim on another zone instance waits here, then finds them marked.
+                using (IDbCommand command = Command(c, t, "SELECT SaleId," + SaleColumns + " FROM player_shop_sales "
+                    + "WHERE OwnerId=@Owner AND Notified=0 ORDER BY SaleId LIMIT @Limit FOR UPDATE", "@Owner", ownerId, "@Limit", limit))
+                using (IDataReader reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        last = reader.GetInt64(0);
+                        sales.Add(ReadSale(reader, 1));
+                    }
+                }
+                if (sales.Count > 0)
+                    Execute(c, t, "UPDATE player_shop_sales SET Notified=1 WHERE OwnerId=@Owner AND Notified=0 AND SaleId<=@Last",
+                        "@Owner", ownerId, "@Last", last);
+                return sales;
+            });
+        }
+
+        private static PlayerShopSaleData ReadSale(IDataRecord r) => ReadSale(r, 0);
+
+        private static PlayerShopSaleData ReadSale(IDataRecord r, int first)
+        {
+            return new PlayerShopSaleData
+            {
+                ShopId = r.GetInt32(first), OwnerId = r.GetInt32(first + 1), BuyerId = r.GetInt32(first + 2), BuyerName = r.GetString(first + 3),
+                LowId = r.GetInt32(first + 4), HighId = r.GetInt32(first + 5), Quality = r.GetInt32(first + 6),
+                StackCount = r.GetInt32(first + 7), Price = r.GetInt32(first + 8), SoldAt = r.GetInt64(first + 9)
+            };
+        }
+    }
+
     public sealed partial class MySqlCharacterPersistenceDao : IMailPersistenceDao
     {
         /// <summary>item_instances.ContainerType of an item a letter holds (the Mail Terminal identity type).</summary>

@@ -26,7 +26,12 @@ namespace ZoneEngine_New.Core.Data
                 Kind = (PlayerShopMutationKind)(int)shop.Kind, ShopId = shop.ShopId, OwnerId = shop.OwnerId, PlayfieldId = shop.PlayfieldId,
                 TerminalInstance = shop.TerminalInstance, Name = shop.Name, ItemInstanceId = shop.ItemInstanceId, Price = shop.Price,
                 ExpectedPrice = shop.ExpectedPrice, Amount = shop.Amount, MaxItems = shop.MaxItems, MaxBalance = shop.MaxBalance,
-                PaidUntil = shop.PaidUntil, PeriodSeconds = shop.PeriodSeconds
+                PaidUntil = shop.PaidUntil, PeriodSeconds = shop.PeriodSeconds, SalesKept = shop.SalesKept,
+                Sale = shop.Sale is PlayerShopSaleRecord sale ? new PlayerShopSaleData
+                {
+                    ShopId = sale.ShopId, OwnerId = sale.OwnerId, BuyerId = sale.BuyerId, BuyerName = sale.BuyerName, LowId = sale.LowId,
+                    HighId = sale.HighId, Quality = sale.Quality, StackCount = sale.StackCount, Price = sale.Price, SoldAt = sale.SoldAt
+                } : null
             } : null,
             Mail = batch.Mail
         }));

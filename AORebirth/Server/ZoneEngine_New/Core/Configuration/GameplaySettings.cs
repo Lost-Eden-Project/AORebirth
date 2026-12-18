@@ -329,7 +329,8 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": playerShops needs rentCost 0 or more, rentPeriodDays from 1 to "
                     + GameplayPlayerShops.MaxRentPeriodDaysLimit + ", maxPrepaidPeriods from 1 to " + GameplayPlayerShops.MaxPrepaidPeriodsLimit
                     + ", rentWarningHours 0 or more, maxItems from 1 to " + GameplayPlayerShops.MaxItemsLimit + ", maxNameLength from 1 to "
-                    + GameplayPlayerShops.MaxNameLengthLimit + " and marketTerminalItems of positive item ids.");
+                    + GameplayPlayerShops.MaxNameLengthLimit + ", salesHistory from 1 to " + GameplayPlayerShops.MaxSalesHistoryLimit
+                    + " and marketTerminalItems of positive item ids.");
             if (Mail == null || !Mail.IsValid || Mail.Postage > Inventory.MaxCredits)
                 throw new InvalidDataException(path + ": mail needs postage from 0 to inventory.maxCredits, maxLetters from 1 to "
                     + GameplayMail.MaxLettersLimit + ", maxSubjectLength from 1 to " + GameplayMail.MaxSubjectLengthLimit
@@ -1372,6 +1373,9 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Most rent periods that may be paid ahead.</summary>
         public const int MaxPrepaidPeriodsLimit = 52;
 
+        /// <summary>Most sales a shop's history may be configured to keep.</summary>
+        public const int MaxSalesHistoryLimit = 500;
+
         /// <summary>
         /// Credits one rent period costs. Renting or reopening a shop pays the first period from the character's credits;
         /// each later one is taken from the shop's balance when it falls due, and a shop whose balance cannot pay it lapses
@@ -1395,6 +1399,12 @@ namespace ZoneEngine_New.Core.Configuration
         public int MaxNameLength { get; init; } = 40;
 
         /// <summary>
+        /// How many of a shop's most recent sales are kept, in storage and in memory, for its owner's sales history at the
+        /// booth; each sale deletes the oldest beyond it. An owner offline for more sales than this is told of the newest.
+        /// </summary>
+        public int SalesHistory { get; init; } = 100;
+
+        /// <summary>
         /// Item templates of the Market Terminals placed in the playfields' Dynels.dat (Market Terminal, 257705): using
         /// one opens the market search, from which a player goes to the market copy holding a shop.
         /// </summary>
@@ -1408,6 +1418,7 @@ namespace ZoneEngine_New.Core.Configuration
             && RentPeriodDays is >= 1 and <= MaxRentPeriodDaysLimit
             && MaxPrepaidPeriods is >= 1 and <= MaxPrepaidPeriodsLimit
             && RentWarningHours >= 0
+            && SalesHistory is >= 1 and <= MaxSalesHistoryLimit
             && MarketTerminalItems != null && System.Linq.Enumerable.All(MarketTerminalItems, item => item > 0);
     }
 

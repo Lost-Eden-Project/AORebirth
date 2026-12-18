@@ -1,0 +1,2 @@
+- Added: Your player shop tells you what it sold, to whom and for how much as each sale happens; sales made while you were offline are listed when you next log in.
+- Added: Your player shop keeps a history of its recent sales that you can page through at its booth.
