@@ -6,11 +6,12 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using AORebirth.Enums;
 
+    using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
     using ZoneEngine_New.Core.Nanos;
@@ -284,6 +285,99 @@ namespace ZoneEngine_New.Tests
             Assert.IsFalse(player.ConsumeAppearanceDirty());
         }
 
+        const int RightShoulderSlot = 20;
+        const int LeftShoulderSlot = 22;
+        const int ShowRightPad = 0x01;
+        const int ShowLeftPad = 0x02;
+        const int DoubleLeftPads = 0x08;
+        const int DoubleRightPads = 0x10;
+
+        [TestMethod]
+        public void Right_only_pad_doubles_onto_the_empty_left_shoulder_while_double_right_is_on()
+        {
+            // Bug 1022: Frozen Shoulderpads 269896 (placement 16, right shoulder only) showed on the right only with
+            // both shoulders visible and "Allow double right pads" on.
+            Player player = TestWorld.CreatePlayer(30);
+            player.Inventory.Armor.Add(RightShoulderSlot, PadItem(meshId: 269972, placement: 1 << 4));
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad);
+
+            CollectionAssert.AreEqual(new[] { (3, 269972u) }, ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes));
+
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad | DoubleRightPads);
+
+            CollectionAssert.AreEqual(new[] { (3, 269972u), (4, 269972u) },
+                ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes));
+            CollectionAssert.AreEqual(new[] { (3, 269972u), (4, 269972u) },
+                ShoulderMeshes(player.BuildSpawnMessage().Meshes));
+
+            // "Double left" alone does nothing for a right-slot pad.
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad | DoubleLeftPads);
+            CollectionAssert.AreEqual(new[] { (3, 269972u) }, ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes));
+        }
+
+        [TestMethod]
+        public void Left_pad_doubles_onto_the_empty_right_shoulder_while_double_left_is_on()
+        {
+            Player player = TestWorld.CreatePlayer(31);
+            player.Inventory.Armor.Add(LeftShoulderSlot, PadItem(meshId: 41001, placement: 1 << 6));
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad | DoubleLeftPads);
+
+            CollectionAssert.AreEquivalent(new[] { (3, 41001u), (4, 41001u) },
+                ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes));
+        }
+
+        [TestMethod]
+        public void A_pad_worn_on_each_shoulder_keeps_one_pad_per_shoulder_with_both_doubles_on()
+        {
+            Player player = TestWorld.CreatePlayer(32);
+            player.Inventory.Armor.Add(RightShoulderSlot, PadItem(meshId: 41002, placement: (1 << 4) | (1 << 6)));
+            player.Inventory.Armor.Add(LeftShoulderSlot, PadItem(meshId: 41003, placement: (1 << 4) | (1 << 6)));
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad | DoubleRightPads | DoubleLeftPads);
+
+            CollectionAssert.AreEquivalent(new[] { (3, 41002u), (4, 41003u) },
+                ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes));
+        }
+
+        [TestMethod]
+        public void A_shoulder_visible_toggle_off_leaves_no_pad_on_that_shoulder()
+        {
+            Player player = TestWorld.CreatePlayer(33);
+            player.Inventory.Armor.Add(RightShoulderSlot, PadItem(meshId: 269972, placement: 1 << 4));
+
+            player.TryApplyVisualFlags(ShowRightPad | DoubleRightPads);
+            CollectionAssert.AreEqual(new[] { (3, 269972u) }, ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes));
+
+            player.TryApplyVisualFlags(ShowLeftPad | DoubleRightPads);
+            CollectionAssert.AreEqual(new[] { (4, 269972u) }, ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes));
+
+            player.TryApplyVisualFlags(DoubleRightPads);
+            Assert.AreEqual(0, ShoulderMeshes(player.BuildAppearanceUpdateMessage().Meshes).Length);
+        }
+
+        [TestMethod]
+        public void A_pad_toggle_rebuilds_the_look_without_a_rebase_and_persists_the_flags()
+        {
+            Player player = TestWorld.CreatePlayer(34);
+            player.Inventory.Armor.Add(RightShoulderSlot, PadItem(meshId: 269972, placement: 1 << 4));
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad);
+            player.ConsumeAppearanceDirty();
+
+            Assert.IsTrue(player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad | DoubleRightPads));
+
+            Assert.AreEqual(ShowRightPad | ShowLeftPad | DoubleRightPads, player.Stats.Get(CharacterStat.VisualFlags));
+            CollectionAssert.AreEqual(new[] { (3, 269972u), (4, 269972u) }, ShoulderMeshes(player.Meshes));
+        }
+
+        static (int, uint)[] ShoulderMeshes(IEnumerable<Mesh> meshes)
+            => meshes.Where(mesh => mesh.Position is 3 or 4).Select(mesh => ((int)mesh.Position, mesh.Id)).ToArray();
+
+        static Item PadItem(int meshId, int placement)
+        {
+            Item item = MeshItem(FunctionType.Shouldermesh, meshId);
+            item.Definition.Stats[CharacterStat.Slot] = placement;
+            return item;
+        }
+
         static (int, int)[] Places(Character character)
             => character.Textures.Select(texture => (texture.place, texture.Texture)).ToArray();
 
@@ -296,7 +390,7 @@ namespace ZoneEngine_New.Tests
         }
 
         static NpcCharacter CreateNpc(int instance)
-            => new(new Identity { Type = IdentityType.CanbeAffected, Instance = instance }, new StubItemBuilder());
+            => new(new Identity { Type = IdentityType.SimpleChar, Instance = instance }, new StubItemBuilder());
 
         static Item TextureItem(int place, int textureId)
             => WearItem(FunctionType.Texture, [textureId, place]);

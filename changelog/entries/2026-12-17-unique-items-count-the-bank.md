@@ -1,0 +1,1 @@
+- Changed: A Unique item kept in your bank, or inside a bag in your bank, now counts as one you own. You can no longer loot, buy, craft, receive by trade or mail, or be rewarded another copy until that one is gone.

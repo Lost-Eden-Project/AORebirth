@@ -21,7 +21,8 @@ namespace ZoneEngine_New.Core.Ai
     /// Casts an NPC's uploaded nanos now and then, at the pace Gameplay.json npcNanos sets. Every cast goes through
     /// <see cref="NanoRuntime"/>, so requirements, nano cost, recharge and NCU are the same as for players.
     /// In a fight the NPC casts hostile nanos (on its combat target) and pet summons first, then heals; buffs wait for
-    /// the fight to end unless npcNanos allows them in combat. Out of a fight it heals, then buffs. A buff goes on the
+    /// the fight to end unless npcNanos allows them in combat. Out of a fight it heals, then casts its lasting buffs
+    /// (npcNanos idleBuffMinDurationSeconds; a short one waits for a fight). A buff goes on the
     /// caster when it lacks it, otherwise on a random nearby NPC that does. A heal goes on the caster when it is hurt,
     /// otherwise on the most hurt nearby NPC; a neighbour in a fight only while the caster is in a fight too, so an
     /// unaggroed or calmed NPC does not heal the monster a player is fighting. A pet looks after its owner and the
@@ -244,6 +245,10 @@ namespace ZoneEngine_New.Core.Ai
             // The caster looks after itself first; only then does it help a neighbour.
             if (kind == NanoKind.Buff)
             {
+                // Out of a fight only lasting buffs: a short one waits for the fight (team request #150).
+                if (!InCombat && !LastsForIdleBuff(spell, rules))
+                    return null;
+
                 if (!HasNano(Npc, spell) && NanoRuntime.CanStartCast(Npc, spell, Npc, nowUtc))
                     return Npc;
 
@@ -459,6 +464,24 @@ namespace ZoneEngine_New.Core.Ai
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// The buff lasts at least <see cref="GameplayNpcNanos.IdleBuffMinDurationSeconds"/>: its own duration when it is
+        /// a buff, else the longest buff it lands through a CastNano child. One that runs until removed always does.
+        /// </summary>
+        bool LastsForIdleBuff(NanoSpell spell, GameplayNpcNanos rules)
+        {
+            if (rules.IdleBuffMinDurationSeconds <= 0)
+                return true;
+
+            double longest = BuffSeconds(spell);
+            foreach (NanoSpell child in Children(spell))
+                longest = Math.Max(longest, BuffSeconds(child));
+            return longest >= rules.IdleBuffMinDurationSeconds;
+
+            static double BuffSeconds(NanoSpell buff)
+                => !buff.IsBuff ? 0 : buff.RunsUntilRemoved ? double.PositiveInfinity : buff.DurationCentiseconds / 100.0;
         }
 
         /// <summary>Nanos this one lands through its OnUse CastNano functions.</summary>

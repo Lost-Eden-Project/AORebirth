@@ -70,6 +70,7 @@
     "defaultRadius": 0,
     "npcVsNpcDefaultRadius": 10,
     "guardDefaultRadius": 10,
+    "districtDefaultRadius": 16,
     "maxRadius": 30,
     "radiusPercent": 100,
     "threatOnlyRadiusPercent": 70,
@@ -102,7 +103,8 @@
     "idleCheckSeconds": 3,
     "buffInCombat": false,
     "supportRange": 20,
-    "healBelowPercent": 75
+    "healBelowPercent": 75,
+    "idleBuffMinDurationSeconds": 300
   },
   "inventory": {
     "overflowCapacity": 20,

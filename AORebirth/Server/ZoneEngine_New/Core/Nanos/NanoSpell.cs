@@ -52,6 +52,7 @@ namespace ZoneEngine_New.Core.Nanos
             RemovesOnZone = (nanoFlags & NanoFlags.IsBuff) != 0
                 && (nanoFlags & NanoFlags.RemoveOnZone) == NanoFlags.RemoveOnZone;
             SurvivesDeath = (nanoFlags & NanoFlags.DontRemoveOnDeath) != 0;
+            NoTimerNotify = (nanoFlags & NanoFlags.NoTimerNotify) != 0;
             _userIsRecipient = AllFunctionsApplyToCaster();
             IsSelfOnly = (can & CanFlags.ApplyOnSelf) != 0 || _userIsRecipient;
         }
@@ -257,6 +258,12 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary><see cref="NanoFlags.DontRemoveOnDeath"/>: the NCU entry stays when its owner dies (239825).</summary>
         public bool SurvivesDeath { get; }
+
+        /// <summary>
+        /// <see cref="NanoFlags.NoTimerNotify"/> (0x80000): a cast record the client opens for it runs without waiting for
+        /// the server's result. Without it the record waits for a FinishNanoCasting or an interrupt (Gamecode 0x1005060e).
+        /// </summary>
+        public bool NoTimerNotify { get; }
 
         /// <summary><see cref="NanoFlags.LastsUntilNpcDeath"/>: on a non-pet NPC the NCU entry runs until the NPC dies.</summary>
         public bool LastsUntilNpcDeath => ((NanoFlags)Flags & NanoFlags.LastsUntilNpcDeath) != 0;

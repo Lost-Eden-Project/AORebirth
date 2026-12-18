@@ -2748,6 +2748,7 @@ namespace ZoneEngine_New.Core.Entities
         public override void RebaseStats()
         {
             int previousShape = Stats.GetOrZero(CharacterStat.MonsterData);
+            int previousScale = Stats.GetOrZero(CharacterStat.Scale);
             // Bonuses first: skill trickle, max health and max nano read the full (base + bonus)
             // ability values, so equipment and buffs have to be in place before those are
             // recomputed. Worn appearance follows the bonus pass because its spells carry stat
@@ -2766,14 +2767,7 @@ namespace ZoneEngine_New.Core.Entities
             RebaseMaxHealth();
             RebaseMaxNano();
 
-            int currentShape = Stats.GetOrZero(CharacterStat.MonsterData);
-            if (currentShape != previousShape && Session?.State == SessionState.InPlay)
-                Playfield?.GetRequiredService<PlayfieldLocality>().Announce(this,
-                    new StatMessage
-                    {
-                        Identity = Identity,
-                        Stats = { Network.StatMessages.Pair(CharacterStat.MonsterData, currentShape) },
-                    }, includeSelf: true);
+            AnnounceShapeAndScaleIfChanged(previousShape, previousScale);
 
             if (!_inFullRebase)
                 AnnounceAppearanceIfChanged();
@@ -2790,6 +2784,31 @@ namespace ZoneEngine_New.Core.Entities
             // only then are the weapons re-armed, so ordinary buffs keep their swing timers.
             if (!_inFullRebase && Inventory.IsHydrated && QualifiesForCombinedMartialArts() != _combinedMartialArts)
                 RebaseWeapons();
+        }
+
+        /// <summary>
+        /// A rebase that moved MonsterData or Scale tells the players around (and the character). The client undoes a
+        /// worn item's TempChange (a Yalmaha's Scale 20) only where that TempChange ran: a watcher that saw the
+        /// rider spawn already mounted got Scale 20 in the SimpleCharFullUpdate and has nothing to undo, so it keeps the
+        /// rider at 20 % unless the restored value comes as a stat (bug #996). The unequip TemplateAction Remove goes
+        /// out before the rebase, so a client that did run the TempChange has restored it before this arrives.
+        /// </summary>
+        void AnnounceShapeAndScaleIfChanged(int previousShape, int previousScale)
+        {
+            if (Session?.State != SessionState.InPlay)
+                return;
+
+            int currentShape = Stats.GetOrZero(CharacterStat.MonsterData);
+            int currentScale = Stats.GetOrZero(CharacterStat.Scale);
+            if (currentShape == previousShape && currentScale == previousScale)
+                return;
+
+            var message = new StatMessage { Identity = Identity };
+            if (currentShape != previousShape)
+                message.Stats.Add(Network.StatMessages.Pair(CharacterStat.MonsterData, currentShape));
+            if (currentScale != previousScale)
+                message.Stats.Add(Network.StatMessages.Pair(CharacterStat.Scale, currentScale));
+            Playfield?.GetRequiredService<PlayfieldLocality>().Announce(this, message, includeSelf: true);
         }
 
         /// <summary>

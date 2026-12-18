@@ -102,6 +102,35 @@ public sealed class NpcScriptedWalkPaceTests
         Assert.AreNotEqual(MovementState.Walk, rig.Npc.Motor.State);
     }
 
+    /// <summary>
+    /// Team request 156: a player talking to an NPC on a scripted walk does not stop it. The Rookie Alien Hunter's S28
+    /// escort stood still for as long as any player kept his chat open (plus the 3 s linger), so one player could stall
+    /// the whole raid's escort. A patrol or stroll still stands for the chat (retail, Lolly the Reet).
+    /// </summary>
+    [TestMethod]
+    [Timeout(5000)]
+    public void AnEscortKeepsWalkingWhileAPlayerTalksToHim()
+    {
+        var rig = new Rig("""[ { "WalkTo": [20, 0, 0] }, { "SetVar": { "Var": 0, "Value": 1 } } ]""");
+        var talker = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = 156 }, new StubLogger(), new Items())
+        {
+            FirstName = "Talker"
+        };
+
+        rig.RunScript();
+        rig.Brain.BeginConversation(talker);
+        Assert.IsTrue(rig.Brain.IsHeldByConversation, "the chat is open");
+        rig.Brain.Tick(1);
+        Assert.IsTrue(rig.Brain.ScriptHoldsMovement, "the walk is still his");
+        Assert.AreEqual(MovementState.Walk, rig.Npc.Motor.State, "he keeps walking with the chat open");
+
+        rig.StepOnto(Centre);
+        rig.Brain.Tick(1);
+        rig.RunScript();
+        Assert.IsFalse(rig.Brain.ScriptHoldsMovement, "the walk arrives with the chat still open");
+        Assert.AreEqual(1, rig.Var(0), "and his program goes on past it");
+    }
+
     sealed class Rig
     {
         internal readonly NpcCharacter Npc;
@@ -139,6 +168,10 @@ public sealed class NpcScriptedWalkPaceTests
             _nowMs += 1000;
             _runner.Tick(Math.Max(_nowMs, Environment.TickCount64 + 1000));
         }
+
+        /// <summary>The program's variable <paramref name="slot"/> (SetVar / AddVar).</summary>
+        internal int Var(int slot)
+            => (int)typeof(NpcScriptRunner).GetMethod("Var", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_runner, [slot])!;
 
         /// <summary>The NPC's body reaches this NPC's spread of <paramref name="destination"/> (no navmesh here).</summary>
         internal void StepOnto(Vector3 destination) => Npc.Position = NpcSpread.Destination(Npc, destination);

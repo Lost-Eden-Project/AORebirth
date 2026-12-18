@@ -52,9 +52,53 @@ public abstract class AcgDungeonPlayfield : Playfield
         Layout = layout ?? throw new ArgumentNullException(nameof(layout));
         Entrance = entrance ?? throw new ArgumentNullException(nameof(entrance));
         Quality = Math.Max(0, quality);
+        ArrivalSpawn = layout.Spawn;
     }
 
     public DungeonLayout Layout { get; }
+
+    /// <summary>
+    /// Where a character entering the dungeon at <see cref="DungeonLayout.Spawn"/> stands: that point on the ground the
+    /// dungeon's collision has there, once <see cref="BuildWorld"/> built it (the spawn itself before, or when no
+    /// ground is found). The generator puts the spawn at the entrance room's lowest ground tile, which in a city raid
+    /// ship's entrance room is 1.42 m under the floor at the spawn (team request 166).
+    /// </summary>
+    public AORebirth.Core.Vector.Vector3 ArrivalSpawn { get; private set; }
+
+    /// <summary>
+    /// How far above <see cref="DungeonLayout.Spawn"/> the arrival floor is looked for: the probe runs from 2.5 m above
+    /// the spawn to 0.5 m under it, so a floor up to that height over the generator's spawn is found, and a spawn
+    /// already on its floor stays there. Surfaces are one-sided, so a ceiling never stops a downward probe.
+    /// </summary>
+    const double ArrivalProbeLift = 2.0;
+
+    /// <summary>
+    /// <paramref name="landing"/>, or <see cref="ArrivalSpawn"/> when it is this layout's spawn (a transfer started
+    /// from another zone carries the layout's spawn, as that zone generated it).
+    /// </summary>
+    public override AORebirth.Core.Vector.Vector3 ArrivalFor(AORebirth.Core.Vector.Vector3 landing)
+    {
+        ArgumentNullException.ThrowIfNull(landing);
+        AORebirth.Core.Vector.Vector3 spawn = Layout.Spawn;
+        return Math.Abs(landing.x - spawn.x) < SpawnMatchMetres && Math.Abs(landing.y - spawn.y) < SpawnMatchMetres
+            && Math.Abs(landing.z - spawn.z) < SpawnMatchMetres
+                ? ArrivalSpawn
+                : landing;
+    }
+
+    const double SpawnMatchMetres = 0.05;
+
+    /// <summary><paramref name="spawn"/> on the floor <paramref name="world"/> has at it; the spawn itself when none.</summary>
+    internal static AORebirth.Core.Vector.Vector3 GroundedSpawn(PlayfieldWorldSimulation world,
+        AORebirth.Core.Vector.Vector3 spawn)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(spawn);
+        return world.TrySnapToFloor(new AORebirth.Core.Vector.Vector3(spawn.x, spawn.y + ArrivalProbeLift, spawn.z),
+            out AORebirth.Core.Vector.Vector3 floor)
+            ? floor
+            : spawn;
+    }
 
     /// <summary>Where the dungeon is entered from, and where its occupants return to.</summary>
     public MissionEntrancePlacement Entrance { get; }
@@ -118,6 +162,7 @@ public abstract class AcgDungeonPlayfield : Playfield
             _simulation = PlayfieldWorldSimulation.Create(
                 Identity.Instance, geometry, MetaData, DestinationsCatalog.Instance, GameData, Logger, ItemTemplates);
             RegisterWorldServices(_simulation);
+            ArrivalSpawn = GroundedSpawn(_simulation, Layout.Spawn);
             // Before anything spawns: NPC placement and wandering go through the pathfinder. The bake normally
             // finished while the player travelled to the entrance; this build runs off the tick, so waiting is fine.
             if (dungeon != null)

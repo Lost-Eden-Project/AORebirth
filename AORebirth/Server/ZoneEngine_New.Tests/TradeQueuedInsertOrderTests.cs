@@ -762,6 +762,45 @@ public sealed class TradeQueuedInsertOrderTests
     /// runs. The partner's memory shows a trade storage will never hold, so the partner is quarantined at once and its
     /// lane emptied, instead of playing on unsaved until a forced save failed hours later.
     /// </summary>
+    /// <summary>
+    /// A Unique the receiver keeps in the bank counts as owned: the offer is refused, and a copy banked after the offer
+    /// is caught at the commit, so the trade never hands over a second one. Storage ends where memory is either way.
+    /// </summary>
+    [TestMethod]
+    public void AUniqueTheReceiverKeepsInTheBankRefusesTheTradeAtTheOfferAndAtTheCommit()
+    {
+        using (var rig = new Rig())
+        {
+            Item given = rig.CarriedUnique(rig.Player, 51222010);
+            rig.BankedUnique(rig.Partner, 51222011);
+            TradeSession session = rig.OpenPlayerTrade();
+
+            Assert.IsFalse(rig.TryOffer(rig.Player, session, given), "the partner owns one in the bank: refused at the offer");
+            Assert.AreSame(rig.Player, rig.Holder(given));
+            rig.AssertStorageMatchesMemory();
+        }
+
+        using (var rig = new Rig())
+        {
+            Item given = rig.CarriedUnique(rig.Player, 51222012);
+            TradeSession session = rig.OpenPlayerTrade();
+            Assert.IsTrue(rig.TryOffer(rig.Player, session, given), "nothing owned yet: the offer stands");
+            rig.BankedUnique(rig.Partner, 51222013);
+
+            rig.CommitPlayerTrade(session);
+            Assert.IsTrue(session.OfferFor(rig.Player).Items.Values.Any(offered => ReferenceEquals(offered, given)),
+                "banked after the offer: the commit refuses it and the item stays on the table");
+            Assert.AreEqual(0, rig.Partner.Inventory.Inventory.Content.Count, "the partner received nothing");
+            rig.TakeBack(session, given);
+            Assert.AreSame(rig.Player, rig.Holder(given));
+            rig.Flush.HardFlush(rig.Player);
+            rig.Flush.HardFlush(rig.Partner);
+            rig.AssertNoFailure();
+            rig.AssertStoredWhereHeld(rig.Player, given);
+            rig.AssertStorageMatchesMemory();
+        }
+    }
+
     [TestMethod]
     public void ADiscardedLaneAbandonsItsTradeAndQuarantinesThePartnerAtOnce()
     {
@@ -1130,6 +1169,29 @@ public sealed class TradeQueuedInsertOrderTests
                 Actions.QueueSharedSourceRelocation(player, item, item.ToRecord(chest, 0, item.StackCount), page.Identity, slot);
                 Assert.IsTrue(page.Add(slot, item));
             }
+            return item;
+        }
+
+        /// <summary>A stored Unique (family 3000) in the next free inventory slot.</summary>
+        internal Item CarriedUnique(Player player, int instanceId)
+        {
+            Container page = player.Inventory.Inventory;
+            int slot = page.FindFreeSlot();
+            Item item = TestWorld.CreateItem(lowId: 3000, highId: 3000, flags: ItemFlags.Unique, instanceId: instanceId, name: "Only One");
+            Assert.IsTrue(page.Add(slot, item));
+            Store.Seed(item, (int)page.Identity.Type, player.Identity.Instance, slot);
+            return item;
+        }
+
+        /// <summary>A stored Unique (family 3000) in the player's bank, the bank loaded as OpenBank leaves it.</summary>
+        internal Item BankedUnique(Player player, int instanceId)
+        {
+            Container bank = player.Inventory.Bank;
+            bank.IsHydrated = true;
+            int slot = bank.FindFreeSlot();
+            Item item = TestWorld.CreateItem(lowId: 3000, highId: 3000, flags: ItemFlags.Unique, instanceId: instanceId, name: "Only One");
+            Assert.IsTrue(bank.Add(slot, item));
+            Store.Seed(item, (int)bank.Identity.Type, player.Identity.Instance, slot);
             return item;
         }
 

@@ -547,7 +547,7 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// Every item the character is holding: carried pages, overflow, and the interior of any bag
-        /// whose page has been hydrated. Bank is excluded — unique rules only cover carried items.
+        /// whose page has been hydrated. Bank is excluded; the Unique rule reads <see cref="EnumerateOwnedItems"/>.
         /// </summary>
         public IEnumerable<Item> EnumerateHeldItems()
         {
@@ -570,6 +570,83 @@ namespace ZoneEngine_New.Core.Inventory
                 foreach (Item item in page.Content.Values)
                     yield return item;
             }
+        }
+
+        /// <summary>
+        /// Every item the character owns, for the Unique rule: the carried pages, overflow, the bank when it is loaded,
+        /// and the interior of every bag on those pages whose page is loaded. A bag comes right before its contents, and
+        /// a bag <paramref name="except"/> rules out is skipped together with its interior (the bag leaving or entering
+        /// the pages in the move being checked does not count against itself). Memory only: a bag whose page is not
+        /// loaded yields the bag alone; <see cref="EnsureOwnedPagesLoaded"/> loads every such page in one read.
+        /// </summary>
+        public IEnumerable<Item> EnumerateOwnedItems(Func<Item, bool>? except = null)
+        {
+            if (!IsHydrated)
+                yield break;
+
+            foreach (Container page in OwnedTopLevelPages())
+            {
+                foreach (Item item in page.Content.Values)
+                {
+                    if (except != null && except(item))
+                        continue;
+                    yield return item;
+                    if (!InventoryMoveService.IsBagItem(item) || !TryGetBackpackPage(item.Identity, out Container bag) || !bag.IsHydrated)
+                        continue;
+
+                    foreach (Item content in bag.Content.Values)
+                    {
+                        if (except == null || !except(content))
+                            yield return content;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Loads what the Unique rule has to see and has not loaded yet: the bank, as OpenBank loads it, and the interior
+        /// of every bag on the carried pages, in overflow or in the bank whose page is not loaded, all of those bags in
+        /// one read. A page loads once a session (a traded bag's page is dropped and loads again under its new holder),
+        /// so after the first call the rule reads memory only. Loading a page does not open the bag for the client.
+        /// </summary>
+        public void EnsureOwnedPagesLoaded(int characterId, IInventoryRepository repository, IItemBuilder items)
+        {
+            ArgumentNullException.ThrowIfNull(repository);
+            ArgumentNullException.ThrowIfNull(items);
+            if (!IsHydrated)
+                return;
+
+            EnsureBankHydrated(characterId, repository, items);
+            List<Container>? pending = null;
+            foreach (Container page in OwnedTopLevelPages())
+            {
+                foreach (KeyValuePair<int, Item> entry in page.Content)
+                {
+                    Item item = entry.Value;
+                    if (!InventoryMoveService.IsBagItem(item) || item.Identity.Type != IdentityType.Container || item.Identity.Instance <= 0)
+                        continue;
+                    if (!TryGetBackpackPage(item.Identity, out Container bag))
+                        bag = GetOrCreateBackpackPage(item, item.Identity, new Identity { Type = page.Identity.Type, Instance = entry.Key });
+                    if (!bag.IsHydrated)
+                        (pending ??= new List<Container>()).Add(bag);
+                }
+            }
+
+            if (pending != null)
+                HydrateBackpacks(pending, repository, items);
+        }
+
+        /// <summary>The pages whose items the character owns outright: carried, overflow, and the bank once loaded.</summary>
+        IEnumerable<Container> OwnedTopLevelPages()
+        {
+            yield return Inventory;
+            yield return Equipment;
+            yield return Armor;
+            yield return Implant;
+            yield return Social;
+            yield return Overflow;
+            if (Bank.IsHydrated)
+                yield return Bank;
         }
 
         /// <summary>The bag's page is loaded (opened this session), so its contents are in <see cref="EnumerateHeldItems"/>.</summary>
@@ -666,6 +743,43 @@ namespace ZoneEngine_New.Core.Inventory
             }
 
             page.IsHydrated = true;
+        }
+
+        /// <summary>
+        /// <see cref="HydrateBackpack"/> for several pages in one read: their rows come back together and each lands on
+        /// the page whose container it names. Pages already loaded are left alone.
+        /// </summary>
+        public void HydrateBackpacks(IReadOnlyList<Container> pages, IInventoryRepository repository, IItemBuilder items)
+        {
+            ArgumentNullException.ThrowIfNull(pages);
+            ArgumentNullException.ThrowIfNull(repository);
+            ArgumentNullException.ThrowIfNull(items);
+
+            var byContainer = new Dictionary<int, Container>(pages.Count);
+            foreach (Container page in pages)
+            {
+                if (page.IsHydrated)
+                    continue;
+                int containerInstance = page.Identity.Instance;
+                if (containerInstance <= 0 && page.LinkedItem != null)
+                    containerInstance = page.LinkedItem.InstanceId;
+                page.Content.Clear();
+                if (containerInstance > 0)
+                    byContainer[containerInstance] = page;
+                else
+                    page.IsHydrated = true;
+            }
+
+            if (byContainer.Count == 0)
+                return;
+            foreach (ItemInstanceRecord row in repository.GetContainerItems(byContainer.Keys.ToList()))
+            {
+                if (byContainer.TryGetValue(row.ContainerInstance, out Container? page) && items.TryFromInstanceRecord(row, out Item content))
+                    page.Add(row.ContainerPlacement, content);
+            }
+
+            foreach (Container page in byContainer.Values)
+                page.IsHydrated = true;
         }
 
         /// <summary>Lazy-load bank contents (OpenBank). Safe to call when already hydrated.</summary>

@@ -209,6 +209,9 @@
         "guardDefaultRadius": {
           "type": "number"
         },
+        "districtDefaultRadius": {
+          "type": "number"
+        },
         "threatOnlyRadiusPercent": {
           "type": "number"
         },
@@ -358,6 +361,9 @@
         },
         "healBelowPercent": {
           "type": "integer"
+        },
+        "idleBuffMinDurationSeconds": {
+          "type": "number"
         }
       },
       "additionalProperties": false

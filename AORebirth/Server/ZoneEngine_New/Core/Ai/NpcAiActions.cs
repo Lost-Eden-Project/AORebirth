@@ -185,7 +185,7 @@ namespace ZoneEngine_New.Core.Ai
 
     /// <summary>
     /// A player has a Knubot chat open with the NPC (NpcBrain.IsHeldByConversation): it stands instead of walking its
-    /// program, patrol or stroll. After leash and combat, so a fight still takes over.
+    /// patrol or stroll. A program's walk is not held. After leash and combat, so a fight still takes over.
     /// </summary>
     sealed class HoldForConversationNode : BehaviourNode
     {

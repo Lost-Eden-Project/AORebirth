@@ -679,8 +679,14 @@ namespace ZoneEngine_New.Core.Playfield
             ObjectDisposedException.ThrowIf(IsDisposed, this);
             if (!_dynelRegistry.TryRegister(player))
                 throw new InvalidOperationException("Transfer destination identity is already occupied.");
-            GetRequiredService<SpawnService>().ArriveFromTransfer(player, position);
+            GetRequiredService<SpawnService>().ArriveFromTransfer(player, ArrivalFor(position));
         }
+
+        /// <summary>
+        /// Where a character sent to <paramref name="landing"/> on this playfield stands: the landing itself, unless a
+        /// playfield knows better (a generated dungeon puts its spawn on its floor, <see cref="AcgDungeonPlayfield"/>).
+        /// </summary>
+        public virtual AORebirth.Core.Vector.Vector3 ArrivalFor(AORebirth.Core.Vector.Vector3 landing) => landing;
 
         /// <summary>Soft-leave for playfield transfer. Must run on this playfield's tick thread.</summary>
         public void LeaveTransferredPlayer(Player player)

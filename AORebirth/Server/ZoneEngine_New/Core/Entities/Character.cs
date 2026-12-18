@@ -4751,12 +4751,12 @@ namespace ZoneEngine_New.Core.Entities
                 // 28735 family, capture 2026-10-06T18:44:27Z).
                 if (spell.Is(FunctionType.Shouldermesh) && IsBodySlot(slot))
                     worn.Add(page, slot, 0, WithPosition(mesh, LeftShoulderPosition), kind);
-                // A Shouldermesh pad that fits either shoulder may also show on the other one (its side's "double"
-                // toggle); one made for one side only stays on its side. Shoulder-slot BackMesh props (Wen-Wens,
-                // Floating Ghost Light 293162, parrots, torches) are authored for one side and keep a single mesh.
+                // A shoulder-slot Shouldermesh pad may also show on the other shoulder (its side's "double" toggle,
+                // decided in Resolve). The client reads none of the pad bits; the server's mesh list is the look (bug
+                // 1022: Frozen Shoulderpads 269896 is right-shoulder only and doubles onto the left). Shoulder-slot
+                // BackMesh props (Wen-Wens, Floating Ghost Light 293162, parrots, torches) keep a single mesh.
                 else if (StacksWornMeshes && spell.Is(FunctionType.Shouldermesh)
-                         && ShoulderSlotPosition(slot) is int shoulder && mesh.Position == shoulder
-                         && FitsBothShoulders(item))
+                         && ShoulderSlotPosition(slot) is int shoulder && mesh.Position == shoulder)
                 {
                     int other = shoulder == RightShoulderPosition ? LeftShoulderPosition : RightShoulderPosition;
                     worn.Add(page, slot, attractor, WithPosition(mesh, other), kind, mirrorOf: shoulder);
@@ -4779,13 +4779,6 @@ namespace ZoneEngine_New.Core.Entities
             22 => LeftShoulderPosition,
             _ => null
         };
-
-        /// <summary>Placement bits 4 and 6: the item can be worn on the right and the left shoulder.</summary>
-        static bool FitsBothShoulders(Item item)
-        {
-            int placement = StatCollection.Normalize(item.GetStat(CharacterStat.Slot));
-            return (placement & (1 << 4)) != 0 && (placement & (1 << 6)) != 0;
-        }
 
         /// <summary>Social wear slots are the armor slots plus 32 (armor 17-31, social 49-63).</summary>
         const int SocialSlotOffset = 32;
@@ -4810,9 +4803,9 @@ namespace ZoneEngine_New.Core.Entities
         /// <item>Other pieces stack across slots, but the social item replaces the armor item in the same slot (a social
         /// back item's BackMesh over the armor back item's).</item>
         /// <item>One helmet: the social one wins. A shown helmet hides the head's attractor props.</item>
-        /// <item>Shoulders follow the pad toggles: a pad that fits both shoulders also shows on the other one while its
-        /// side's "double" toggle is on, and a side's "visible" toggle off hides the item worn in that shoulder slot
-        /// (both its meshes).</item>
+        /// <item>Shoulders follow the pad toggles: a shoulder-slot pad also shows on the other shoulder while its side's
+        /// "double" toggle is on and nothing is worn in the other shoulder slot; a side's "visible" toggle off hides the
+        /// item worn in that shoulder slot and any copy doubled onto that shoulder.</item>
         /// </list>
         /// Otherwise (an NPC) the last mesh at a position and layer wins.
         /// </summary>
@@ -4862,24 +4855,32 @@ namespace ZoneEngine_New.Core.Entities
                 bool unset = StatCollection.IsUnset(visualFlags);
                 bool showRight = unset || (visualFlags & ShowRightShoulderVisualFlag) != 0;
                 bool showLeft = unset || (visualFlags & ShowLeftShoulderVisualFlag) != 0;
-                // "Double right" lets a right-slot pad that fits both shoulders also show on the left; "double left" the
-                // same for a left-slot pad on the right.
+                // "Double right" lets a right-slot pad also show on the left; "double left" the same for a left-slot pad
+                // on the right.
                 bool doubleRight = unset || (visualFlags & DoubleRightShoulderVisualFlag) != 0;
                 bool doubleLeft = unset || (visualFlags & DoubleLeftShoulderVisualFlag) != 0;
+
+                // A shoulder slot with its own worn mesh keeps it: the other side's pad doubles only onto an empty one.
+                bool rightWorn = _entries.Exists(entry => entry.MirrorOf == 0 && entry.Source == RightShoulderPosition);
+                bool leftWorn = _entries.Exists(entry => entry.MirrorOf == 0 && entry.Source == LeftShoulderPosition);
 
                 foreach ((string _, Mesh mesh, WornMeshKind kind, int mirrorOf, int source) in _entries)
                 {
                     if (helmet && kind == WornMeshKind.Attractor && mesh.Position == 0)
                         continue;
-                    if (mirrorOf == RightShoulderPosition && !doubleRight)
-                        continue;
-                    if (mirrorOf == LeftShoulderPosition && !doubleLeft)
-                        continue;
 
-                    // A side's visible toggle off hides the item in that shoulder slot: its own mesh and the copy it
-                    // doubles onto the other shoulder.
-                    if ((source == RightShoulderPosition && !showRight)
-                        || (source == LeftShoulderPosition && !showLeft))
+                    if (mirrorOf != 0)
+                    {
+                        // A doubled copy sits on the other shoulder: that side's visible toggle decides it.
+                        bool show = mirrorOf == RightShoulderPosition
+                            ? doubleRight && !leftWorn && showLeft
+                            : doubleLeft && !rightWorn && showRight;
+                        if (!show)
+                            continue;
+                    }
+                    // A side's visible toggle off hides the item in that shoulder slot.
+                    else if ((source == RightShoulderPosition && !showRight)
+                             || (source == LeftShoulderPosition && !showLeft))
                         continue;
 
                     meshes.Add(mesh);

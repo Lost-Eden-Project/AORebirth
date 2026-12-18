@@ -262,12 +262,14 @@ namespace ZoneEngine_New.Core.Configuration
                 || !float.IsFinite(SocialAggro.DefaultRadius) || SocialAggro.DefaultRadius < 0
                 || !float.IsFinite(SocialAggro.NpcVsNpcDefaultRadius) || SocialAggro.NpcVsNpcDefaultRadius < 0
                 || !float.IsFinite(SocialAggro.GuardDefaultRadius) || SocialAggro.GuardDefaultRadius < 0
+                || !float.IsFinite(SocialAggro.DistrictDefaultRadius) || SocialAggro.DistrictDefaultRadius < 0
                 || !float.IsFinite(SocialAggro.MaxRadius) || SocialAggro.MaxRadius < 0
                 || SocialAggro.DefaultRadius >= Leash.ShortestRange
                 || SocialAggro.NpcVsNpcDefaultRadius >= Leash.ShortestRange
                 || SocialAggro.GuardDefaultRadius >= Leash.ShortestRange
+                || SocialAggro.DistrictDefaultRadius >= Leash.ShortestRange
                 || SocialAggro.MaxRadius >= Leash.ShortestRange)
-                throw new InvalidDataException(path + ": socialAggro.defaultRadius, npcVsNpcDefaultRadius, guardDefaultRadius and maxRadius must be 0 up to below the "
+                throw new InvalidDataException(path + ": socialAggro.defaultRadius, npcVsNpcDefaultRadius, guardDefaultRadius, districtDefaultRadius and maxRadius must be 0 up to below the "
                     + Leash.ShortestRange + " m leash range.");
             if (!float.IsFinite(SocialAggro.ThreatOnlyRadiusPercent) || SocialAggro.ThreatOnlyRadiusPercent < 0
                 || SocialAggro.ThreatOnlyRadiusPercent > 100)
@@ -304,7 +306,8 @@ namespace ZoneEngine_New.Core.Configuration
                     + "timeOfDayAtEpochSeconds from 0 up to below the " + Network.GameClock.SecondsPerDay + " s day.");
             if (NpcNanos == null || !NpcNanos.IsValid)
                 throw new InvalidDataException(path + ": npcNanos needs finite, non-negative intervals with min <= max, "
-                    + "idleCheckSeconds and supportRange above 0, and healBelowPercent from 0 to 100.");
+                    + "idleCheckSeconds and supportRange above 0, healBelowPercent from 0 to 100, and a finite, non-negative "
+                    + "idleBuffMinDurationSeconds.");
             if (Inventory == null || Inventory.OverflowCapacity < 1
                 || Inventory.OverflowCapacity > ZoneEngine_New.Core.Inventory.PlayerInventory.OverflowCapacity)
                 throw new InvalidDataException(path + ": inventory.overflowCapacity must be from 1 to "
@@ -705,12 +708,21 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Heals only go on characters under this health percent (a pet heals its own all the way to full).</summary>
         public int HealBelowPercent { get; init; } = 75;
 
+        /// <summary>
+        /// Out of a fight an NPC casts only buffs that last at least this many seconds (a buff it casts through a CastNano
+        /// child counts at the child's duration; one that runs until removed always qualifies). A shorter buff, such as
+        /// Challenger to Titan's 51 s, waits for a fight and is cast there as <see cref="BuffInCombat"/> allows; recast
+        /// idle, it emptied the NPC's nano pool before a player arrived (team request #150). 0 casts every buff idle.
+        /// </summary>
+        public double IdleBuffMinDurationSeconds { get; init; }
+
         internal bool IsValid
             => IsInterval(MinCastIntervalSeconds, MaxCastIntervalSeconds)
                 && IsInterval(MinBuffIntervalSeconds, MaxBuffIntervalSeconds)
                 && double.IsFinite(IdleCheckSeconds) && IdleCheckSeconds > 0
                 && double.IsFinite(SupportRange) && SupportRange > 0
-                && HealBelowPercent is >= 0 and <= 100;
+                && HealBelowPercent is >= 0 and <= 100
+                && double.IsFinite(IdleBuffMinDurationSeconds) && IdleBuffMinDurationSeconds >= 0;
 
         static bool IsInterval(double min, double max)
             => double.IsFinite(min) && double.IsFinite(max) && min >= 0 && max >= min;
@@ -970,13 +982,23 @@ namespace ZoneEngine_New.Core.Configuration
         public float GuardDefaultRadius { get; init; }
 
         /// <summary>
+        /// Call radius for an NPC spawned from a playfield's Districts.json (a district camp: the Rhinoman Village in
+        /// Varmint Woods). District data carries no AssistanceRadius, so without this every district NPC calls with
+        /// <see cref="DefaultRadius"/>. Who answers is still filtered as for any call (Social or aggressive, same side
+        /// and clan, line of sight). 0 falls back to the other defaults. Team request 147.
+        /// </summary>
+        public float DistrictDefaultRadius { get; init; }
+
+        /// <summary>
         /// How far the call of an attacked NPC with <paramref name="assistanceRadius"/> from its spawn point reaches;
         /// <paramref name="npcAttacker"/> when the enemy is an NPC that is not a player's pet, <paramref name="guards"/>
-        /// when a guard is answering a guard.
+        /// when a guard is answering a guard, <paramref name="district"/> when the caller spawned from Districts.json.
         /// </summary>
-        public float RadiusFor(int assistanceRadius, bool npcAttacker = false, bool guards = false, SocialCall call = SocialCall.Damage)
+        public float RadiusFor(int assistanceRadius, bool npcAttacker = false, bool guards = false, SocialCall call = SocialCall.Damage,
+            bool district = false)
         {
             float fallback = guards && GuardDefaultRadius > 0 ? GuardDefaultRadius
+                : district && DistrictDefaultRadius > 0 ? DistrictDefaultRadius
                 : npcAttacker && NpcVsNpcDefaultRadius > 0 ? NpcVsNpcDefaultRadius
                 : DefaultRadius;
             float radius = Math.Min(assistanceRadius > 0 ? assistanceRadius : fallback, MaxRadius) * RadiusPercent / 100f;

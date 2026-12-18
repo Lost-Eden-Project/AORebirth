@@ -1043,7 +1043,8 @@ namespace ZoneEngine_New.Core.Ai
                 // Centre to centre: two big bodies standing apart are not "close" because their edges nearly touch, so
                 // a call carries the same metres whatever the size of the mobs in the camp.
                 double distance = Npc.Distance3D(other);
-                if (distance > rules.RadiusFor(callRadius, npcAttacker, guards, call) * helpScale || !ZoneEngine_New.Core.Helpers.CombatRules.CanAttack(other, enemy))
+                if (distance > rules.RadiusFor(callRadius, npcAttacker, guards, call, _spawnedFromDistrict) * helpScale
+                    || !ZoneEngine_New.Core.Helpers.CombatRules.CanAttack(other, enemy))
                     continue;
                 if (rules.RequireLineOfSight && !other.HasLineOfSightTo(Npc))
                     continue;
@@ -1060,23 +1061,31 @@ namespace ZoneEngine_New.Core.Ai
         }
 
         /// <summary>
-        /// This NPC's spawn point AssistanceRadius (Playfields/{id}/Spawns.json), 0 without one. Looked up on first use,
-        /// once the spawn system has bound the NPC to its point; the point never changes for this NPC.
+        /// This NPC's spawn point AssistanceRadius (Playfields/{id}/Spawns.json), 0 without one, and whether the point
+        /// came from the playfield's Districts.json (<see cref="_spawnedFromDistrict"/>). Looked up on first use, once
+        /// the spawn system has bound the NPC to its point; the point never changes for this NPC.
         /// </summary>
         int SpawnAssistanceRadius()
         {
             if (_spawnAssistanceRadius is int known)
                 return known;
 
-            int radius = Npc.Playfield?.GetService<HashSpawnSystem>() is HashSpawnSystem spawns
-                && spawns.TryGetSpawnPoint(Npc, out HashSpawnPoint point)
-                    ? System.Math.Max(0, point.Source.AssistanceRadius)
-                    : 0;
+            int radius = 0;
+            if (Npc.Playfield?.GetService<HashSpawnSystem>() is HashSpawnSystem spawns
+                && spawns.TryGetSpawnPoint(Npc, out HashSpawnPoint point))
+            {
+                radius = System.Math.Max(0, point.Source.AssistanceRadius);
+                _spawnedFromDistrict = point.FromDistrictsFile;
+            }
+
             _spawnAssistanceRadius = radius;
             return radius;
         }
 
         int? _spawnAssistanceRadius;
+
+        /// <summary>Spawned from Districts.json: its call carries socialAggro.districtDefaultRadius (team request 147).</summary>
+        bool _spawnedFromDistrict;
 
         /// <summary>
         /// MonsterCombatRules.json <see cref="Mobs.NpcFeature.NoFightBack"/>: attackable, but nobody ever goes on its

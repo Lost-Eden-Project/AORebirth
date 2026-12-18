@@ -39,12 +39,73 @@ namespace ZoneEngine_New.Tests
         const int ParentId = 269663;
         const int ChildId = 270012;
         const int FriendlyId = 281064;
+        const int MachineGrindsId = 274102;
+        const int XanBlessingId = 274101;
+
+        /// <summary>Flag 0x80000 (NoTimerNotify), which every nano of the retail DB1 capture carries (Flags 638976).</summary>
+        const NanoFlags Instant = NanoFlags.NoTimerNotify;
+
+        static NanoSpell Friendly() => TestNanos.Create(FriendlyId, can: CanFlags.ApplyOnSelf | CanFlags.ApplyOnFriendly, flags: Instant);
+
+        /// <summary>
+        /// Team request #172 (bug #1103), DB2: the red artifact's playfield nano The Machine Grinds to Life 274102
+        /// (instant) casts Xan Blessing of the Enemy 274101 (Flags 114688: IsBuff, IsHostile, NotRemovable, no 0x80000)
+        /// on its players. A CastNanoSpell for that child opened a cast record the client waits on for a finish that
+        /// never came: the player could cast no nano and loot nothing ("Please wait") until they zoned. The child still
+        /// lands, and reaches the player as its SetNanoDuration with no cast to wait on.
+        /// </summary>
+        [TestMethod]
+        public void ANonInstantChildOfAPlayfieldNanoLandsWithNoCastLeftOpenOnThePlayer()
+        {
+            NanoSpell blessing = TestNanos.Create(XanBlessingId, durationCentiseconds: 6000,
+                can: CanFlags.ApplyOnFriendly | CanFlags.ApplyOnSelf,
+                flags: NanoFlags.IsBuff | NanoFlags.NotRemovable | NanoFlags.IsHostile);
+            NanoSpell grinds = TestNanos.Create(MachineGrindsId, durationCentiseconds: 0,
+                can: CanFlags.ApplyOnFriendly | CanFlags.ApplyOnSelf,
+                flags: Instant | NanoFlags.NotRemovable,
+                modifiers: [new ItemSpell { FunctionType = (int)FunctionType.CastNano, Arguments = [XanBlessingId] }]);
+            var items = new StubItemBuilder().Add(grinds).Add(blessing);
+            using var world = new World(items);
+            NpcCharacter artifact = world.Npc(900);
+            Player healer = world.Player(1);
+
+            Assert.IsTrue(Use(artifact, items, FunctionType.PlayfieldNano, MachineGrindsId));
+
+            Assert.IsTrue(healer.TryGetBuff(XanBlessingId, out _), "the blessing still lands");
+            List<MessageBody> sent = world.Sent(healer);
+            // The defect: CastNanoSpell 274101 to the player, never finished.
+            Assert.IsFalse(sent.OfType<CastNanoSpellMessage>().Any(m => m.NanoId == XanBlessingId),
+                "no cast record is opened for a nano the client would wait on");
+            Assert.IsFalse(sent.OfType<CharacterActionMessage>().Any(m => m.Action == CharacterActionType.FinishNanoCasting),
+                "no finish either: it would lock the blessing's school on the player");
+            Assert.IsTrue(sent.OfType<CharacterActionMessage>()
+                .Any(m => m.Action == CharacterActionType.SetNanoDuration && m.Target.Instance == XanBlessingId),
+                "the blessing reaches the player as its duration");
+            // Every cast the player was shown is one the client runs without waiting.
+            Assert.IsTrue(sent.OfType<CastNanoSpellMessage>().All(m => items.CreateTemplate(m.NanoId, m.NanoId, 1)
+                is var template && ((NanoFlags)template.Flags & NanoFlags.NoTimerNotify) != 0));
+        }
+
+        [TestMethod]
+        public void ANonInstantPlayfieldNanoItselfOpensNoCastOnThePlayer()
+        {
+            var items = new StubItemBuilder()
+                .Add(TestNanos.Create(FriendlyId, can: CanFlags.ApplyOnSelf | CanFlags.ApplyOnFriendly, flags: NanoFlags.IsBuff));
+            using var world = new World(items);
+            NpcCharacter tower = world.Npc(900);
+            Player player = world.Player(1);
+
+            Assert.IsTrue(Use(tower, items, FunctionType.PlayfieldNano, FriendlyId));
+
+            Assert.IsTrue(player.TryGetBuff(FriendlyId, out _));
+            Assert.AreEqual(0, world.Sent(player).OfType<CastNanoSpellMessage>().Count());
+        }
 
         [TestMethod]
         public void ABossPlayfieldNanoIsShownToEveryPlayerAsTheirOwnCast()
         {
             var items = new StubItemBuilder()
-                .Add(TestNanos.Create(FriendlyId, can: CanFlags.ApplyOnSelf | CanFlags.ApplyOnFriendly));
+                .Add(Friendly());
             using var world = new World(items);
             NpcCharacter boss = world.Npc(900);
             Player first = world.Player(1);
@@ -67,13 +128,13 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void TheChildAHostilePlayfieldNanoCastsOnThePlayerIsShownAsTheirOwnCastToo()
         {
-            NanoSpell child = TestNanos.Create(ChildId, durationCentiseconds: 18000, can: CanFlags.ApplyOnHostile);
+            NanoSpell child = TestNanos.Create(ChildId, durationCentiseconds: 18000, can: CanFlags.ApplyOnHostile, flags: Instant);
             NanoSpell parent = TestNanos.Create(
                 ParentId,
                 durationCentiseconds: 100,
                 can: CanFlags.ApplyOnHostile,
                 // Retail's 269663 holds a 1 s NCU entry (SetNanoDuration 100) around the child it casts.
-                flags: NanoFlags.IsBuff,
+                flags: NanoFlags.IsBuff | Instant,
                 modifiers: [new ItemSpell { FunctionType = (int)FunctionType.CastNano, Arguments = [ChildId] }]);
             var items = new StubItemBuilder().Add(parent).Add(child);
             using var world = new World(items);
@@ -116,7 +177,7 @@ namespace ZoneEngine_New.Tests
         public void APlayersOwnPlayfieldNanoLandsOnThemWithoutAFinish()
         {
             var items = new StubItemBuilder()
-                .Add(TestNanos.Create(FriendlyId, can: CanFlags.ApplyOnSelf | CanFlags.ApplyOnFriendly));
+                .Add(Friendly());
             using var world = new World(items);
             Player player = world.Player(1);
 
@@ -132,7 +193,7 @@ namespace ZoneEngine_New.Tests
         public void ANanoAnotherCharacterLandsDirectlyStillShowsThePlayerNoCast()
         {
             var items = new StubItemBuilder()
-                .Add(TestNanos.Create(FriendlyId, can: CanFlags.ApplyOnSelf | CanFlags.ApplyOnFriendly));
+                .Add(Friendly());
             using var world = new World(items);
             NpcCharacter boss = world.Npc(900);
             Player player = world.Player(1);
@@ -152,7 +213,7 @@ namespace ZoneEngine_New.Tests
         public void APlayersOwnItemCastOnThemselvesStillFinishes()
         {
             var items = new StubItemBuilder()
-                .Add(TestNanos.Create(FriendlyId, can: CanFlags.ApplyOnSelf | CanFlags.ApplyOnFriendly));
+                .Add(Friendly());
             using var world = new World(items);
             Player player = world.Player(1);
 

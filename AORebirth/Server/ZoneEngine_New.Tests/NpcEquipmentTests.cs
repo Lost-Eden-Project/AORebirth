@@ -72,8 +72,9 @@ namespace ZoneEngine_New.Tests
         }
 
         [TestMethod]
-        public void OnlyFirstVisualWeaponIsShown()
+        public void OneVisualWeaponOfThePoolIsCarriedAndShown()
         {
+            // Hand weapons on one template are a pool: the spawn carries one of them (team request 146).
             var catalog = new StubCatalog()
                 .AddWeapon(9, 1)
                 .AddMeleeWeapon(10, mesh: 501)
@@ -84,8 +85,10 @@ namespace ZoneEngine_New.Tests
             npc.FillEquipment(new StubGameData(HashItemCatalog.Parse("{}")));
             npc.RebaseWeapons();
 
-            Assert.AreEqual(10, npc.VisualRightHand!.LowId);
-            Assert.AreEqual(501, HandMesh(npc, 1));
+            int carried = npc.VisualRightHand!.LowId;
+            Assert.IsTrue(carried is 10 or 11 or 12);
+            Assert.AreEqual(2, npc.Equipment.Content.Count, "item 9 (no attack) and one of the three melee weapons");
+            Assert.AreEqual(500 + carried - 9, HandMesh(npc, 1));
             Assert.AreEqual(0, HandMesh(npc, 2));
             Assert.AreEqual(1, npc.BuildWeaponInstanceMessages().Count);
         }
@@ -95,7 +98,6 @@ namespace ZoneEngine_New.Tests
         {
             var catalog = new StubCatalog()
                 .AddMeleeWeapon(30, mesh: 501)
-                .AddMeleeWeapon(31, mesh: 502)
                 .AddNpcEquipper(20, "SIW1")
                 .AddNpcEquipper(21, "SIW2")
                 .AddWeapon(11, 1)
@@ -105,7 +107,7 @@ namespace ZoneEngine_New.Tests
                 HashItemCatalog.Parse("{}"),
                 monsterWeapons: new Dictionary<string, int[]> { ["SIW1"] = [11, 11], ["SIW2"] = [12, 12] });
 
-            NpcCharacter npc = CreateNpc(catalog, 3, [[30, 30], [20, 20], [31, 31], [21, 21]]);
+            NpcCharacter npc = CreateNpc(catalog, 3, [[30, 30], [20, 20], [21, 21]]);
             npc.FillEquipment(gameData);
             npc.RebaseWeapons();
 

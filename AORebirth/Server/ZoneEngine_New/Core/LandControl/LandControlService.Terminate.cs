@@ -32,8 +32,15 @@ namespace ZoneEngine_New.Core.LandControl
                 return;
             }
 
-            Terminate(player, message.Tower);
+            Terminate(player, message.Tower, answer: true);
         }
+
+        /// <summary>
+        /// The ChatCmd <c>/tower terminate</c> a client sends with the selected tower as its target: the same rules as
+        /// <see cref="HandleAction"/> (the real Control Tower NPC, the player in its area, an owning rank in the window),
+        /// answered with the chat lines only. On the tick.
+        /// </summary>
+        public void TerminateTarget(Player player, Identity tower) => Terminate(player, tower, answer: false);
 
         /// <summary>
         /// /tower terminate: the owners take their own controller (and so every tower of the site) down where the player
@@ -41,16 +48,15 @@ namespace ZoneEngine_New.Core.LandControl
         /// ends; the organization may not plant there for 2 hours and its side for 1; the loss is announced to everyone.
         /// On the tick.
         /// </summary>
-        public void Terminate(Player player) => Terminate(player, tower: null);
+        public void Terminate(Player player) => Terminate(player, tower: null, answer: false);
 
         /// <summary>
-        /// Terminate where the player stands, or, from a client action, the Control Tower it names: that tower must be the
-        /// controller of the site the player stands in. A client action is answered with its result.
+        /// Terminate where the player stands, or the Control Tower a client names: that tower must be the controller of the
+        /// site the player stands in. With <paramref name="answer"/> a client action is also answered with its result.
         /// </summary>
-        void Terminate(Player player, Identity? tower)
+        void Terminate(Player player, Identity? tower, bool answer)
         {
             ArgumentNullException.ThrowIfNull(player);
-            bool answer = tower != null;
             if (!Enabled || player.Session == null || player.IsDead || player.Playfield is not PlayfieldInstance playfield)
             {
                 if (answer)

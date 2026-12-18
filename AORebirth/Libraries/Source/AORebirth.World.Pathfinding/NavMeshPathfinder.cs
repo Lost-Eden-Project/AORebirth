@@ -72,8 +72,19 @@ namespace AORebirth.World.Pathfinding
         /// </summary>
         readonly DtQueryDefaultFilter _distanceFilter = new(0xFFFF, NavMeshDropLinks.PolyFlag, NavMeshAreas.Costs(1f));
 
-        /// <summary>Wander point picks: never across a drop link, so a ledge NPC strolls on its ledge.</summary>
+        /// <summary>
+        /// Wander point picks from a centre in water: never across a drop link, so a ledge NPC strolls on its ledge. A
+        /// water creature's home is in the water and it strolls there.
+        /// </summary>
         readonly DtQueryDefaultFilter _wanderFilter;
+
+        /// <summary>
+        /// Wander point picks from a centre on dry ground: as <see cref="_wanderFilter"/>, and never on or across a
+        /// <see cref="NavMeshAreas.Water"/> polygon, so a district NPC strolls around a lake or river instead of onto
+        /// its bed (team request 149). Chases, leashes and scripted moves path with <see cref="_filter"/> and still
+        /// enter water.
+        /// </summary>
+        readonly NavMeshDryGroundFilter _dryWanderFilter;
         readonly RcVec3f _extents;
         readonly NavMeshIslands? _islands;
         readonly long[] _columnPolys = new long[MaxColumnPolys];
@@ -91,6 +102,7 @@ namespace AORebirth.World.Pathfinding
             _query = new DtNavMeshQuery(streamer.Mesh);
             _filter = new DtQueryDefaultFilter(0xFFFF, 0, NavMeshAreas.Costs(settings.WaterAreaCost));
             _wanderFilter = new DtQueryDefaultFilter(0xFFFF, NavMeshDropLinks.PolyFlag, NavMeshAreas.Costs(settings.WaterAreaCost));
+            _dryWanderFilter = new NavMeshDryGroundFilter(_wanderFilter);
             float pathHoriz = MathF.Max(settings.AgentRadius, PathQueryHorizontal);
             float pathVert = settings.AgentHeight + settings.AgentMaxClimb + PathQueryHorizontal;
             _extents = new RcVec3f(pathHoriz, pathVert, pathHoriz);
@@ -343,8 +355,9 @@ namespace AORebirth.World.Pathfinding
 
         /// <summary>
         /// A random navmesh point within <paramref name="radius"/> (XZ) of <paramref name="centre"/>, on polygons
-        /// connected to the one under the centre, so the point can be walked to from there. False when the centre is
-        /// not near the mesh.
+        /// connected to the one under the centre, so the point can be walked to from there. A centre on dry ground
+        /// picks only dry ground reached without crossing water; a centre in water (a water creature's home) may pick
+        /// either. False when the centre is not near the mesh.
         /// </summary>
         public bool TryFindRandomPointWithin(Vector3 centre, float radius, Random random, out Vector3 point)
         {
@@ -359,7 +372,8 @@ namespace AORebirth.World.Pathfinding
                 || startRef == 0)
                 return false;
 
-            if (_query.FindRandomPointWithinCircle(startRef, nearest, radius, _wanderFilter, new DotRecast.Core.RcRand(random),
+            IDtQueryFilter filter = IsWaterPoly(startRef) ? _wanderFilter : _dryWanderFilter;
+            if (_query.FindRandomPointWithinCircle(startRef, nearest, radius, filter, new DotRecast.Core.RcRand(random),
                     out long randomRef, out RcVec3f randomPt).Failed()
                 || randomRef == 0)
                 return false;
@@ -367,6 +381,11 @@ namespace AORebirth.World.Pathfinding
             point = new Vector3(randomPt.X, randomPt.Y, randomPt.Z);
             return true;
         }
+
+        /// <summary>Whether <paramref name="polyRef"/> is ground under a water surface (<see cref="NavMeshAreas.Water"/>).</summary>
+        bool IsWaterPoly(long polyRef)
+            => _streamer.Mesh.GetTileAndPolyByRef(polyRef, out _, out DtPoly poly).Succeeded()
+                && poly.GetArea() == NavMeshAreas.Water;
 
         /// <summary>
         /// True when <paramref name="destination"/> lies on the navmesh as a path's end must (<see cref="TryFindPath"/>

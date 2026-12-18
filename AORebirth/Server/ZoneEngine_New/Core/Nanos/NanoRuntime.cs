@@ -521,7 +521,7 @@ namespace ZoneEngine_New.Core.Nanos
             if (spell.IsHostile && RollCastResist(caster, recipient, spell) != null)
                 return false;
 
-            AnnounceImmediateLand(caster, recipient, spell.Id);
+            AnnounceImmediateLand(caster, recipient, spell);
 
             if (!spell.IsBuff)
             {
@@ -958,7 +958,7 @@ namespace ZoneEngine_New.Core.Nanos
             }
 
             if (announceLand)
-                AnnounceImmediateLand(source, target, spell.Id);
+                AnnounceImmediateLand(source, target, spell);
 
             if (!spell.IsBuff)
             {
@@ -1755,13 +1755,21 @@ namespace ZoneEngine_New.Core.Nanos
         /// exception: live sends the player CastNanoSpell naming them as caster and target, Unknown1 = 1, and no
         /// FinishNanoCasting (<see cref="PlayfieldLandingRecipient"/>). The client plays the nano's effect, and with no
         /// finish takes on neither the nano's lock nor its school locks; its own casts carry on (capture
-        /// 2026-12-06T13:10:38Z: the next perk ran 0.8 s later).
+        /// 2026-12-06T13:10:38Z: the next perk ran 0.8 s later). That holds only for a nano with
+        /// <see cref="NanoSpell.NoTimerNotify"/>, as every nano in that capture has (Flags 638976). Without it the client's
+        /// record waits for a finish that never comes: no nano casts and every item move, loot included, answers "Please
+        /// wait" until the player changes playfield (team request #172: DB2's red artifact, 274102's child Xan Blessing of
+        /// the Enemy 274101, Flags 114688). Such a landing is shown nothing; it arrives as its SetNanoDuration and NCU
+        /// line, as any other nano another character lands on a player does.
         /// </para>
         /// </summary>
-        static void AnnounceImmediateLand(Character source, Character target, int nanoId)
+        static void AnnounceImmediateLand(Character source, Character target, NanoSpell spell)
         {
+            int nanoId = spell.Id;
             if (target is Player recipient && ReferenceEquals(recipient, PlayfieldLandingRecipient.Value))
             {
+                if (!spell.NoTimerNotify)
+                    return;
                 Announce(
                     recipient,
                     new CastNanoSpellMessage

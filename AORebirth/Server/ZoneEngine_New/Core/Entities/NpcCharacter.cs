@@ -561,15 +561,15 @@ namespace ZoneEngine_New.Core.Entities
             int quality = Stats.GetOrOne(CharacterStat.Level);
             List<List<int>> pairs = template.Equipment;
             TickStallWatch.Stage("equip.bossmod", Identity.Instance);
-            (HashSet<int> bossModifiers, int keptBossModifier) = PickBossModifier(pairs, quality);
+            HashSet<int> leftOut = PickAlternatives(pairs, quality);
             for (int i = 0; i < pairs.Count; i++)
             {
                 List<int> pair = pairs[i];
                 if (pair == null || pair.Count < 1 || pair[0] <= 0)
                     continue;
 
-                // Only the one boss modifier picked for this spawn is equipped; the rest are discarded.
-                if (bossModifiers.Contains(i) && i != keptBossModifier)
+                // Only the one boss modifier and the one hand weapon picked for this spawn are equipped.
+                if (leftOut.Contains(i))
                     continue;
 
                 int lowId = pair[0];
@@ -617,12 +617,18 @@ namespace ZoneEngine_New.Core.Entities
         const string BossModifierPrefix = "Boss Modifier Item";
 
         /// <summary>
-        /// The template equipment entries that are boss modifiers, and the one picked for this spawn (-1 when there
-        /// are none). Names come from the item templates, so no instance is created for the discarded ones.
+        /// The template equipment entries this spawn leaves out. Two sets of entries are alternatives, and each spawn
+        /// keeps one of each at random: the boss modifiers, and the hand weapons (weapon-class items with a melee or
+        /// ranged attack). Stock's cyborgs list about 100 rifles and each one carries one of them (captures 2026-11-26/27,
+        /// bug #461, team request 146); a template with one hand weapon keeps it. Fists, kicks and other monster
+        /// weapons (NPC-class), armour, nano crystals and hand props are never alternatives. Read from the item
+        /// templates, so no instance is created for an entry left out.
         /// </summary>
-        (HashSet<int> Modifiers, int Kept) PickBossModifier(List<List<int>> pairs, int quality)
+        HashSet<int> PickAlternatives(List<List<int>> pairs, int quality)
         {
-            var modifiers = new HashSet<int>();
+            var leftOut = new HashSet<int>();
+            List<int>? modifiers = null;
+            List<int>? handWeapons = null;
             for (int i = 0; i < pairs.Count; i++)
             {
                 List<int> pair = pairs[i];
@@ -631,23 +637,36 @@ namespace ZoneEngine_New.Core.Entities
 
                 int lowId = pair[0];
                 int highId = pair.Count >= 2 && pair[1] > 0 ? pair[1] : lowId;
-                string? name = _items.CreateTemplate(lowId, highId, quality).Name;
-                if (name != null && name.StartsWith(BossModifierPrefix, StringComparison.OrdinalIgnoreCase))
-                    modifiers.Add(i);
+                ItemTemplate template = _items.CreateTemplate(lowId, highId, quality);
+                if (template.Name != null && template.Name.StartsWith(BossModifierPrefix, StringComparison.OrdinalIgnoreCase))
+                    (modifiers ??= new List<int>()).Add(i);
+                else if (IsHandWeapon(template))
+                    (handWeapons ??= new List<int>()).Add(i);
             }
 
-            if (modifiers.Count == 0)
-                return (modifiers, -1);
-
-            int pick = Random.Shared.Next(modifiers.Count);
-            foreach (int index in modifiers)
-            {
-                if (pick-- == 0)
-                    return (modifiers, index);
-            }
-
-            return (modifiers, -1);
+            KeepOne(modifiers, leftOut);
+            KeepOne(handWeapons, leftOut);
+            return leftOut;
         }
+
+        static void KeepOne(List<int>? alternatives, HashSet<int> leftOut)
+        {
+            if (alternatives is not { Count: > 1 })
+                return;
+
+            int kept = alternatives[Random.Shared.Next(alternatives.Count)];
+            foreach (int index in alternatives)
+            {
+                if (index != kept)
+                    leftOut.Add(index);
+            }
+        }
+
+        /// <summary>A weapon the NPC holds in its hand: a weapon-class item with a melee or ranged attack.</summary>
+        internal static bool IsHandWeapon(ItemTemplate template)
+            => template.Stats.TryGetValue(CharacterStat.ItemClass, out int itemClass)
+                && (ItemClass)itemClass == ItemClass.Weapon
+                && (template.GetWeaponFlags() & (WeaponFlags.Melee | WeaponFlags.Ranged)) != 0;
 
         void TryExpandMonsterWeapon(IGameData gameData, Item item, int quality, IZoneLogger? logger)
         {

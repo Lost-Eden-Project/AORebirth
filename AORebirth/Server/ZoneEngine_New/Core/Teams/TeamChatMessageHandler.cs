@@ -7,7 +7,7 @@ namespace ZoneEngine_New.Core.Teams
     using ZoneEngine_New.Core.MessageHandlers;
     using ZoneEngine_New.Core.Network;
 
-    /// <summary>The N3 ChatCmd route: /team, /invite, /stuck, /terminate and /list; never consumes ordinary vicinity text.</summary>
+    /// <summary>The N3 ChatCmd route: /team, /invite, /stuck, /terminate, /list and /tower terminate; never consumes ordinary vicinity text.</summary>
     public sealed class TeamChatMessageHandler(TeamService teams, Characters.StuckService stuck,
         Commands.PlayfieldListCommand playfieldList) : IMessageHandler<ChatCmdMessage>
     {
@@ -42,6 +42,13 @@ namespace ZoneEngine_New.Core.Teams
                         Identity = player.Identity,
                         Text = "Self termination started. Termination will activate in 1 minute."
                     });
+            }
+            else if (args[0].Equals("tower", StringComparison.OrdinalIgnoreCase))
+            {
+                // The client sends "tower terminate" with the selected tower as Target, and "tower create"; create has
+                // nothing to do here (towers are planted by using the tower item).
+                if (args.Length == 2 && args[1].Equals("terminate", StringComparison.OrdinalIgnoreCase))
+                    player.Playfield?.GetService<LandControl.LandControlService>()?.TerminateTarget(player, message.Target);
             }
             else
                 player.Logger.Warn("Unsupported ChatCmd command=" + args[0]);

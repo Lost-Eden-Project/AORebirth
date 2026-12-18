@@ -808,7 +808,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                     // over. Face into the entrance room, not the heading carried in from outside (back at the exit door).
                     int dungeonPlayfield = dungeon.Parameters.DungeonPlayfield;
                     if (_playfields.Value.TryReuseQuestDungeon(dungeonPlayfield, questId, out QuestDungeonPlayfield live))
-                        return session.TransferToPlayfield(live, live.Layout.Spawn, live.Layout.SpawnHeading);
+                        return session.TransferToPlayfield(live, live.ArrivalSpawn, live.Layout.SpawnHeading);
 
                     // World has not said where this dungeon runs: ask off the tick, then try the entrance again.
                     ZoneEngine_New.Core.World.WorldLink? link = _playfields.Value.World;
@@ -1042,7 +1042,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                             unfinishedNpc, kills,
                             spawnNpcObjective: unfinishedNpc != null, chestPopulation: CreateChestPopulation(questId, dungeon));
                         created.KillsCheckpoint ??= _quests.SaveDungeonKills;
-                        return (created, layout.Spawn, null);
+                        return (created, created.ArrivalFor(layout.Spawn), null);
                     }
                     catch (ZoneEngine_New.Core.World.PlayfieldHostedElsewhereException)
                     {

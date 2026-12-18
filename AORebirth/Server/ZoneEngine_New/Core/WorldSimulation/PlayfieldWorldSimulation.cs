@@ -1562,19 +1562,34 @@
             // its text on the player, then Set Health 0 and Set TimeExist 1 on itself: those end the trap, never the player.
             bool fired = false;
             bool destroysOwner = false;
+            bool ownerRowPassed = false;
             foreach (ItemSpell row in rows)
             {
                 if (IsOwnerRow(row))
                 {
-                    destroysOwner |= IsSelfDestruct(row);
+                    // An owner row with criteria of its own reads them from the character walking in, and ends the
+                    // owner when they pass, whatever the other rows did: Unicorn Laser Fence 257468 opens for the Rookie
+                    // Alien Hunter (NPCFamily 219), whom its player-killing row never touches (team request 156).
+                    if (row.Requirements is { Count: > 0 })
+                        ownerRowPassed |= IsSelfDestruct(row) && OwnerRowPasses(row, character);
+                    else
+                        destroysOwner |= IsSelfDestruct(row);
                     continue;
                 }
                 fired |= events.ExecuteStaticSpell(row, character, criteria);
             }
 
-            // Nothing ran on the player (its criteria failed: a GM, an NPC): the trap stays armed.
-            if (fired && destroysOwner)
+            // An owner row without criteria ends the owner only with a row that ran on the character (its criteria
+            // failed: a GM, an NPC): the trap stays armed.
+            if ((fired && destroysOwner) || ownerRowPassed)
                 DestroyVicinityOwner(playfield, pad.DynelIdentity);
+        }
+
+        /// <summary>An owner row's criteria, every selector read from the character that walked in.</summary>
+        internal static bool OwnerRowPasses(ItemSpell row, Character walker)
+        {
+            var subject = new RequirementSubject(stat => walker.Stats.Get(stat), walker.ResolveRequirement);
+            return ItemTemplate.MeetsRequirements(row.Requirements, subject, subject, subject);
         }
 
         static bool IsOwnerRow(ItemSpell row) => row.Target == (int)AORebirth.Enums.ItemTarget.User;

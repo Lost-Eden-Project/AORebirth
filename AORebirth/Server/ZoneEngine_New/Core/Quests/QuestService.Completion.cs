@@ -1025,7 +1025,7 @@ public sealed partial class QuestService
         if (quest.RewardPendingNotified) return;
         quest.RewardPendingNotified = true;
         ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, uniqueConflict
-            ? "Mission objective complete. Your reward is saved. Use or remove the matching Unique item you already hold and keep inventory space free; delivery retries automatically and after reconnect."
+            ? "Mission objective complete. Your reward is saved. Use, trade away or delete the matching Unique item you already own, in your inventory or your bank, and keep inventory space free; delivery retries automatically and after reconnect."
             : "Mission objective complete. Your reward is saved and pending delivery. Make inventory space; delivery retries automatically and after reconnect.");
     }
 

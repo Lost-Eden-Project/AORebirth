@@ -1,0 +1,11 @@
+- Added: You can now terminate your own tower site's controller by selecting it and using /tower terminate.
+- Changed: Monsters in district camps, such as the Rhinoman Village, now call for help from campmates further away.
+- Changed: Monsters no longer spend their nano on short buffs while idle; they save those for a fight.
+- Changed: Monsters with several possible weapons now carry just one of them, picked at random for each spawn.
+- Fixed: Wandering monsters stroll around lakes and rivers instead of walking onto their beds.
+- Fixed: Talking to an escorted NPC no longer stops the escort in its tracks.
+- Fixed: The Unicorn Laser Fence now opens for the Rookie Alien Hunter during the escort.
+- Fixed: Entering a city raid ship or a quest dungeon no longer puts you under the floor.
+- Fixed: Shoulderpads made for one shoulder now show on both when you double them, and no longer cover a pad you wear on the other shoulder.
+- Fixed: Getting off a Yalmaha now returns you to full size for everyone nearby.
+- Fixed: The red artifact in Dust Brigade 2 no longer leaves you unable to cast nanos or move items until you zone.

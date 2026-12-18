@@ -612,6 +612,56 @@ public sealed partial class CityPlotTests
         Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted);
     }
 
+    /// <summary>The client's <c>/tower terminate</c>: a ChatCmd whose Target is the selected tower, through the engine's ChatCmd route.</summary>
+    static void SendTowerChatCmd(LandRig rig, Player player, Identity target, string command = "tower terminate", Player? sender = null)
+    {
+        var stuck = new StuckService(new ZoneEngine_New.Core.Configuration.GameplaySettings(), new Lazy<PlayfieldManager>(() =>
+            throw new InvalidOperationException("The tower command must not resolve stuck-service playfields.")));
+        var handler = new ZoneEngine_New.Core.Teams.TeamChatMessageHandler(
+            new ZoneEngine_New.Core.Teams.TeamService(null, () => DateTime.UtcNow, (_, action) => action()), stuck,
+            new ZoneEngine_New.Core.Commands.PlayfieldListCommand());
+        rig.OnTick(() => handler.Handle(
+            new ChatCmdMessage { Identity = player.Identity, Target = target, Command = command }, SessionOf(sender ?? player)));
+        rig.Settle();
+    }
+
+    [TestMethod]
+    public void TheTowerTerminateChatCommandTakesDownOnlyTheSelectedControllerOnceForARankThatMay()
+    {
+        DateTime now = DateTime.UtcNow;
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        rig.Store.Put(Planted(LcSite, 150, now.AddHours(-24.5), [], version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        Identity controller = StandingController(rig).Identity;
+
+        // /tower create, a target that is no tower and the far-away dummy change nothing; the refusal is told in chat.
+        SendTowerChatCmd(rig, rig.Leader, controller, "tower create");
+        SendTowerChatCmd(rig, rig.Leader, new Identity(IdentityType.SimpleChar, 77011));
+        SendTowerChatCmd(rig, rig.Leader, LandControlService.ProxyIdentity(LcSite * 100));
+        Assert.AreEqual(2, Feedback(rig.Leader).Count(t => t.Contains("not a Control Tower", StringComparison.Ordinal)));
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted);
+
+        // Another character's identity on the message acts for nobody.
+        SendTowerChatCmd(rig, rig.Leader, controller, sender: rig.Member);
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted, "a spoofed sender terminates nothing");
+
+        // The lowest rank may not terminate.
+        SendTowerChatCmd(rig, rig.Member, controller);
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted, "the lowest rank may not terminate");
+
+        // The leader terminates it, once, with the land control service's chat line; the client action's result is not sent.
+        SendTowerChatCmd(rig, rig.Leader, controller);
+        SendTowerChatCmd(rig, rig.Leader, controller);
+        LandControlSiteState freed = rig.Store.Load(LcPlayfield, LcSite);
+        Assert.IsFalse(freed.IsOwned);
+        Assert.IsTrue(freed.LostTerminated);
+        Assert.AreEqual(0, freed.Towers.Count);
+        Assert.AreEqual(1, rig.ChannelLines.Count(l => l.Type == 10 && l.Id == 2 && l.Text.Contains("lost their base", StringComparison.Ordinal)),
+            "the loss is announced once");
+        Assert.AreEqual(0, ActionResults(rig.Leader).Length);
+    }
+
     // ------------------------------------------------------------------------------------------------ contracts
 
     [TestMethod]

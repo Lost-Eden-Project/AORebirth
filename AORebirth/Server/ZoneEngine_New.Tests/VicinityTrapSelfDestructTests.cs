@@ -141,6 +141,87 @@ public sealed class VicinityTrapSelfDestructTests
         Assert.IsFalse(world.Registry.TryGet(spider.Identity, out _));
     }
 
+    /// <summary>
+    /// Team request 156: the Unicorn Laser Fence (257468, S28) opens for the Rookie Alien Hunter (NPCFamily 219). Its
+    /// OnEnter row 0 kills a non-GM player walking in (Set Health 0 on the Wearer, NPCFamily &lt; 1 and GmLevel &lt; 1);
+    /// row 1 ends the fence itself (Set TimeExist 0 on the User) when the one walking in has NPCFamily 219. Row 1 was
+    /// only read as "ends the owner once a Wearer row fired", and row 0 never fires for the Rookie, so the fence stayed
+    /// and every player following him died. The real item record from items.dat drives these tests.
+    /// </summary>
+    [TestMethod]
+    public void TheRookieAlienHunterOpensTheFenceAndThePlayerBehindHimLives()
+    {
+        using var content = new Content(FenceHash, FenceTemplate);
+        using var world = new World(content.Root);
+        HashSpawnPoint point = world.Points.Single();
+        world.Tick(point);
+        WorldItem fence = point.MembersSnapshot().OfType<WorldItem>().Single();
+
+        NpcCharacter rookie = world.AddNpc(5001, npcFamily: 219);
+        world.WalkOnto(rookie, fence.Position);
+
+        Assert.IsFalse(rookie.IsDead, "the fence does not kill the Rookie");
+        Assert.IsNull(fence.Playfield, "the Rookie walking in opens the fence");
+        Assert.AreEqual(HashSpawnState.Dead, point.State, "gone as a death: the fence comes back on its spawn timer");
+
+        Player follower = world.AddPlayer(1, gmLevel: 0);
+        world.WalkOnto(follower, fence.Position);
+        Assert.AreEqual(100, follower.Stats.GetOrZero(CharacterStat.Health), "the player following him through lives");
+    }
+
+    [TestMethod]
+    public void BeforeTheRookieArrivesTheFenceStillKillsAPlayerAndStays()
+    {
+        using var content = new Content(FenceHash, FenceTemplate);
+        using var world = new World(content.Root);
+        HashSpawnPoint point = world.Points.Single();
+        world.Tick(point);
+        WorldItem fence = point.MembersSnapshot().OfType<WorldItem>().Single();
+
+        Player player = world.AddPlayer(1, gmLevel: 0);
+        world.WalkOnto(player, fence.Position);
+
+        Assert.AreEqual(0, player.Stats.GetOrZero(CharacterStat.Health), "a non-GM player walking into the fence dies");
+        Assert.AreSame(world.Playfield, fence.Playfield, "a player never opens the fence");
+        Assert.AreEqual(HashSpawnState.Alive, point.State);
+    }
+
+    [TestMethod]
+    public void AnotherNpcWalkingInLeavesTheFenceUp()
+    {
+        using var content = new Content(FenceHash, FenceTemplate);
+        using var world = new World(content.Root);
+        HashSpawnPoint point = world.Points.Single();
+        world.Tick(point);
+        WorldItem fence = point.MembersSnapshot().OfType<WorldItem>().Single();
+
+        NpcCharacter alien = world.AddNpc(5002, npcFamily: 220);
+        world.WalkOnto(alien, fence.Position);
+
+        Assert.IsFalse(alien.IsDead);
+        Assert.AreSame(world.Playfield, fence.Playfield, "only NPCFamily 219 opens it");
+    }
+
+    const string FenceHash = "UILS";
+    const int FenceTemplate = 257468;
+
+    /// <summary>The live items.dat record, from the GameData the tests run on; Inconclusive without it.</summary>
+    static ItemTemplate RealFence()
+    {
+        if (s_fence != null)
+            return s_fence;
+        string root = GameDataPaths.ResolveRuntimeRoot();
+        if (!File.Exists(Path.Combine(root, "items.dat")))
+            Assert.Inconclusive("No items.dat under " + root + " (set AO_REBIRTH_GAMEDATA_PATH to the private GameData).");
+        var catalog = new ItemTemplateCatalog(
+            new StubGameData(HashItemCatalog.Parse("{}"), rootPath: root), new Logger());
+        if (!catalog.TryGet(FenceTemplate, out ItemTemplate fence) || !fence.SpellList.ContainsKey(EventType.OnEnter))
+            Assert.Inconclusive("items.dat has no Unicorn Laser Fence 257468 with OnEnter rows.");
+        return s_fence = fence;
+    }
+
+    static ItemTemplate? s_fence;
+
     /// <summary>The Collision Item GASD rows as the item catalog maps them (ApplyOn 2 = Wearer, 1 = User).</summary>
     static ItemTemplate TrapEvents()
     {
@@ -194,7 +275,7 @@ public sealed class VicinityTrapSelfDestructTests
         internal const int PlayfieldId = 667;
         internal string Root { get; } = Path.Combine(Path.GetTempPath(), "aorebirth-vicinity-trap-test-" + Guid.NewGuid().ToString("N"));
 
-        internal Content()
+        internal Content(string hash = Hash, int template = TrapTemplate)
         {
             string spawns = Path.Combine(Root, "Playfields", PlayfieldId.ToString(), "Spawns.json");
             Directory.CreateDirectory(Path.GetDirectoryName(spawns)!);
@@ -202,7 +283,7 @@ public sealed class VicinityTrapSelfDestructTests
                 "{\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]},"
                 + "\"" + SpiderHash + "\":{\"Templates\":[{\"Name\":\"Granite Spider\",\"Level\":1,\"Stats\":{\"54\":1,\"1\":100,\"27\":100}}]}}");
             File.WriteAllText(Path.Combine(Root, "ItemTemplates.json"),
-                "{\"" + Hash + "\":{\"Templates\":[" + TrapTemplate + "," + TrapTemplate + "]}}");
+                "{\"" + hash + "\":{\"Templates\":[" + template + "," + template + "]}}");
             File.WriteAllText(spawns, JsonSerializer.Serialize(new PlayfieldSpawnsData
             {
                 SchemaVersion = 1,
@@ -211,7 +292,7 @@ public sealed class VicinityTrapSelfDestructTests
                 [
                     new PlayfieldSpawnEntry
                     {
-                        HashText = Hash, Position = [TrapSite.xf, TrapSite.yf, TrapSite.zf], Radius = 0, MinLevel = 1,
+                        HashText = hash, Position = [TrapSite.xf, TrapSite.yf, TrapSite.zf], Radius = 0, MinLevel = 1,
                         MaxLevel = 1, RespawnChance = 100, RespawnTime = 600
                     }
                 ]
@@ -301,6 +382,33 @@ public sealed class VicinityTrapSelfDestructTests
             return player;
         }
 
+        /// <summary>An NPC of <paramref name="npcFamily"/>, away from the site until it walks in.</summary>
+        internal NpcCharacter AddNpc(int id, int npcFamily)
+        {
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = id }, _items)
+            {
+                Playfield = Playfield,
+                Position = new Vector3(TrapSite.x + 40, TrapSite.y, TrapSite.z)
+            };
+            npc.Stats.Set(CharacterStat.Level, 150);
+            npc.Stats.Set(CharacterStat.MaxHealth, 100);
+            npc.Stats.Set(CharacterStat.Health, 100);
+            npc.Stats.Set(CharacterStat.NPCFamily, npcFamily);
+            Registry.Register(npc);
+            Locality.RegisterDynel(npc);
+            return npc;
+        }
+
+        /// <summary>The NPC is first seen away from the site, then steps onto it within one soft-trigger tick.</summary>
+        internal void WalkOnto(NpcCharacter npc, Vector3 at)
+        {
+            Simulation.TickSoftTriggers(Playfield, 0.1);
+            Locality.UnregisterDynel(npc);
+            npc.Position = new Vector3(at.x, at.y, at.z);
+            Locality.RegisterDynel(npc);
+            Simulation.TickSoftTriggers(Playfield, 0.1);
+        }
+
         internal void WalkOnto(Player player, Vector3 at) => WalkOnto([player], at);
 
         /// <summary>Every player is first seen away from the trap, then all step onto it within one soft-trigger tick.</summary>
@@ -365,8 +473,8 @@ public sealed class VicinityTrapSelfDestructTests
     {
         public bool TryGet(int aoid, out ItemTemplate template)
         {
-            template = aoid == TrapTemplate ? TrapEvents() : null!;
-            return aoid == TrapTemplate;
+            template = aoid == TrapTemplate ? TrapEvents() : aoid == FenceTemplate ? RealFence() : null!;
+            return aoid is TrapTemplate or FenceTemplate;
         }
 
         public ItemTemplate Require(int aoid) => TryGet(aoid, out ItemTemplate template) ? template : throw new KeyNotFoundException(aoid.ToString());
@@ -391,7 +499,7 @@ public sealed class VicinityTrapSelfDestructTests
         }
 
         public ItemTemplate CreateTemplate(int lowId, int highId, int quality)
-            => lowId == TrapTemplate ? TrapEvents() : new() { Id = lowId, Quality = quality };
+            => lowId == TrapTemplate ? TrapEvents() : lowId == FenceTemplate ? RealFence() : new() { Id = lowId, Quality = quality };
 
         public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item) => throw new NotSupportedException();
     }

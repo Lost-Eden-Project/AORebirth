@@ -270,7 +270,7 @@ namespace ZoneEngine_New.Core.Cities
             int dungeonPlayfield = ship.Parameters.DungeonPlayfield;
             if (playfields.TryReuseQuestDungeon(dungeonPlayfield, ship.QuestId, out QuestDungeonPlayfield live))
             {
-                session.TransferToPlayfield(live, live.Layout.Spawn, live.Layout.SpawnHeading);
+                session.TransferToPlayfield(live, live.ArrivalSpawn, live.Layout.SpawnHeading);
                 return;
             }
 
@@ -406,7 +406,7 @@ namespace ZoneEngine_New.Core.Cities
                 try
                 {
                     QuestDungeonPlayfield created = Create(ship, out DungeonLayout layout);
-                    return (created, layout.Spawn, null);
+                    return (created, created.ArrivalFor(layout.Spawn), null);
                 }
                 catch (ZoneEngine_New.Core.World.PlayfieldHostedElsewhereException)
                 {

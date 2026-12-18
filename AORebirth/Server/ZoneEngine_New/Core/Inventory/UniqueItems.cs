@@ -9,10 +9,12 @@ namespace ZoneEngine_New.Core.Inventory
     using ZoneEngine_New.Core.Entities;
 
     /// <summary>
-    /// The one answer to "does this player already hold this Unique": every carried page and overflow, the interior of
-    /// every carried bag (also one in overflow, and one never opened this session, read from its stored rows), and the
-    /// player's own items on an open trade, shop or Knubot table (taken off their page but still the player's). The
-    /// bank is not held: it may keep a copy, but nothing brings one from it into a carried page while another is held.
+    /// The one answer to "does this player already own this Unique": every carried page and overflow, the bank, the
+    /// interior of every bag on those pages (carried, in overflow or banked, opened this session or not), and the
+    /// player's own items on an open trade, shop or Knubot table (taken off their page but still the player's). A copy
+    /// in the bank counts like one in hand: nothing grants, loots, buys, mails or hands over another while it is there.
+    /// The bank and the pages of bags never opened load once, together, on the first check that needs them (see
+    /// <see cref="PlayerInventory.EnsureOwnedPagesLoaded"/>); after that every check reads memory only.
     /// <see cref="Trade.TradeRules.WouldDuplicateUnique"/> answers through this, so every grant path checks the same set.
     /// </summary>
     public static class UniqueItems
@@ -21,8 +23,9 @@ namespace ZoneEngine_New.Core.Inventory
         public static bool IsUnique(ItemTemplate? template) => template != null && (template.Flags & (int)ItemFlags.Unique) != 0;
 
         /// <summary>
-        /// True when <paramref name="player"/> holds an item of the <paramref name="lowId"/>/<paramref name="highId"/>
-        /// family. <paramref name="except"/> items do not count (an item leaving the carried pages in the same move).
+        /// True when <paramref name="player"/> owns an item of the <paramref name="lowId"/>/<paramref name="highId"/>
+        /// family, in hand or in the bank. <paramref name="except"/> items do not count (an item leaving the carried
+        /// pages in the same move; a bag ruled out takes its interior with it).
         /// </summary>
         public static bool Holds(Player player, int lowId, int highId, Func<Item, bool>? except = null)
         {
@@ -31,13 +34,13 @@ namespace ZoneEngine_New.Core.Inventory
             if (!inventory.IsHydrated)
                 return false;
 
+            LoadOwnedPages(player);
             List<int>? unopened = null;
-            foreach (Item held in inventory.EnumerateHeldItems())
+            foreach (Item held in inventory.EnumerateOwnedItems(except))
             {
-                if (except != null && except(held))
-                    continue;
                 if (SameFamily(held.LowId, held.HighId, lowId, highId))
                     return true;
+                // Only without a repository to load from (a bag page could not be loaded): read its rows instead.
                 if (InventoryMoveService.IsBagItem(held) && !inventory.IsBagHydrated(held))
                     (unopened ??= new List<int>()).Add(BagContainerId(held));
             }
@@ -92,7 +95,9 @@ namespace ZoneEngine_New.Core.Inventory
             if (!InventoryMoveService.IsBagItem(incoming))
                 return false;
 
-            // A bag brings its contents: from its page when loaded, else from its stored rows.
+            // A bag brings its contents: from its page when loaded (an owned bag's page is loaded here, with the rest),
+            // else from its stored rows.
+            LoadOwnedPages(player);
             if (player.Inventory.TryGetBackpackPage(incoming.Identity, out Container page) && page.IsHydrated)
             {
                 foreach (Item content in page.Content.Values)
@@ -145,6 +150,18 @@ namespace ZoneEngine_New.Core.Inventory
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// The bank and every owned bag page not loaded yet, loaded once (see <see cref="PlayerInventory.EnsureOwnedPagesLoaded"/>).
+        /// Without a repository or item builder on the playfield nothing loads and the check reads what is in memory.
+        /// </summary>
+        static void LoadOwnedPages(Player player)
+        {
+            if (player.Playfield?.GetService<IInventoryRepository>() is not { } repository
+                || player.Playfield.GetService<IItemBuilder>() is not { } items)
+                return;
+            player.Inventory.EnsureOwnedPagesLoaded(player.Identity.Instance, repository, items);
         }
 
         static bool SameFamily(int heldLow, int heldHigh, int lowId, int highId)
