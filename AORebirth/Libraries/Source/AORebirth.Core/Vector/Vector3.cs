@@ -432,7 +432,8 @@ namespace AORebirth.Core.Vector
         /// <param name="v2">Vector 2</param>
         public static bool operator !=(Vector3 v1, Vector3 v2)
         {
-            return !v1.Equals(v2);
+            // The same null handling as ==: "spot != null" on a null spot is false, not a NullReferenceException.
+            return !(v1 == v2);
         }
 
         /// <summary>

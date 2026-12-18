@@ -1,0 +1,1 @@
+- Fixed: A pet left waiting when the server updated no longer freezes the monsters and scripts in its area.
