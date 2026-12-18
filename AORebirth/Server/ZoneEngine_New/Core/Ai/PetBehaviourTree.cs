@@ -179,8 +179,8 @@ namespace ZoneEngine_New.Core.Ai
             DateTime now = DateTime.UtcNow;
             if (!double.IsNaN(pet.CachedOwnerDistance)
                 && (now - pet.OwnerDistanceUtc).TotalSeconds < OwnerDistanceSeconds
-                && pet.OwnerDistancePetAt != null && Vector3.Abs(npc.Position - pet.OwnerDistancePetAt) < OwnerDistanceMoveMeters
-                && pet.OwnerDistanceOwnerAt != null && Vector3.Abs(owner.Position - pet.OwnerDistanceOwnerAt) < OwnerDistanceMoveMeters)
+                && pet.OwnerDistancePetAt is not null && Vector3.Abs(npc.Position - pet.OwnerDistancePetAt) < OwnerDistanceMoveMeters
+                && pet.OwnerDistanceOwnerAt is not null && Vector3.Abs(owner.Position - pet.OwnerDistanceOwnerAt) < OwnerDistanceMoveMeters)
                 return Math.Max(straight, pet.CachedOwnerDistance);
 
             double measured = MeasureWalk(playfield!, finder, npc.Position, owner.Position, straight);
@@ -686,7 +686,9 @@ namespace ZoneEngine_New.Core.Ai
             TickStallWatch.Stage("node.pet-wait", _brain.Npc.Identity.Instance);
             _brain.StopFighting();
             Vector3? spot = _brain.Pet!.WaitPosition;
-            if (spot != null && Vector3.Abs(_brain.Npc.Position - spot) > PetAi.FollowStartMeters)
+            // `is not null`: Vector3's != operator calls Equals on its left side and throws on a null spot (a pet put in
+            // Wait with no position, as a swap's re-summon does), which failed the playfield's whole tick.
+            if (spot is not null && Vector3.Abs(_brain.Npc.Position - spot) > PetAi.FollowStartMeters)
                 _brain.PathTo(spot);
             else
                 _brain.StopPathing();

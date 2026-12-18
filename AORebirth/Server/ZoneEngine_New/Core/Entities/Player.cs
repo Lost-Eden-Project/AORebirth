@@ -2781,9 +2781,12 @@ namespace ZoneEngine_New.Core.Entities
             UnlockBackstabIfEligible();
 
             // A buff or debuff that moves Martial Arts across a weapon's combined-attack requirement changes the stance;
-            // only then are the weapons re-armed, so ordinary buffs keep their swing timers.
+            // only then are the weapons re-armed, so ordinary buffs keep their swing timers. Otherwise the MA fist still
+            // follows the Martial Arts skill in place (Moonmist's +level MA raises its QL for the buff's 40 s).
             if (!_inFullRebase && Inventory.IsHydrated && QualifiesForCombinedMartialArts() != _combinedMartialArts)
                 RebaseWeapons();
+            else if (!_inFullRebase)
+                RefreshMartialArtsFists(_items);
         }
 
         /// <summary>

@@ -4423,6 +4423,36 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
+        /// Picks each armed MA fist again for the Martial Arts skill as it stands now. A buff landing or running out
+        /// (Moonmist), a debuff or a trained skill moves the fist's QL and tier the moment the skill moves. The slot is
+        /// not re-armed: its swing clock carries on and only the damage, crit and delays follow the new fist.
+        /// </summary>
+        protected void RefreshMartialArtsFists(IItemBuilder items)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+
+            RefreshMartialArtsFist(items, WeaponSlot.MainHand);
+            RefreshMartialArtsFist(items, WeaponSlot.CombinedMA);
+        }
+
+        void RefreshMartialArtsFist(IItemBuilder items, WeaponSlot slot)
+        {
+            if (!Weapons.TryGetValue(slot, out CharacterWeapon? armed) || armed is not { IsSyntheticFist: true, Item: Item current })
+                return;
+
+            Profession profession = (Profession)Stats.GetOrZero(CharacterStat.Profession);
+            (int lowId, int highId, int quality) = MartialArtsFistResolver.Resolve(profession, Stats.GetOrOne(CharacterStat.MartialArts));
+            if (current.LowId == lowId && current.HighId == highId && current.Quality == quality)
+                return;
+
+            Item fist = items.Create(lowId, highId, quality, ItemSource.Other);
+            armed.Item = fist;
+            armed.ConfigureBaseSpeeds(
+                NormalizeDelayCentisecondsToSeconds(fist.GetStat(CharacterStat.AttackDelay), CharacterWeapon.DefaultAttackSpeedSeconds),
+                NormalizeDelayCentisecondsToSeconds(fist.GetStat(CharacterStat.RechargeDelay), CharacterWeapon.DefaultRechargeSpeedSeconds));
+        }
+
+        /// <summary>
         /// Shared end of RebaseWeapons after hand slots are considered.
         /// </summary>
         protected void FinishWeaponRebase(IItemBuilder items, bool armedMain, bool armedOff, bool maCombined)

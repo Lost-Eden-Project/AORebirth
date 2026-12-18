@@ -1,0 +1,1 @@
+- Fixed: A pet left waiting through a server update no longer stalls everything else in its zone.

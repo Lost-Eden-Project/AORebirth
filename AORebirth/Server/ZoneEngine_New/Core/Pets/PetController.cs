@@ -110,7 +110,8 @@ namespace ZoneEngine_New.Core.Pets
 
             Mode = mode;
             AttackTarget = Identity.None;
-            WaitPosition = mode == PetMode.Wait && at != null ? new Vector3(at.x, at.y, at.z) : null;
+            // `is not null`: Vector3's != throws on a null left side (a re-summon restores Wait with no position).
+            WaitPosition = mode == PetMode.Wait && at is not null ? new Vector3(at.x, at.y, at.z) : null;
         }
 
         internal void Attack(Identity target)

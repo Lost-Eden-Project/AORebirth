@@ -1,0 +1,1 @@
+- Fixed: Martial Arts fist damage now follows your Martial Arts skill the moment it changes, so Moonmist and other Martial Arts buffs raise your fist damage and it drops back when they end.
