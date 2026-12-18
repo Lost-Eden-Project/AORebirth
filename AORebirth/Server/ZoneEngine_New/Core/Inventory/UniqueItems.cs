@@ -25,9 +25,11 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>
         /// True when <paramref name="player"/> owns an item of the <paramref name="lowId"/>/<paramref name="highId"/>
         /// family, in hand or in the bank. <paramref name="except"/> items do not count (an item leaving the carried
-        /// pages in the same move; a bag ruled out takes its interior with it).
+        /// pages in the same move; a bag ruled out takes its interior with it). <paramref name="carriedOnly"/> leaves the
+        /// bank out: a move between the player's own pages adds nothing they own, it only must not put a second copy in
+        /// hand (two copies kept from before the bank counted stay movable while one of them is banked).
         /// </summary>
-        public static bool Holds(Player player, int lowId, int highId, Func<Item, bool>? except = null)
+        public static bool Holds(Player player, int lowId, int highId, Func<Item, bool>? except = null, bool carriedOnly = false)
         {
             ArgumentNullException.ThrowIfNull(player);
             PlayerInventory inventory = player.Inventory;
@@ -36,7 +38,7 @@ namespace ZoneEngine_New.Core.Inventory
 
             LoadOwnedPages(player);
             List<int>? unopened = null;
-            foreach (Item held in inventory.EnumerateOwnedItems(except))
+            foreach (Item held in inventory.EnumerateOwnedItems(except, includeBank: !carriedOnly))
             {
                 if (SameFamily(held.LowId, held.HighId, lowId, highId))
                     return true;
@@ -77,16 +79,17 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// The first Unique that <paramref name="incoming"/> (or, for a bag, its contents) would duplicate on
-        /// <paramref name="player"/>; <paramref name="except"/> as in <see cref="Holds"/>.
+        /// <paramref name="player"/>; <paramref name="except"/> and <paramref name="carriedOnly"/> as in <see cref="Holds"/>.
         /// </summary>
-        public static bool WouldDuplicate(Player player, Item incoming, out string name, Func<Item, bool>? except = null)
+        public static bool WouldDuplicate(Player player, Item incoming, out string name, Func<Item, bool>? except = null,
+            bool carriedOnly = false)
         {
             ArgumentNullException.ThrowIfNull(player);
             ArgumentNullException.ThrowIfNull(incoming);
             name = string.Empty;
             bool Skip(Item item) => ReferenceEquals(item, incoming) || (except != null && except(item));
 
-            if (Trade.TradeRules.IsUnique(incoming) && Holds(player, incoming.LowId, incoming.HighId, Skip))
+            if (Trade.TradeRules.IsUnique(incoming) && Holds(player, incoming.LowId, incoming.HighId, Skip, carriedOnly))
             {
                 name = incoming.Name;
                 return true;
@@ -102,7 +105,7 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 foreach (Item content in page.Content.Values)
                 {
-                    if (Trade.TradeRules.IsUnique(content) && Holds(player, content.LowId, content.HighId, Skip))
+                    if (Trade.TradeRules.IsUnique(content) && Holds(player, content.LowId, content.HighId, Skip, carriedOnly))
                     {
                         name = content.Name;
                         return true;
@@ -120,7 +123,7 @@ namespace ZoneEngine_New.Core.Inventory
             foreach (ItemInstanceRecord row in repository.GetContainerItems(containerId))
             {
                 if (catalog.TryGet(row.LowId, out ItemTemplate template) && IsUnique(template)
-                    && Holds(player, row.LowId, row.HighId, Skip))
+                    && Holds(player, row.LowId, row.HighId, Skip, carriedOnly))
                 {
                     name = template.Name;
                     return true;

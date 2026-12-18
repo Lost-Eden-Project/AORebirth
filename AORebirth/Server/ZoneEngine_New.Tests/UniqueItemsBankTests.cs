@@ -142,6 +142,43 @@ public sealed class UniqueItemsBankTests
         Assert.IsFalse(w.Player.IsPersistenceQuarantined);
     }
 
+    /// <summary>
+    /// Bug 1130: a bag kept in the bank with a Unique inside, and another copy of it banked from before the bank counted.
+    /// Nothing of the kind is carried, so the bag comes out; the loose copy then stays banked while the bag is carried,
+    /// and comes out once the bag is back in the bank. Moving between the player's own pages never adds a copy.
+    /// </summary>
+    [TestMethod]
+    public void ABankBagComesOutWhileAnotherCopyIsStillInTheBank()
+    {
+        using var w = new World();
+        w.ContainerRow(w.BankBagRow(21, slot: 0), Unique(22), placement: 4);
+        Item loose = w.BankRow(Unique(25), slot: 5);
+        var moves = new InventoryMoveService(new StubLogger(), w.Flush, w.Actions);
+        w.OpenBank();
+        Item bankBag = w.Player.Inventory.Bank.Content[0];
+        loose = w.Player.Inventory.Bank.Content[5];
+
+        Withdraw(w, moves, bankSlot: 0, inventorySlot: 70);
+        Assert.AreSame(bankBag, w.Player.Inventory.Inventory.Content[70], "a banked copy does not keep the bag in the bank");
+        Assert.IsTrue(UniqueItems.Holds(w.Player, UniqueId, UniqueId), "both copies are still owned: loot and trades are refused");
+
+        Withdraw(w, moves, bankSlot: 5, inventorySlot: 71);
+        Assert.AreSame(loose, w.Player.Inventory.Bank.Content[5], "the loose copy may not join the one carried in the bag");
+        Assert.IsFalse(w.Player.Inventory.Inventory.Content.ContainsKey(71));
+
+        Deposit(w, moves, inventorySlot: 70);
+        Assert.IsTrue(w.Player.Inventory.Bank.Content.Values.Contains(bankBag));
+        Withdraw(w, moves, bankSlot: 5, inventorySlot: 71);
+        Assert.AreSame(loose, w.Player.Inventory.Inventory.Content[71], "with the bag banked again the loose copy comes out");
+
+        w.Flush.HardFlush(w.Player);
+        Assert.AreEqual((int)IdentityType.BankByRef, w.Persistence.Rows[21].ContainerType, "the bag is stored in the bank");
+        Assert.AreEqual(21, w.Persistence.Rows[22].ContainerInstance, "its copy never left the bag");
+        Assert.AreEqual((int)IdentityType.Inventory, w.Persistence.Rows[25].ContainerType, "the loose copy is stored where held");
+        Assert.AreEqual(2, w.Persistence.Rows.Values.Count(row => row.LowId == UniqueId), "no copy gained or lost");
+        Assert.IsFalse(w.Player.IsPersistenceQuarantined);
+    }
+
     [TestMethod]
     public void WithoutAStoreToLoadFromTheCheckReadsWhatIsInMemory()
     {

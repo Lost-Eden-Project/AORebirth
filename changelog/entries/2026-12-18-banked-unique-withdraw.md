@@ -1,0 +1,1 @@
+- Fixed: a bag or Unique item in the bank comes out again when another copy of that Unique is still in the bank, as long as you don't already carry one.

@@ -578,14 +578,18 @@ namespace ZoneEngine_New.Core.Inventory
         /// a bag <paramref name="except"/> rules out is skipped together with its interior (the bag leaving or entering
         /// the pages in the move being checked does not count against itself). Memory only: a bag whose page is not
         /// loaded yields the bag alone; <see cref="EnsureOwnedPagesLoaded"/> loads every such page in one read.
+        /// <paramref name="includeBank"/> false reads the carried pages and overflow only (a move between the player's
+        /// own pages: the bank may keep a copy from before it counted).
         /// </summary>
-        public IEnumerable<Item> EnumerateOwnedItems(Func<Item, bool>? except = null)
+        public IEnumerable<Item> EnumerateOwnedItems(Func<Item, bool>? except = null, bool includeBank = true)
         {
             if (!IsHydrated)
                 yield break;
 
             foreach (Container page in OwnedTopLevelPages())
             {
+                if (!includeBank && ReferenceEquals(page, Bank))
+                    continue;
                 foreach (Item item in page.Content.Values)
                 {
                     if (except != null && except(item))

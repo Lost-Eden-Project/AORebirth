@@ -1136,19 +1136,23 @@ namespace ZoneEngine_New.Core.Inventory
             if (sourcePage.Identity.Type == IdentityType.OverflowWindow
                 && (!ReferenceEquals(destPage, player.Inventory.Inventory) || existingDest != null))
                 return false;
-            // A Unique (or a bag holding one) that enters the carried pages from the bank or loot, or a bank item swapped
-            // out in exchange, may not duplicate one held. The item leaving the carried pages in the same move does not
-            // count against what comes in.
+            // A Unique (or a bag holding one) taken from loot may not duplicate one the player owns, banked copies
+            // included. One that enters the carried pages from the player's own bank (or a banked bag) adds nothing they
+            // own: it only may not join a copy in hand, and copies kept in the bank from before the bank counted do not
+            // hold it there. The same holds for a bank item swapped into the carried pages in exchange. The item leaving
+            // the carried pages in the same move does not count against what comes in.
             bool destCarried = player.Inventory.IsCarriedPage(destPage);
             bool sourceCarried = lootSource == null && player.Inventory.IsCarriedPage(sourcePage);
-            if (destCarried && !sourceCarried
-                && UniqueItems.WouldDuplicate(player, item, out string incomingName, except: held => ReferenceEquals(held, existingDest)))
+            if ((lootSource != null || (destCarried && !sourceCarried))
+                && UniqueItems.WouldDuplicate(player, item, out string incomingName,
+                    except: held => ReferenceEquals(held, existingDest), carriedOnly: lootSource == null))
             {
                 Helpers.ClientFeedback.SendFormatted(player, Helpers.ClientFeedback.AlreadyHaveUniqueItem, incomingName);
                 return false;
             }
             if (existingDest != null && sourceCarried && !destCarried
-                && UniqueItems.WouldDuplicate(player, existingDest, out string swappedName, except: held => ReferenceEquals(held, item)))
+                && UniqueItems.WouldDuplicate(player, existingDest, out string swappedName,
+                    except: held => ReferenceEquals(held, item), carriedOnly: true))
             {
                 Helpers.ClientFeedback.SendFormatted(player, Helpers.ClientFeedback.AlreadyHaveUniqueItem, swappedName);
                 return false;
