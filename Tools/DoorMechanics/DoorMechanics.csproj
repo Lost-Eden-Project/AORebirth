@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Writes door-mechanics.json for the website's door editor: what every door-like statel of every playfield does on
+       its own, decoded by the engine's own DoorTransfers (the door_list tool's mechanics), from the runtime GameData. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DoorMechanics</AssemblyName>
+    <RootNamespace>DoorMechanics</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../AORebirth/Server/ZoneEngine_New/ZoneEngine_New.csproj" />
+  </ItemGroup>
+</Project>

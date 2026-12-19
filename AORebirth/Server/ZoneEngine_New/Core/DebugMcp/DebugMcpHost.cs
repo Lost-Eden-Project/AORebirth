@@ -79,8 +79,10 @@ namespace ZoneEngine_New.Core.DebugMcp
             builder.Services.AddSingleton(zoneServices.GetRequiredService<Quests.Dungeons.QuestDungeonService>());
             builder.Services.AddSingleton(zoneServices.GetRequiredService<Knubot.KnubotCatalog>());
             builder.Services.AddSingleton(zoneServices.GetRequiredService<GameData.GameDataReloadRegistry>());
+            builder.Services.AddSingleton(zoneServices.GetRequiredService<WorldSimulation.TeleportDestinationCatalog>());
+            builder.Services.AddSingleton(zoneServices.GetRequiredService<GameData.IGameData>());
             builder.Services.AddMcpServer().WithHttpTransport().WithTools<ZoneDebugTools>().WithTools<ZoneDiagTools>().WithTools<KnubotDebugTools>()
-                .WithTools<GameDataReloadTools>().WithTools<ZoneOverviewTools>();
+                .WithTools<GameDataReloadTools>().WithTools<ZoneOverviewTools>().WithTools<DoorDebugTools>();
 
             WebApplication app = builder.Build();
             app.MapMcp(DebugMcpOptions.Route);

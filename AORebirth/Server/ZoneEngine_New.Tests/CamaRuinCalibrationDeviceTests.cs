@@ -183,30 +183,28 @@ public sealed class CamaRuinCalibrationDeviceTests
             Assert.AreSame(ruin, rig.Session(khadHolder).Transfers.Last().World);
             Assert.AreEqual(khad.Layout.Spawn, rig.Session(khadHolder).Transfers.Last().Position);
 
-            // A login in the ruin after a restart comes out at An Icy Door.
+            // A login in the ruin after it reset comes back into GMZO's ruin (team request 181), not out at An Icy Door.
             Assert.IsTrue(rig.Service.WaitForBuild(gmzoInstance, TimeSpan.FromMinutes(2)));
             Assert.IsTrue(rig.Service.TryReset(gmzoInstance));
-            Assert.IsTrue(rig.Service.TryGetOrCreateInstance(gmzo, out int afterRestart));
-            built.Add(afterRestart);
-            (Playfield login, Vector3? position, PlayfieldAdmission? admission) = rig.Service.ResolveLogin(afterRestart);
-            Assert.AreEqual(Penumbra, login.Identity.Instance);
-            Vector3 landing = AcgDungeonPlayfield.ExitLanding(own.Entrance, out _);
-            Assert.AreEqual(landing.x, position!.x, 0.01);
-            Assert.AreEqual(landing.z, position.z, 0.01);
-            admission?.Dispose();
+            Assert.IsTrue(rig.Service.TryGetOrCreateInstance(gmzo, out int afterReset));
+            Assert.AreEqual(gmzoInstance, afterReset, "the ruin keeps its instance id across the reset");
+            (Playfield login, Vector3? position, PlayfieldAdmission? admission) = rig.Service.ResolveLogin(afterReset);
+            Assert.IsInstanceOfType<StaticDungeonPlayfield>(login);
+            Assert.AreSame(gmzo, ((StaticDungeonPlayfield)login).Blueprint, "back in GMZO's ruin");
+            Assert.AreEqual(gmzoInstance, login.Identity.Instance);
+            Assert.IsNull(position, "the stored position stands");
+            Assert.IsNull(admission);
         }
         finally
         {
             foreach (int id in built.Distinct())
             {
                 rig.Service.WaitForBuild(id, TimeSpan.FromMinutes(2));
-                if (!rig.Service.TryReset(id))
-                {
-                    rig.Store.Delete(id);
-                    var released = Blank<StaticDungeonPlayfield>();
-                    Set(released, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = id });
-                    rig.Service.OnReleased(released);
-                }
+                rig.Service.TryReset(id);
+                rig.Store.Delete(id);
+                var released = Blank<StaticDungeonPlayfield>();
+                Set(released, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = id });
+                rig.Service.OnReleased(released);
             }
         }
     }
@@ -498,8 +496,6 @@ public sealed class CamaRuinCalibrationDeviceTests
             lock (_rows)
                 _rows.Remove(playfieldId);
         }
-
-        public int PurgeOlderThan(long cutoffUtcTicks, int limit) => 0;
     }
 
     sealed class Shops : IShopDao

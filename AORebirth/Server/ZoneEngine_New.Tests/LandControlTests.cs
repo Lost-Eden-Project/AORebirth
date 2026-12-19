@@ -988,6 +988,131 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, ClientGas(SessionOf(rig.Leader).Sent, siteId).Length, "a freed site leaves no gas on the client");
     }
 
+    // ------------------------------------------------------------------------------------------------ planet map
+
+    const int OtherRkPlayfield = 550;
+    const int ShadowlandsPlayfield = 4001;
+
+    /// <summary>The rig's site plus one on another Rubi-Ka playfield and one in the Shadowlands (neither hosted by this instance).</summary>
+    static LandControlCatalog PlanetCatalog() => new(new LandControlRules(),
+    [
+        TestSite(SiteTiming.Dynamic),
+        new LandControlSite { PlayfieldId = OtherRkPlayfield, Site = 1, Name = "Far Field ", District = "Far Field ", MinLevel = 60, MaxLevel = 90, CentreX = 2740, CentreZ = 4260, Timing = SiteTiming.Dynamic },
+        new LandControlSite { PlayfieldId = ShadowlandsPlayfield, Site = 1, Name = "Nascense Field", District = "Nascense Field", MinLevel = 1, MaxLevel = 300, CentreX = 500, CentreZ = 600, Timing = SiteTiming.Dynamic },
+    ]);
+
+    static LandControlSiteState PlantedElsewhere(int playfieldId, DateTime planted, long version) => new(playfieldId, 1)
+    {
+        Version = version, OrganizationId = 777, OrganizationName = "Rivals", Side = 2, ControllerQuality = 60, PlantedAtUtc = planted,
+        Towers = [new(playfieldId * 100L, TowerTypes.Controller, ControllerItem, ControllerItem, 60, 2700, 0, 4200, 63009, false, planted)],
+    };
+
+    static LandControlSitesMessage[] SiteMessages(Player player) => SessionOf(player).Sent.OfType<LandControlSitesMessage>().ToArray();
+
+    [TestMethod]
+    public void AHelloClientIsSentEveryTowerSiteOfItsPlanetForThePlanetMap()
+    {
+        using var rig = new LandRig(SiteTiming.Dynamic, loaded: PlanetCatalog());
+        rig.ShadowlandsPlayfields.Add(ShadowlandsPlayfield);
+        // The rig's site planted two hours ago (Dynamic: 75% for 18 hours from the plant); the other two are empty.
+        DateTime planted = DateTime.UtcNow.AddHours(-2);
+        rig.Store.Put(Planted(LcSite, 150, planted, [], version: 10));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+
+        // A stock client (no hello) is never sent the list; an updated client gets its planet, Rubi-Ka.
+        rig.LandControl.SendSites(rig.Member);
+        Assert.AreEqual(0, SiteMessages(rig.Member).Length, "a stock client is sent no sites");
+        rig.Leader.OnClientHello(SessionOf(rig.Leader));
+        SessionOf(rig.Leader).Sent.Clear();
+        rig.LandControl.SendSites(rig.Leader);
+        LandControlSitesMessage[] sent = SiteMessages(rig.Leader);
+        CollectionAssert.AreEqual(new[] { LcPlayfield, OtherRkPlayfield }, sent.Select(m => m.Playfield).ToArray(), "one message per Rubi-Ka playfield, none for the Shadowlands");
+        Assert.AreEqual(LandControlSitesMessage.WholeListFlag | LandControlSitesMessage.ClearAllFlag, sent[0].Flags, "the first message clears the client's list");
+        Assert.AreEqual(LandControlSitesMessage.WholeListFlag, sent[1].Flags);
+
+        LostEden.Protocol.Messages.N3Messages.LandControlSite held = sent[0].Sites.Single();
+        Assert.AreEqual((LcPlayfield * 1000 + LcSite, "Test Field", 10, 300), (held.Id, held.Name, held.MinQl, held.MaxQl));
+        Assert.AreEqual((100f, 100f), (held.X, held.Z), "the pin is the Control Tower's position");
+        Assert.AreEqual((150, LcOrganization, "Notum Holders", (int)FightMode.Normal), (held.ControllerQl, held.OrgId, held.OrgName, held.Gas));
+        Assert.IsTrue(held.SecondsToChange is > 16 * 3600 - 15 and <= 16 * 3600, "75% ends 18 hours after the plant, got " + held.SecondsToChange);
+        Assert.AreEqual((0, default(Identity)), (held.Flags, held.Controller), "no tower NPC stands in this rig");
+
+        LostEden.Protocol.Messages.N3Messages.LandControlSite empty = sent[1].Sites.Single();
+        Assert.AreEqual((OtherRkPlayfield * 1000 + 1, "Far Field", 60, 90), (empty.Id, empty.Name, empty.MinQl, empty.MaxQl), "the name is trimmed");
+        Assert.AreEqual((2740f, 4260f), (empty.X, empty.Z), "an empty site's pin is its centre");
+        Assert.AreEqual((0, 0, string.Empty, 0, 0, -1, default(Identity)), (empty.ControllerQl, empty.OrgId, empty.OrgName, empty.Side, empty.Gas, empty.SecondsToChange, empty.Controller));
+
+        // Standing in the Shadowlands, the same client is sent the Shadowlands' sites and none of Rubi-Ka's.
+        rig.ShadowlandsPlayfields.Add(LcPlayfield);
+        SessionOf(rig.Leader).Sent.Clear();
+        rig.LandControl.SendSites(rig.Leader);
+        sent = SiteMessages(rig.Leader);
+        CollectionAssert.AreEqual(new[] { LcPlayfield, ShadowlandsPlayfield }, sent.Select(m => m.Playfield).ToArray());
+        Assert.AreEqual("Nascense Field", sent[1].Sites.Single().Name);
+    }
+
+    [TestMethod]
+    public void ASiteChangeAndEachGasChangeReachEveryHelloClientOnThePlanetAsThatSiteAlone()
+    {
+        using var rig = new LandRig(SiteTiming.Dynamic, loaded: PlanetCatalog());
+        rig.ShadowlandsPlayfields.Add(ShadowlandsPlayfield);
+        rig.Leader.OnClientHello(SessionOf(rig.Leader));
+        SessionOf(rig.Leader).Sent.Clear();
+
+        // Another instance plants a controller on another Rubi-Ka playfield, 20 hours into its cycle (25%): the viewer here
+        // is told that one site; a client that never said hello is not.
+        DateTime now = DateTime.UtcNow;
+        rig.Store.Put(PlantedElsewhere(OtherRkPlayfield, now.AddHours(-20), version: 11));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        LandControlSitesMessage[] sent = SiteMessages(rig.Leader);
+        Assert.AreEqual(1, sent.Length, "one message for the one change");
+        Assert.AreEqual((OtherRkPlayfield, 0, 1), (sent[0].Playfield, sent[0].Flags, sent[0].Sites.Count));
+        LostEden.Protocol.Messages.N3Messages.LandControlSite far = sent[0].Sites[0];
+        Assert.AreEqual((60, 777, "Rivals", 2, (int)FightMode.Side, 2700f, 4200f), (far.ControllerQl, far.OrgId, far.OrgName, far.Side, far.Gas, far.X, far.Z));
+        Assert.IsTrue(far.SecondsToChange is > 3 * 3600 - 15 and <= 3 * 3600, "5% starts 23 hours after the plant, got " + far.SecondsToChange);
+        Assert.AreEqual(0, SiteMessages(rig.Member).Length, "a stock client is sent nothing");
+
+        // A Shadowlands site planted: nothing to a viewer on Rubi-Ka.
+        SessionOf(rig.Leader).Sent.Clear();
+        rig.Store.Put(PlantedElsewhere(ShadowlandsPlayfield, now.AddHours(-20), version: 12));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        Assert.AreEqual(0, SiteMessages(rig.Leader).Length, "the other planet's sites are not sent");
+
+        // The gas cycle on the far playfield (which this instance does not run): two seconds before its 5% ends, the site
+        // is at 5%; once it ends, the gas tick sends the site again at 75%, and only once.
+        SessionOf(rig.Leader).Sent.Clear();
+        rig.Store.Put(PlantedElsewhere(OtherRkPlayfield, DateTime.UtcNow.AddSeconds(-(24 * 3600 - 2)), version: 13));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        sent = SiteMessages(rig.Leader);
+        Assert.AreEqual((int)FightMode.Organization, sent.Single().Sites[0].Gas, "5% two seconds before the cycle restarts");
+        Assert.IsTrue(sent[0].Sites[0].SecondsToChange is >= 0 and <= 2, "got " + sent[0].Sites[0].SecondsToChange);
+        rig.LandControl.GasNow();
+        rig.Settle();
+        Assert.AreEqual(1, SiteMessages(rig.Leader).Length, "no change yet: nothing more is sent");
+        Thread.Sleep(2500);
+        rig.LandControl.GasNow();
+        rig.Settle();
+        sent = SiteMessages(rig.Leader);
+        Assert.AreEqual(2, sent.Length, "the gas change is sent");
+        Assert.AreEqual((OtherRkPlayfield, (int)FightMode.Normal, 60), (sent[1].Playfield, sent[1].Sites[0].Gas, sent[1].Sites[0].ControllerQl));
+        Assert.IsTrue(sent[1].Sites[0].SecondsToChange is > 18 * 3600 - 15 and <= 18 * 3600, "75% for 18 hours, got " + sent[1].Sites[0].SecondsToChange);
+        rig.LandControl.GasNow();
+        rig.Settle();
+        Assert.AreEqual(2, SiteMessages(rig.Leader).Length, "an unchanged gas is not sent again");
+
+        // The far site freed: the viewer is told it stands empty again.
+        SessionOf(rig.Leader).Sent.Clear();
+        rig.Store.Put(new LandControlSiteState(OtherRkPlayfield, 1) { Version = 14 });
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        LostEden.Protocol.Messages.N3Messages.LandControlSite freed = SiteMessages(rig.Leader).Single().Sites.Single();
+        Assert.AreEqual((0, 0, 0, -1, 2740f, 4260f), (freed.ControllerQl, freed.OrgId, freed.Gas, freed.SecondsToChange, freed.X, freed.Z));
+    }
+
     static Session SessionOf(Player player) => (Session)player.Session!;
 
     /// <summary>
@@ -1294,6 +1419,9 @@ public sealed partial class CityPlotTests
         /// <summary>Every line the service posted on a chat channel: (type, id, text).</summary>
         internal readonly List<(int Type, uint Id, string Text)> ChannelLines = [];
 
+        /// <summary>The playfields the game data fake puts in the Shadowlands; every other one is on Rubi-Ka.</summary>
+        internal readonly HashSet<int> ShadowlandsPlayfields = [];
+
         internal LandRig(SiteTiming timing = SiteTiming.StaticEurope, bool engineServices = false, LandControlMapData? map = null,
             LandControlCatalog? loaded = null)
         {
@@ -1322,6 +1450,10 @@ public sealed partial class CityPlotTests
             {
                 "get_Organizations" => rules,
                 "get_RootPath" => gameData,
+                nameof(IGameData.GetPlayfieldMetaData) => new PlayfieldMetaData
+                {
+                    UnknownV9A = ShadowlandsPlayfields.Contains((int)args![0]!) ? PlayfieldEntryFlags.ShadowlandsMetaDataBit : 0
+                },
                 // Every tower item's NPC hash has a template (the private NpcTemplates.json's tower hashes).
                 nameof(IGameData.HasMobTemplate) => true,
                 nameof(IGameData.TryResolveMobTemplate) => ResolveTowerTemplate(args!),

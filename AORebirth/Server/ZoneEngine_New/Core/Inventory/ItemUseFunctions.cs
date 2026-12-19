@@ -111,14 +111,17 @@ namespace ZoneEngine_New.Core.Inventory
                 case FunctionType.PlayfieldNano:
                 case FunctionType.CastOnPets:
                     return NanoCastFunctions.TryExecute(target, source, spell, items, inventoryRepository);
+                // A door the door editor disabled (TeleportRoutes.json "Disabled") takes nobody anywhere when used.
                 case FunctionType.Teleport:
-                    return target is Player teleportPlayer && Teleport(teleportPlayer, spell);
+                    return target is Player teleportPlayer && !UsesDisabledStatel(teleportPlayer, criteria)
+                        && Teleport(teleportPlayer, spell);
                 case FunctionType.LineTeleport:
-                    return target is Player linePlayer && LineTeleport(linePlayer, spell);
+                    return target is Player linePlayer && !UsesDisabledStatel(linePlayer, criteria) && LineTeleport(linePlayer, spell);
                 case FunctionType.TeleportProxy:
-                    return target is Player proxyDoorPlayer && TeleportProxy(proxyDoorPlayer, spell, criteria);
+                    return target is Player proxyDoorPlayer && !UsesDisabledStatel(proxyDoorPlayer, criteria)
+                        && TeleportProxy(proxyDoorPlayer, spell, criteria);
                 case FunctionType.TeleportProxy2:
-                    return target is Player proxyPlayer && TeleportProxy2(proxyPlayer, spell);
+                    return target is Player proxyPlayer && !UsesDisabledStatel(proxyPlayer, criteria) && TeleportProxy2(proxyPlayer, spell);
                 // Engineer Summon Player 154914 / Summon Team Members 154913 (no arguments, applied to the caster): judged
                 // only now, as the nano lands, never when the cast starts.
                 case FunctionType.SummonPlayer:
@@ -1383,6 +1386,17 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
+        /// The placed statel being used (a door, a terminal) carries a TeleportRoutes.json "Disabled" row on the
+        /// character's playfield: its teleport functions do nothing.
+        /// </summary>
+        static bool UsesDisabledStatel(Player player, SpellCriteria? criteria)
+            => criteria?.UsedObject is { } used
+               && player.Playfield is { } playfield
+               && playfield.GetService<IGameData>() is { } gameData
+               && gameData.IsTeleportRouteDisabled(playfield.ResourceId, (int)used.Identity.Type,
+                   unchecked((uint)used.Identity.Instance));
+
+        /// <summary>
         /// Walk-in proxy. Args are <c>{PlayfieldDoor, destPlayfield, doorIndex, sourceDoor, ...}</c>.
         /// A source door of 0 uses <see cref="SpellCriteria.SourceDoorInstance"/>. The destination
         /// door becomes the way back, unless that door already has its own vicinity teleport.
@@ -1405,6 +1419,23 @@ namespace ZoneEngine_New.Core.Inventory
             int sourceDoor = criteria?.SourceDoorInstance ?? 0;
             if (spell.TryReadInt(3, out int namedDoor) && namedDoor != 0)
                 sourceDoor = namedDoor;
+            // A door used by hand is its own source door when its arguments name none.
+            if (sourceDoor == 0 && criteria?.UsedObject is { } usedDoor && usedDoor.Identity.Type == IdentityType.Door)
+                sourceDoor = usedDoor.Identity.Instance;
+
+            // A teleports landing on the source door lands on its coordinates instead (one way, as a routed pad does).
+            if (sourceDoor != 0
+                && gameData.TryGetTeleportLanding(source.Identity.Instance, (int)IdentityType.Door, unchecked((uint)sourceDoor),
+                    out int landingPlayfield, out Vector3 routedLanding, out bool landingSaves)
+                && landingPlayfield > 0
+                && landingPlayfield != source.Identity.Instance)
+            {
+                if (!TeleportTo(player, landingPlayfield, routedLanding))
+                    return false;
+                if (landingSaves)
+                    player.StoreSavePoint(landingPlayfield, routedLanding);
+                return true;
+            }
 
             int destPlayfield = destination.PlayfieldId;
             int destDoor = destination.DoorInstance;

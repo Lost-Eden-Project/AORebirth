@@ -1,0 +1,1 @@
+- Fixed: Taking an older item back from your player shop, or buying one from someone else's, no longer disconnects you; the same goes for sending such items by mail.

@@ -143,11 +143,14 @@ namespace AORebirth.Database.Domain.Characters
                 throw new ArgumentException("Expected inventory sources must identify distinct existing rows being relocated.");
 
             // Validate before unique-slot staging and retain the row locks until all destinations commit.
+            // A stored ItemType of 0 is a row copied from the legacy items table (20260904_item_instances_from_legacy.sql):
+            // the server resolves its type from the item's template, so the expected source carries that type. Such a row
+            // matches on every other column and is given its resolved type in this transaction.
             foreach (PersistedItemData source in mutation.ExpectedSources.OrderBy(v => v.InstanceId))
             {
                 using (var command = Command(c, t,
                     "SELECT InstanceId FROM item_instances WHERE InstanceId=@Id AND ContainerType=@Type AND ContainerInstance=@Owner "
-                    + "AND ContainerPlacement=@Slot AND ItemType=@ItemType AND LowId=@Low AND HighId=@High "
+                    + "AND ContainerPlacement=@Slot AND (ItemType=@ItemType OR ItemType=0) AND LowId=@Low AND HighId=@High "
                     + "AND Quality=@Quality AND StackCount=@Count AND Source=@Source FOR UPDATE",
                     "@Id", source.InstanceId, "@Type", source.ContainerType, "@Owner", source.ContainerInstance,
                     "@Slot", source.ContainerPlacement, "@ItemType", source.ItemType, "@Low", source.LowId,
@@ -156,6 +159,9 @@ namespace AORebirth.Database.Domain.Characters
                     if (command.ExecuteScalar() == null)
                         throw new InvalidOperationException("The shared container item was moved or changed before the transfer could commit.");
                 }
+                if (source.ItemType != 0)
+                    Execute(c, t, "UPDATE item_instances SET ItemType=@ItemType WHERE InstanceId=@Id AND ItemType=0",
+                        "@ItemType", source.ItemType, "@Id", source.InstanceId);
             }
         }
 

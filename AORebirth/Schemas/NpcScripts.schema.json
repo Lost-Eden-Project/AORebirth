@@ -96,7 +96,7 @@
       ]
     },
     "moveTarget": {
-      "description": "A move point, or { \"To\": point, \"Direct\": true } to walk the straight line without the navmesh: a bridge across a short gap the mesh does not cover, such as a ramp between two mesh islands.",
+      "description": "A move point, or { \"To\": point, \"Direct\": true, \"InFight\": true }. Direct walks the straight line without the navmesh: a bridge across a short gap the mesh does not cover, such as a ramp between two mesh islands. InFight keeps the walk going while the NPC is in a fight.",
       "oneOf": [
         { "$ref": "#/$defs/movePoint" },
         {
@@ -105,7 +105,8 @@
           "required": [ "To" ],
           "properties": {
             "To": { "$ref": "#/$defs/movePoint" },
-            "Direct": { "type": "boolean", "default": false, "description": "Walk straight to the point, ignoring the navmesh." }
+            "Direct": { "type": "boolean", "default": false, "description": "Walk straight to the point, ignoring the navmesh." },
+            "InFight": { "type": "boolean", "default": false, "description": "Keep walking while the NPC has hate: it follows the walk instead of chasing or attacking (no swings, no combat nanos), still takes damage, threat and nanos, and waits out roots and snares. A leash or calm still ends the walk; the fight resumes when it arrives or is stuck. Ignored by SetHome." }
           }
         }
       ]

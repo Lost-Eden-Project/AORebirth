@@ -171,6 +171,7 @@ namespace ZoneEngine_New.Core.LandControl
             foreach (LandControlSiteState state in stored)
                 _sites[state.Key] = state;
             RecountSideBonus();
+            PrimeSiteGas();
             try
             {
                 ReloadContracts();
@@ -439,6 +440,8 @@ namespace ZoneEngine_New.Core.LandControl
                 if (_playfields.Value.TryGet(next.PlayfieldId, out PlayfieldInstance? playfield) && playfield != null)
                     playfield.Dispatch(() => ApplyToPlayfield(playfield));
                 RefreshBonuses(previous, next);
+                // Behind the playfield's own update, so a viewer there is told the controller's SimpleChar once it stands.
+                BroadcastSite(next);
             }
         }
 
@@ -750,7 +753,10 @@ namespace ZoneEngine_New.Core.LandControl
             }
         }
 
-        /// <summary>The gas cycle: each playfield here re-applies its sites' gas (only changes are sent).</summary>
+        /// <summary>
+        /// The gas cycle: each playfield here re-applies its sites' gas (only changes are sent), then every site of every
+        /// playfield whose gas changed goes to the planet-wide viewers (<see cref="SiteGasTick"/>).
+        /// </summary>
         void GasTick()
         {
             if (_disposed || !Enabled || Interlocked.Exchange(ref _gassing, 1) != 0)
@@ -770,6 +776,8 @@ namespace ZoneEngine_New.Core.LandControl
                         ApplyGas(playfield, fixtures, players, DateTime.UtcNow);
                     });
                 }
+
+                SiteGasTick(DateTime.UtcNow);
             }
             catch (Exception exception)
             {

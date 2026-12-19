@@ -726,10 +726,12 @@ public sealed class NpcScriptCompiler
     }
 
     /// <summary>
-    /// A move target, or its object form <c>{ "To": target, "Direct": true }</c>. Direct walks a straight line
-    /// without the navmesh: the bridge for a short gap the mesh does not cover (a steep ramp between two islands).
+    /// A move target, or its object form <c>{ "To": target, "Direct": true, "InFight": true }</c>. Direct walks a
+    /// straight line without the navmesh: the bridge for a short gap the mesh does not cover (a steep ramp between two
+    /// islands). InFight keeps the walk going while the NPC has hate instead of giving way to the fight.
     /// </summary>
-    void CompileMove(JsonElement value, bool run, ProgramContext ctx, bool direct = false, ScriptOpCode code = ScriptOpCode.MoveTo)
+    void CompileMove(JsonElement value, bool run, ProgramContext ctx, bool direct = false, ScriptOpCode code = ScriptOpCode.MoveTo,
+        bool inFight = false)
     {
         if (value.ValueKind == JsonValueKind.Object)
         {
@@ -741,11 +743,13 @@ public sealed class NpcScriptCompiler
 
             bool directFlag = value.TryGetProperty("Direct", out JsonElement directElement)
                 && directElement.ValueKind == JsonValueKind.True;
-            CompileMove(to, run, ctx, directFlag, code);
+            bool inFightFlag = value.TryGetProperty("InFight", out JsonElement inFightElement)
+                && inFightElement.ValueKind == JsonValueKind.True;
+            CompileMove(to, run, ctx, directFlag, code, inFightFlag);
             return;
         }
 
-        int runFlag = (run ? 1 : 0) | (direct ? 2 : 0);
+        int runFlag = (run ? 1 : 0) | (direct ? 2 : 0) | (inFight ? 4 : 0);
         if (value.ValueKind == JsonValueKind.Array)
         {
             if (!TryParseVector(value, out Vector3 vector))

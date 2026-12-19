@@ -87,63 +87,90 @@ namespace AORebirth.Database.Domain.Characters
         /// <see cref="InvalidOperationException"/>, so nothing of the transaction is stored and the acting character is
         /// reloaded from storage: the server's memory and the shop's rows disagree.
         /// </summary>
+        /// <remarks>
+        /// A shop belongs to a login account (player_shops.AccountId, one shop per account): any character of the account
+        /// changes it, and a write names the account it expects (<see cref="PlayerShopMutationData.Account"/>) so a
+        /// character on another account, or a shop row the account no longer holds, is refused. A shop from before
+        /// accounts (AccountId NULL) is run only by the character that rented it, and only emptied and given up.
+        /// </remarks>
         private static void WritePlayerShop(IDbConnection c, IDbTransaction t, int characterId, PlayerShopMutationData shop)
         {
             if (shop.ShopId <= 0)
                 throw new ArgumentOutOfRangeException(nameof(shop), "A player shop change needs its shop.");
-            if (shop.Kind != PlayerShopMutationKind.Sale && shop.OwnerId != characterId)
-                throw new ArgumentException("Only the shop's owner changes it.", nameof(shop));
+            if (shop.Kind == PlayerShopMutationKind.Sale)
+            {
+                WriteSale(c, t, characterId, shop);
+                return;
+            }
+            int? account = null;
+            if (string.IsNullOrEmpty(shop.Account))
+            {
+                if (shop.OwnerId != characterId)
+                    throw new ArgumentException("Only the character that rented a character-only shop changes it.", nameof(shop));
+            }
+            else
+            {
+                (int id, string username) = AccountOf(c, t, characterId);
+                if (!string.Equals(username, shop.Account, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The acting character is not on the shop's account.");
+                account = id;
+            }
             const int ShopItems = (int)IdentityType.PlayerShopInventory;
             switch (shop.Kind)
             {
                 case PlayerShopMutationKind.Rent:
                     if (string.IsNullOrEmpty(shop.Name) || shop.PlayfieldId <= 0 || shop.TerminalInstance == 0 || shop.PaidUntil <= 0)
                         throw new ArgumentException("A rented shop needs its terminal, a name and its rent paid.", nameof(shop));
-                    Execute(c, t, "INSERT INTO player_shops (ShopId,PlayfieldId,TerminalInstance,OwnerId,Name,Balance,RentedAtUtc,PaidUntil) "
-                        + "VALUES (@Shop,@Playfield,@Terminal,@Owner,@Name,0,UTC_TIMESTAMP(6),@Paid)",
+                    if (shop.OwnerId != characterId)
+                        throw new ArgumentException("A shop is rented by the acting character.", nameof(shop));
+                    // UX_player_shops_account refuses a second shop for the account, whichever zone instance rents it.
+                    Execute(c, t, "INSERT INTO player_shops (ShopId,PlayfieldId,TerminalInstance,OwnerId,AccountId,Name,Balance,RentedAtUtc,PaidUntil) "
+                        + "VALUES (@Shop,@Playfield,@Terminal,@Owner,@Account,@Name,0,UTC_TIMESTAMP(6),@Paid)",
                         "@Shop", shop.ShopId, "@Playfield", shop.PlayfieldId, "@Terminal", shop.TerminalInstance,
-                        "@Owner", shop.OwnerId, "@Name", shop.Name, "@Paid", shop.PaidUntil);
+                        "@Owner", shop.OwnerId, "@Account", RequireAccount(account), "@Name", shop.Name, "@Paid", shop.PaidUntil);
                     return;
                 case PlayerShopMutationKind.Reopen:
                     if (shop.PlayfieldId <= 0 || shop.TerminalInstance == 0 || shop.PaidUntil <= 0)
                         throw new ArgumentException("A reopened shop needs its terminal and its rent paid.", nameof(shop));
-                    LockOwnedShop(c, t, shop);
+                    RequireAccount(account);
+                    LockOwnedShop(c, t, shop, account);
                     if (Execute(c, t, "UPDATE player_shops SET PlayfieldId=@Playfield,TerminalInstance=@Terminal,PaidUntil=@Paid,LapsedAtUtc=NULL "
-                            + "WHERE ShopId=@Shop AND OwnerId=@Owner AND PlayfieldId IS NULL",
-                            "@Playfield", shop.PlayfieldId, "@Terminal", shop.TerminalInstance, "@Paid", shop.PaidUntil,
-                            "@Shop", shop.ShopId, "@Owner", shop.OwnerId) != 1)
+                            + "WHERE ShopId=@Shop AND PlayfieldId IS NULL",
+                            "@Playfield", shop.PlayfieldId, "@Terminal", shop.TerminalInstance, "@Paid", shop.PaidUntil, "@Shop", shop.ShopId) != 1)
                         throw new InvalidOperationException("The shop was not lapsed.");
                     return;
                 case PlayerShopMutationKind.PayRent:
                     if (shop.PeriodSeconds <= 0)
                         throw new ArgumentOutOfRangeException(nameof(shop));
-                    LockOwnedShop(c, t, shop);
-                    if (Execute(c, t, "UPDATE player_shops SET PaidUntil=PaidUntil+@Seconds WHERE ShopId=@Shop AND OwnerId=@Owner AND PlayfieldId IS NOT NULL",
-                            "@Seconds", (long)shop.PeriodSeconds, "@Shop", shop.ShopId, "@Owner", shop.OwnerId) != 1)
+                    RequireAccount(account);
+                    LockOwnedShop(c, t, shop, account);
+                    if (Execute(c, t, "UPDATE player_shops SET PaidUntil=PaidUntil+@Seconds WHERE ShopId=@Shop AND PlayfieldId IS NOT NULL",
+                            "@Seconds", (long)shop.PeriodSeconds, "@Shop", shop.ShopId) != 1)
                         throw new InvalidOperationException("The shop has lapsed.");
                     return;
                 case PlayerShopMutationKind.Rename:
                     if (string.IsNullOrEmpty(shop.Name))
                         throw new ArgumentException("A shop needs a name.", nameof(shop));
-                    LockOwnedShop(c, t, shop);
+                    RequireAccount(account);
+                    LockOwnedShop(c, t, shop, account);
                     Execute(c, t, "UPDATE player_shops SET Name=@Name WHERE ShopId=@Shop", "@Name", shop.Name, "@Shop", shop.ShopId);
                     return;
                 case PlayerShopMutationKind.Abandon:
-                    if (LockOwnedShop(c, t, shop) != 0)
+                    if (LockOwnedShop(c, t, shop, account) != 0)
                         throw new InvalidOperationException("The shop still holds credits.");
                     if (Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE ContainerType=@Type AND ContainerInstance=@Shop",
                             "@Type", ShopItems, "@Shop", shop.ShopId) != 0
                         || Count(c, t, "SELECT COUNT(*) FROM player_shop_items WHERE ShopId=@Shop", "@Shop", shop.ShopId) != 0)
                         throw new InvalidOperationException("The shop still has items for sale.");
-                    if (Execute(c, t, "DELETE FROM player_shops WHERE ShopId=@Shop AND OwnerId=@Owner AND Balance=0",
-                            "@Shop", shop.ShopId, "@Owner", shop.OwnerId) != 1)
+                    if (Execute(c, t, "DELETE FROM player_shops WHERE ShopId=@Shop AND Balance=0", "@Shop", shop.ShopId) != 1)
                         throw new InvalidOperationException("The shop changed before it could be abandoned.");
                     Execute(c, t, "DELETE FROM player_shop_sales WHERE ShopId=@Shop", "@Shop", shop.ShopId);
                     return;
                 case PlayerShopMutationKind.Stock:
                     if (shop.ItemInstanceId <= 0 || shop.Price <= 0 || shop.MaxItems <= 0)
                         throw new ArgumentOutOfRangeException(nameof(shop));
-                    LockOwnedShop(c, t, shop, open: true);
+                    RequireAccount(account);
+                    LockOwnedShop(c, t, shop, account, open: true);
                     if (Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE InstanceId=@Item AND ContainerType=@Type AND ContainerInstance=@Shop",
                             "@Item", shop.ItemInstanceId, "@Type", ShopItems, "@Shop", shop.ShopId) != 1)
                         throw new InvalidOperationException("The stocked item is not in the shop.");
@@ -156,7 +183,8 @@ namespace AORebirth.Database.Domain.Characters
                 case PlayerShopMutationKind.Price:
                     if (shop.ItemInstanceId <= 0 || shop.Price <= 0 || shop.Price == shop.ExpectedPrice)
                         throw new ArgumentOutOfRangeException(nameof(shop));
-                    LockOwnedShop(c, t, shop, open: true);
+                    RequireAccount(account);
+                    LockOwnedShop(c, t, shop, account, open: true);
                     if (Execute(c, t, "UPDATE player_shop_items SET Price=@Price WHERE ItemInstanceId=@Item AND ShopId=@Shop AND Price=@Expected",
                             "@Price", shop.Price, "@Item", shop.ItemInstanceId, "@Shop", shop.ShopId, "@Expected", shop.ExpectedPrice) != 1)
                         throw new InvalidOperationException("The item's price changed before it could be set.");
@@ -164,18 +192,15 @@ namespace AORebirth.Database.Domain.Characters
                 case PlayerShopMutationKind.Unstock:
                     if (shop.ItemInstanceId <= 0)
                         throw new ArgumentOutOfRangeException(nameof(shop));
-                    LockOwnedShop(c, t, shop);
+                    LockOwnedShop(c, t, shop, account);
                     if (Execute(c, t, "DELETE FROM player_shop_items WHERE ItemInstanceId=@Item AND ShopId=@Shop",
                             "@Item", shop.ItemInstanceId, "@Shop", shop.ShopId) != 1)
                         throw new InvalidOperationException("The item was not for sale in the shop.");
                     return;
-                case PlayerShopMutationKind.Sale:
-                    WriteSale(c, t, characterId, shop);
-                    return;
                 case PlayerShopMutationKind.Withdraw:
                     if (shop.Amount <= 0)
                         throw new ArgumentOutOfRangeException(nameof(shop));
-                    if (LockOwnedShop(c, t, shop) < shop.Amount)
+                    if (LockOwnedShop(c, t, shop, account) < shop.Amount)
                         throw new InvalidOperationException("The shop does not hold that many credits.");
                     if (Execute(c, t, "UPDATE player_shops SET Balance=Balance-@Amount WHERE ShopId=@Shop AND Balance>=@Amount",
                             "@Amount", shop.Amount, "@Shop", shop.ShopId) != 1)
@@ -186,9 +211,27 @@ namespace AORebirth.Database.Domain.Characters
             }
         }
 
+        /// <summary>The login account (login.Id and its username) of a character, through characters.Username.</summary>
+        private static (int Id, string Username) AccountOf(IDbConnection c, IDbTransaction t, int characterId)
+        {
+            using (IDbCommand command = Command(c, t, "SELECT l.Id,l.Username FROM characters ch JOIN login l ON l.Username=ch.Username WHERE ch.Id=@Char",
+                "@Char", characterId))
+            using (IDataReader reader = command.ExecuteReader())
+            {
+                if (!reader.Read())
+                    throw new InvalidOperationException("The character's account is unknown.");
+                return (reader.GetInt32(0), reader.GetString(1));
+            }
+        }
+
+        /// <summary>A change only an account's shop takes: a character-only shop from before accounts is only emptied and given up.</summary>
+        private static int RequireAccount(int? account)
+            => account ?? throw new InvalidOperationException("A shop from before accounts cannot be rented, reopened, renamed, stocked or paid for; take its items and credits back.");
+
         /// <summary>
-        /// A purchase: the shop is still rented by the owner the buyer saw (never the buyer), the item still asks the
-        /// price the buyer paid, and the balance can take it. The item row's move to the buyer is in the same transaction.
+        /// A purchase: the shop is still rented by the owner the buyer saw, by another account than the buyer's, the
+        /// item still asks the price the buyer paid, and the balance can take it. The item row's move to the buyer is
+        /// in the same transaction.
         /// </summary>
         private static void WriteSale(IDbConnection c, IDbTransaction t, int buyerId, PlayerShopMutationData shop)
         {
@@ -196,7 +239,8 @@ namespace AORebirth.Database.Domain.Characters
                 throw new ArgumentOutOfRangeException(nameof(shop));
             long balance;
             int owner;
-            using (IDbCommand command = Command(c, t, "SELECT OwnerId,Balance FROM player_shops WHERE ShopId=@Shop AND PlayfieldId IS NOT NULL FOR UPDATE",
+            int? account;
+            using (IDbCommand command = Command(c, t, "SELECT OwnerId,Balance,AccountId FROM player_shops WHERE ShopId=@Shop AND PlayfieldId IS NOT NULL FOR UPDATE",
                 "@Shop", shop.ShopId))
             using (IDataReader reader = command.ExecuteReader())
             {
@@ -204,9 +248,12 @@ namespace AORebirth.Database.Domain.Characters
                     throw new InvalidOperationException("The shop is no longer rented.");
                 owner = reader.GetInt32(0);
                 balance = reader.GetInt64(1);
+                account = reader.IsDBNull(2) ? null : reader.GetInt32(2);
             }
             if (owner == buyerId || owner != shop.OwnerId)
                 throw new InvalidOperationException("The shop's owner changed before the sale.");
+            if (account.HasValue && AccountOf(c, t, buyerId).Id == account.Value)
+                throw new InvalidOperationException("The buyer is on the shop's account.");
             if (balance + shop.ExpectedPrice > shop.MaxBalance)
                 throw new InvalidOperationException("The shop cannot hold the sale's credits.");
             if (Execute(c, t, "DELETE FROM player_shop_items WHERE ItemInstanceId=@Item AND ShopId=@Shop AND Price=@Price",
@@ -244,14 +291,17 @@ namespace AORebirth.Database.Domain.Characters
         }
 
         /// <summary>
-        /// Locks the shop row for its owner and returns its balance; throws when the owner no longer has it, or when
-        /// <paramref name="open"/> and it lapsed (holds no booth).
+        /// Locks the shop row for whoever runs it (the account, or for a character-only shop its renting character) and
+        /// returns its balance; throws when they no longer have it, or when <paramref name="open"/> and it lapsed (holds
+        /// no booth). The row stays locked for the rest of the transaction, so the change that follows needs only its id.
         /// </summary>
-        private static long LockOwnedShop(IDbConnection c, IDbTransaction t, PlayerShopMutationData shop, bool open = false)
+        private static long LockOwnedShop(IDbConnection c, IDbTransaction t, PlayerShopMutationData shop, int? account, bool open = false)
         {
-            using (IDbCommand command = Command(c, t, "SELECT Balance FROM player_shops WHERE ShopId=@Shop AND OwnerId=@Owner"
+            string owned = account.HasValue ? "AccountId=@Key" : "AccountId IS NULL AND OwnerId=@Key";
+            object key = account.HasValue ? account.Value : shop.OwnerId;
+            using (IDbCommand command = Command(c, t, "SELECT Balance FROM player_shops WHERE ShopId=@Shop AND " + owned
                 + (open ? " AND PlayfieldId IS NOT NULL" : string.Empty) + " FOR UPDATE",
-                "@Shop", shop.ShopId, "@Owner", shop.OwnerId))
+                "@Shop", shop.ShopId, "@Key", key))
             {
                 object balance = command.ExecuteScalar();
                 if (balance == null || balance is DBNull)
@@ -268,12 +318,12 @@ namespace AORebirth.Database.Domain.Characters
 
         public IList<PersistedPlayerShopData> LoadPlayerShops()
         {
-            return Query("SELECT s.ShopId,COALESCE(s.PlayfieldId,0),COALESCE(s.TerminalInstance,0),s.OwnerId,COALESCE(c.Name,''),s.Name,s.Balance,s.PaidUntil "
-                + "FROM player_shops s LEFT JOIN characters c ON c.Id=s.OwnerId",
+            return Query("SELECT s.ShopId,COALESCE(s.PlayfieldId,0),COALESCE(s.TerminalInstance,0),s.OwnerId,COALESCE(c.Name,''),s.Name,s.Balance,s.PaidUntil,"
+                + "COALESCE(l.Username,'') FROM player_shops s LEFT JOIN characters c ON c.Id=s.OwnerId LEFT JOIN login l ON l.Id=s.AccountId",
                 r => new PersistedPlayerShopData
                 {
                     ShopId = r.GetInt32(0), PlayfieldId = r.GetInt32(1), TerminalInstance = r.GetInt32(2), OwnerId = r.GetInt32(3),
-                    OwnerName = r.GetString(4), Name = r.GetString(5), Balance = r.GetInt64(6), PaidUntil = r.GetInt64(7)
+                    OwnerName = r.GetString(4), Name = r.GetString(5), Balance = r.GetInt64(6), PaidUntil = r.GetInt64(7), Account = r.GetString(8)
                 });
         }
 
@@ -402,16 +452,16 @@ namespace AORebirth.Database.Domain.Characters
                 : Query("SELECT " + SaleColumns + " FROM player_shop_sales WHERE ShopId=@Shop ORDER BY SaleId", ReadSale, "@Shop", shopId);
         }
 
-        public IList<PlayerShopSaleData> ClaimUnnotifiedPlayerShopSales(int ownerId, int limit)
+        public IList<PlayerShopSaleData> ClaimUnnotifiedPlayerShopSales(int shopId, int limit)
         {
-            if (ownerId <= 0 || limit <= 0) throw new ArgumentOutOfRangeException(nameof(ownerId));
+            if (shopId <= 0 || limit <= 0) throw new ArgumentOutOfRangeException(nameof(shopId));
             return Transaction<IList<PlayerShopSaleData>>((c, t) =>
             {
                 var sales = new List<PlayerShopSaleData>();
                 long last = 0;
                 // Locked: a claim on another zone instance waits here, then finds them marked.
                 using (IDbCommand command = Command(c, t, "SELECT SaleId," + SaleColumns + " FROM player_shop_sales "
-                    + "WHERE OwnerId=@Owner AND Notified=0 ORDER BY SaleId LIMIT @Limit FOR UPDATE", "@Owner", ownerId, "@Limit", limit))
+                    + "WHERE ShopId=@Shop AND Notified=0 ORDER BY SaleId LIMIT @Limit FOR UPDATE", "@Shop", shopId, "@Limit", limit))
                 using (IDataReader reader = command.ExecuteReader())
                 {
                     while (reader.Read())
@@ -421,8 +471,8 @@ namespace AORebirth.Database.Domain.Characters
                     }
                 }
                 if (sales.Count > 0)
-                    Execute(c, t, "UPDATE player_shop_sales SET Notified=1 WHERE OwnerId=@Owner AND Notified=0 AND SaleId<=@Last",
-                        "@Owner", ownerId, "@Last", last);
+                    Execute(c, t, "UPDATE player_shop_sales SET Notified=1 WHERE ShopId=@Shop AND Notified=0 AND SaleId<=@Last",
+                        "@Shop", shopId, "@Last", last);
                 return sales;
             });
         }

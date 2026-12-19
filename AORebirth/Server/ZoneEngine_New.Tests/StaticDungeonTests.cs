@@ -257,6 +257,7 @@ public sealed class StaticDungeonTests
     {
         Assert.IsTrue(R.Catalog.TryGet((uint)IdentityType.ACGEntrance, NascenceDoor, out StaticDungeonBlueprint blueprint));
         Assert.AreEqual(0, R.Service.InstanceOf(blueprint.Entrance.Identity), "no instance is left over from another test");
+        ForgetRow(blueprint);
 
         // Another zone made the door's instance first: this zone adopts its row instead of making a second one.
         (int ownerKind, int ownerId) = StaticDungeonService.SharedOwner;
@@ -272,16 +273,109 @@ public sealed class StaticDungeonTests
         Assert.AreEqual(instance, again, "whoever enters later joins the door's one instance");
         Assert.IsTrue(StaticDungeonIds.IsStaticDungeonPlayfield(instance));
 
-        // Built, logged into while live, then released: the row and the door's record go with it.
+        // Built, logged into while live, then released: the instance goes, the door keeps its instance id.
         StaticDungeonPlayfield world = R.Manager.GetOrCreateStaticDungeon(instance, blueprint, chestSeed: 3, released: R.Service.OnReleased);
-        (Playfield login, Vector3? position, PlayfieldAdmission? admission) = R.Service.ResolveLogin(instance);
-        Assert.AreSame(world, login, "a login inside a live instance goes back into it");
-        Assert.IsNull(position, "the stored position stands");
-        Assert.IsNull(admission);
-        Assert.IsTrue(R.Service.TryReset(instance));
-        Assert.IsNull(R.Store.Load(instance), "a released instance leaves no row");
-        Assert.AreEqual(0, R.Service.InstanceOf(blueprint.Entrance.Identity), "the next entry builds a fresh one");
-        Assert.IsFalse(R.Manager.TryGetStaticDungeon(instance, out _));
+        try
+        {
+            (Playfield login, Vector3? position, PlayfieldAdmission? admission) = R.Service.ResolveLogin(instance);
+            Assert.AreSame(world, login, "a login inside a live instance goes back into it");
+            Assert.IsNull(position, "the stored position stands");
+            Assert.IsNull(admission);
+            Assert.IsTrue(R.Service.TryReset(instance));
+            Assert.IsFalse(R.Manager.TryGetStaticDungeon(instance, out _));
+            Assert.AreEqual(0, R.Service.InstanceOf(blueprint.Entrance.Identity), "this zone's memory of the instance goes with it");
+            Assert.IsNotNull(R.Store.Load(instance), "the row stays: the door keeps its instance id");
+            Assert.IsTrue(R.Service.TryGetOrCreateInstance(blueprint, out int next));
+            Assert.AreEqual(instance, next, "the next entry builds the fresh instance under the same id");
+        }
+        finally
+        {
+            Forget(instance);
+        }
+    }
+
+    [TestMethod]
+    public void ALoginAfterTheDungeonResetComesBackInsideItsFreshInstance()
+    {
+        // Team request 181: a player logged off inside a static dungeon, it reset while they were away (empty, so the
+        // sweep released it), and their login put them in Borealis (the respawn point) instead of where they logged off.
+        Assert.IsTrue(R.Catalog.TryGet((uint)IdentityType.ACGEntrance, NascenceDoor, out StaticDungeonBlueprint blueprint));
+        ForgetRow(blueprint);
+        MissionEntrancePlacement entrance = blueprint.Entrance;
+        var session = new Session();
+        Player player = CreatePlayer(4545, "Sleeper");
+        Playfield exterior = Blank<Playfield>();
+        typeof(Playfield).GetField("<Identity>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(exterior, new Identity { Type = IdentityType.Playfield, Instance = entrance.PlayfieldId });
+        player.Playfield = exterior;
+        player.Position = new Vector3(entrance.LocalX + 1f, entrance.LocalY, entrance.LocalZ + 1f);
+        player.Stats.Set(CharacterStat.Health, 100);
+        player.Stats.Set(CharacterStat.MaxHealth, 100);
+        player.Session = session;
+        session.BindPlayer(player);
+        var target = new Identity { Type = IdentityType.ACGEntrance, Instance = unchecked((int)NascenceDoor) };
+        int stored = 0;
+        try
+        {
+            // In through the door, as the player went.
+            Assert.IsTrue(R.Service.TryEnter(player, target));
+            stored = R.Service.InstanceOf(entrance.Identity);
+            Assert.AreNotEqual(0, stored);
+            Assert.IsTrue(R.Service.WaitForBuild(stored, TimeSpan.FromMinutes(2)), "the build finishes");
+            Assert.IsTrue(R.Manager.TryGetStaticDungeon(stored, out StaticDungeonPlayfield before));
+            Thread.Sleep(800); // past the use cooldown
+            Assert.IsTrue(R.Service.TryEnter(player, target));
+            Assert.AreSame(before, session.Transfers.Single().World, "inside the dungeon, where they log off");
+
+            // Logged off: the dungeon is empty and resets while they are away.
+            Assert.IsTrue(R.Service.TryReset(stored), "an empty dungeon is released");
+            Assert.IsFalse(R.Manager.TryGetStaticDungeon(stored, out _));
+
+            // The login, with the dungeon id the character was saved in: back inside, in the dungeon's new instance.
+            (Playfield login, Vector3? position, PlayfieldAdmission? admission) = R.Service.ResolveLogin(stored);
+            Assert.AreNotEqual(entrance.PlayfieldId, login.Identity.Instance, "not out on the exterior");
+            Assert.AreNotEqual(R.Data.RespawnContent.PlayfieldId, login.Identity.Instance, "not at the respawn point (Borealis)");
+            Assert.IsInstanceOfType<StaticDungeonPlayfield>(login);
+            StaticDungeonPlayfield after = (StaticDungeonPlayfield)login;
+            Assert.AreEqual(stored, after.Identity.Instance, "the saved dungeon id still names the dungeon");
+            Assert.AreNotSame(before, after, "a fresh instance, not the released one");
+            Assert.AreSame(blueprint, after.Blueprint);
+            Assert.IsNull(position, "the stored position stands: a static dungeon's rooms are the same in every instance");
+            Assert.IsNull(admission);
+            Assert.IsTrue(R.Manager.TryGetStaticDungeon(stored, out StaticDungeonPlayfield live) && ReferenceEquals(live, after),
+                "the instance is live here for the spawn");
+
+            // A second login meanwhile and the next player through the door meet them there: one instance, never two.
+            (Playfield again, _, _) = R.Service.ResolveLogin(stored);
+            Assert.AreSame(after, again);
+            Assert.AreEqual(stored, R.Service.InstanceOf(entrance.Identity), "the door leads into the same instance");
+            Assert.AreEqual(1, R.Manager.SnapshotStaticDungeons().Count(d => d.Blueprint.Entrance.Identity.Equals(entrance.Identity)));
+        }
+        finally
+        {
+            if (stored != 0)
+                Forget(stored);
+        }
+    }
+
+    /// <summary>Releases an instance if it is live and drops its row and this zone's memory of it, so tests start clean.</summary>
+    static void Forget(int playfieldId)
+    {
+        R.Service.WaitForBuild(playfieldId, TimeSpan.FromMinutes(2));
+        R.Service.TryReset(playfieldId);
+        R.Store.Delete(playfieldId);
+        var released = Blank<StaticDungeonPlayfield>();
+        typeof(Playfield).GetField("<Identity>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(released, new Identity { Type = IdentityType.Playfield, Instance = playfieldId });
+        R.Service.OnReleased(released);
+    }
+
+    /// <summary>Drops the row another test left for <paramref name="blueprint"/>'s dungeon (rows outlive their instances).</summary>
+    static void ForgetRow(StaticDungeonBlueprint blueprint)
+    {
+        (int ownerKind, int ownerId) = StaticDungeonService.SharedOwner;
+        if (R.Store.Find(blueprint.Key.IdentityType, blueprint.Key.IdentityInstance, ownerKind, ownerId) is { } left)
+            Forget(left.PlayfieldId);
     }
 
     [TestMethod]
@@ -352,7 +446,7 @@ public sealed class StaticDungeonTests
         finally
         {
             if (playfieldId != 0)
-                R.Service.TryReset(playfieldId);
+                Forget(playfieldId);
         }
     }
 
@@ -396,7 +490,7 @@ public sealed class StaticDungeonTests
         {
             registry.UnregisterExact(player);
             if (playfieldId != 0)
-                R.Service.TryReset(playfieldId);
+                Forget(playfieldId);
         }
     }
 
@@ -514,35 +608,40 @@ public sealed class StaticDungeonTests
         {
             registry.UnregisterExact(player);
             if (playfieldId != 0)
-                R.Service.TryReset(playfieldId);
+                Forget(playfieldId);
         }
     }
 
     [TestMethod]
-    public void ALoginInAReleasedDoorDungeonLandsInFrontOfTheDoor()
+    public void ALoginInADoorDungeonAfterARestartComesBackIntoTheDoorsDungeon()
     {
-        // After a restart the instance is gone but its row remains: the character comes out at the mausoleum door on
-        // Lower Scheol, not at the respawn point and not at Trial-Area.
+        // After a restart the instance is gone and the zone remembers nothing, but the row remains: the character is
+        // built back into the mausoleum's dungeon where they logged off, not at the respawn point and not behind
+        // Trial-Area (team request 181).
         StaticDungeonBlueprint blueprint = MausoleumBlueprint();
+        ForgetRow(blueprint);
         Assert.IsTrue(R.Service.TryGetOrCreateInstance(blueprint, out int instance));
         try
         {
-            Assert.IsFalse(R.Manager.TryGetStaticDungeon(instance, out _), "not built");
-            (Playfield login, Vector3? position, PlayfieldAdmission? admission) = R.Service.ResolveLogin(instance);
-            Assert.AreEqual(LowerScheol, login.Identity.Instance);
-            Assert.IsNotNull(position);
-            Vector3 expected = AcgDungeonPlayfield.ExitLanding(blueprint.Entrance, out _);
-            Assert.AreEqual(expected.x, position!.x, 0.01);
-            Assert.AreEqual(expected.z, position.z, 0.01);
-            admission?.Dispose();
-        }
-        finally
-        {
-            R.Store.Delete(instance);
+            // The restart: only the row is left.
             var released = Blank<StaticDungeonPlayfield>();
             typeof(Playfield).GetField("<Identity>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(released, new Identity { Type = IdentityType.Playfield, Instance = instance });
             R.Service.OnReleased(released);
+            Assert.AreEqual(0, R.Service.InstanceOf(blueprint.Key));
+            Assert.IsFalse(R.Manager.TryGetStaticDungeon(instance, out _), "not built");
+
+            (Playfield login, Vector3? position, PlayfieldAdmission? admission) = R.Service.ResolveLogin(instance);
+            Assert.IsInstanceOfType<StaticDungeonPlayfield>(login);
+            Assert.AreEqual(instance, login.Identity.Instance);
+            Assert.AreSame(blueprint, ((StaticDungeonPlayfield)login).Blueprint, "the mausoleum's dungeon, not Trial-Area's");
+            Assert.IsNull(position, "the stored position stands");
+            Assert.IsNull(admission);
+            Assert.AreEqual(instance, R.Service.InstanceOf(blueprint.Key), "the door leads into the rebuilt instance");
+        }
+        finally
+        {
+            Forget(instance);
         }
     }
 
@@ -656,17 +755,6 @@ public sealed class StaticDungeonTests
         {
             lock (_rows)
                 _rows.Remove(playfieldId);
-        }
-
-        public int PurgeOlderThan(long cutoffUtcTicks, int limit)
-        {
-            lock (_rows)
-            {
-                List<int> stale = _rows.Values.Where(row => row.CreatedAtUtcTicks < cutoffUtcTicks).Take(limit).Select(row => row.PlayfieldId).ToList();
-                foreach (int id in stale)
-                    _rows.Remove(id);
-                return stale.Count;
-            }
         }
     }
 

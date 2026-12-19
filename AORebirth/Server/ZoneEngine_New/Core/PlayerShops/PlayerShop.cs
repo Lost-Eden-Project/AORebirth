@@ -36,7 +36,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         readonly HashSet<int> _reserved = new();
 
         public PlayerShop(int shopId, int playfieldId, int terminalInstance, int ownerId, string ownerName, string name, long balance,
-            long paidUntil = 0)
+            long paidUntil = 0, string account = "")
         {
             if (shopId <= 0)
                 throw new ArgumentOutOfRangeException(nameof(shopId));
@@ -52,6 +52,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             Name = name ?? string.Empty;
             Balance = balance;
             PaidUntil = paidUntil;
+            Account = account ?? string.Empty;
         }
 
         public int ShopId { get; }
@@ -87,9 +88,20 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         internal void Touch() => Version++;
 
+        /// <summary>The character that rented it: its label's name, and for a character-only shop the one who runs it.</summary>
         public int OwnerId { get; }
 
         public string OwnerName { get; }
+
+        /// <summary>
+        /// The login account (its username) the shop belongs to: every character of the account runs it, and the account
+        /// has one shop. Empty for a shop rented by a character before shops were account-wide: that shop holds no booth
+        /// and only its renting character empties and gives it up.
+        /// </summary>
+        public string Account { get; }
+
+        /// <summary>A shop from before accounts: run by <see cref="OwnerId"/> alone, and only emptied and given up.</summary>
+        public bool IsCharacterOnly => Account.Length == 0;
 
         public string Name { get; internal set; }
 

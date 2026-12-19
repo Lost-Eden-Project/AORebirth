@@ -46,6 +46,9 @@ public sealed partial class PlayerShopTests
     const int OwnerId = 101;
     const int BuyerId = 102;
     const int OtherId = 103;
+    /// <summary>Another character of the owner's login account.</summary>
+    const int AltId = 104;
+    const string OwnerAccount = "owner-account";
     /// <summary>The first copy of the player market (the Advanced Player Market, 4356): shops are rented only in copies.</summary>
     const int PlayfieldId = PlayerMarkets.FirstCopy + 1;
     const int MarketPlayfield = 4356;
@@ -305,6 +308,62 @@ public sealed partial class PlayerShopTests
         rig.AssertStorageMatchesMemory();
     }
 
+    /// <summary>
+    /// Team request 176: an item whose row came from the legacy items table is stored with ItemType 0 while the server
+    /// resolves its type from the template. Stocking moves the row by location only, so taking it back sent the resolved
+    /// type as the expected source and every attempt was refused and disconnected the owner.
+    /// </summary>
+    [TestMethod]
+    public void ALegacyItemStoredWithoutItsTypeIsTakenBackWithoutADisconnect()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        Item recharger = rig.GiveLegacy(rig.Owner, 0x41, 291082);
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x41, price: 500));
+        rig.Store();
+        Assert.AreEqual(0, rig.Db.Items[recharger.InstanceId].Record.ItemType, "stocking moves the row by location only");
+
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Unstock, slot: 0, item: recharger.InstanceId));
+        rig.Store();
+        Assert.IsFalse(rig.Owner.IsPersistenceQuarantined, rig.Log.Problems);
+        Assert.IsFalse(rig.ShopA.Locked, "the shop is not locked by a refused write");
+        Assert.AreSame(recharger, rig.Owner.Inventory.Inventory.Content.Values.Single());
+        Assert.AreEqual((int)IdentityType.Inventory, rig.Db.Items[recharger.InstanceId].Type);
+        Assert.AreEqual((int)IdentityType.Terminal, rig.Db.Items[recharger.InstanceId].Record.ItemType, "the row is stored with its resolved type");
+        Assert.IsFalse(rig.Db.Prices.ContainsKey(recharger.InstanceId));
+        rig.AssertStorageMatchesMemory();
+
+        // Stocked and taken back again: the row now matches on its stored type.
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: rig.Owner.Inventory.Inventory.Content.Keys.Single(), price: 500));
+        rig.Store();
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Unstock, slot: 0, item: recharger.InstanceId));
+        rig.Store();
+        Assert.IsFalse(rig.Owner.IsPersistenceQuarantined, rig.Log.Problems);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
+    public void ALegacyItemStoredWithoutItsTypeIsBoughtOnceWithoutADisconnect()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        Item recharger = rig.GiveLegacy(rig.Owner, 0x41, 291082);
+        rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x41, price: 250_000);
+        rig.Store();
+        int slot = rig.ShopA.Listings.Values.Single().Slot;
+
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Buyer, PlayerShopAction.Buy, slot: slot, item: recharger.InstanceId, price: 250_000));
+        Assert.AreEqual(PlayerShopResult.Changed, rig.Act(rig.Buyer, PlayerShopAction.Buy, slot: slot, item: recharger.InstanceId, price: 250_000), "replayed");
+        rig.Store();
+        Assert.IsFalse(rig.Buyer.IsPersistenceQuarantined, rig.Log.Problems);
+        Assert.AreSame(recharger, rig.Buyer.Inventory.Inventory.Content.Values.Single(), "the item is never reminted");
+        Assert.AreEqual(StartCash - 250_000, rig.Cash(rig.Buyer), "paid once");
+        Assert.AreEqual(250_000, rig.ShopA.Balance);
+        Assert.AreEqual(BuyerId, rig.Db.Items[recharger.InstanceId].Instance);
+        Assert.AreEqual((int)IdentityType.Terminal, rig.Db.Items[recharger.InstanceId].Record.ItemType, "the row is stored with its resolved type");
+        rig.AssertStorageMatchesMemory();
+    }
+
     [TestMethod]
     public void OnlyStoredSalesCanBeWithdrawnAndNeverTwice()
     {
@@ -452,7 +511,7 @@ public sealed partial class PlayerShopTests
         Assert.AreEqual(b.InstanceId, listing.Item.InstanceId);
         Assert.AreEqual(7, listing.Item.StackCount);
         Assert.AreEqual(22, listing.Price);
-        Assert.IsTrue(reloaded.TryGetShopOf(OwnerId, out _));
+        Assert.IsTrue(reloaded.TryGetShopOf(rig.Owner, out _));
     }
 
     [TestMethod]
@@ -514,12 +573,12 @@ public sealed partial class PlayerShopTests
 
         Assert.IsTrue(rig.Owner.IsPersistenceQuarantined);
         Assert.IsFalse(rig.Shops.TryGetShop(PlayfieldId, TerminalA, out _), "the terminal is for rent again once the claim is read back");
-        Assert.IsFalse(rig.Shops.TryGetShopOf(OwnerId, out _));
+        Assert.IsFalse(rig.Shops.TryGetShopOf(rig.Owner, out _));
         Assert.IsFalse(rig.Db.Shops.Values.Any(row => row.OwnerId == OwnerId), "storage never held the shop");
         rig.Db.Refuse = null;
         Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Other, PlayerShopAction.Rent, price: rig.Rules.RentCost), "someone else can rent it");
         rig.Store();
-        Assert.IsTrue(rig.Shops.TryGetShopOf(OtherId, out PlayerShop shop) && !shop.Locked);
+        Assert.IsTrue(rig.Shops.TryGetShopOf(rig.Other, out PlayerShop shop) && !shop.Locked);
     }
 
     /// <summary>
@@ -537,8 +596,11 @@ public sealed partial class PlayerShopTests
             rig.RentA();
             var random = new Random(seed);
             var items = new List<Item>();
+            // Half are legacy rows (stored ItemType 0, type resolved from the template): team request 176.
             for (int i = 0; i < 12; i++)
-                items.Add(rig.Give(rig.Owner, rig.Owner.Inventory.Inventory.Offset + i, 3000 + i));
+                items.Add(i % 2 == 0
+                    ? rig.GiveLegacy(rig.Owner, rig.Owner.Inventory.Inventory.Offset + i, 3000 + i)
+                    : rig.Give(rig.Owner, rig.Owner.Inventory.Inventory.Offset + i, 3000 + i));
             int cashBefore = rig.Cash(rig.Owner) + rig.Cash(rig.Buyer) + rig.Cash(rig.Other);
             Player[] everyone = [rig.Owner, rig.Buyer, rig.Other];
 
@@ -581,6 +643,7 @@ public sealed partial class PlayerShopTests
             }
 
             rig.Store();
+            Assert.IsFalse(everyone.Any(p => p.IsPersistenceQuarantined), "seed " + seed + ": a character was quarantined " + rig.Log.Problems);
             rig.AssertStorageMatchesMemory();
             int cashAfter = rig.Cash(rig.Owner) + rig.Cash(rig.Buyer) + rig.Cash(rig.Other);
             Assert.AreEqual(cashBefore, cashAfter + (int)rig.ShopA.Balance, "seed " + seed + ": credits were made or lost");
@@ -595,6 +658,8 @@ public sealed partial class PlayerShopTests
         internal readonly Player Owner;
         internal readonly Player Buyer;
         internal readonly Player Other;
+        /// <summary>Another character of the owner's account: runs the account's shop as the owner does.</summary>
+        internal readonly Player Alt;
         internal readonly PlayerShopTerminal A;
         internal readonly PlayerShopTerminal B;
         internal readonly Logger Log = new();
@@ -618,7 +683,7 @@ public sealed partial class PlayerShopTests
         internal readonly Templates Names = new();
         internal readonly ZoneEngine_New.Core.Playfield.Playfield World;
 
-        internal Rig(int playfieldId = PlayfieldId, GameplaySettings? settings = null)
+        internal Rig(int playfieldId = PlayfieldId, GameplaySettings? settings = null, Action<Rig>? seed = null)
         {
             _settings = settings ?? new GameplaySettings();
             World = _world;
@@ -633,6 +698,7 @@ public sealed partial class PlayerShopTests
             IGameData gameData = Fake<IGameData>();
             _trades = new TradeService(Log, gameData, templates, new HashItemMinter(gameData, templates, _items), _ids, _flush, Db);
             Rules = _settings.PlayerShops;
+            seed?.Invoke(this);
             Shops = NewService();
             Shops.Start();
 
@@ -642,9 +708,10 @@ public sealed partial class PlayerShopTests
 
             A = Terminal(TerminalA, new Vector3(100, 10, 100));
             B = Terminal(TerminalB, new Vector3(102, 10, 100));
-            Owner = Online(OwnerId, "Owner");
+            Owner = Online(OwnerId, "Owner", account: OwnerAccount);
             Buyer = Online(BuyerId, "Buyer");
             Other = Online(OtherId, "Other");
+            Alt = Online(AltId, "Alt", account: OwnerAccount);
             Log.Reset();
         }
 
@@ -669,6 +736,7 @@ public sealed partial class PlayerShopTests
             {
                 Clock = () => Now,
                 FindOnline = id => !Offline.Contains(id) && _players.TryGetValue(id, out Player? player) ? player : null,
+                OnlinePlayers = () => _players.Values.Where(player => !Offline.Contains(player.Identity.Instance)).ToArray(),
                 Background = work => work(),
                 Dispatch = (_, action) => action()
             };
@@ -683,7 +751,7 @@ public sealed partial class PlayerShopTests
         /// <summary>Moves time on past the rent paid, by whole seconds.</summary>
         internal void PassDue(PlayerShop shop) => Now = DateTimeOffset.FromUnixTimeSeconds(shop.PaidUntil);
 
-        internal PlayerShop OwnShop(Player owner) => Shops.TryGetShopOf(owner.Identity.Instance, out PlayerShop shop) ? shop : throw new AssertFailedException("No shop");
+        internal PlayerShop OwnShop(Player owner) => Shops.TryGetShopOf(owner, out PlayerShop shop) ? shop : throw new AssertFailedException("No shop");
 
         internal PlayerMarketTerminal MarketTerminal(int instance, Vector3 at)
         {
@@ -695,6 +763,9 @@ public sealed partial class PlayerShopTests
 
         internal PlayerShop ShopA => Shops.TryGetShop(_world.Identity.Instance, TerminalA, out PlayerShop shop) ? shop : throw new AssertFailedException("No shop at terminal A");
 
+        /// <summary>A third booth, for a test that needs one more than A and B.</summary>
+        internal PlayerShopTerminal ExtraTerminal(int instance, Vector3 at) => Terminal(instance, at);
+
         PlayerShopTerminal Terminal(int instance, Vector3 at)
         {
             var terminal = new PlayerShopTerminal(new Identity { Type = PlayerShopTerminal.TerminalType, Instance = instance },
@@ -703,8 +774,11 @@ public sealed partial class PlayerShopTests
             return terminal;
         }
 
-        internal Player Online(int id, string name, bool hello = true)
+        /// <summary>A character in play; <paramref name="account"/> is its login account (its own, unless given).</summary>
+        internal Player Online(int id, string name, bool hello = true, string? account = null)
         {
+            account ??= name.ToLowerInvariant() + "-account";
+            Db.Accounts[id] = account;
             var player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = id }, Log, _items) { FirstName = name, Name = name };
             player.Inventory.Apply(new CharacterHydrationResult(), id, _items);
             player.Stats.Set(CharacterStat.Level, 200);
@@ -712,7 +786,7 @@ public sealed partial class PlayerShopTests
             player.Stats.Set(CharacterStat.MaxHealth, 100);
             player.Stats.Set(CharacterStat.Cash, StartCash, StatDetail.Base);
             Db.Cash[id] = StartCash;
-            var session = new Session();
+            var session = new Session { AccountName = account };
             player.EnterOnline(session);
             session.BindPlayer(player);
             player.Playfield = _world;
@@ -734,6 +808,19 @@ public sealed partial class PlayerShopTests
             Container page = player.Inventory.Inventory;
             Assert.IsTrue(page.Add(slot, item), "slot " + slot + " is free");
             Db.Seed(item.ToRecord(page.Identity, slot, item.StackCount));
+            return item;
+        }
+
+        /// <summary>
+        /// An item as a row copied from the legacy items table loads: stored with ItemType 0, while in memory its type
+        /// comes from its template (here a Terminal, as the Health and Nano Recharger of team request 176).
+        /// </summary>
+        internal Item GiveLegacy(Player player, int slot, int lowId)
+        {
+            Item item = Give(player, slot, lowId);
+            Assert.AreEqual(0, Db.Items[item.InstanceId].Record.ItemType);
+            item.Identity = new Identity { Type = IdentityType.Terminal, Instance = item.InstanceId };
+            Assert.AreEqual((int)IdentityType.Terminal, item.ResolvedItemType);
             return item;
         }
 
@@ -795,13 +882,20 @@ public sealed partial class PlayerShopTests
                 foreach ((int slot, Item item) in page.Content)
                     expected.Add(item.InstanceId, ((int)page.Identity.Type, page.Identity.Instance, slot, item.StackCount));
             }
-            Assert.AreEqual(Db.Shops.Count, _players.Keys.Count(id => Shops.TryGetShopOf(id, out _)));
-            foreach (int owner in _players.Keys)
+            var shops = new Dictionary<int, PlayerShop>();
+            foreach (Player player in _players.Values)
             {
-                if (!Shops.TryGetShopOf(owner, out PlayerShop shop))
-                    continue;
+                if (Shops.TryGetShopOf(player, out PlayerShop own))
+                    shops[own.ShopId] = own;
+                if (Shops.TryGetCharacterOnlyShopOf(player.Identity.Instance, out PlayerShop old))
+                    shops[old.ShopId] = old;
+            }
+            Assert.AreEqual(Db.Shops.Count, shops.Count, "a shop in storage memory does not hold, or the reverse");
+            foreach (PlayerShop shop in shops.Values)
+            {
                 MemoryDb.ShopRow row = Db.Shops[shop.ShopId];
                 Assert.AreEqual(shop.OwnerId, row.OwnerId);
+                Assert.AreEqual(shop.Account, row.Account, "shop account");
                 Assert.AreEqual(shop.Name, row.Name);
                 Assert.AreEqual(shop.Balance, row.Balance, "shop balance");
                 Assert.AreEqual(shop.PaidUntil, row.PaidUntil, "rent paid");
@@ -848,11 +942,18 @@ public sealed partial class PlayerShopTests
     {
         internal readonly record struct Row(int Type, int Instance, int Slot, int Count, ItemInstanceRecord Record);
 
-        /// <summary>A player_shops row; PlayfieldId and TerminalInstance 0 stand for NULL (lapsed).</summary>
-        internal sealed record ShopRow(int OwnerId, int PlayfieldId, int TerminalInstance, string Name, long Balance, long PaidUntil = 0);
+        /// <summary>
+        /// A player_shops row; PlayfieldId and TerminalInstance 0 stand for NULL (lapsed), and Account is the login
+        /// account's username (AccountId through login), empty for NULL (a character-only shop from before accounts).
+        /// </summary>
+        internal sealed record ShopRow(int OwnerId, int PlayfieldId, int TerminalInstance, string Name, long Balance, long PaidUntil = 0,
+            string Account = "");
 
         internal Dictionary<int, Row> Items = new();
         internal Dictionary<int, ShopRow> Shops = new();
+
+        /// <summary>characters.Username joined to login: each character's login account.</summary>
+        internal Dictionary<int, string> Accounts = new();
         internal Dictionary<int, (int ShopId, int Price)> Prices = new();
         internal Dictionary<int, int> Cash = new();
 
@@ -897,12 +998,12 @@ public sealed partial class PlayerShopTests
             }
         }
 
-        /// <summary>ClaimUnnotifiedPlayerShopSales: the owner's oldest unannounced rows, marked announced in the same transaction.</summary>
-        internal IReadOnlyList<PlayerShopSaleRecord> Claim(int ownerId, int limit)
+        /// <summary>ClaimUnnotifiedPlayerShopSales: the shop's oldest unannounced rows, marked announced in the same transaction.</summary>
+        internal IReadOnlyList<PlayerShopSaleRecord> Claim(int shopId, int limit)
         {
             lock (_sync)
             {
-                SaleRow[] claimed = Sales.Where(row => row.Sale.OwnerId == ownerId && !row.Notified).OrderBy(row => row.SaleId).Take(limit).ToArray();
+                SaleRow[] claimed = Sales.Where(row => row.Sale.ShopId == shopId && !row.Notified).OrderBy(row => row.SaleId).Take(limit).ToArray();
                 foreach (SaleRow row in claimed)
                     Sales[Sales.IndexOf(row)] = row with { Notified = true };
                 return claimed.Select(row => row.Sale).ToArray();
@@ -927,12 +1028,16 @@ public sealed partial class PlayerShopTests
                 throw new InvalidOperationException("The database refused the batch.");
             Apply(items =>
             {
-                foreach (ItemInstanceRecord source in batch.ExpectedSources)
+                foreach (ItemInstanceRecord source in batch.ExpectedSources.OrderBy(s => s.InstanceId))
                 {
+                    // AssertExpectedSources: a stored ItemType 0 (a legacy row) matches the resolved type and is given it.
                     if (!items.TryGetValue(source.InstanceId, out Row row) || row.Type != source.ContainerType
                         || row.Instance != source.ContainerInstance || row.Slot != source.ContainerPlacement || row.Count != source.StackCount
-                        || row.Record.LowId != source.LowId || row.Record.Quality != source.Quality)
+                        || row.Record.LowId != source.LowId || row.Record.Quality != source.Quality
+                        || (row.Record.ItemType != source.ItemType && row.Record.ItemType != 0))
                         throw new InvalidOperationException("The shared container item was moved or changed before the transfer could commit.");
+                    if (row.Record.ItemType == 0 && source.ItemType != 0)
+                        items[source.InstanceId] = row with { Record = WithItemType(row.Record, source.ItemType) };
                 }
                 WriteItems(items, batch.Inserts, batch.Locations);
                 foreach (StatRecord stat in batch.FinalStats)
@@ -944,6 +1049,13 @@ public sealed partial class PlayerShopTests
                     WriteShop(items, batch.CharacterId, shop);
             });
         }
+
+        internal static ItemInstanceRecord WithItemType(ItemInstanceRecord r, int itemType) => new()
+        {
+            InstanceId = r.InstanceId, ContainerType = r.ContainerType, ContainerInstance = r.ContainerInstance, ContainerPlacement = r.ContainerPlacement,
+            ItemType = itemType, LowId = r.LowId, HighId = r.HighId, Quality = r.Quality, StackCount = r.StackCount, Source = r.Source,
+            ExpiresAtUtcTicks = r.ExpiresAtUtcTicks
+        };
 
         void Apply(Action<Dictionary<int, Row>> write)
         {
@@ -974,6 +1086,9 @@ public sealed partial class PlayerShopTests
             }
         }
 
+        string AccountOf(int characterId)
+            => Accounts.TryGetValue(characterId, out string? account) ? account : throw new InvalidOperationException("The character's account is unknown.");
+
         static void WriteItems(Dictionary<int, Row> items, IEnumerable<ItemInstanceRecord> inserts, IEnumerable<ItemLocationUpdate> updates)
         {
             foreach (ItemLocationUpdate update in updates)
@@ -995,26 +1110,42 @@ public sealed partial class PlayerShopTests
 
         void WriteShop(Dictionary<int, Row> items, int characterId, PlayerShopWrite shop)
         {
-            if (shop.Kind != PlayerShopWriteKind.Sale && shop.OwnerId != characterId)
-                throw new ArgumentException("Only the shop's owner changes it.");
+            // WritePlayerShop: the acting character is on the shop's account (characters.Username through login), or for a
+            // character-only shop from before accounts is its renter; and the row still holds that account (or none).
+            string account = AccountOf(characterId);
+            bool characterOnly = shop.Account.Length == 0;
+            if (shop.Kind != PlayerShopWriteKind.Sale
+                && (characterOnly ? shop.OwnerId != characterId : !string.Equals(account, shop.Account, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("The acting character is not on the shop's account.");
             int shopItems(int id) => items.Values.Count(r => r.Type == (int)IdentityType.PlayerShopInventory && r.Instance == id);
             ShopRow Owned(bool open = false)
             {
-                if (!Shops.TryGetValue(shop.ShopId, out ShopRow? row) || row.OwnerId != shop.OwnerId || (open && row.PlayfieldId == 0))
+                if (!Shops.TryGetValue(shop.ShopId, out ShopRow? row) || (open && row.PlayfieldId == 0)
+                    || (characterOnly ? row.Account.Length != 0 || row.OwnerId != shop.OwnerId : !string.Equals(row.Account, shop.Account, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException("The shop is not rented by its owner any more.");
                 return row;
+            }
+            void RequireAccount()
+            {
+                if (characterOnly)
+                    throw new InvalidOperationException("A shop from before accounts cannot be rented, reopened, renamed, stocked or paid for.");
             }
             switch (shop.Kind)
             {
                 case PlayerShopWriteKind.Rent:
-                    if (Shops.ContainsKey(shop.ShopId) || Shops.Values.Any(s => s.OwnerId == shop.OwnerId
+                    RequireAccount();
+                    if (shop.OwnerId != characterId)
+                        throw new ArgumentException("A shop is rented by the acting character.");
+                    // UX_player_shops_account and UX_player_shops_terminal.
+                    if (Shops.ContainsKey(shop.ShopId) || Shops.Values.Any(s => string.Equals(s.Account, shop.Account, StringComparison.OrdinalIgnoreCase)
                         || (s.PlayfieldId == shop.PlayfieldId && s.TerminalInstance == shop.TerminalInstance)))
                         throw new InvalidOperationException("Duplicate entry for player_shops.");
                     if (shop.PaidUntil <= 0)
                         throw new ArgumentException("A rented shop needs its rent paid.");
-                    Shops[shop.ShopId] = new ShopRow(shop.OwnerId, shop.PlayfieldId, shop.TerminalInstance, shop.Name, 0, shop.PaidUntil);
+                    Shops[shop.ShopId] = new ShopRow(shop.OwnerId, shop.PlayfieldId, shop.TerminalInstance, shop.Name, 0, shop.PaidUntil, shop.Account);
                     return;
                 case PlayerShopWriteKind.Reopen:
+                    RequireAccount();
                     ShopRow closed = Owned();
                     if (closed.PlayfieldId != 0 || shop.PaidUntil <= 0
                         || Shops.Values.Any(s => s.PlayfieldId == shop.PlayfieldId && s.TerminalInstance == shop.TerminalInstance))
@@ -1022,12 +1153,14 @@ public sealed partial class PlayerShopTests
                     Shops[shop.ShopId] = closed with { PlayfieldId = shop.PlayfieldId, TerminalInstance = shop.TerminalInstance, PaidUntil = shop.PaidUntil };
                     return;
                 case PlayerShopWriteKind.PayRent:
+                    RequireAccount();
                     ShopRow paying = Owned(open: true);
                     if (shop.PeriodSeconds <= 0)
                         throw new ArgumentOutOfRangeException(nameof(shop));
                     Shops[shop.ShopId] = paying with { PaidUntil = paying.PaidUntil + shop.PeriodSeconds };
                     return;
                 case PlayerShopWriteKind.Rename:
+                    RequireAccount();
                     Shops[shop.ShopId] = Owned() with { Name = shop.Name };
                     return;
                 case PlayerShopWriteKind.Abandon:
@@ -1037,6 +1170,7 @@ public sealed partial class PlayerShopTests
                     Sales.RemoveAll(row => row.Sale.ShopId == shop.ShopId);
                     return;
                 case PlayerShopWriteKind.Stock:
+                    RequireAccount();
                     Owned(open: true);
                     if (!items.TryGetValue(shop.ItemInstanceId, out Row stocked) || stocked.Type != (int)IdentityType.PlayerShopInventory
                         || stocked.Instance != shop.ShopId || !Prices.TryAdd(shop.ItemInstanceId, (shop.ShopId, shop.Price))
@@ -1044,6 +1178,7 @@ public sealed partial class PlayerShopTests
                         throw new InvalidOperationException("The stocked item is not in the shop, or it is full.");
                     return;
                 case PlayerShopWriteKind.Price:
+                    RequireAccount();
                     Owned(open: true);
                     if (!Prices.TryGetValue(shop.ItemInstanceId, out var priced) || priced.ShopId != shop.ShopId || priced.Price != shop.ExpectedPrice)
                         throw new InvalidOperationException("The item's price changed.");
@@ -1057,6 +1192,7 @@ public sealed partial class PlayerShopTests
                     return;
                 case PlayerShopWriteKind.Sale:
                     if (!Shops.TryGetValue(shop.ShopId, out ShopRow? sold) || sold.PlayfieldId == 0 || sold.OwnerId == characterId || sold.OwnerId != shop.OwnerId
+                        || (sold.Account.Length > 0 && string.Equals(sold.Account, account, StringComparison.OrdinalIgnoreCase))
                         || sold.Balance + shop.ExpectedPrice > shop.MaxBalance
                         || !Prices.TryGetValue(shop.ItemInstanceId, out var asked) || asked.ShopId != shop.ShopId || asked.Price != shop.ExpectedPrice)
                         throw new InvalidOperationException("The item was not for sale at that price.");
@@ -1092,7 +1228,7 @@ public sealed partial class PlayerShopTests
         public PlayerShopSnapshot LoadAll()
         {
             PlayerShopRecord[] shops = db.Shops.Select(pair => new PlayerShopRecord(pair.Key, pair.Value.PlayfieldId, pair.Value.TerminalInstance,
-                pair.Value.OwnerId, "Owner", pair.Value.Name, pair.Value.Balance, pair.Value.PaidUntil)).ToArray();
+                pair.Value.OwnerId, "Owner", pair.Value.Name, pair.Value.Balance, pair.Value.PaidUntil, pair.Value.Account)).ToArray();
             ItemInstanceRecord[] items = db.Items.Values.Where(r => r.Type == (int)IdentityType.PlayerShopInventory)
                 .Select(r => new ItemInstanceRecord
                 {
@@ -1106,7 +1242,7 @@ public sealed partial class PlayerShopTests
 
         public void WriteRent(PlayerShopRentWrite write) => db.WriteRent(write);
 
-        public IReadOnlyList<PlayerShopSaleRecord> ClaimUnnotifiedSales(int ownerId, int limit) => db.Claim(ownerId, limit);
+        public IReadOnlyList<PlayerShopSaleRecord> ClaimUnnotifiedSales(int shopId, int limit) => db.Claim(shopId, limit);
     }
 
     sealed class Logger : IZoneLogger
@@ -1130,6 +1266,7 @@ public sealed partial class PlayerShopTests
     {
         readonly List<MessageBody> _sent = [];
         public SessionState State { get; set; } = SessionState.InPlay;
+        public string AccountName { get; set; } = string.Empty;
         public Player? Player { get; private set; }
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;

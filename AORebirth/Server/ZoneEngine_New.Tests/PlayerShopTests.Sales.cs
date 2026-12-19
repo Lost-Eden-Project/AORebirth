@@ -67,6 +67,7 @@ public sealed partial class PlayerShopTests
         rig.Store();
 
         rig.Offline.Add(OwnerId);
+        rig.Offline.Add(AltId); // Nobody of the account is online to tell.
         foreach (PlayerShopListing listing in rig.ShopA.Listings.Values.ToArray())
         {
             rig.Now = rig.Now.AddSeconds(1);

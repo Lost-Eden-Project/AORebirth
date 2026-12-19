@@ -27,9 +27,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
     /// Walk-in dungeons behind world doors (<see cref="StaticDungeonCatalog"/>). Using or walking into an ACG entrance
     /// (or, in zones that build their dungeons behind doors, the door) the catalog knows, with no mission key for a quest dungeon behind it, puts the player in that dungeon's one
     /// shared instance: every player at an entrance, teamed or not, meets in the same live instance. It is built off the
-    /// tick on first entry and released by the same empty-dungeon sweep as quest dungeons. Instances are recorded in
-    /// <c>staticdungeoninstances</c> so every zone instance shares them and a login inside one finds its entrance
-    /// after a restart.
+    /// tick on first entry and released by the same empty-dungeon sweep as quest dungeons. Each dungeon's instance id is
+    /// recorded once in <c>staticdungeoninstances</c> and kept across releases, so every zone instance shares it and a
+    /// login inside it, after a release or a restart, is built back into the same dungeon.
     /// </summary>
     public sealed class StaticDungeonService : IDisposable
     {
@@ -40,12 +40,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         /// <summary>Minimum time between one player's entrance requests: they can cost a database read.</summary>
         static readonly TimeSpan RequestCooldown = TimeSpan.FromMilliseconds(750);
 
-        /// <summary>Rows older than this belong to instances a zone never released (a crash); the duty holder drops them.</summary>
-        static readonly TimeSpan StaleRowAge = TimeSpan.FromDays(1);
-
         static readonly TimeSpan PurgeInterval = TimeSpan.FromMinutes(10);
-
-        const int PurgeBatch = 50;
 
         /// <summary>A live or building instance: the dungeon recorded under <see cref="StaticDungeonBlueprint.Key"/>.</summary>
         sealed record Instance(int PlayfieldId, MissionPlacementIdentity Key);
@@ -56,7 +51,6 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         readonly Lazy<PlayfieldManager> _playfields;
         readonly IGameData _gameData;
         readonly IZoneLogger _logger;
-        readonly ZoneEngine_New.Core.World.WorldLink? _world;
         readonly ConcurrentDictionary<MissionPlacementIdentity, int> _byKey = new();
         readonly ConcurrentDictionary<int, Instance> _byPlayfield = new();
         readonly ConcurrentDictionary<int, long> _lastRequest = new();
@@ -78,7 +72,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             _playfields = playfields ?? throw new ArgumentNullException(nameof(playfields));
             _gameData = gameData ?? throw new ArgumentNullException(nameof(gameData));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            _world = world;
+            // World only chose which zone purged stale rows; rows are no longer purged. The parameter stays so the service
+            // is built as before.
+            _ = world;
             _purge = new Timer(_ => PurgeStaleRows(), null, PurgeInterval, PurgeInterval);
         }
 
@@ -288,19 +284,24 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 TryEnter(player, target);
         }
 
-        /// <summary>The instance was disposed (released): its records go, so the next entry builds a fresh one.</summary>
+        /// <summary>
+        /// The instance was disposed (released): only this zone's memory of it goes. Its row stays, so the dungeon keeps
+        /// its instance id: the next entry builds a fresh instance under it, and a character who logged off inside comes
+        /// back into that fresh instance (team request 181).
+        /// </summary>
         internal void OnReleased(StaticDungeonPlayfield dungeon)
         {
             int playfieldId = dungeon.Identity.Instance;
             if (_byPlayfield.TryRemove(playfieldId, out Instance? instance))
                 _byKey.TryRemove(new KeyValuePair<MissionPlacementIdentity, int>(instance.Key, playfieldId));
-            _store.Delete(playfieldId);
         }
 
         /// <summary>
         /// Login inside a static instance: the live instance when it still runs here (the stored position stands);
-        /// otherwise (released, or after a restart) in front of its entrance, where the exit door puts people down;
-        /// otherwise (the entrance has no dungeon any more, or the row is gone) the respawn point.
+        /// otherwise (released while the character was away, or after a restart) the dungeon's instance built again,
+        /// where the stored position stands too, since a static dungeon's rooms never change; when that build fails, in
+        /// front of its entrance, where the exit door puts people down; otherwise (the entrance has no dungeon any more,
+        /// or the row is gone) the respawn point.
         /// </summary>
         internal (Playfield Playfield, Vector3? Position, PlayfieldAdmission? Admission) ResolveLogin(int storedPlayfield)
         {
@@ -311,17 +312,18 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 return (live, null, null);
 
             // The entrance as the catalog resolved it: a door's placement is not in the entrance catalog.
-            MissionEntrancePlacement? entrance = null;
             StaticDungeonBlueprint? behind = null;
             if (_byPlayfield.TryGetValue(storedPlayfield, out Instance? instance))
                 _catalog.TryGetByKey(instance.Key, out behind!);
             else if (_store.Load(storedPlayfield) is { } row)
                 _catalog.TryGetByKey(new MissionPlacementIdentity(row.EntranceType, row.EntranceInstance), out behind!);
-            entrance = behind?.Entrance;
-            if (entrance != null)
+            if (behind != null)
             {
-                Vector3 landing = AcgDungeonPlayfield.ExitLanding(entrance, out _);
-                PlayfieldAdmission admission = AcquireForLogin(playfields, entrance.PlayfieldId, landing);
+                if (TryRebuildForLogin(playfields, behind, storedPlayfield, out (Playfield, Vector3?, PlayfieldAdmission?) back))
+                    return back;
+
+                Vector3 landing = AcgDungeonPlayfield.ExitLanding(behind.Entrance, out _);
+                PlayfieldAdmission admission = AcquireForLogin(playfields, behind.Entrance.PlayfieldId, landing);
                 return (admission.Playfield, landing, admission);
             }
 
@@ -331,6 +333,47 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             var respawnAt = new Vector3(respawn.Position[0], respawn.Position[1], respawn.Position[2]);
             PlayfieldAdmission respawnAdmission = AcquireForLogin(playfields, respawn.PlayfieldId, respawnAt);
             return (respawnAdmission.Playfield, respawnAt, respawnAdmission);
+        }
+
+        /// <summary>
+        /// Builds the dungeon's instance for a login, as an entrance would (a quest dungeon is rebuilt at login the same
+        /// way). Under the stored id the stored position stands; under another id (the entrance's row was lost and it took
+        /// a new one) the character arrives at the dungeon's arrival point. Another zone instance running it moves the
+        /// login there. False, logged, when the build fails: the caller puts the character in front of the entrance.
+        /// </summary>
+        bool TryRebuildForLogin(PlayfieldManager playfields, StaticDungeonBlueprint blueprint, int storedPlayfield,
+            out (Playfield Playfield, Vector3? Position, PlayfieldAdmission? Admission) login)
+        {
+            login = default;
+            if (!TryGetOrCreateInstance(blueprint, out Instance instance))
+                return false;
+
+            int playfieldId = instance.PlayfieldId;
+            try
+            {
+                StaticDungeonPlayfield dungeon = playfields.GetOrCreateStaticDungeon(playfieldId, blueprint,
+                    RandomNumberGenerator.GetInt32(int.MaxValue), OnReleased);
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Static dungeon instance rebuilt for a login playfield={0} entrance={1} ({2})",
+                    playfieldId, blueprint.Entrance.IdentityInstance, blueprint.Name));
+                login = (dungeon, playfieldId == storedPlayfield ? null : dungeon.ArrivalFor(blueprint.Layout.Spawn), null);
+                return true;
+            }
+            catch (ZoneEngine_New.Core.World.PlayfieldHostedElsewhereException) when (playfieldId == storedPlayfield)
+            {
+                // The login handler logs in again on the instance that runs it, at the stored position.
+                throw;
+            }
+            catch (ZoneEngine_New.Core.World.PlayfieldHostedElsewhereException)
+            {
+                throw new ZoneEngine_New.Core.World.LoginRelocationException(playfieldId, blueprint.Layout.Spawn);
+            }
+            catch (Exception exception)
+            {
+                _logger.Error(exception, string.Format(CultureInfo.InvariantCulture,
+                    "Static dungeon rebuild for a login failed playfield={0} entrance={1}; landing in front of the entrance",
+                    playfieldId, blueprint.Entrance.IdentityInstance));
+                return false;
+            }
         }
 
         static PlayfieldAdmission AcquireForLogin(PlayfieldManager playfields, int playfieldId, Vector3 position)
@@ -388,7 +431,10 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
             return true;
         }
 
-        /// <summary>Drops rows of instances no zone released (a crash): the database-wide half runs on World's duty holder only.</summary>
+        /// <summary>
+        /// Forgets entrance requests past their cooldown. Instance rows are never purged: each is its dungeon's lasting
+        /// instance id, which a character who logged off inside needs to come back in however long they were away.
+        /// </summary>
         void PurgeStaleRows()
         {
             if (Interlocked.Exchange(ref _purging, 1) == 1)
@@ -399,15 +445,6 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 foreach (KeyValuePair<int, long> request in _lastRequest.ToArray())
                     if (request.Value < cutoff)
                         _lastRequest.TryRemove(request.Key, out _);
-
-                if (_world != null && !_world.IsDutyHolder)
-                    return;
-                // A live instance older than a day keeps running from memory; only its row's cross-zone sharing is lost.
-                _store.PurgeOlderThan(DateTime.UtcNow.Ticks - StaleRowAge.Ticks, PurgeBatch);
-            }
-            catch (Exception exception)
-            {
-                _logger.Error(exception, "Static dungeon row purge failed; it runs again next interval");
             }
             finally
             {

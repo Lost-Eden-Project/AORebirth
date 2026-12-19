@@ -32,6 +32,13 @@ namespace ZoneEngine_New.Core.PlayerShops
     /// </summary>
     /// <remarks>
     /// <para>
+    /// A shop belongs to the renter's login account (<see cref="PlayerShop.Account"/>): an account has one shop, and every
+    /// character of the account runs it (stocks, prices, withdraws, renames, pays rent, reopens, gives up) and is told of
+    /// its sales; none of them buys from it. The booth's label keeps the renting character's name. A shop rented before
+    /// shops were account-wide (<see cref="PlayerShop.IsCharacterOnly"/>) lapsed with its migration: only its renting
+    /// character empties and gives it up, and their account may rent a shop of its own beside it.
+    /// </para>
+    /// <para>
     /// An item for sale keeps its instance id: its item_instances row moves to the shop (container 0x790, the shop id, the
     /// shop slot) and on to its buyer, and is never reminted. Every action changes memory on the shop's playfield tick and
     /// is stored afterwards in the acting character's lane (<see cref="InventoryActionService.TryCommit"/>): the item
@@ -109,8 +116,17 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// <summary>Playfield instance → terminal instance → its shop.</summary>
         readonly ConcurrentDictionary<int, ConcurrentDictionary<int, PlayerShop>> _byPlayfield = new();
 
-        /// <summary>Owner character → their one shop. Claimed before a rent is applied, so two rents cannot both pass.</summary>
-        readonly ConcurrentDictionary<int, PlayerShop> _byOwner = new();
+        /// <summary>
+        /// Login account (its username, case ignored) → its one shop, open or lapsed. Claimed before a rent is applied, so
+        /// two characters of one account renting at once cannot both pass here; storage's unique key stops two instances.
+        /// </summary>
+        readonly ConcurrentDictionary<string, PlayerShop> _byAccount = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Renting character → its shop from before accounts (<see cref="PlayerShop.IsCharacterOnly"/>): lapsed, and only
+        /// that character empties and gives it up. Its account may rent a shop of its own beside it.
+        /// </summary>
+        readonly ConcurrentDictionary<int, PlayerShop> _characterOnly = new();
 
         /// <summary>Shop id → shop, open or lapsed.</summary>
         readonly ConcurrentDictionary<int, PlayerShop> _byId = new();
@@ -124,13 +140,13 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// <summary>Character → when they last searched the market (Environment.TickCount64).</summary>
         readonly ConcurrentDictionary<int, long> _lastSearch = new();
 
-        /// <summary>Owner → when they were last warned of their shop's rent at login (Unix seconds).</summary>
+        /// <summary>Shop → when its owner was last warned of its rent at login (Unix seconds).</summary>
         readonly ConcurrentDictionary<int, long> _warned = new();
 
         /// <summary>Character → when they last asked for a history page (Environment.TickCount64).</summary>
         readonly ConcurrentDictionary<int, long> _lastHistory = new();
 
-        /// <summary>Owner → a claim of their sales is running (1), and another was asked for meanwhile (2).</summary>
+        /// <summary>Shop → a claim of its sales is running (1), and another was asked for meanwhile (2).</summary>
         readonly ConcurrentDictionary<int, int> _claims = new();
 
         readonly Lazy<PlayfieldManager>? _playfields;
@@ -157,6 +173,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             _playfields = playfields;
             _commands = commands;
             FindOnline = id => _playfields != null && _playfields.Value.FindPlayer(id, out Player player) ? player : null;
+            OnlinePlayers = () => _playfields != null ? _playfields.Value.SnapshotPlayers() : Array.Empty<Player>();
             Background = work => Task.Run(work);
             Dispatch = DispatchOnTick;
             PlayerMarkets.ConfigureTerminals(_rules.MarketTerminalItems);
@@ -164,6 +181,9 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>The character's authoritative player on this instance, or null. Tests replace it.</summary>
         internal Func<int, Player?> FindOnline { get; set; }
+
+        /// <summary>Every player in play on this instance (to find one of a shop's account). Tests replace it.</summary>
+        internal Func<IReadOnlyList<Player>> OnlinePlayers { get; set; }
 
         /// <summary>Runs a blocking read off the tick. Tests run it at once.</summary>
         internal Action<Action> Background { get; set; }
@@ -203,13 +223,15 @@ namespace ZoneEngine_New.Core.PlayerShops
             {
                 bool lapsed = record.PlayfieldId == 0 || record.TerminalInstance == 0;
                 var shop = new PlayerShop(record.ShopId, lapsed ? 0 : record.PlayfieldId, lapsed ? 0 : record.TerminalInstance, record.OwnerId,
-                    record.OwnerName, record.Name, record.Balance, record.PaidUntil);
+                    record.OwnerName, record.Name, record.Balance, record.PaidUntil, record.Account);
                 bool placed = lapsed ? Attended(0).TryAdd(shop.ShopId, shop) : Terminals(record.PlayfieldId).TryAdd(record.TerminalInstance, shop);
-                if (!placed || !_byOwner.TryAdd(record.OwnerId, shop) || !_byId.TryAdd(shop.ShopId, shop))
+                if (!placed || !Register(shop) || !_byId.TryAdd(shop.ShopId, shop))
                     throw new InvalidOperationException("Player shop rows are inconsistent: shop " + record.ShopId
-                        + " shares its terminal or owner with another.");
+                        + " shares its terminal, account or renting character with another.");
                 if (!lapsed && !PlayerMarkets.IsMarketCopy(record.PlayfieldId))
                     Lock(shop, "its booth is not in a market copy");
+                else if (!lapsed && shop.IsCharacterOnly)
+                    Lock(shop, "a shop from before accounts holds a booth (its migration lapses it)");
                 byId.Add(shop.ShopId, shop);
             }
 
@@ -307,7 +329,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             if (record == null)
             {
                 shop.RecoverFromStorage = false;
-                _byOwner.TryRemove(new KeyValuePair<int, PlayerShop>(shop.OwnerId, shop));
+                Unregister(shop);
                 _byId.TryRemove(new KeyValuePair<int, PlayerShop>(shop.ShopId, shop));
                 _logger.Info("Player shop " + shop.ShopId + " is not stored (owner " + shop.OwnerId + ", terminal " + shop.TerminalInstance
                     + "): released for rent");
@@ -406,7 +428,53 @@ namespace ZoneEngine_New.Core.PlayerShops
                 && terminals.TryGetValue(terminalInstance, out shop!);
         }
 
-        public bool TryGetShopOf(int ownerId, out PlayerShop shop) => _byOwner.TryGetValue(ownerId, out shop!);
+        /// <summary>The player's account's shop (open or lapsed), else their shop from before accounts.</summary>
+        public bool TryGetShopOf(Player player, out PlayerShop shop)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            shop = ShopOf(player)!;
+            return shop != null;
+        }
+
+        /// <summary>The shop of a login account (its username), open or lapsed.</summary>
+        public bool TryGetShopOfAccount(string account, out PlayerShop shop)
+        {
+            shop = null!;
+            return !string.IsNullOrEmpty(account) && _byAccount.TryGetValue(account, out shop!);
+        }
+
+        /// <summary>A character's shop from before accounts, if it still has one to empty and give up.</summary>
+        public bool TryGetCharacterOnlyShopOf(int ownerId, out PlayerShop shop) => _characterOnly.TryGetValue(ownerId, out shop!);
+
+        /// <summary>Claims the shop for its account (or, from before accounts, its renting character); false when they already have one.</summary>
+        bool Register(PlayerShop shop)
+            => shop.IsCharacterOnly ? _characterOnly.TryAdd(shop.OwnerId, shop) : _byAccount.TryAdd(shop.Account, shop);
+
+        void Unregister(PlayerShop shop)
+        {
+            if (shop.IsCharacterOnly)
+                _characterOnly.TryRemove(new KeyValuePair<int, PlayerShop>(shop.OwnerId, shop));
+            else
+                _byAccount.TryRemove(new KeyValuePair<string, PlayerShop>(shop.Account, shop));
+        }
+
+        /// <summary>The login account a player acts for (its username); empty when the session names none, and then no account's shop is theirs.</summary>
+        static string AccountOf(Player player) => player.Session?.AccountName ?? string.Empty;
+
+        /// <summary>Whether the player runs the shop: any character of its account, or for a shop from before accounts its renting character.</summary>
+        static bool Owns(Player player, PlayerShop shop)
+            => shop.IsCharacterOnly
+                ? shop.OwnerId == player.Identity.Instance
+                : string.Equals(AccountOf(player), shop.Account, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The player's account's shop (open or lapsed), else their shop from before accounts, else null.</summary>
+        PlayerShop? ShopOf(Player player)
+        {
+            string account = AccountOf(player);
+            if (account.Length > 0 && _byAccount.TryGetValue(account, out PlayerShop? shop))
+                return shop;
+            return _characterOnly.TryGetValue(player.Identity.Instance, out shop) ? shop : null;
+        }
 
         public bool TryGetShopById(int shopId, out PlayerShop shop) => _byId.TryGetValue(shopId, out shop!);
 
@@ -540,7 +608,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         internal bool TryChooseMarketCopy(Player player, PlayerMarkets.Market market, out int copyId)
         {
             copyId = 0;
-            if (_byOwner.TryGetValue(player.Identity.Instance, out PlayerShop? own) && !own.IsLapsed && PlayerMarkets.IsMarketCopy(own.PlayfieldId))
+            if (ShopOf(player) is PlayerShop own && !own.IsLapsed && PlayerMarkets.IsMarketCopy(own.PlayfieldId))
             {
                 copyId = own.PlayfieldId;
                 return true;
@@ -602,9 +670,14 @@ namespace ZoneEngine_New.Core.PlayerShops
             SendView(player, terminal, null);
         }
 
-        /// <summary>The player's own shop, when it lapsed.</summary>
+        /// <summary>The player's account's shop when it lapsed; else their lapsed shop from before accounts (which they empty and give up).</summary>
         PlayerShop? LapsedOf(Player player)
-            => _byOwner.TryGetValue(player.Identity.Instance, out PlayerShop? shop) && shop.IsLapsed ? shop : null;
+        {
+            string account = AccountOf(player);
+            if (account.Length > 0 && _byAccount.TryGetValue(account, out PlayerShop? shop) && shop.IsLapsed)
+                return shop;
+            return _characterOnly.TryGetValue(player.Identity.Instance, out shop) && shop.IsLapsed ? shop : null;
+        }
 
         /// <summary>
         /// A lapsed shop's owner uses a free booth for it: this playfield's tick settles its writes from now on. Refused
@@ -657,13 +730,28 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// <summary>A chat warning to an owner whose shop lapsed, or whose rent falls due soon and its balance cannot pay; at most hourly.</summary>
         void WarnOwner(Player player)
         {
-            if (player.Session == null || !_byOwner.TryGetValue(player.Identity.Instance, out PlayerShop? shop) || shop.Closing)
+            if (player.Session == null)
+                return;
+            PlayerShop? shop = ShopOf(player);
+            if (shop != null)
+                Warn(player, shop);
+            // Beside their account's shop, a renter may still hold a shop from before accounts to empty.
+            if (_characterOnly.TryGetValue(player.Identity.Instance, out PlayerShop? old) && !ReferenceEquals(old, shop))
+                Warn(player, old);
+        }
+
+        void Warn(Player player, PlayerShop shop)
+        {
+            if (shop.Closing)
                 return;
             long now = Now;
-            if (_warned.TryGetValue(shop.OwnerId, out long warned) && now - warned < 3600)
+            if (_warned.TryGetValue(shop.ShopId, out long warned) && now - warned < 3600)
                 return;
             string rent = _rules.RentCost.ToString("N0", CultureInfo.InvariantCulture);
-            if (shop.IsLapsed)
+            if (shop.IsCharacterOnly)
+                RequirementFeedback.SendText(player, "Your shop \"" + shop.Name + "\" closed when shops became account-wide. Its items and credits "
+                    + "are kept: take them back at any free booth in the player market and give it up. Your account may rent a shop of its own.");
+            else if (shop.IsLapsed)
                 RequirementFeedback.SendText(player, "Your shop \"" + shop.Name + "\" has closed: its balance could not pay the rent of " + rent
                     + " credits. Its items and credits are kept; reopen it or take them back at any free booth in the player market.");
             else if (shop.PaidUntil - now <= (long)_rules.RentWarningHours * 3600 && shop.Balance + shop.PendingSales < _rules.RentCost)
@@ -674,7 +762,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             }
             else
                 return;
-            _warned[shop.OwnerId] = now;
+            _warned[shop.ShopId] = now;
         }
 
 
@@ -800,10 +888,14 @@ namespace ZoneEngine_New.Core.PlayerShops
             if (shownCost != _rules.RentCost)
                 return Refuse(player, PlayerShopResult.Changed, "The rent has changed; look again.");
             int ownerId = player.Identity.Instance;
-            if (_byOwner.TryGetValue(ownerId, out PlayerShop? owned))
+            string account = AccountOf(player);
+            if (account.Length == 0)
+                return Refuse(player, PlayerShopResult.CannotUse, "Your account could not be identified; log in again before renting a shop.");
+            if (_byAccount.TryGetValue(account, out PlayerShop? owned))
                 return owned.IsLapsed
-                    ? Refuse(player, PlayerShopResult.AlreadyOwnShop, "You already own a shop that has closed; reopen it here instead.")
-                    : Refuse(player, PlayerShopResult.AlreadyOwnShop, "You already own a shop; you can't own more than one shop at a time!");
+                    ? Refuse(player, PlayerShopResult.AlreadyOwnShop, "Your account already has a shop that has closed; reopen it here instead.")
+                    : Refuse(player, PlayerShopResult.AlreadyOwnShop, "Your account already has a shop (\"" + owned.Name
+                        + "\"); an account can't have more than one shop at a time!");
             int cost = _rules.RentCost;
             if (Cash(player) < cost)
                 return Refuse(player, PlayerShopResult.NotEnoughCredits, "You do not have the credits to rent this shop.");
@@ -812,15 +904,15 @@ namespace ZoneEngine_New.Core.PlayerShops
             string name = DefaultName(player);
             long paidUntil = Now + PeriodSeconds;
             var shop = new PlayerShop(_ids.Allocate(), playfieldId, terminal.Identity.Instance, ownerId, player.Name ?? string.Empty, name, 0,
-                paidUntil)
+                paidUntil, account)
             {
                 Opening = true
             };
-            if (!_byOwner.TryAdd(ownerId, shop))
-                return Refuse(player, PlayerShopResult.AlreadyOwnShop, "You already own a shop; you can't own more than one shop at a time!");
+            if (!Register(shop))
+                return Refuse(player, PlayerShopResult.AlreadyOwnShop, "Your account already has a shop; an account can't have more than one shop at a time!");
             if (!Terminals(playfieldId).TryAdd(terminal.Identity.Instance, shop))
             {
-                _byOwner.TryRemove(new KeyValuePair<int, PlayerShop>(ownerId, shop));
+                Unregister(shop);
                 return Refuse(player, PlayerShopResult.NotAvailable, "This shop terminal is already rented.");
             }
             _byId[shop.ShopId] = shop;
@@ -838,7 +930,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                         SetCash(player, Cash(player) - cost, terminal);
                 },
                 cost > 0 ? [new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = Cash(player) - cost }] : null,
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Rent, shop.ShopId, ownerId)
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Rent, shop.ShopId, ownerId, account)
                 {
                     PlayfieldId = playfieldId, TerminalInstance = terminal.Identity.Instance, Name = name, PaidUntil = paidUntil
                 },
@@ -855,7 +947,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                     return PlayerShopResult.Locked;
                 }
                 Terminals(playfieldId).TryRemove(new KeyValuePair<int, PlayerShop>(terminal.Identity.Instance, shop));
-                _byOwner.TryRemove(new KeyValuePair<int, PlayerShop>(ownerId, shop));
+                Unregister(shop);
                 _byId.TryRemove(new KeyValuePair<int, PlayerShop>(shop.ShopId, shop));
                 return Refuse(player, PlayerShopResult.NotEnoughCredits, "You do not have the credits to rent this shop.");
             }
@@ -876,6 +968,9 @@ namespace ZoneEngine_New.Core.PlayerShops
                 return Refuse(player, PlayerShopResult.NotAvailable, "This shop terminal is already rented.");
             if (lapsed == null)
                 return Refuse(player, PlayerShopResult.Lapsed, "You have no closed shop to reopen.");
+            if (lapsed.IsCharacterOnly)
+                return Refuse(player, PlayerShopResult.Lapsed, "This shop closed when shops became account-wide and cannot reopen; "
+                    + "take its items and credits back here, then give it up. Your account may rent a shop of its own.");
             if (Usable(player, lapsed) is PlayerShopResult refused)
                 return refused;
             if (lapsed.HasPendingWrites)
@@ -916,7 +1011,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                         SetCash(player, Cash(player) - cost, terminal);
                 },
                 cost > 0 ? [new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = Cash(player) - cost }] : null,
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Reopen, shop.ShopId, shop.OwnerId)
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Reopen, shop.ShopId, shop.OwnerId, shop.Account)
                 {
                     PlayfieldId = playfieldId, TerminalInstance = booth, PaidUntil = paidUntil
                 },
@@ -941,7 +1036,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             }
 
             player.FlushDirtyStats();
-            _warned.TryRemove(shop.OwnerId, out _);
+            _warned.TryRemove(shop.ShopId, out _);
             Audit("reopen", player, shop, 0, cost);
             RequirementFeedback.SendText(player, "Your shop is open again at this booth.");
             return PlayerShopResult.Done;
@@ -972,12 +1067,12 @@ namespace ZoneEngine_New.Core.PlayerShops
                         SetCash(player, Cash(player) - cost, terminal);
                 },
                 cost > 0 ? [new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = Cash(player) - cost }] : null,
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.PayRent, shop.ShopId, shop.OwnerId) { PeriodSeconds = period },
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.PayRent, shop.ShopId, shop.OwnerId, shop.Account) { PeriodSeconds = period },
                 stored: token.MarkStored);
             if (!committed)
                 return NotCommitted(player, shop, token, PlayerShopResult.NotEnoughCredits, "You do not have the credits to pay the rent.");
             player.FlushDirtyStats();
-            _warned.TryRemove(shop.OwnerId, out _);
+            _warned.TryRemove(shop.ShopId, out _);
             Audit("pay rent", player, shop, 0, cost);
             return PlayerShopResult.Done;
         }
@@ -1001,7 +1096,7 @@ namespace ZoneEngine_New.Core.PlayerShops
 
             PlayerShopWriteToken token = shop.Track(player, () => { });
             bool committed = _inventory.TryCommit(player, [], () => true, () => shop.Name = name,
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Rename, shop.ShopId, shop.OwnerId) { Name = name },
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Rename, shop.ShopId, shop.OwnerId, shop.Account) { Name = name },
                 stored: token.MarkStored);
             if (!committed)
                 return NotCommitted(player, shop, token, PlayerShopResult.CannotUse, "The shop could not be renamed.");
@@ -1023,13 +1118,13 @@ namespace ZoneEngine_New.Core.PlayerShops
             PlayerShopWriteToken token = shop.Track(player, () =>
             {
                 Unplace(shop);
-                _byOwner.TryRemove(new KeyValuePair<int, PlayerShop>(shop.OwnerId, shop));
+                Unregister(shop);
                 _byId.TryRemove(new KeyValuePair<int, PlayerShop>(shop.ShopId, shop));
                 if (hadBooth)
                     BroadcastName(terminal, string.Empty, string.Empty);
             });
             bool committed = _inventory.TryCommit(player, [], () => true, () => { },
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Abandon, shop.ShopId, shop.OwnerId),
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Abandon, shop.ShopId, shop.OwnerId, shop.Account),
                 stored: token.MarkStored);
             if (!committed)
             {
@@ -1073,7 +1168,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                         Target = new Identity { Type = IdentityType.Inventory, Instance = inventorySlot }
                     });
                 },
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Stock, shop.ShopId, shop.OwnerId)
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Stock, shop.ShopId, shop.OwnerId, shop.Account)
                 {
                     ItemInstanceId = item.InstanceId, Price = price, MaxItems = _rules.MaxItems
                 },
@@ -1106,7 +1201,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                     listing.Price = price;
                     listing.Pending = true;
                 },
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Price, shop.ShopId, shop.OwnerId)
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Price, shop.ShopId, shop.OwnerId, shop.Account)
                 {
                     ItemInstanceId = itemInstance, Price = price, ExpectedPrice = old
                 },
@@ -1145,7 +1240,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                     SendGrant(player, item);
                 },
                 expectedSources: [item.ToRecord(shopContainer, slot, item.StackCount)],
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Unstock, shop.ShopId, shop.OwnerId) { ItemInstanceId = itemInstance },
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Unstock, shop.ShopId, shop.OwnerId, shop.Account) { ItemInstanceId = itemInstance },
                 stored: token.MarkStored);
             if (!committed)
                 return NotCommitted(player, shop, token, PlayerShopResult.Changed, "That item is still being changed; try again in a moment.");
@@ -1158,8 +1253,8 @@ namespace ZoneEngine_New.Core.PlayerShops
         {
             if (Usable(player, shop) is PlayerShopResult refused)
                 return refused;
-            if (shop!.OwnerId == player.Identity.Instance)
-                return Refuse(player, PlayerShopResult.NotOwner, "You cannot buy from your own shop; take the item back instead.");
+            if (Owns(player, shop!))
+                return Refuse(player, PlayerShopResult.NotOwner, "You cannot buy from your own account's shop; take the item back instead.");
             if (!shop.TryGetListing(slot, itemInstance, out PlayerShopListing listing) || listing.Pending || listing.Price != shownPrice)
                 return Refuse(player, PlayerShopResult.Changed, "The shop was altered by the owner. Trade aborted.");
             int price = listing.Price;
@@ -1184,7 +1279,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                 shop.Balance += price;
                 shop.ReleaseSlot(slot);
                 shop.AddSale(sale, _rules.SalesHistory);
-                SaleStored(shop.OwnerId);
+                SaleStored(shop);
             });
             bool committed = _inventory.TryCommit(player,
                 [new InventoryRowChange(item, page.Identity, free, item.StackCount)],
@@ -1201,7 +1296,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                 },
                 [new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = Cash(player) - price }],
                 [item.ToRecord(shopContainer, slot, item.StackCount)],
-                new PlayerShopWrite(PlayerShopWriteKind.Sale, shop.ShopId, shop.OwnerId)
+                new PlayerShopWrite(PlayerShopWriteKind.Sale, shop.ShopId, shop.OwnerId, shop.Account)
                 {
                     ItemInstanceId = itemInstance, ExpectedPrice = price, MaxBalance = TradeRules.MaxCash, Sale = sale,
                     SalesKept = _rules.SalesHistory
@@ -1239,7 +1334,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                     SetCash(player, Cash(player) + take, terminal);
                 },
                 [new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = Cash(player) + take }],
-                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Withdraw, shop.ShopId, shop.OwnerId) { Amount = take },
+                playerShop: new PlayerShopWrite(PlayerShopWriteKind.Withdraw, shop.ShopId, shop.OwnerId, shop.Account) { Amount = take },
                 stored: token.MarkStored);
             if (!committed)
                 return NotCommitted(player, shop, token, PlayerShopResult.Changed, "The shop's balance changed; look again.");
@@ -1269,7 +1364,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         {
             if (Usable(player, shop) is PlayerShopResult refused)
                 return refused;
-            if (shop!.OwnerId != player.Identity.Instance)
+            if (!Owns(player, shop!))
                 return Refuse(player, PlayerShopResult.NotOwner, "Only the shop's owner can do that.");
             return null;
         }
@@ -1407,7 +1502,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         {
             if (viewer.Session == null)
                 return;
-            bool owner = shop != null && shop.OwnerId == viewer.Identity.Instance;
+            bool owner = shop != null && Owns(viewer, shop);
             if (shop != null && shop.IsLapsed && !owner)
                 shop = null;
             PlayerShopState state = shop == null || shop.Closing ? PlayerShopState.ForRent
@@ -1510,7 +1605,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             }
             if (shop == null)
                 return Refuse(player, PlayerShopResult.NotAvailable, "Nobody rents this shop terminal.");
-            if (shop.OwnerId != player.Identity.Instance)
+            if (!Owns(player, shop))
                 return Refuse(player, PlayerShopResult.NotOwner, "Only the shop's owner can see what it sold.");
             long tick = Environment.TickCount64;
             int id = player.Identity.Instance;
@@ -1539,57 +1634,74 @@ namespace ZoneEngine_New.Core.PlayerShops
             return PlayerShopResult.Done;
         }
 
-        /// <summary>A sale of the owner's shop stored: the instance they are on tells them (World finds it when it is not this one).</summary>
-        void SaleStored(int ownerId)
+        /// <summary>
+        /// A sale of the shop stored: a character of its account on this instance is told; else World sends it to the
+        /// instance the renting character is on (a character of the account elsewhere is told when it next registers).
+        /// </summary>
+        void SaleStored(PlayerShop shop)
         {
-            if (FindOnline(ownerId) != null)
-                Announce(ownerId, login: false);
+            if (FindOwnerOnline(shop) != null)
+                Announce(shop, login: false);
             else if (_commands != null)
-                _ = _commands.ToCharacterAsync(ownerId, SoldCommand, ownerId.ToString(CultureInfo.InvariantCulture));
+                _ = _commands.ToCharacterAsync(shop.OwnerId, SoldCommand, shop.ShopId.ToString(CultureInfo.InvariantCulture));
         }
 
         void OnSoldElsewhere(AORebirth.World.Contracts.V1.InstanceCommand command)
         {
             if (command.Arguments.Count == 1 && int.TryParse(command.Arguments[0], NumberStyles.None, CultureInfo.InvariantCulture, out int id)
-                && id > 0)
-                Announce(id, login: false);
+                && id > 0 && _byId.TryGetValue(id, out PlayerShop? shop))
+                Announce(shop, login: false);
         }
 
-        /// <summary>Login, reconnect or arrival from another instance: what sold while nobody could tell them.</summary>
+        /// <summary>Login, reconnect or arrival from another instance: what their shop sold while nobody could tell them.</summary>
         internal void OnPlayerRegistered(Player player)
         {
-            if (player.Identity.Instance > 0)
-                Announce(player.Identity.Instance, login: true);
+            if (player.Identity.Instance > 0 && ShopOf(player) is PlayerShop shop)
+                Announce(shop, login: true);
+        }
+
+        /// <summary>A character of the shop's account in play on this instance (for a shop from before accounts, its renter), or null.</summary>
+        Player? FindOwnerOnline(PlayerShop shop)
+        {
+            if (shop.IsCharacterOnly)
+                return FindOnline(shop.OwnerId);
+            foreach (Player player in OnlinePlayers())
+            {
+                if (player.Session != null && string.Equals(player.Session.AccountName, shop.Account, StringComparison.OrdinalIgnoreCase)
+                    && FindOnline(player.Identity.Instance) == player)
+                    return player;
+            }
+            return null;
         }
 
         /// <summary>
-        /// Claims the owner's unannounced sales off the tick and prints them on their tick. One claim per owner at a time;
-        /// one asked for meanwhile runs once after it (a burst of sales is one claim, or two).
+        /// Claims the shop's unannounced sales off the tick and prints them on the tick of a character of its account here.
+        /// One claim per shop at a time; one asked for meanwhile runs once after it (a burst of sales is one claim, or two).
         /// </summary>
-        void Announce(int ownerId, bool login)
+        void Announce(PlayerShop shop, bool login)
         {
-            if (FindOnline(ownerId) == null)
+            if (FindOwnerOnline(shop) == null)
                 return;
-            while (!_claims.TryAdd(ownerId, 1))
+            while (!_claims.TryAdd(shop.ShopId, 1))
             {
-                if (_claims.TryUpdate(ownerId, 2, 1) || (_claims.TryGetValue(ownerId, out int state) && state == 2))
+                if (_claims.TryUpdate(shop.ShopId, 2, 1) || (_claims.TryGetValue(shop.ShopId, out int state) && state == 2))
                     return;
             }
-            Background(() => Claim(ownerId, login));
+            Background(() => Claim(shop, login));
         }
 
-        void Claim(int ownerId, bool login)
+        void Claim(PlayerShop shop, bool login)
         {
             while (true)
             {
                 try
                 {
-                    if (FindOnline(ownerId) is Player owner)
+                    if (FindOwnerOnline(shop) is Player owner)
                     {
-                        IReadOnlyList<PlayerShopSaleRecord> sales = _repository.ClaimUnnotifiedSales(ownerId, _rules.SalesHistory);
+                        IReadOnlyList<PlayerShopSaleRecord> sales = _repository.ClaimUnnotifiedSales(shop.ShopId, _rules.SalesHistory);
                         if (sales.Count > 0)
                         {
-                            string[] lines = Notice(ownerId, sales, login);
+                            string[] lines = Notice(shop, sales, login);
                             Dispatch(owner, () =>
                             {
                                 foreach (string line in lines)
@@ -1601,11 +1713,11 @@ namespace ZoneEngine_New.Core.PlayerShops
                 catch (Exception exception)
                 {
                     // Unclaimed rows stay unannounced: the next sale or login tells them.
-                    _logger.Error(exception, "Player shop sales could not be claimed owner=" + ownerId);
+                    _logger.Error(exception, "Player shop sales could not be claimed shop=" + shop.ShopId);
                 }
-                if (_claims.TryRemove(new KeyValuePair<int, int>(ownerId, 1)))
+                if (_claims.TryRemove(new KeyValuePair<int, int>(shop.ShopId, 1)))
                     return;
-                _claims[ownerId] = 1;
+                _claims[shop.ShopId] = 1;
                 login = false;
             }
         }
@@ -1614,10 +1726,10 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// The chat lines telling an owner what sold, oldest first: each sale when there are few, else the total, the
         /// newest few and a pointer to the history at the booth.
         /// </summary>
-        internal string[] Notice(int ownerId, IReadOnlyList<PlayerShopSaleRecord> sales, bool login)
+        internal string[] Notice(PlayerShop shop, IReadOnlyList<PlayerShopSaleRecord> sales, bool login)
         {
             string prefix = login ? "While you were away, your shop" : "Your shop";
-            if (_byOwner.TryGetValue(ownerId, out PlayerShop? shop) && sales.All(sale => sale.ShopId == shop.ShopId) && shop.Name.Length > 0)
+            if (shop.Name.Length > 0)
                 prefix += " \"" + shop.Name + "\"";
             if (sales.Count == 1)
                 return [prefix + " sold " + Describe(sales[0]) + "."];
@@ -1929,13 +2041,13 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         void AuditSystem(string action, PlayerShop shop, long credits)
             => _logger.Info(string.Format(CultureInfo.InvariantCulture,
-                "Player shop {0} shop={1} owner={2} playfield={3} terminal={4} credits={5} balance={6} paidUntil={7}",
-                action, shop.ShopId, shop.OwnerId, shop.PlayfieldId, shop.TerminalInstance, credits, shop.Balance, shop.PaidUntil));
+                "Player shop {0} shop={1} owner={2} account={3} playfield={4} terminal={5} credits={6} balance={7} paidUntil={8}",
+                action, shop.ShopId, shop.OwnerId, shop.Account, shop.PlayfieldId, shop.TerminalInstance, credits, shop.Balance, shop.PaidUntil));
 
         void Audit(string action, Player player, PlayerShop shop, int itemInstance, long credits)
             => _logger.Info(string.Format(CultureInfo.InvariantCulture,
-                "Player shop {0} char={1} shop={2} owner={3} playfield={4} terminal={5} item={6} credits={7} balance={8}",
-                action, player.Identity.Instance, shop.ShopId, shop.OwnerId, shop.PlayfieldId, shop.TerminalInstance, itemInstance,
+                "Player shop {0} char={1} shop={2} owner={3} account={4} playfield={5} terminal={6} item={7} credits={8} balance={9}",
+                action, player.Identity.Instance, shop.ShopId, shop.OwnerId, shop.Account, shop.PlayfieldId, shop.TerminalInstance, itemInstance,
                 credits, shop.Balance));
     }
 }

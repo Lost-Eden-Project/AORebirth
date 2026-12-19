@@ -304,6 +304,8 @@ namespace ZoneEngine_New.Core.Ai
         Vector3? _scriptedDestination;
         bool _scriptedRun;
         bool _scriptedDirect;
+        bool _scriptedInFight;
+        bool _inFightTreeResetPending;
         Vector3? _scriptedAnchor;
         ScriptMoveResult _scriptedResult;
 
@@ -322,6 +324,16 @@ namespace ZoneEngine_New.Core.Ai
 
         /// <summary>The held scripted walk goes straight to its point instead of along the navmesh.</summary>
         public bool ScriptMovesDirect => _scriptedDirect && _scriptedDestination is not null;
+
+        /// <summary>
+        /// The held scripted walk goes on while the NPC has hate (InFight): it runs the route instead of chasing or
+        /// hitting its target, still takes damage, threat and nanos, and waits out roots. A leash, an evade or a calm
+        /// still ends it; the brain takes the fight back when the walk ends.
+        /// </summary>
+        public bool ScriptWalksInFight => _scriptedInFight && _scriptedDestination is not null;
+
+        /// <summary>An InFight walk may hold the movement lease now: nothing but a leash, an evade or a calm stops one.</summary>
+        public bool CanScriptWalkInFight => !_leashing && !_evading && !Npc.IsPacified;
 
         /// <summary>
         /// Running straight at a lower, otherwise unreachable target to drop off this ledge
@@ -346,7 +358,7 @@ namespace ZoneEngine_New.Core.Ai
         /// <paramref name="direct"/> skips the navmesh and walks the straight line: a script's bridge across a gap
         /// the mesh does not cover (a ramp too steep to bake, between two islands).
         /// </summary>
-        public void ScriptMoveTo(Vector3 destination, bool run, bool direct = false)
+        public void ScriptMoveTo(Vector3 destination, bool run, bool direct = false, bool inFight = false)
         {
             ArgumentNullException.ThrowIfNull(destination);
             if (Npc.IsImmobile || Pet != null)
@@ -379,6 +391,10 @@ namespace ZoneEngine_New.Core.Ai
                 : SpreadOnMesh(destination);
             _scriptedRun = run;
             _scriptedDirect = direct;
+            _scriptedInFight = inFight;
+            // The root Selector resumes a Running branch (a chase) without re-checking the branches before it, so the
+            // fight must be started over for an InFight walk to take the NPC off its target on this think.
+            _inFightTreeResetPending = inFight;
             _scriptedAnchor = _scriptedDestination;
             _scriptedResult = ScriptMoveResult.None;
             ScriptNoRouteSinceUtc = default;
@@ -439,6 +455,10 @@ namespace ZoneEngine_New.Core.Ai
                     Npc.Motor.ApplyAction(Movement.MovementAction.SwitchToRun);
                 return;
             }
+
+            // An InFight walk does not swing at its target on the way.
+            if (_scriptedInFight && Npc.FightingTarget.Instance != 0)
+                StopFighting();
 
             if (_scriptedRun)
             {
@@ -761,8 +781,16 @@ namespace ZoneEngine_New.Core.Ai
             if (!Hate.IsEmpty || _leashing || _evading)
             {
                 StopWandering();
-                InterruptScriptedMovement();
+                if (!ScriptWalksInFight || _leashing || _evading)
+                    InterruptScriptedMovement();
                 LeavePatrolPace();
+            }
+
+            if (_inFightTreeResetPending)
+            {
+                _inFightTreeResetPending = false;
+                if (ScriptWalksInFight)
+                    _tree.Reset();
             }
 
             TickStallWatch.Stage("brain.tree", Npc.Identity.Instance);
@@ -780,7 +808,10 @@ namespace ZoneEngine_New.Core.Ai
                 _patrolStandRemaining = 0;
             }
             TickStallWatch.Stage("brain.nanos", Npc.Identity.Instance);
-            _nanos.Tick(DateTime.UtcNow);
+            // An InFight walk does not stop to cast at its fight either (a cast roots the caster); a program's own
+            // CastNano still runs.
+            if (!ScriptWalksInFight || Hate.IsEmpty)
+                _nanos.Tick(DateTime.UtcNow);
 
             // A cast begun this think (a pet heal in the tree, or the nano caster) stops it where it stands.
             if (Npc.IsCastingNano)

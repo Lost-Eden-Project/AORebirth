@@ -33,6 +33,12 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
         /// <summary>A landing route that also makes the landing the character's save point.</summary>
         public bool SetsSavePoint { get; set; }
+
+        /// <summary>"Disabled": the statel sends nobody anywhere (no destination of its own, raw or routed).</summary>
+        public bool Disabled { get; set; }
+
+        /// <summary>True for a route that lands on coordinates rather than at a door.</summary>
+        public bool IsLanding => DestinationX.HasValue && DestinationY.HasValue && DestinationZ.HasValue;
     }
 
     /// <summary>
@@ -62,7 +68,9 @@ namespace ZoneEngine_New.Core.WorldSimulation
         sealed record Tables(
             Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, int Type, uint Instance)> Routes,
             Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)> Landings,
-            IReadOnlyList<TeleportRoute> DoorRoutes);
+            IReadOnlyList<TeleportRoute> DoorRoutes,
+            HashSet<(int Playfield, int Type, uint Instance)> Disabled,
+            IReadOnlyList<TeleportRoute> Rows);
 
         volatile Tables _tables;
         readonly Action<string>? _warn;
@@ -79,9 +87,14 @@ namespace ZoneEngine_New.Core.WorldSimulation
             var routes = new Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, int Type, uint Instance)>();
             var landings = new Dictionary<(int Playfield, int Type, uint Instance), (int Playfield, float X, float Y, float Z, bool SetsSavePoint)>();
             var doorRoutes = new List<TeleportRoute>();
+            var disabled = new HashSet<(int Playfield, int Type, uint Instance)>();
+            var all = new List<TeleportRoute>();
             foreach (TeleportRoute row in rows)
             {
+                all.Add(row);
                 var key = (row.Playfield, row.StatelType, row.StatelInstance);
+                if (row.Disabled)
+                    disabled.Add(key);
                 if (row.DestinationX is float x && row.DestinationY is float y && row.DestinationZ is float z)
                 {
                     var landing = (row.DestinationPlayfield, x, y, z, row.SetsSavePoint);
@@ -99,11 +112,63 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 routes[key] = target;
             }
 
-            return new Tables(routes, landings, doorRoutes.AsReadOnly());
+            return new Tables(routes, landings, doorRoutes.AsReadOnly(), disabled, all.AsReadOnly());
         }
 
         /// <summary>The door routes (not the landings) as they stand now; a new list after every reload.</summary>
         public IReadOnlyList<TeleportRoute> DoorRoutes => _tables.DoorRoutes;
+
+        /// <summary>Every row (door routes, landings and Disabled), in file order, as they stand now.</summary>
+        public IReadOnlyList<TeleportRoute> AllRoutes => _tables.Rows;
+
+        /// <summary>
+        /// A "Disabled" row: the statel transfers nobody, whichever way it would (walk-in, exit, vicinity pad, use).
+        /// </summary>
+        public bool IsDisabled(int playfield, int statelType, uint statelInstance)
+            => _tables.Disabled.Contains((playfield, statelType, statelInstance));
+
+        /// <summary>
+        /// The statels whose routing differs between <paramref name="before"/> and <paramref name="after"/>: a door route,
+        /// landing or Disabled added, removed or changed. A running playfield rebuilds just these statels' triggers.
+        /// </summary>
+        static HashSet<(int Playfield, int Type, uint Instance)> Diff(Tables before, Tables after)
+        {
+            var changed = new HashSet<(int Playfield, int Type, uint Instance)>();
+            Compare(before.Routes, after.Routes, changed);
+            Compare(before.Landings, after.Landings, changed);
+            foreach (var key in before.Disabled)
+                if (!after.Disabled.Contains(key))
+                    changed.Add(key);
+            foreach (var key in after.Disabled)
+                if (!before.Disabled.Contains(key))
+                    changed.Add(key);
+            return changed;
+
+            static void Compare<TValue>(Dictionary<(int Playfield, int Type, uint Instance), TValue> a,
+                Dictionary<(int Playfield, int Type, uint Instance), TValue> b,
+                HashSet<(int Playfield, int Type, uint Instance)> into)
+            {
+                foreach (var pair in a)
+                    if (!b.TryGetValue(pair.Key, out TValue? other) || !EqualityComparer<TValue>.Default.Equals(pair.Value, other))
+                        into.Add(pair.Key);
+                foreach (var key in b.Keys)
+                    if (!a.ContainsKey(key))
+                        into.Add(key);
+            }
+        }
+
+        /// <summary>
+        /// Swaps <paramref name="rows"/> in, as <see cref="Reload(string, out IReadOnlyCollection{ValueTuple{int, int, uint}})"/>
+        /// does after reading the file, reporting the statels whose routing changed. Throws, keeping the current routes,
+        /// when two rows conflict.
+        /// </summary>
+        public void Replace(IEnumerable<TeleportRoute> rows, out IReadOnlyCollection<(int Playfield, int Type, uint Instance)> changed)
+        {
+            ArgumentNullException.ThrowIfNull(rows);
+            Tables loaded = Build(rows);
+            changed = Diff(_tables, loaded);
+            _tables = loaded;
+        }
 
         public int Count
         {
@@ -116,13 +181,20 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
         /// <summary>
         /// Reads TeleportRoutes.json again (the override folder's copy first) and swaps the routes and landings in. Door
-        /// and landing lookups use them at once; a playfield's door dynels were rewritten from the routes when its
-        /// geometry was read, so a running playfield shows its old door targets until it is built again (the Playfields
-        /// reload drops the idle ones). A file that is missing, fails to parse or conflicts keeps the current routes.
-        /// Never on a playfield tick.
+        /// and landing lookups use them at once. A playfield's door dynels and triggers were built from the routes when
+        /// it was built: the reload registration hands the changed statels to
+        /// <see cref="ZoneEngine_New.Core.Playfield.PlayfieldManager.ReapplyTeleportRoutes"/>, which rewrites the cached
+        /// dynels and rebuilds those statels' triggers on every running playfield. A file that is missing, fails to parse
+        /// or conflicts keeps the current routes. Never on a playfield tick.
         /// </summary>
-        public AORebirth.Modules.Content.GameDataReloadResult Reload(string root)
+        public AORebirth.Modules.Content.GameDataReloadResult Reload(string root) => Reload(root, out _);
+
+        /// <inheritdoc cref="Reload(string)"/>
+        /// <param name="changed">The statels whose routing changed; empty when the reload kept the current routes.</param>
+        public AORebirth.Modules.Content.GameDataReloadResult Reload(string root,
+            out IReadOnlyCollection<(int Playfield, int Type, uint Instance)> changed)
         {
+            changed = Array.Empty<(int Playfield, int Type, uint Instance)>();
             string path = GameDataPaths.ResolveFile(root, GameDataPaths.TeleportRoutesFileName);
             if (!File.Exists(path))
                 return new AORebirth.Modules.Content.GameDataReloadResult(ReloadName, false, Count,
@@ -141,6 +213,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
                     [GameDataPaths.TeleportRoutesFileName + ": " + exception.Message]);
             }
 
+            changed = Diff(_tables, loaded);
             _tables = loaded;
             return new AORebirth.Modules.Content.GameDataReloadResult(ReloadName, true,
                 loaded.Routes.Count + loaded.Landings.Count, []);
@@ -191,6 +264,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
                 if (entry.TryGetProperty("Disabled", out JsonElement disabled) && disabled.GetBoolean())
                 {
+                    route.Disabled = true;
                     routes.Add(route);
                     continue;
                 }

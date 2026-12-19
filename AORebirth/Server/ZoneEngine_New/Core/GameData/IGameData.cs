@@ -256,6 +256,12 @@ namespace ZoneEngine_New.Core.GameData
             => System.Array.Empty<ZoneEngine_New.Core.WorldSimulation.TeleportRoute>();
 
         /// <summary>
+        /// A TeleportRoutes.json "Disabled" row: the statel transfers nobody, whichever way it would (walk-in, exit door,
+        /// vicinity pad, use).
+        /// </summary>
+        bool IsTeleportRouteDisabled(int playfield, int statelType, uint statelInstance) => false;
+
+        /// <summary>
         /// DAO override for a placed door. False when this statel has no route.
         /// </summary>
         bool TryGetTeleportRoute(

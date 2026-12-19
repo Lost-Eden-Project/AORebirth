@@ -1,0 +1,1 @@
+- Added: The planet map can show every tower field on your planet from any zone: on Rubi-Ka you see all of Rubi-Ka's fields, in the Shadowlands all of the Shadowlands', each with its Control Tower's quality, owner, gas and the time to the next gas change (needs the latest Lost Eden client).

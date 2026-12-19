@@ -79,6 +79,7 @@ public sealed class NpcScriptRunner
     int _waypointCursor;
     bool _moveRun;
     bool _moveDirect;
+    bool _moveInFight;
     Vector3? _moveDestination;
 
     // One level of suspension: an interrupting handler runs, then the suspended one resumes where it was. A second
@@ -645,8 +646,9 @@ public sealed class NpcScriptRunner
             return false;
         }
 
-        // The brain dropped the lease for a fight or a leash. Wait it out, then ask for the walk again.
-        if (brain.IsBusy)
+        // The brain dropped the lease for a fight or a leash. Wait it out, then ask for the walk again. A walk that goes
+        // on in a fight (InFight) waits out only a leash or a calm.
+        if (_moveInFight ? !brain.CanScriptWalkInFight : brain.IsBusy)
         {
             _wakeAtMs = now + BusyPollMs;
             return false;
@@ -654,7 +656,7 @@ public sealed class NpcScriptRunner
 
         if (_moveDestination is Vector3 destination)
         {
-            brain.ScriptMoveTo(destination, _moveRun, _moveDirect);
+            brain.ScriptMoveTo(destination, _moveRun, _moveDirect, _moveInFight);
             _wakeAtMs = now + ArrivePollMs;
             return false;
         }
@@ -1006,11 +1008,12 @@ public sealed class NpcScriptRunner
         _moveDestination = target;
         _moveRun = (op.C & 1) != 0;
         _moveDirect = (op.C & 2) != 0;
+        _moveInFight = (op.C & 4) != 0;
         _waitWaypoint = waypoint;
         _waiting = WaitKind.Arrive;
         _wakeAtMs = now + ArrivePollMs;
-        if (!brain.IsBusy)
-            brain.ScriptMoveTo(target, _moveRun, _moveDirect);
+        if (_moveInFight ? brain.CanScriptWalkInFight : !brain.IsBusy)
+            brain.ScriptMoveTo(target, _moveRun, _moveDirect, _moveInFight);
         return true;
     }
 

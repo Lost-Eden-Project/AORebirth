@@ -145,7 +145,14 @@ namespace AORebirth.Interfaces.Persistence.Characters
     {
         public PlayerShopMutationKind Kind { get; set; }
         public int ShopId { get; set; }
+        /// <summary>The character that rented the shop (its label's name); for a sale, the owner the buyer saw.</summary>
         public int OwnerId { get; set; }
+        /// <summary>
+        /// The login account (its username) the shop belongs to: every character of the account runs it, and the write
+        /// is refused unless the acting character is on that account and the row holds it. Empty for a shop rented by a
+        /// character before shops were account-wide (AccountId NULL), which only that character may empty and give up.
+        /// </summary>
+        public string Account { get; set; } = string.Empty;
         public int PlayfieldId { get; set; }
         public int TerminalInstance { get; set; }
         public string Name { get; set; }
@@ -196,8 +203,8 @@ namespace AORebirth.Interfaces.Persistence.Characters
         /// <summary>The kept sales of every shop (<paramref name="shopId"/> 0) or of one shop, oldest first.</summary>
         IList<PlayerShopSaleData> LoadPlayerShopSales(int shopId);
 
-        /// <summary>Up to <paramref name="limit"/> of the owner's sales not yet announced, oldest first, now marked announced.</summary>
-        IList<PlayerShopSaleData> ClaimUnnotifiedPlayerShopSales(int ownerId, int limit);
+        /// <summary>Up to <paramref name="limit"/> of the shop's sales not yet announced, oldest first, now marked announced.</summary>
+        IList<PlayerShopSaleData> ClaimUnnotifiedPlayerShopSales(int shopId, int limit);
     }
 
     /// <summary>What a <see cref="PlayerShopRentMutationData"/> does: the server's own rent changes, with no character.</summary>
@@ -240,6 +247,8 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public long PaidUntil { get; set; }
         public int OwnerId { get; set; }
         public string OwnerName { get; set; }
+        /// <summary>The login account's username the shop belongs to; empty for a character-only shop from before accounts.</summary>
+        public string Account { get; set; } = string.Empty;
         public string Name { get; set; }
         public long Balance { get; set; }
     }

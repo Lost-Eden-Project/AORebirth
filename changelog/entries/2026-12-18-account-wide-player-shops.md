@@ -1,0 +1,2 @@
+- Changed: A player shop now belongs to your whole account. Any of your characters can stock it, set prices, rename it, pay its rent, take items and credits out, reopen it or give it up, and whichever of them is online is told what it sold. An account rents one shop, and none of your characters can buy from it.
+- Changed: If your account had more than one shop before this, the oldest one is now the account's shop; each other one has closed, and the character who rented it can take its items and credits back at any free booth and give it up.

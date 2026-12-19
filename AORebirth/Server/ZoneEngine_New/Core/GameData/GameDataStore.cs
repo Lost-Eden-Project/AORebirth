@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Core.GameData
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Text.Json;
     using System.Threading;
 
@@ -492,6 +493,73 @@ namespace ZoneEngine_New.Core.GameData
 
         public IReadOnlyList<TeleportRoute> GetTeleportRoutes()
             => _teleportDestinations?.DoorRoutes ?? (IReadOnlyList<TeleportRoute>)Array.Empty<TeleportRoute>();
+
+        public bool IsTeleportRouteDisabled(int playfield, int statelType, uint statelInstance)
+            => _teleportDestinations?.IsDisabled(playfield, statelType, statelInstance) == true;
+
+        /// <summary>
+        /// A playfield's Dynels.dat as shipped (through the override folder), with no teleport route applied: what each
+        /// door does on its own. Not cached. The door editor's view of a door before its route.
+        /// </summary>
+        public PlayfieldDynels? ReadUnroutedPlayfieldDynels(int playfieldId)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(playfieldId);
+            return TryDeserializeRdbObject<PlayfieldDynels>(
+                GameDataPaths.ResolveFile(RootPath, GameDataPaths.PlayfieldDynelsRelativePath(playfieldId)));
+        }
+
+        /// <summary>
+        /// After a TeleportRoutes reload: every cached playfield with a <paramref name="changed"/> statel has that statel's
+        /// placed events read again from Dynels.dat and the current routes applied, in place on the cached dynel (the same
+        /// object every running copy of the playfield, its statics and the exit index read), and the exit-proxy door index
+        /// is rebuilt. Returns the playfields whose cached dynels changed. Off every tick: the running playfields rebuild
+        /// the statels' triggers on their own ticks afterwards
+        /// (<see cref="ZoneEngine_New.Core.WorldSimulation.PlayfieldWorldSimulation.RebakeRoutedStatels"/>).
+        /// </summary>
+        internal IReadOnlyCollection<int> ReapplyTeleportRoutes(IReadOnlyCollection<(int Playfield, int Type, uint Instance)> changed)
+        {
+            ArgumentNullException.ThrowIfNull(changed);
+            var touched = new HashSet<int>();
+            if (changed.Count == 0)
+                return touched;
+
+            foreach (IGrouping<int, (int Playfield, int Type, uint Instance)> playfield in changed.GroupBy(key => key.Playfield))
+            {
+                PlayfieldDynels? cached;
+                lock (_playfieldSync)
+                    cached = _playfieldGeometry.TryGetValue(playfield.Key, out PlayfieldGeometryData? geometry) ? geometry.Dynels : null;
+                if (cached?.Dynels == null)
+                    continue;
+
+                PlayfieldDynels? fresh = ReadUnroutedPlayfieldDynels(playfield.Key);
+                if (fresh?.Dynels == null)
+                    continue;
+                _teleportDestinations?.Apply(playfield.Key, fresh);
+
+                var statels = new HashSet<(int Type, int Instance)>(
+                    playfield.Select(key => (key.Type, unchecked((int)key.Instance))));
+                var freshByStatel = new Dictionary<(int Type, int Instance), PlayfieldDynel>();
+                foreach (PlayfieldDynel dynel in fresh.Dynels)
+                {
+                    if (statels.Contains((dynel.IdentityType, dynel.IdentityInstance)))
+                        freshByStatel.TryAdd((dynel.IdentityType, dynel.IdentityInstance), dynel);
+                }
+
+                foreach (PlayfieldDynel dynel in cached.Dynels)
+                {
+                    if (!freshByStatel.TryGetValue((dynel.IdentityType, dynel.IdentityInstance), out PlayfieldDynel? replacement))
+                        continue;
+                    // One reference swap: a reader on another tick sees the old events or the new, never a mix.
+                    dynel.Modifiers = replacement.Modifiers;
+                    touched.Add(playfield.Key);
+                }
+            }
+
+            Dictionary<int, int[]> index = BuildExitProxyIndex();
+            lock (_exitProxySync)
+                _exitProxyDoorsByPlayfield = index;
+            return touched;
+        }
 
         public bool TryGetTeleportRoute(
             int playfield,

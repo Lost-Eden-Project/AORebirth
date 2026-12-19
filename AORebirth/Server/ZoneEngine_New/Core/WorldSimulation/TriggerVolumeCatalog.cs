@@ -356,8 +356,18 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
             ZoneTriggerVolume volume = _all[index];
             _all.RemoveAt(index);
-            if (volume.Kind == ZoneTriggerKind.TargetVicinity)
+            if (volume.Kind == ZoneTriggerKind.WallBorder)
+                WallTriggerCount--;
+            else if (volume.Kind == ZoneTriggerKind.PortalDynel)
+                PortalTriggerCount--;
+            else if (volume.Kind == ZoneTriggerKind.ExitProxy)
+                ExitTriggerCount--;
+            else if (volume.Kind == ZoneTriggerKind.TargetVicinity)
                 VicinityTriggerCount--;
+            else if (volume.Kind == ZoneTriggerKind.Teleportal)
+                TeleportalTriggerCount--;
+            else if (volume.Kind == ZoneTriggerKind.WaterExit)
+                WaterExitTriggerCount--;
             _npcPads.Remove(volume);
 
             int minBinX = (int)MathF.Floor(volume.MinX / BinSize);

@@ -8,8 +8,8 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
     using ZoneEngine_New.Core.Logging;
 
     /// <summary>
-    /// The durable record of live static dungeon instances, shared by every zone instance: which owner (team or
-    /// character) holds which dungeon playfield at which entrance. A read that fails returns nothing and a write that
+    /// The durable record of static dungeon instance ids, shared by every zone instance: which owner holds which
+    /// dungeon playfield at which entrance, kept while the instance is released and rebuilt. A read that fails returns nothing and a write that
     /// fails returns false, both logged: the service then works from its own memory, so a database outage degrades
     /// instance sharing across zones, never entering.
     /// </summary>
@@ -23,8 +23,6 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         bool TryInsert(StaticDungeonInstanceRow row);
 
         void Delete(int playfieldId);
-
-        int PurgeOlderThan(long cutoffUtcTicks, int limit);
     }
 
     /// <summary><c>staticdungeoninstances</c> through the shared database library.</summary>
@@ -49,8 +47,6 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         public bool TryInsert(StaticDungeonInstanceRow row) => Run(() => _dao.TryInsert(row), "insert");
 
         public void Delete(int playfieldId) => Run(() => { _dao.Delete(playfieldId); return true; }, "delete");
-
-        public int PurgeOlderThan(long cutoffUtcTicks, int limit) => Run(() => _dao.PurgeOlderThan(cutoffUtcTicks, limit), "purge");
 
         T? Run<T>(Func<T> action, string what)
         {

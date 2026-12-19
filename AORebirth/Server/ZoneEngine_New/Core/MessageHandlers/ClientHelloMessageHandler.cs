@@ -11,13 +11,15 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
     /// <summary>
     /// An updated client's hello (<see cref="ClientHelloMessage"/>) after its FullCharacter: the player is sent the
-    /// server's own messages from now on, beginning with its bag names and its team's loot order.
+    /// server's own messages from now on, beginning with its bag names, its team's loot order and every tower site of
+    /// its planet.
     /// </summary>
     /// <remarks>
     /// Answered once per connection. A client that logs back in while its character is link-dead, or zones, is a new
     /// connection to the same character: its hello is answered again, since that client starts with nothing.
     /// </remarks>
-    public sealed class ClientHelloMessageHandler(TeamService teams, ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null)
+    public sealed class ClientHelloMessageHandler(TeamService teams, ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null,
+        ZoneEngine_New.Core.LandControl.LandControlService? landControl = null)
         : IMessageHandler<ClientHelloMessage>
     {
         public Type MessageBodyType => typeof(ClientHelloMessage);
@@ -36,6 +38,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
             teams.SendOpenStateOnHello(player);
             // The names of the player shops rented on this playfield.
             playerShops?.SendNames(player);
+            // Every tower site of the player's planet, for the planet map.
+            landControl?.SendSites(player);
         }
     }
 }

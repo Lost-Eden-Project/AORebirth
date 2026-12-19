@@ -26,7 +26,8 @@ namespace ZoneEngine_New.Core.Ai
                 .Attach(new ReturnToSpawnNode(_brain))
                 .Attach(new ResetNpcNode(_brain));
 
-            IParent combat = root.Conditional(_brain.HasNearbyHate, "has-nearby-hate")
+            // A program's walk that goes on in a fight (InFight) keeps the NPC off its target until the walk ends.
+            IParent combat = root.Conditional(() => !_brain.ScriptWalksInFight && _brain.HasNearbyHate(), "has-nearby-hate")
                 .Sequence("combat")
                 .Attach(new SelectHighestThreatNode(_brain));
 
@@ -41,7 +42,7 @@ namespace ZoneEngine_New.Core.Ai
             // (the Rookie Alien Hunter's S28 escort, team request 156).
             root.Conditional(() => _brain.IsHeldByConversation && !_brain.ScriptHoldsMovement, "in-conversation")
                 .Attach(new HoldForConversationNode(_brain));
-            // A program's walk: after leash and combat, so a fight preempts it as it preempts a patrol.
+            // A program's walk: after leash and combat, so a fight preempts it as it preempts a patrol (unless InFight).
             root.Conditional(() => _brain.ScriptHoldsMovement, "scripted-move")
                 .Attach(new ScriptedMoveNode(_brain));
             root.Conditional(() => _brain.PatrolEnabled, "patrol-enabled")

@@ -49,7 +49,8 @@ public static class SchemaContract
         "20261213_item_instances_expiry.sql",
         "20261215_player_market_rent.sql",
         "20261215_mail.sql",
-        "20261218_player_shop_sales.sql"
+        "20261218_player_shop_sales.sql",
+        "20261218_player_shops_account.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -110,7 +111,7 @@ public static class SchemaContract
         ("module_schema_migrations", "ModuleId,MigrationName"),
         ("city_plots", "PlayfieldId,ControllerIndex"), ("city_plots", "OrganizationId"),
         ("city_houses", "HouseId"), ("city_houses", "PlayfieldId,ControllerIndex,TileX,TileZ"),
-        ("player_shops", "ShopId"), ("player_shops", "PlayfieldId,TerminalInstance"), ("player_shops", "OwnerId"),
+        ("player_shops", "ShopId"), ("player_shops", "PlayfieldId,TerminalInstance"), ("player_shops", "AccountId"),
         ("player_shop_items", "ItemInstanceId"), ("player_shop_sales", "SaleId"),
         ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot"),
         ("mail", "MailId"), ("mail", "ItemInstanceId")
@@ -246,7 +247,7 @@ public static class SchemaContract
         Add("city_houses", "int", "PlayfieldId ControllerIndex TemplateId TileX TileZ Rotation BuiltBy ItemLowId ItemHighId ItemQuality", false);
         Add("city_houses", "tinyint", "Pending", false);
         Add("city_houses", "datetime", "CreatedAtUtc DemolishAtUtc");
-        Add("player_shops", "int", "ShopId PlayfieldId TerminalInstance OwnerId", false);
+        Add("player_shops", "int", "ShopId PlayfieldId TerminalInstance OwnerId AccountId", false);
         Add("player_shops", "varchar", "Name");
         Add("player_shops", "bigint", "Balance PaidUntil", false);
         Add("player_shops", "datetime", "RentedAtUtc LapsedAtUtc");

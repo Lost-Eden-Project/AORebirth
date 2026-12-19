@@ -58,6 +58,7 @@
         readonly HashSet<int> _exitProxyDoors = new();
         readonly DoorOcclusion _doors;
         readonly int _playfieldId;
+        IItemTemplateCatalog? _itemTemplates;
         int _nextTriggerId = 1;
         bool _disposed;
 
@@ -145,6 +146,7 @@
                 destinations,
                 gameData,
                 logger);
+            world._itemTemplates = itemTemplates;
             world.BakeWallTriggers(geometry.Walls);
             world.BakePortalTriggers(geometry.Dynels, playfieldId);
             world.BakeVicinityTriggers(geometry.Dynels, itemTemplates);
@@ -845,6 +847,74 @@
             }
         }
 
+        /// <summary>
+        /// Rebuilds the triggers of <paramref name="statels"/> after their teleport routes changed (the door editor, a
+        /// TeleportRoutes reload): every trigger baked from a placed dynel with one of their instance numbers (walk-in
+        /// portal, exit door, mission entrance, vicinity and entry pads) is taken out and baked again from the playfield's
+        /// dynels, which <see cref="GameDataStore.ReapplyTeleportRoutes"/> has already rewritten. Dynels that share an
+        /// instance number with a changed statel are rebuilt with it (an instance is unique only per identity type).
+        /// Triggers registered at run time (exit proxies, dungeon exits, hash-spawned pads, city house doors) are left
+        /// alone. A character already standing in a rebuilt trigger adopts it, as on arrival, so the edit fires nobody
+        /// where they stand. Returns the triggers baked. On the playfield's tick.
+        /// </summary>
+        public int RebakeRoutedStatels(PlayfieldType? playfield, IReadOnlyCollection<(int Type, uint Instance)> statels)
+        {
+            ArgumentNullException.ThrowIfNull(statels);
+            List<PlayfieldDynel>? all = _geometry.Dynels?.Dynels;
+            if (statels.Count == 0 || all == null)
+                return 0;
+
+            var instances = new HashSet<int>();
+            foreach ((int _, uint instance) in statels)
+                instances.Add(unchecked((int)instance));
+
+            var affected = new PlayfieldDynels { Dynels = new List<PlayfieldDynel>() };
+            foreach (PlayfieldDynel d in all)
+            {
+                if (instances.Contains(d.IdentityInstance))
+                    affected.Dynels.Add(d);
+            }
+
+            foreach (int instance in instances)
+            {
+                foreach (ZoneTriggerKind kind in new[] { ZoneTriggerKind.PortalDynel, ZoneTriggerKind.ExitDoor, ZoneTriggerKind.MissionEntrance })
+                {
+                    while (_triggers.RemoveDynel(kind, instance))
+                    {
+                    }
+                }
+            }
+
+            foreach (PlayfieldDynel d in affected.Dynels)
+                _triggers.RemoveStaticEvents(new Identity { Type = (IdentityType)d.IdentityType, Instance = d.IdentityInstance });
+
+            int before = _triggers.Count;
+            BakePortalTriggers(affected, _playfieldId);
+            BakeVicinityTriggers(affected, _itemTemplates);
+            BakeStaticEntryTriggers(affected, _itemTemplates);
+            BakeMissionEntranceTriggers(affected);
+            BakeExitDoorTriggers(affected, _playfieldId);
+            int baked = _triggers.Count - before;
+
+            if (playfield != null)
+            {
+                playfield.GetRequiredService<DynelRegistry>().CopyPlayers(_tickPlayers);
+                foreach (Player player in _tickPlayers)
+                {
+                    if (player != null && _playerTriggerState.TryGetValue(player.Identity.Instance, out PlayerTriggerState? state))
+                        _triggers.CollectOverlapping((float)player.Position.x, (float)player.Position.y, (float)player.Position.z,
+                            state.Overlapping);
+                }
+
+                _tickPlayers.Clear();
+            }
+
+            _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                "Teleport routes reapplied playfield={0} statels={1} dynels={2} triggers={3}",
+                _playfieldId, statels.Count, affected.Dynels.Count, baked));
+            return baked;
+        }
+
         void BakeExitProxyTriggers(IReadOnlyList<int> doorInstances)
         {
             ArgumentNullException.ThrowIfNull(doorInstances);
@@ -1016,7 +1086,9 @@
         /// </summary>
         static void StoreRouteSavePoint(Player player, int destPlayfieldId, ZoneCrossing crossing)
         {
-            if (crossing.Trigger.Kind == ZoneTriggerKind.TargetVicinity && crossing.Trigger.SetsSavePoint)
+            // Only a teleports landing sets SetsSavePoint: a routed pad, or a door routed to coordinates.
+            if (crossing.Trigger.SetsSavePoint
+                && crossing.Trigger.Kind is ZoneTriggerKind.TargetVicinity or ZoneTriggerKind.PortalDynel)
                 player.StoreSavePoint(destPlayfieldId, crossing.Landing);
         }
 
@@ -1214,8 +1286,12 @@
                     || PortalDoorLandingResolver.TryReadPortal(d, out _))
                     continue;
 
+                // A disabled door is a plain door: no exit, no routed entrance.
+                if (IsRouteDisabled((int)IdentityType.Door, d.IdentityInstance))
+                    continue;
+
                 bool exit = ExitInstanceOf(d) > 0;
-                bool hasRoute = _gameData.TryGetTeleportRoute(_playfieldId, (int)IdentityType.Door, unchecked((uint)d.IdentityInstance), out _, out _, out _);
+                bool hasRoute = HasRoute((int)IdentityType.Door, d.IdentityInstance);
                 if (!exit && !hasRoute)
                     continue;
                 // A door with an ACG building behind it already walks in (BakeMissionEntranceTriggers); an unrouted exit
@@ -1254,10 +1330,11 @@
                 bool routed = TryApplyDoorRoute(volume, d.IdentityInstance);
                 if (!exit)
                 {
-                    // A routed entrance; an unusable route leaves the plain door as it was.
+                    // A routed entrance; an unusable route leaves the plain door as it was. A door route records the
+                    // way back; a landing on coordinates has no door to come back out of.
                     if (!routed)
                         continue;
-                    volume.RecordsReturn = true;
+                    volume.RecordsReturn = volume.LandingKind == PortalLandingKind.DoorDynel;
                 }
 
                 _triggers.Add(volume);
@@ -1271,7 +1348,41 @@
         bool TryApplyDoorRoute(ZoneTriggerVolume volume, int doorInstance)
             => TryApplyDoorRoute(volume, (int)IdentityType.Door, doorInstance);
 
-        /// <summary>A routed statel of <paramref name="statelType"/> (a door, or a mission entrance) as a walk-in to its routed door.</summary>
+        /// <summary>A TeleportRoutes.json "Disabled" row on this playfield's statel.</summary>
+        bool IsRouteDisabled(int statelType, int instance)
+            => _gameData.IsTeleportRouteDisabled(_playfieldId, statelType, unchecked((uint)instance));
+
+        /// <summary>A door route or a landing on this playfield's statel (a Disabled row counts: it is a route to nowhere).</summary>
+        bool HasRoute(int statelType, int instance)
+            => _gameData.TryGetTeleportRoute(_playfieldId, statelType, unchecked((uint)instance), out _, out _, out _)
+               || _gameData.TryGetTeleportLanding(_playfieldId, statelType, unchecked((uint)instance), out _, out _, out _);
+
+        /// <summary>
+        /// A teleports landing on a door-like statel: walking in lands on the coordinates of another playfield (and saves
+        /// there with SetSavePoint), as a routed vicinity pad does. False when it has none or it lands in this playfield.
+        /// </summary>
+        bool TryApplyLandingRoute(ZoneTriggerVolume volume, int statelType, int instance)
+        {
+            if (!_gameData.TryGetTeleportLanding(_playfieldId, statelType, unchecked((uint)instance),
+                    out int routedPlayfield, out AoVector3 landing, out bool setsSavePoint)
+                || routedPlayfield <= 0 || routedPlayfield == _playfieldId)
+                return false;
+
+            volume.Kind = ZoneTriggerKind.PortalDynel;
+            volume.DestPlayfieldId = routedPlayfield;
+            volume.LandingKind = PortalLandingKind.Coordinates;
+            volume.Landing = landing;
+            volume.DestDoorInstance = 0;
+            volume.DestIndex = 0;
+            volume.SetsSavePoint = setsSavePoint;
+            volume.RecordsReturn = false;
+            return true;
+        }
+
+        /// <summary>
+        /// A routed statel of <paramref name="statelType"/> (a door, or a mission entrance) as a walk-in to its routed
+        /// door, or to its landing.
+        /// </summary>
         bool TryApplyDoorRoute(ZoneTriggerVolume volume, int statelType, int doorInstance)
         {
             if (!_gameData.TryGetTeleportRoute(
@@ -1281,7 +1392,7 @@
                     out int routedPlayfield,
                     out int routedType,
                     out uint routedInstance))
-                return false;
+                return TryApplyLandingRoute(volume, statelType, doorInstance);
 
             if (routedType != (int)IdentityType.Door || routedPlayfield <= 0 || routedPlayfield > 0xFFFF
                 || (routedInstance & 0xFF000000u) != 0xC0000000u
@@ -1634,7 +1745,10 @@
                     && fromTemplate.SpellList.ContainsKey(EventType.OnTargetInVicinity))
                     events = fromTemplate;
 
-                if (!events.SpellList.ContainsKey(EventType.OnTargetInVicinity))
+                if (!events.SpellList.TryGetValue(EventType.OnTargetInVicinity, out List<ItemSpell>? vicinityRows))
+                    continue;
+                // A disabled statel's teleporting pad is not there at all; a pad that only talks or casts stays.
+                if (vicinityRows.Exists(IsTeleport) && IsRouteDisabled(d.IdentityType, d.IdentityInstance))
                     continue;
 
                 PlacedLook(d, out int mesh, out int scale);
@@ -1687,7 +1801,8 @@
                     events = template;
                 }
                 if (!events.SpellList.TryGetValue(EventType.OnEnter, out List<ItemSpell>? rows)
-                    || !rows.Exists(DynelEventSpells.NeedsEntryPad))
+                    || !rows.Exists(DynelEventSpells.NeedsEntryPad)
+                    || (rows.Exists(IsTeleport) && IsRouteDisabled(dynel.IdentityType, dynel.IdentityInstance)))
                     continue;
                 PlacedLook(dynel, out int mesh, out int scale);
                 AddVicinityPad(new Identity { Type = (IdentityType)dynel.IdentityType, Instance = dynel.IdentityInstance },
@@ -2001,6 +2116,8 @@
             for (int i = 0; i < dynels.Dynels.Count; i++)
             {
                 PlayfieldDynel d = dynels.Dynels[i];
+                if (IsRouteDisabled(d.IdentityType, d.IdentityInstance))
+                    continue;
                 if (Quests.Dungeons.Static.AcgBuildingDoors.CarriesOwnBuilding(d))
                 {
                     BakeBuildingDoorTrigger(d);
@@ -2046,7 +2163,7 @@
         /// </summary>
         bool BakeRoutedEntranceTrigger(PlayfieldDynel d)
         {
-            if (!_gameData.TryGetTeleportRoute(_playfieldId, (int)IdentityType.ACGEntrance, unchecked((uint)d.IdentityInstance), out _, out _, out _))
+            if (!HasRoute((int)IdentityType.ACGEntrance, d.IdentityInstance))
                 return false;
 
             float x = d.Position.X;
@@ -2074,7 +2191,7 @@
             ApplyClientSphere(volume, d, x, y, z);
             if (!TryApplyDoorRoute(volume, (int)IdentityType.ACGEntrance, d.IdentityInstance))
                 return false;
-            volume.RecordsReturn = true;
+            volume.RecordsReturn = volume.LandingKind == PortalLandingKind.DoorDynel;
             _triggers.Add(volume);
             return true;
         }
@@ -2119,7 +2236,8 @@
             for (int i = 0; i < dynels.Dynels.Count; i++)
             {
                 PlayfieldDynel d = dynels.Dynels[i];
-                if (!PortalDoorLandingResolver.TryReadPortal(d, out PortalDestination portal))
+                if (IsRouteDisabled(d.IdentityType, d.IdentityInstance)
+                    || !PortalDoorLandingResolver.TryReadPortal(d, out PortalDestination portal))
                     continue;
 
                 // A LineTeleport with no playfield of its own lands back in this one.
@@ -2157,8 +2275,30 @@
                     };
                 ApplyClientSphere(door, d, x, y, z,
                     d.IdentityType == (int)IdentityType.Door ? DoorRotation(d) : null);
+                ApplyPortalRoute(door, d);
                 _triggers.Add(door);
             }
+        }
+
+        /// <summary>
+        /// A teleports route on a walk-in portal of any kind. A TeleportProxy's door route is already in its placed
+        /// arguments (<see cref="TeleportDestinationCatalog.Apply"/>), so it keeps its own clearance and way back; a line
+        /// or coordinate portal takes the routed door here. A landing replaces whatever the portal named.
+        /// </summary>
+        void ApplyPortalRoute(ZoneTriggerVolume door, PlayfieldDynel d)
+        {
+            if (_gameData.TryGetTeleportRoute(_playfieldId, d.IdentityType, unchecked((uint)d.IdentityInstance),
+                    out int routedPlayfield, out _, out uint routedInstance))
+            {
+                bool alreadyThere = door.LandingKind == PortalLandingKind.DoorDynel
+                    && door.DestPlayfieldId == routedPlayfield
+                    && door.DestDoorInstance == unchecked((int)routedInstance);
+                if (!alreadyThere)
+                    TryApplyDoorRoute(door, d.IdentityType, d.IdentityInstance);
+                return;
+            }
+
+            TryApplyLandingRoute(door, d.IdentityType, d.IdentityInstance);
         }
 
         public void Dispose()

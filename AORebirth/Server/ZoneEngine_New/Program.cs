@@ -479,9 +479,23 @@ namespace ZoneEngine_New
             {
                 var routes = provider.GetRequiredService<ZoneEngine_New.Core.WorldSimulation.TeleportDestinationCatalog>();
                 string root = provider.GetRequiredService<ZoneEngine_New.Core.GameData.IGameData>().RootPath;
+                // The changed statels are made live on every running playfield (cached dynels rewritten, door triggers
+                // rebuilt on each tick), so a door editor change needs no restart or playfield reload.
                 return new ZoneEngine_New.Core.GameData.GameDataFileReload(
                     ZoneEngine_New.Core.WorldSimulation.TeleportDestinationCatalog.ReloadName,
-                    [AORebirth.Core.GameData.GameDataPaths.TeleportRoutesFileName], () => routes.Reload(root));
+                    [AORebirth.Core.GameData.GameDataPaths.TeleportRoutesFileName], () =>
+                    {
+                        AORebirth.Modules.Content.GameDataReloadResult result = routes.Reload(root,
+                            out System.Collections.Generic.IReadOnlyCollection<(int Playfield, int Type, uint Instance)> changed);
+                        if (!result.Ok || changed.Count == 0)
+                            return result;
+                        ZoneEngine_New.Core.Playfield.PlayfieldManager.TeleportRouteReapply reapply = provider
+                            .GetRequiredService<ZoneEngine_New.Core.Playfield.PlayfieldManager>().ReapplyTeleportRoutes(changed);
+                        return reapply.Problems.Count == 0
+                            ? result
+                            : new AORebirth.Modules.Content.GameDataReloadResult(result.Name, result.Ok, result.Entries,
+                                [.. result.Problems, .. reapply.Problems]);
+                    });
             });
             services.AddSingleton<System.Collections.Generic.IReadOnlyList<ZoneEngine_New.Core.GameData.GameDataFileReload>>(provider =>
                 ZoneEngine_New.Core.GameData.GameDataFileReload.All(

@@ -1,0 +1,1 @@
+- Fixed: Logging back in to a static dungeon that reset while you were offline now puts you back where you logged off, in the dungeon's new instance, instead of in Borealis.

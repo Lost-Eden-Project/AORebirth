@@ -68,7 +68,7 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
                     "--restart", "no", "--network", Network, "--publish", "127.0.0.1:" + Port + ":3306",
                     "--env-file", fixture.environmentFile, "--volume", Volume + ":/var/lib/mysql", Image);
                 fixture.containerCreated = true;
-                fixture.RootConnectionString = Connection("root", rootPassword);
+                fixture.RootConnectionString = Connection("root", rootPassword, allowUserVariables: true);
                 fixture.ApplicationConnectionString = Connection(User, password);
                 return fixture;
             }
@@ -134,7 +134,7 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
             catch { return false; }
         }
 
-        private static string Connection(string user, string password)
+        private static string Connection(string user, string password, bool allowUserVariables = false)
         {
             return new MySqlConnectionStringBuilder
             {
@@ -143,6 +143,8 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
                 // MySQL 8.4 authenticates with caching_sha2_password; without TLS the loopback-only disposable
                 // container has to hand out its RSA key.
                 AllowPublicKeyRetrieval = true,
+                // Root applies the schema and migration scripts, which use session variables; the DAO connection does not.
+                AllowUserVariables = allowUserVariables,
                 DefaultCommandTimeout = 15, Pooling = false
             }.ConnectionString;
         }

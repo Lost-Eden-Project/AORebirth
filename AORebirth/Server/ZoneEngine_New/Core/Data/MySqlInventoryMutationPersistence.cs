@@ -23,7 +23,7 @@ namespace ZoneEngine_New.Core.Data
             UploadedNanoIds = batch.UploadedNanoIds.ToArray(), FinalStats = batch.FinalStats.Select(Map).ToArray(), EmptyContainersBeforeRetire = batch.EmptyContainersBeforeRetire.ToArray(),
             PlayerShop = batch.PlayerShop is PlayerShopWrite shop ? new PlayerShopMutationData
             {
-                Kind = (PlayerShopMutationKind)(int)shop.Kind, ShopId = shop.ShopId, OwnerId = shop.OwnerId, PlayfieldId = shop.PlayfieldId,
+                Kind = (PlayerShopMutationKind)(int)shop.Kind, ShopId = shop.ShopId, OwnerId = shop.OwnerId, Account = shop.Account, PlayfieldId = shop.PlayfieldId,
                 TerminalInstance = shop.TerminalInstance, Name = shop.Name, ItemInstanceId = shop.ItemInstanceId, Price = shop.Price,
                 ExpectedPrice = shop.ExpectedPrice, Amount = shop.Amount, MaxItems = shop.MaxItems, MaxBalance = shop.MaxBalance,
                 PaidUntil = shop.PaidUntil, PeriodSeconds = shop.PeriodSeconds, SalesKept = shop.SalesKept,

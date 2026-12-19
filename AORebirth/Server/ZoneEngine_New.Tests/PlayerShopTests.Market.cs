@@ -160,7 +160,7 @@ public sealed partial class PlayerShopTests
 
         Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Abandon, terminal: rig.B));
         rig.Store();
-        Assert.IsFalse(rig.Shops.TryGetShopOf(OwnerId, out _));
+        Assert.IsFalse(rig.Shops.TryGetShopOf(rig.Owner, out _));
         Assert.IsFalse(rig.Shops.TryGetShopById(shop.ShopId, out _));
         rig.AssertStorageMatchesMemory();
     }
@@ -202,7 +202,7 @@ public sealed partial class PlayerShopTests
 
         PlayerShopService reloaded = rig.NewService();
         reloaded.Start();
-        Assert.IsTrue(reloaded.TryGetShopOf(OwnerId, out PlayerShop loaded));
+        Assert.IsTrue(reloaded.TryGetShopOf(rig.Owner, out PlayerShop loaded));
         Assert.IsTrue(loaded.IsLapsed);
         Assert.AreEqual(shop.ShopId, loaded.ShopId);
         Assert.AreEqual(1, loaded.Count);

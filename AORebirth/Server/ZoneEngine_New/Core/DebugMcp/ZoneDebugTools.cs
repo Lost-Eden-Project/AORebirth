@@ -303,6 +303,7 @@ namespace ZoneEngine_New.Core.DebugMcp
                 wanderEnabled = brain?.WanderEnabled,
                 scriptedMove = brain?.ScriptHoldsMovement,
                 scriptedDirect = brain?.ScriptMovesDirect,
+                scriptedInFight = brain?.ScriptWalksInFight,
                 scriptedAnchor = brain?.ScriptedAnchor is { } anchor ? new { anchor.x, anchor.y, anchor.z } : null,
                 script = npc.Scripts is { } scripts
                     ? new

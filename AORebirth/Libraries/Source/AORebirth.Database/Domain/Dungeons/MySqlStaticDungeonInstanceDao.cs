@@ -7,8 +7,9 @@ namespace AORebirth.Database.Domain.Dungeons
     using System.Data;
 
     /// <summary>
-    /// One row of <c>staticdungeoninstances</c>: a live static dungeon instance, from its build until it is released,
-    /// held by one owner at one world entrance (the zone records every instance under one shared owner per entrance).
+    /// One row of <c>staticdungeoninstances</c>: a static dungeon's instance id, held by one owner at one world entrance
+    /// (the zone records every instance under one shared owner per entrance) and kept while the instance is released
+    /// and built again.
     /// </summary>
     public sealed class StaticDungeonInstanceRow
     {
@@ -87,17 +88,6 @@ namespace AORebirth.Database.Domain.Dungeons
         public void Delete(int playfieldId)
         {
             Execute("DELETE FROM staticdungeoninstances WHERE PlayfieldId=@Id", "@Id", playfieldId);
-        }
-
-        /// <summary>Drops up to <paramref name="limit"/> rows created before the cutoff; returns how many went.</summary>
-        public int PurgeOlderThan(long cutoffUtcTicks, int limit)
-        {
-            if (limit <= 0)
-                throw new ArgumentOutOfRangeException(nameof(limit));
-
-            return Execute(
-                "DELETE FROM staticdungeoninstances WHERE CreatedAtUtcTicks<@Cutoff ORDER BY CreatedAtUtcTicks LIMIT " + limit,
-                "@Cutoff", cutoffUtcTicks);
         }
 
         IList<StaticDungeonInstanceRow> Query(string sql, params object[] parameters)

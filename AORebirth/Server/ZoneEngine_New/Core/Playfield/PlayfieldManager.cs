@@ -773,6 +773,91 @@ namespace ZoneEngine_New.Core.Playfield
             }
         }
 
+        /// <summary>What a teleport route re-apply did: one line per running playfield rebuilt, and what went wrong.</summary>
+        internal sealed record TeleportRouteReapply(IReadOnlyList<string> Applied, IReadOnlyList<string> Problems);
+
+        /// <summary>
+        /// Makes a TeleportRoutes change live: rewrites the cached dynels of the <paramref name="changed"/> statels
+        /// (<see cref="GameDataStore.ReapplyTeleportRoutes"/>), then rebuilds those statels' triggers on every running
+        /// playfield of their resource, each on its own tick
+        /// (<see cref="WorldSimulation.PlayfieldWorldSimulation.RebakeRoutedStatels"/>). A playfield that is not running
+        /// reads the routes when it is built. Waits up to <see cref="SpawnReloadTimeout"/> per playfield: never call it on
+        /// a playfield tick.
+        /// </summary>
+        internal TeleportRouteReapply ReapplyTeleportRoutes(IReadOnlyCollection<(int Playfield, int Type, uint Instance)> changed)
+        {
+            ArgumentNullException.ThrowIfNull(changed);
+            if (changed.Count == 0)
+                return new([], []);
+            if (_gameData is not GameDataStore store)
+                return new([], ["this zone's GameData does not cache playfields"]);
+
+            lock (_spawnReloadSync)
+            {
+                store.ReapplyTeleportRoutes(changed);
+                Dictionary<int, (int Type, uint Instance)[]> byResource = changed
+                    .GroupBy(key => key.Playfield)
+                    .ToDictionary(group => group.Key, group => group.Select(key => (key.Type, key.Instance)).ToArray());
+
+                var running = new List<Playfield>();
+                lock (_sync)
+                {
+                    foreach (Playfield playfield in _playfields.Values)
+                    {
+                        if (!playfield.IsDisposed && byResource.ContainsKey(playfield.ResourceId))
+                            running.Add(playfield);
+                    }
+                }
+
+                var pending = new List<(int Id, Task<int> Baked)>();
+                foreach (Playfield playfield in running.OrderBy(playfield => playfield.Identity.Instance))
+                {
+                    (int Type, uint Instance)[] statels = byResource[playfield.ResourceId];
+                    var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    bool queued = playfield.Dispatch(() =>
+                    {
+                        try
+                        {
+                            playfield.RequireTick();
+                            WorldSimulation.PlayfieldWorldSimulation? world = playfield.WorldAccess.Instance;
+                            done.TrySetResult(world == null ? -1 : world.RebakeRoutedStatels(playfield, statels));
+                        }
+                        catch (Exception exception)
+                        {
+                            done.TrySetException(exception);
+                        }
+                    });
+                    if (!queued)
+                        done.TrySetResult(-1);
+                    pending.Add((playfield.Identity.Instance, done.Task));
+                }
+
+                var applied = new List<string>();
+                var problems = new List<string>();
+                foreach ((int id, Task<int> baked) in pending)
+                {
+                    string at = "playfield " + id.ToString(CultureInfo.InvariantCulture);
+                    try
+                    {
+                        if (!baked.Wait(SpawnReloadTimeout))
+                            problems.Add(at + ": its tick did not apply the routes in time; it applies when the tick gets to it");
+                        else if (baked.Result >= 0)
+                            applied.Add(at + ": " + baked.Result.ToString(CultureInfo.InvariantCulture) + " door triggers rebuilt");
+                    }
+                    catch (AggregateException exception)
+                    {
+                        _logger.Error(exception.GetBaseException(), "Teleport route reapply failed " + at);
+                        problems.Add(at + ": " + exception.GetBaseException().Message);
+                    }
+                }
+
+                _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Teleport routes reapplied: {0} statels changed, {1} running playfields rebuilt, {2} problems",
+                    changed.Count, applied.Count, problems.Count));
+                return new(applied, problems);
+            }
+        }
+
         static Task<AORebirth.Modules.Content.PlayfieldSpawnReload> DispatchSpawnReload(Playfield playfield,
             HashSpawnSystem spawns, HashSpawnSystem.SpawnReloadInput input)
         {

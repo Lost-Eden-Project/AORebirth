@@ -20,9 +20,11 @@ namespace ZoneEngine_New.Core.Data
     /// <summary>
     /// One player shop change, stored in the same transaction as the acting character's item rows and stats
     /// (<see cref="InventoryMutationBatch.PlayerShop"/>). The database refuses it, rolling the whole transaction back,
-    /// when the shop's rows are not what the server's memory says they are.
+    /// when the shop's rows are not what the server's memory says they are: among them that the shop still belongs to
+    /// <paramref name="Account"/> (the login account's username) and the acting character is on it. An empty account
+    /// is a shop from before accounts, run only by <paramref name="OwnerId"/>, the character that rented it.
     /// </summary>
-    public sealed record PlayerShopWrite(PlayerShopWriteKind Kind, int ShopId, int OwnerId)
+    public sealed record PlayerShopWrite(PlayerShopWriteKind Kind, int ShopId, int OwnerId, string Account)
     {
         public int PlayfieldId { get; init; }
         public int TerminalInstance { get; init; }
@@ -67,9 +69,12 @@ namespace ZoneEngine_New.Core.Data
     public sealed record PlayerShopRentWrite(PlayerShopRentWriteKind Kind, int ShopId, int PlayfieldId, int TerminalInstance,
         long Rent, int PeriodSeconds, long PaidUntil);
 
-    /// <summary>A shop as stored. PlayfieldId and TerminalInstance are 0 when it lapsed and holds no booth.</summary>
+    /// <summary>
+    /// A shop as stored. PlayfieldId and TerminalInstance are 0 when it lapsed and holds no booth. Account is the login
+    /// account's username the shop belongs to; empty for a character-only shop from before accounts (AccountId NULL).
+    /// </summary>
     public sealed record PlayerShopRecord(int ShopId, int PlayfieldId, int TerminalInstance, int OwnerId, string OwnerName,
-        string Name, long Balance, long PaidUntil = 0);
+        string Name, long Balance, long PaidUntil = 0, string Account = "");
 
     /// <summary>
     /// Every rented shop, its items' rows (item_instances, container 0x790), their asking prices and the shops' kept
@@ -94,10 +99,10 @@ namespace ZoneEngine_New.Core.Data
         void WriteRent(PlayerShopRentWrite write);
 
         /// <summary>
-        /// Up to <paramref name="limit"/> of the owner's sales nobody has told them of yet, oldest first, marked told in
-        /// the same transaction: whichever zone instance claims them, each sale is announced once. Off the tick.
+        /// Up to <paramref name="limit"/> of the shop's sales nobody has told its owner of yet, oldest first, marked told
+        /// in the same transaction: whichever zone instance claims them, each sale is announced once. Off the tick.
         /// </summary>
-        IReadOnlyList<PlayerShopSaleRecord> ClaimUnnotifiedSales(int ownerId, int limit);
+        IReadOnlyList<PlayerShopSaleRecord> ClaimUnnotifiedSales(int shopId, int limit);
 
         /// <summary>
         /// One shop as stored (its row, if any, its item rows and their prices), for a shop whose memory can no longer
