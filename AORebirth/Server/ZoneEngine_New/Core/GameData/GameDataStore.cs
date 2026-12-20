@@ -449,6 +449,8 @@ namespace ZoneEngine_New.Core.GameData
             // Destinations.dat is cached apart from the store (DestinationsCatalog): a playfield that came in through the
             // override folder after its id was first looked up must not keep the empty read.
             ZoneEngine_New.Core.WorldSimulation.DestinationsCatalog.Instance.ForgetAllExcept(keep);
+            // The player market is chosen by which routed playfield has booths: read again from the files as they are now.
+            ZoneEngine_New.Core.PlayerShops.PlayerMarkets.ForgetPlayfieldReads();
 
             // Built aside and swapped in whole: playfields being built meanwhile keep reading the current index.
             Dictionary<int, int[]> index = BuildExitProxyIndex();

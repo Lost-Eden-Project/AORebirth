@@ -201,6 +201,17 @@ namespace ZoneEngine_New.Core.PlayerShops
             return playfieldId is > 0 and <= 0xFFFF ? playfieldId : 0;
         }
 
+        /// <summary>
+        /// The Playfields reload: forgets the booth reads and the market chosen from them, so a playfield whose files came
+        /// in (or changed) since it was first read for booths is read again. Without it, a route into a new playfield that
+        /// was in place before its files were pulled would keep the market closed until a restart.
+        /// </summary>
+        internal static void ForgetPlayfieldReads()
+        {
+            s_hasBooths.Clear();
+            s_cached = null;
+        }
+
         /// <summary>Tests: forgets the cached market and the booth reads.</summary>
         internal static void Reset()
         {

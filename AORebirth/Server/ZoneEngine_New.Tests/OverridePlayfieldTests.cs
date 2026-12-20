@@ -16,6 +16,8 @@ using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Playfield;
+using ZoneEngine_New.Core.PlayerShops;
+using ZoneEngine_New.Core.WorldSimulation;
 
 namespace ZoneEngine_New.Tests;
 
@@ -52,6 +54,7 @@ public sealed class OverridePlayfieldTests
     public void TearDown()
     {
         Environment.SetEnvironmentVariable(GameDataPaths.OverrideEnvironmentVariableName, _previousOverride);
+        PlayerMarkets.Reset();
         try { Directory.Delete(_temp, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
@@ -140,6 +143,33 @@ public sealed class OverridePlayfieldTests
         PlayfieldGeometryData geometry = store.GetPlayfieldGeometry(NewPlayfield);
         Assert.IsNotNull(geometry.Dynels?.Dynels.FirstOrDefault(d => d.IdentityInstance == MarketDoor), "Dynels.dat from the shipped folder");
         Assert.IsTrue(geometry.Collision!.HasCollision, "collision from the shipped folder");
+    }
+
+    /// <summary>
+    /// The Lost Eden go-live order: the route from Newland's door into 10001 is in place before the Playfields pull brings
+    /// 10001's files. The market lookup in between finds no booths there; after the pull's reload it must find them, with
+    /// no restart.
+    /// </summary>
+    [TestMethod]
+    public void AMarketRoutedIntoAPlayfieldPulledInLaterOpensAfterThePlayfieldsReload()
+    {
+        PlayerMarkets.Reset();
+        var route = new TeleportRoute
+        {
+            Playfield = 566, StatelType = (int)LostEden.Protocol.GameData.IdentityType.Door, StatelInstance = 0xC0210236u,
+            DestinationPlayfield = NewPlayfield, DestinationType = (int)LostEden.Protocol.GameData.IdentityType.Door,
+            DestinationInstance = unchecked((uint)MarketDoor)
+        };
+        var store = new GameDataStore(new QuietLogger(), new TeleportDestinationCatalog(new[] { route }), _root);
+        Assert.IsFalse(PlayerMarkets.TryGetMarket(store, out _), "10001 is routed but not pulled yet: the market is closed");
+
+        CopyRealPlayfieldInto(_overrides);
+        store.ReleaseIdlePlayfieldCaches(new HashSet<int>());
+
+        Assert.IsTrue(PlayerMarkets.TryGetMarket(store, out PlayerMarkets.Market market), "open after the Playfields reload");
+        Assert.AreEqual(NewPlayfield, market.PlayfieldId);
+        Assert.AreEqual(MarketDoor, market.EntranceDoor);
+        Assert.AreEqual(123, market.Booths.Count, "every booth of 10001");
     }
 
     static string Texts(RecordingZoneSession session)
