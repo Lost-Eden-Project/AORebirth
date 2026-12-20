@@ -28,6 +28,13 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
 
         public MissionNpcObjectiveBinding? ObjectiveNpc { get; set; }
 
+        /// <summary>
+        /// A team mission's boss when its objective is not an NPC: it stands in the boss room by the objective, as a Kill
+        /// or Find Person team mission's objective NPC does. Killing it completes nothing. Absent on every other mission and
+        /// on missions accepted before team bosses.
+        /// </summary>
+        public MissionNpcObjectiveBinding? TeamBoss { get; set; }
+
         /// <summary>Absent on missions accepted before token rewards were enabled, and on quests that pay none.</summary>
         public MissionTokenRewardPolicy? TokenReward { get; set; }
 
@@ -124,7 +131,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                     || (parsed.Rewards != null && !parsed.Rewards.IsValid)
                     || (parsed.ObjectiveItem != null && parsed.ObjectiveItem.MissionType != parsed.MissionType)
                     || (parsed.ObjectiveTool != null && parsed.MissionType != 3)
-                    || (parsed.ObjectiveNpc != null && parsed.ObjectiveNpc.MissionType != parsed.MissionType))
+                    || (parsed.ObjectiveNpc != null && parsed.ObjectiveNpc.MissionType != parsed.MissionType)
+                    || (parsed.TeamBoss != null && (!parsed.TeamBoss.IsValid || parsed.TeamBoss.MissionType != 0
+                        || !parsed.IsTeam || parsed.ObjectiveNpc != null)))
                     return false;
 
                 parameters = parsed;

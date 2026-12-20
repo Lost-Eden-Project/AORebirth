@@ -41,6 +41,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         /// <summary>The mission's resolved objective block: the objective NPC's extra features.</summary>
         public DungeonObjectiveBlock Objective { get; init; } = new();
 
+        /// <summary>The accepted team mission's boss (<see cref="QuestDungeonParameters.TeamBoss"/>); null: none.</summary>
+        public MissionNpcObjectiveBinding? TeamBoss { get; init; }
+
         /// <summary>Rows every NPC corpse in the dungeon rolls besides its template's own table; empty: none.</summary>
         public IReadOnlyList<Mobs.MobItemTableEntry> MobLoot { get; init; } = [];
     }
@@ -626,6 +629,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                     SpawnHeading = DungeonLayout.YawHeading(result.SpawnYaw),
                     Population = dungeon.Population,
                     Objective = dungeon.Objective,
+                    TeamBoss = parameters.TeamBoss,
                     MobLoot = dungeon.Population.Loot?.Where(Mobs.MobItemTableEntry.IsWellFormed).ToArray() ?? []
                 };
                 return true;

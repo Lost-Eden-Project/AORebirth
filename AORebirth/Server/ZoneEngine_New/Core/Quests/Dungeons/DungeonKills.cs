@@ -27,6 +27,9 @@ public sealed class DungeonKills
 {
     public const string ObjectiveSlot = "objective";
 
+    /// <summary>A team mission's boss (<see cref="QuestDungeonParameters.TeamBoss"/>): registered by every build before the population.</summary>
+    public const string TeamBossSlot = "teamboss";
+
     /// <summary>
     /// Ends a population checkpoint written since kill credit is per player. Without it the checkpoint is older: its
     /// kills were the whole team's, and they stay the owner's credit so a mission in progress keeps its chance.

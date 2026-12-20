@@ -1,0 +1,1 @@
+- Changed: Every Rubi-Ka team mission now has a boss on its top floor. Team missions to find, return or repair an item have a boss standing guard beside the objective, like kill and locate missions do.

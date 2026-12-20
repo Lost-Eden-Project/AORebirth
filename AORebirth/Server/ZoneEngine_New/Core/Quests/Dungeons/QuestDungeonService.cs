@@ -684,6 +684,15 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             }
             else
                 return "That mission objective is unavailable; this offer was not accepted.";
+            // A team mission's boss floor always holds a boss: a Kill or Find Person mission's objective NPC stands there,
+            // and any other objective gets a boss beside it. A boss pool that does not resolve leaves the dungeon without one.
+            if (parameters.IsTeam && parameters.ObjectiveNpc == null)
+            {
+                if (TryPrepareTeamBoss(player, questId, objectiveQuality, out var boss))
+                    parameters.TeamBoss = boss;
+                else
+                    _logger.Warn("Mission " + source + " team boss data is unavailable; its dungeon has no boss");
+            }
             string parametersJson = parameters.ToJson();
 
             try
@@ -1561,13 +1570,32 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
         bool TryPrepareNpc(Player player, string questId, int missionType, int quality, string? npcHash,
             out MissionNpcObjectiveBinding objective)
         {
-            objective = null!;
             DungeonNpcObjectivePolicy? policy = _layouts.NpcObjectivePolicy;
             string[]? hashes = !string.IsNullOrWhiteSpace(npcHash) ? [npcHash]
                 : missionType == (int)MissionRollType.FindPerson ? policy?.FindPersonNpcHashes : policy?.NpcHashes;
             // The objective policy (hash pool and kill-target enlargement) is for rolled missions. An authored quest names
             // its own NPC and keeps that NPC's catalog size.
             int? scalePercent = npcHash == null && missionType == (int)MissionRollType.KillPerson ? policy?.KillPersonScalePercent : null;
+            return TryBindNpc(player, questId, missionType, quality, hashes, scalePercent, out objective);
+        }
+
+        /// <summary>
+        /// Fixes a team mission's boss (<see cref="QuestDungeonParameters.TeamBoss"/>): a hostile NPC from the team boss pool
+        /// (the Kill Person pool unless the policy names its own), at the objective level and the team boss size.
+        /// </summary>
+        bool TryPrepareTeamBoss(Player player, string questId, int quality, out MissionNpcObjectiveBinding boss)
+        {
+            DungeonNpcObjectivePolicy? policy = _layouts.NpcObjectivePolicy;
+            string[]? hashes = policy?.TeamBossNpcHashes is { Length: > 0 } own ? own : policy?.NpcHashes;
+            return TryBindNpc(player, questId, (int)MissionRollType.KillPerson, quality, hashes,
+                policy?.TeamBossScalePercent ?? policy?.KillPersonScalePercent, out boss);
+        }
+
+        /// <summary>One of <paramref name="hashes"/>, every one of which must spawn at <paramref name="quality"/>, with a fresh identity.</summary>
+        bool TryBindNpc(Player player, string questId, int missionType, int quality, string[]? hashes, int? scalePercent,
+            out MissionNpcObjectiveBinding objective)
+        {
+            objective = null!;
             if (quality <= 0 || scalePercent is <= 0 || hashes is not { Length: > 0 }
                 || hashes.Any(string.IsNullOrWhiteSpace))
                 return false;

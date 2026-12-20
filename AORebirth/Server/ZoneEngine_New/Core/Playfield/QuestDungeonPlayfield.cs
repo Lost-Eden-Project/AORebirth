@@ -47,6 +47,8 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
     readonly MissionNpcObjectiveBinding? _objectiveNpc;
     readonly bool _spawnNpcObjective;
     readonly Func<Player, MissionObjectiveItem, bool>? _collectObjective;
+    /// <summary>Where the team boss stands (<see cref="DungeonLayout.TeamBoss"/>), placed on every build whether or not it still lives.</summary>
+    (int Room, System.Numerics.Vector3 At)? _teamBossAt;
 
     public QuestDungeonPlayfield(int playfieldId, string questId, DungeonLayout layout, MissionEntrancePlacement entrance,
         string? targetHash, int quality, IZoneLogger logger, IMessageRouter router, PlayfieldManager manager, PlayerHydrator hydrator, IGameData data,
@@ -98,9 +100,11 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         if (dungeon != null)
         {
             PlaceObjective(dungeon);
+            PlaceTeamBoss(dungeon);
             SpawnDoors(dungeon.Doors, locality);
             SpawnFloorTransitions(locality);
             SpawnObjectiveNpc(dungeon);
+            SpawnTeamBoss();
             AddDistrictSpawns(dungeon);
             SpawnRoomNpcs(dungeon);
             SpawnObjectiveItem(dungeon, locality);
@@ -211,6 +215,8 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         var placedMonsters = new List<System.Numerics.Vector3>();
         if (_objectiveNpc != null)
             placedMonsters.Add(new System.Numerics.Vector3(_objectiveNpc.X, _objectiveNpc.Y, _objectiveNpc.Z));
+        if (_teamBossAt is { } boss)
+            placedMonsters.Add(boss.At);
         if (target is { } placedTarget && placedTarget.Point.Position is { Length: >= 3 } targetPosition)
         {
             AORebirth.World.Collision.DungeonRoomPlacement? targetRoom = null;
@@ -248,7 +254,8 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
 
         // Room occupancy (the population's RoomChancePercent): which rooms not holding the kill target get monsters at all,
         // at least one of them; rolled on its own stream so each room's spawn roll below is unchanged by it.
-        bool HoldsTarget(int roomIndex) => _objectiveNpc?.RoomIndex == roomIndex || target is { } held && held.Room == roomIndex;
+        bool HoldsTarget(int roomIndex) => _objectiveNpc?.RoomIndex == roomIndex || _teamBossAt?.Room == roomIndex
+            || target is { } held && held.Room == roomIndex;
         var openRooms = new List<int>();
         foreach (var room in rooms)
             if (!HoldsTarget(room.Placement.Index))
@@ -267,12 +274,15 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         {
             // The target's point is taken; the target counts as that room's NPC.
             bool holdsFrozenTarget = _objectiveNpc?.RoomIndex == placement.Index;
+            bool holdsBoss = _teamBossAt?.Room == placement.Index;
             bool holdsTarget = HoldsTarget(placement.Index);
             bool liftRoom = liftRooms.Contains(placement.Index);
-            int roomMonsters = (holdsFrozenTarget ? 1 : 0) + (target is { } inRoom && inRoom.Room == placement.Index ? 1 : 0);
+            int roomMonsters = (holdsFrozenTarget ? 1 : 0) + (holdsBoss ? 1 : 0)
+                + (target is { } inRoom && inRoom.Room == placement.Index ? 1 : 0);
             var candidates = points.FindAll(point =>
                 !(target is { } legacyTarget && legacyTarget.Room == placement.Index && ReferenceEquals(point, legacyTarget.Point))
-                && !(holdsFrozenTarget && IsObjectiveNpcPoint(placement, point)));
+                && !(holdsFrozenTarget && IsObjectiveNpcPoint(placement, point))
+                && !(holdsBoss && IsTeamBossPoint(placement, point)));
             if (candidates.Count == 0)
                 continue;
 
@@ -468,6 +478,8 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
             taken.Add(new System.Numerics.Vector3(_objectiveNpc.X, _objectiveNpc.Y, _objectiveNpc.Z));
         if (_objectiveItem != null)
             taken.Add(new System.Numerics.Vector3(_objectiveItem.X, _objectiveItem.Y, _objectiveItem.Z));
+        if (_teamBossAt is { } boss)
+            taken.Add(boss.At);
         foreach (AORebirth.World.Collision.DungeonRoomPlacement placement in dungeon.Placements)
         {
             if (!pool.Rooms.TryGetValue(placement.Template.Name, out var room) || room.Chests == null)
@@ -499,7 +511,8 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
 
     bool IsObjectivePoint(System.Numerics.Vector3 placed)
         => (_objectiveNpc != null && placed.X == _objectiveNpc.X && placed.Y == _objectiveNpc.Y && placed.Z == _objectiveNpc.Z)
-            || (_objectiveItem != null && placed.X == _objectiveItem.X && placed.Y == _objectiveItem.Y && placed.Z == _objectiveItem.Z);
+            || (_objectiveItem != null && placed.X == _objectiveItem.X && placed.Y == _objectiveItem.Y && placed.Z == _objectiveItem.Z)
+            || (_teamBossAt is { } boss && placed == boss.At);
 
     /// <summary>The templates a district point spawns for <paramref name="hash"/> at <paramref name="level"/>: the point's branches.</summary>
     MobTemplate[] ResolveBranches(string hash, int level)
@@ -516,6 +529,70 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         System.Numerics.Vector3 placed = placement.TransformTemplatePoint(
             new System.Numerics.Vector3(point.Position[0], point.Position[1], point.Position[2]));
         return placed.X == _objectiveNpc.X && placed.Y == _objectiveNpc.Y && placed.Z == _objectiveNpc.Z;
+    }
+
+    bool IsTeamBossPoint(AORebirth.World.Collision.DungeonRoomPlacement placement, PlayfieldDistrictSpawnPoint point)
+        => _teamBossAt is { } boss && placement.TransformTemplatePoint(
+            new System.Numerics.Vector3(point.Position[0], point.Position[1], point.Position[2])) == boss.At;
+
+    /// <summary>
+    /// Places the team boss (<see cref="DungeonLayout.TeamBoss"/>) beside the objective in its boss room
+    /// (<see cref="DungeonObjectivePlacement.TrySelectGuard"/>). Placed on every build, killed or not, so the population
+    /// around it rolls the same each time and the kill ledger's ordinals hold.
+    /// </summary>
+    void PlaceTeamBoss(AORebirth.World.Collision.DungeonWorldLayout dungeon)
+    {
+        if (Layout.TeamBoss is not { IsValid: true } || _objectiveNpc != null)
+            return;
+        if (!DungeonObjectivePlacement.TrySelectGuard(dungeon, GameData.RootPath, Layout, Logger, out int room, out System.Numerics.Vector3 at))
+        {
+            Logger.Warn("Quest dungeon " + QuestId + ": no room for its team boss; none spawns");
+            return;
+        }
+        _teamBossAt = (room, at);
+    }
+
+    /// <summary>
+    /// Spawns the team boss where <see cref="PlaceTeamBoss"/> put it, unless the kill ledger has it dead. It fights with the
+    /// population (its temper and clan, at the objective level and the team boss size) and does not respawn. Its kill slot is
+    /// registered first, before the population's, whether it spawns or not.
+    /// </summary>
+    void SpawnTeamBoss()
+    {
+        if (_teamBossAt is not { } placed || Layout.TeamBoss is not { } boss)
+            return;
+        Kills?.RegisterSlot(DungeonKills.TeamBossSlot);
+        if (Kills?.IsKilled(DungeonKills.TeamBossSlot) == true)
+            return;
+        if (!GameData.TryResolveMobTemplate(boss.NpcHash, boss.Quality, out MobTemplate template)
+            || template.UnresolvedPlaceholder || !NpcTemplateValidation.CanSpawn(template)
+            || !string.Equals(template.Hash, boss.NpcHash, StringComparison.Ordinal) || template.Has(NpcFeature.NoCombat))
+        {
+            Logger.Warn("Quest dungeon " + QuestId + ": team boss " + boss.NpcHash + " has no spawnable template; none spawns");
+            return;
+        }
+
+        int? bossScale = boss.ScalePercent;
+        NpcCharacter npc = GetRequiredService<SpawnService>().SpawnMob(template,
+            new AORebirth.Core.Vector.Vector3(placed.At.X, placed.At.Y, placed.At.Z),
+            new AORebirth.Core.Vector.Quaternion(0, 0, 0, 1), boss.Quality,
+            SpawnSource.HashSpawn, spawnHash: boss.NpcHash,
+            configure: actor =>
+            {
+                Layout.Population.ApplyTo(actor);
+                if (bossScale is int scale)
+                {
+                    int baseScale = actor.Stats.TryGetValue(CharacterStat.Scale, out int held) && !StatCollection.IsUnset(held)
+                        ? Math.Max(1, held) : 100;
+                    actor.Stats.Set(CharacterStat.Scale, Math.Max(1, (int)((long)baseScale * scale / 100)));
+                }
+            },
+            fixedIdentity: boss.Identity);
+        Kills?.Bind(npc, DungeonKills.TeamBossSlot);
+        Logger.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "Quest dungeon {0} team boss {1}:{2} hash={3} in room {4} at ({5:0.#}, {6:0.#}, {7:0.#}) scale={8}",
+            QuestId, (int)npc.Identity.Type, npc.Identity.Instance, boss.NpcHash, placed.Room,
+            npc.Position.xf, npc.Position.yf, npc.Position.zf, npc.Stats.GetOrZero(CharacterStat.Scale)));
     }
 
     void SpawnObjectiveNpc(AORebirth.World.Collision.DungeonWorldLayout dungeon)

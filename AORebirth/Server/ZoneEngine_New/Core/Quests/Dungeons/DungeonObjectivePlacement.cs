@@ -37,33 +37,7 @@ internal static class DungeonObjectivePlacement
     {
         roomIndex = -1;
         position = new Vector3();
-        var districts = QuestDungeonPlayfield.LoadStyleDistricts(gameDataRoot, layout.Generator.TemplatePlayfield, logger);
-        if (districts?.Districts == null)
-            return false;
-
-        int[] distance = RoomDistances(dungeon, layout);
-        var byIndex = new Dictionary<int, AORebirth.Core.GameData.PlayfieldDistrictEntry>();
-        foreach (var district in districts.Districts)
-            if (district != null)
-                byIndex[district.DistrictIndex] = district;
-        var candidates = new List<(int Room, int Distance, System.Numerics.Vector3 Position)>();
-        foreach (var placement in dungeon.Placements)
-        {
-            if (distance[placement.Index] <= 0)
-                continue;
-            int zone = placement.Template.InstanceId;
-            int districtIndex = districts.ZoneToDistrictMap is { } map && zone >= 0 && zone < map.Length ? map[zone] : zone;
-            if (!byIndex.TryGetValue(districtIndex, out var district))
-                continue;
-            foreach (var point in district.SpawnPoints ?? [])
-            {
-                if (point?.Position is not { Length: >= 3 } raw)
-                    continue;
-                var placed = placement.TransformTemplatePoint(new System.Numerics.Vector3(raw[0], raw[1], raw[2]));
-                if (float.IsFinite(placed.X) && float.IsFinite(placed.Y) && float.IsFinite(placed.Z))
-                    candidates.Add((placement.Index, distance[placement.Index], placed));
-            }
-        }
+        var candidates = Candidates(dungeon, gameDataRoot, layout, logger);
         if (candidates.Count == 0)
             return false;
         // The boss room is one lift past its floor's departure room, so a long wing on a lower floor can be more hops
@@ -84,6 +58,67 @@ internal static class DungeonObjectivePlacement
         roomIndex = selected.Room;
         position = new Vector3(selected.Position.X, selected.Position.Y, selected.Position.Z);
         return true;
+    }
+
+    /// <summary>A team boss stands at least this far from the objective's point when its room has such a point, in metres.</summary>
+    internal const float GuardMinDistance = 2f;
+
+    /// <summary>
+    /// Where a team mission's boss stands beside a non-NPC objective: in the objective's room (<see cref="TrySelect"/>:
+    /// the boss room), at the district point nearest the objective that is at least <see cref="GuardMinDistance"/> from
+    /// it, else the nearest other point, else the objective's own point. It depends only on the seed and the style's
+    /// districts, as the objective's point does, so every build puts the boss in the same place.
+    /// </summary>
+    internal static bool TrySelectGuard(DungeonWorldLayout dungeon, string gameDataRoot, DungeonLayout layout, IZoneLogger logger,
+        out int roomIndex, out System.Numerics.Vector3 position)
+    {
+        position = default;
+        if (!TrySelect(dungeon, gameDataRoot, layout, logger, out roomIndex, out Vector3 objective))
+            return false;
+        var at = new System.Numerics.Vector3(objective.xf, objective.yf, objective.zf);
+        int room = roomIndex;
+        var others = Candidates(dungeon, gameDataRoot, layout, logger)
+            .Where(row => row.Room == room && row.Position != at)
+            .Select(row => (row.Position, Distance: System.Numerics.Vector3.Distance(row.Position, at)))
+            .OrderBy(row => row.Distance)
+            .ToArray();
+        position = others.FirstOrDefault(row => row.Distance >= GuardMinDistance) is { Distance: > 0 } apart ? apart.Position
+            : others.Length > 0 ? others[0].Position : at;
+        return true;
+    }
+
+    /// <summary>Every district point of every placed room reachable from the entrance, moved into its room, in placement order.</summary>
+    static List<(int Room, int Distance, System.Numerics.Vector3 Position)> Candidates(DungeonWorldLayout dungeon, string gameDataRoot,
+        DungeonLayout layout, IZoneLogger logger)
+    {
+        var candidates = new List<(int Room, int Distance, System.Numerics.Vector3 Position)>();
+        var districts = QuestDungeonPlayfield.LoadStyleDistricts(gameDataRoot, layout.Generator.TemplatePlayfield, logger);
+        if (districts?.Districts == null)
+            return candidates;
+
+        int[] distance = RoomDistances(dungeon, layout);
+        var byIndex = new Dictionary<int, AORebirth.Core.GameData.PlayfieldDistrictEntry>();
+        foreach (var district in districts.Districts)
+            if (district != null)
+                byIndex[district.DistrictIndex] = district;
+        foreach (var placement in dungeon.Placements)
+        {
+            if (distance[placement.Index] <= 0)
+                continue;
+            int zone = placement.Template.InstanceId;
+            int districtIndex = districts.ZoneToDistrictMap is { } map && zone >= 0 && zone < map.Length ? map[zone] : zone;
+            if (!byIndex.TryGetValue(districtIndex, out var district))
+                continue;
+            foreach (var point in district.SpawnPoints ?? [])
+            {
+                if (point?.Position is not { Length: >= 3 } raw)
+                    continue;
+                var placed = placement.TransformTemplatePoint(new System.Numerics.Vector3(raw[0], raw[1], raw[2]));
+                if (float.IsFinite(placed.X) && float.IsFinite(placed.Y) && float.IsFinite(placed.Z))
+                    candidates.Add((placement.Index, distance[placement.Index], placed));
+            }
+        }
+        return candidates;
     }
 
     /// <summary>
