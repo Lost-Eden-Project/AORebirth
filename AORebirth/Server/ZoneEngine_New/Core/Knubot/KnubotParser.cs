@@ -249,8 +249,8 @@ public static class KnubotParser
                     bool tpParsed = words.Length == 5
                         && TryCoordinate(words[1], out tpX) && TryCoordinate(words[2], out tpY) && TryCoordinate(words[3], out tpZ)
                         && int.TryParse(words[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out tpPlayfield) && tpPlayfield >= 0;
-                    if (!tpParsed || (tpPlayfield != 0 && !Directory.Exists(Path.Combine(load.GameData.RootPath,
-                            AORebirth.Core.GameData.GameDataPaths.PlayfieldRelativeDirectory(tpPlayfield)))))
+                    if (!tpParsed || (tpPlayfield != 0
+                            && !AORebirth.Core.GameData.GameDataPaths.PlayfieldExists(load.GameData.RootPath, tpPlayfield)))
                     {
                         errors.Add("expected {teleport X Y Z PLAYFIELD} with a known playfield id (0: the current one): {" + body + "}");
                         break;

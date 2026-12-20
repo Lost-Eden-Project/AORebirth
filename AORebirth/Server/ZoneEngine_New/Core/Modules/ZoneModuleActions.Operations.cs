@@ -262,7 +262,7 @@ namespace ZoneEngine_New.Core.Modules
             if (playfieldId <= 0 || !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
                 return Task.FromResult(OperationResult.Fail(OperationCodes.BadArgs, "A playfield id and finite coordinates are needed."));
             if (_gameDataRoot != null
-                && !Directory.Exists(Path.Combine(_gameDataRoot, GameDataPaths.PlayfieldRelativeDirectory(playfieldId))))
+                && !GameDataPaths.PlayfieldExists(_gameDataRoot, playfieldId))
                 return Task.FromResult(OperationResult.Fail(OperationCodes.BadArgs, "Unknown playfield " + playfieldId + "."));
 
             var landing = new Vector3(x, y, z);

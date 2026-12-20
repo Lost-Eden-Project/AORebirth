@@ -978,7 +978,7 @@ namespace ZoneEngine_New.Core.Playfield
             string reason = "invalid";
             if (DungeonPlayfieldKinds.IsStyleTemplate(gameDataRoot, playfieldId))
                 reason = "template";
-            else if (!File.Exists(Path.Combine(gameDataRoot, GameDataPaths.PlayfieldNavMeshRelativePath(playfieldId))))
+            else if (!File.Exists(GameDataPaths.ResolveFile(gameDataRoot, GameDataPaths.PlayfieldNavMeshRelativePath(playfieldId))))
                 reason = "missing";
 
             if (failure != null)

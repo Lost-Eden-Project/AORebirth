@@ -197,7 +197,7 @@ public abstract class AcgDungeonPlayfield : Playfield
     internal static PlayfieldDistrictsData? LoadStyleDistricts(string root, int style, IZoneLogger logger)
         => StyleDistricts.GetOrAdd((root, style), key =>
         {
-            string path = Path.Combine(key.Root, GameDataPaths.PlayfieldDistrictsRelativePath(key.Style));
+            string path = GameDataPaths.ResolveFile(key.Root, GameDataPaths.PlayfieldDistrictsRelativePath(key.Style));
             if (!File.Exists(path))
             {
                 logger.Warn("No Districts.json for dungeon style " + key.Style + " at " + path + "; dungeon has no NPC spawns");

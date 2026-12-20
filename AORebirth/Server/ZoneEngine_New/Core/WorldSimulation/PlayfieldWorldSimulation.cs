@@ -1199,7 +1199,7 @@
                 return;
 
             bool listed = WaterExitCatalog.For(gameDataRoot).TryGet(playfieldId, out WaterExit exit);
-            string path = System.IO.Path.Combine(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(playfieldId));
+            string path = GameDataPaths.ResolveFile(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(playfieldId));
             if (!System.IO.File.Exists(path))
             {
                 if (listed)

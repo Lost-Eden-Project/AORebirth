@@ -34,7 +34,7 @@ namespace AORebirth.World.Collision
             var teleportals = new List<SurfaceTeleportal>();
             TerrainHeightfield? terrain = null;
 
-            string collisionPath = Path.Combine(
+            string collisionPath = GameDataPaths.ResolveFile(
                 gameDataRoot,
                 GameDataPaths.PlayfieldCollisionRelativePath(playfieldId));
             if (File.Exists(collisionPath))
@@ -106,7 +106,7 @@ namespace AORebirth.World.Collision
         /// </summary>
         static IReadOnlyList<PlayfieldWaterEntry> LoadGlobalWater(string gameDataRoot, int playfieldId)
         {
-            string waterPath = Path.Combine(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(playfieldId));
+            string waterPath = GameDataPaths.ResolveFile(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(playfieldId));
             if (!File.Exists(waterPath))
                 return Array.Empty<PlayfieldWaterEntry>();
 
@@ -165,7 +165,7 @@ namespace AORebirth.World.Collision
             List<CollisionTriangleMesh> meshes,
             List<SurfaceTeleportal> teleportals)
         {
-            string surfacesPath = Path.Combine(
+            string surfacesPath = GameDataPaths.ResolveFile(
                 gameDataRoot,
                 GameDataPaths.PlayfieldSurfacesRelativePath(playfieldId));
             if (!File.Exists(surfacesPath))
@@ -213,7 +213,7 @@ namespace AORebirth.World.Collision
 
         static PlayfieldMetaData? TryReadMetaData(string gameDataRoot, int playfieldId)
         {
-            string metadataPath = Path.Combine(
+            string metadataPath = GameDataPaths.ResolveFile(
                 gameDataRoot,
                 GameDataPaths.PlayfieldMetadataRelativePath(playfieldId));
             if (!File.Exists(metadataPath))

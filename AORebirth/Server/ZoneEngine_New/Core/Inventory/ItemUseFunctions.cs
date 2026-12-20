@@ -1216,10 +1216,7 @@ namespace ZoneEngine_New.Core.Inventory
                     return false;
 
                 IGameData gameData = source.GetRequiredService<IGameData>();
-                string playfieldDir = Path.Combine(
-                    gameData.RootPath,
-                    GameDataPaths.PlayfieldRelativeDirectory(playfieldId));
-                if (!Directory.Exists(playfieldDir))
+                if (!GameDataPaths.PlayfieldExists(gameData.RootPath, playfieldId))
                     return false;
             }
 
@@ -1273,10 +1270,7 @@ namespace ZoneEngine_New.Core.Inventory
             IGameData gameData = source.GetRequiredService<IGameData>();
             if (!samePlayfield)
             {
-                string playfieldDir = Path.Combine(
-                    gameData.RootPath,
-                    GameDataPaths.PlayfieldRelativeDirectory(playfieldId));
-                if (!Directory.Exists(playfieldDir))
+                if (!GameDataPaths.PlayfieldExists(gameData.RootPath, playfieldId))
                     return false;
             }
 

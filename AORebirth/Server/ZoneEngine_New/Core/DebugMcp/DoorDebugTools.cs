@@ -147,8 +147,7 @@ namespace ZoneEngine_New.Core.DebugMcp
                     if (x is not float lx || y is not float ly || z is not float lz
                         || !float.IsFinite(lx) || !float.IsFinite(ly) || !float.IsFinite(lz))
                         return Error("A landing needs x, y and z.");
-                    if (!Directory.Exists(Path.Combine(store.RootPath, GameDataPaths.PlayfieldsFolderName,
-                            destinationPlayfield.ToString(CultureInfo.InvariantCulture))))
+                    if (!GameDataPaths.PlayfieldExists(store.RootPath, destinationPlayfield))
                         return Error("Playfield " + destinationPlayfield.ToString(CultureInfo.InvariantCulture) + " is not in GameData.");
                     route = new TeleportRoute
                     {

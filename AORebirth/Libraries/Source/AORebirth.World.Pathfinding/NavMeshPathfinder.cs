@@ -188,7 +188,7 @@ namespace AORebirth.World.Pathfinding
             if (DungeonPlayfieldKinds.IsStyleTemplate(gameDataRoot, playfieldId))
                 return false;
 
-            string meshPath = Path.Combine(gameDataRoot, GameDataPaths.PlayfieldNavMeshRelativePath(playfieldId));
+            string meshPath = GameDataPaths.ResolveFile(gameDataRoot, GameDataPaths.PlayfieldNavMeshRelativePath(playfieldId));
             if (!File.Exists(meshPath))
                 return false;
 

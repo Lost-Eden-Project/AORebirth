@@ -23,7 +23,7 @@ public sealed class PlayfieldNpcContentCatalog
     public static PlayfieldNpcContentCatalog Load(string root, int playfieldId)
     {
         if (string.IsNullOrWhiteSpace(root) || playfieldId <= 0) return Empty;
-        string path = Path.Combine(root, GameDataPaths.PlayfieldNpcsRelativePath(playfieldId));
+        string path = GameDataPaths.ResolveFile(root, GameDataPaths.PlayfieldNpcsRelativePath(playfieldId));
         return File.Exists(path) ? Parse(File.ReadAllText(path), playfieldId) : Empty;
     }
 

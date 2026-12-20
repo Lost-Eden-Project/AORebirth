@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
 
     using AODB.Common.RDBObjects;
 
@@ -27,6 +28,23 @@ namespace ZoneEngine_New.Core.WorldSimulation
             {
                 _rootPath = gameDataRoot;
                 _byPlayfield.Clear();
+            }
+        }
+
+        /// <summary>
+        /// The Playfields reload: drops the cached Destinations.dat of every playfield <paramref name="keep"/> does not hold,
+        /// so its next use reads the file again (through the override folder).
+        /// </summary>
+        public void ForgetAllExcept(IReadOnlySet<int> keep)
+        {
+            ArgumentNullException.ThrowIfNull(keep);
+            lock (_sync)
+            {
+                foreach (int playfieldId in _byPlayfield.Keys.ToArray())
+                {
+                    if (!keep.Contains(playfieldId))
+                        _byPlayfield.Remove(playfieldId);
+                }
             }
         }
 
@@ -60,7 +78,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 if (string.IsNullOrEmpty(_rootPath))
                     return null;
 
-                string path = Path.Combine(
+                string path = GameDataPaths.ResolveFile(
                     _rootPath,
                     GameDataPaths.PlayfieldDestinationsRelativePath(playfieldId));
                 Dictionary<byte, PlayfieldDestination> loaded = TryLoadFromFile(path);

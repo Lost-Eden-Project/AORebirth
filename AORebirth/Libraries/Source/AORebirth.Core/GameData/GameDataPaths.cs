@@ -1,6 +1,7 @@
 namespace AORebirth.Core.GameData
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
 
@@ -200,6 +201,52 @@ namespace AORebirth.Core.GameData
             }
 
             return Path.GetFullPath(Path.Combine(root, relativePath));
+        }
+
+        /// <summary>
+        /// Whether playfield <paramref name="playfieldId"/> has GameData: its Playfields\{id} folder is in the shipped
+        /// <paramref name="root"/> or in the override folder (a new playfield that came in through an override pull).
+        /// </summary>
+        public static bool PlayfieldExists(string root, int playfieldId)
+        {
+            if (string.IsNullOrWhiteSpace(root) || playfieldId <= 0)
+                return false;
+
+            string relative = PlayfieldRelativeDirectory(playfieldId);
+            if (Directory.Exists(Path.Combine(root, relative)))
+                return true;
+
+            string overrideRoot = ResolveOverrideRoot();
+            if (overrideRoot == null)
+                return false;
+            string candidate = Path.GetFullPath(Path.Combine(overrideRoot, relative));
+            return IsUnder(candidate, overrideRoot) && Directory.Exists(candidate);
+        }
+
+        /// <summary>
+        /// Every playfield with GameData, in ascending order: the numeric Playfields\{id} folders of the shipped
+        /// <paramref name="root"/> and of the override folder together.
+        /// </summary>
+        public static IReadOnlyList<int> EnumeratePlayfieldIds(string root)
+        {
+            var ids = new SortedSet<int>();
+            if (!string.IsNullOrWhiteSpace(root))
+                AddPlayfieldIds(Path.Combine(root, PlayfieldsFolderName), ids);
+            string overrideRoot = ResolveOverrideRoot();
+            if (overrideRoot != null)
+                AddPlayfieldIds(Path.Combine(overrideRoot, PlayfieldsFolderName), ids);
+            return new List<int>(ids);
+        }
+
+        private static void AddPlayfieldIds(string playfieldsFolder, SortedSet<int> ids)
+        {
+            if (!Directory.Exists(playfieldsFolder))
+                return;
+            foreach (string directory in Directory.EnumerateDirectories(playfieldsFolder))
+            {
+                if (int.TryParse(Path.GetFileName(directory), NumberStyles.None, CultureInfo.InvariantCulture, out int id) && id > 0)
+                    ids.Add(id);
+            }
         }
 
         private static bool IsUnder(string path, string root)

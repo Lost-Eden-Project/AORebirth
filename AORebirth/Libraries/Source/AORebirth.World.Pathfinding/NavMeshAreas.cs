@@ -33,7 +33,7 @@ namespace AORebirth.World.Pathfinding
         public static IReadOnlyList<PlayfieldWaterEntry> LoadPlayfieldWater(string gameDataRoot, int playfieldId)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
-            string path = Path.Combine(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(playfieldId));
+            string path = GameDataPaths.ResolveFile(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(playfieldId));
             if (!File.Exists(path))
                 return Array.Empty<PlayfieldWaterEntry>();
 

@@ -446,6 +446,9 @@ namespace ZoneEngine_New.Core.GameData
 
             foreach (int playfieldId in cached)
                 ReleasePlayfieldCache(playfieldId);
+            // Destinations.dat is cached apart from the store (DestinationsCatalog): a playfield that came in through the
+            // override folder after its id was first looked up must not keep the empty read.
+            ZoneEngine_New.Core.WorldSimulation.DestinationsCatalog.Instance.ForgetAllExcept(keep);
 
             // Built aside and swapped in whole: playfields being built meanwhile keep reading the current index.
             Dictionary<int, int[]> index = BuildExitProxyIndex();
@@ -604,16 +607,9 @@ namespace ZoneEngine_New.Core.GameData
         private Dictionary<int, int[]> BuildExitProxyIndex()
         {
             Dictionary<int, HashSet<int>> collected = new();
-            if (!Directory.Exists(PlayfieldsPath))
-                return new Dictionary<int, int[]>();
-
-            foreach (string directory in Directory.EnumerateDirectories(PlayfieldsPath))
+            // The shipped playfields and those only in the override folder (a new playfield pulled in) alike.
+            foreach (int sourcePlayfieldId in GameDataPaths.EnumeratePlayfieldIds(RootPath))
             {
-                string name = Path.GetFileName(directory);
-                if (!int.TryParse(name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int sourcePlayfieldId)
-                    || sourcePlayfieldId <= 0)
-                    continue;
-
                 PlayfieldDynels? dynels = ReadPlayfieldDynels(sourcePlayfieldId);
                 ExitProxyDoorCatalog.CollectFromDynels(dynels, collected, GetConfiguredExitProxyDoorInstances);
             }
@@ -1292,7 +1288,7 @@ namespace ZoneEngine_New.Core.GameData
 
         private uint? ReadPlayfieldCharacterAppearanceOverride(int playfieldId)
         {
-            string path = Path.Combine(
+            string path = GameDataPaths.ResolveFile(
                 RootPath,
                 GameDataPaths.PlayfieldCharacterAppearanceRelativePath(playfieldId));
 
@@ -1332,7 +1328,7 @@ namespace ZoneEngine_New.Core.GameData
 
         private int[]? ReadPlayfieldExitProxyDoorInstances(int playfieldId)
         {
-            string path = Path.Combine(
+            string path = GameDataPaths.ResolveFile(
                 RootPath,
                 GameDataPaths.PlayfieldExitProxyDoorsRelativePath(playfieldId));
 
@@ -1435,7 +1431,7 @@ namespace ZoneEngine_New.Core.GameData
                     return _dynelCollision;
 
                 _dynelCollisionLoaded = true;
-                string path = Path.Combine(RootPath, GameDataPaths.DynelCollisionFileName);
+                string path = GameDataPaths.ResolveFile(RootPath, GameDataPaths.DynelCollisionFileName);
                 if (!File.Exists(path))
                 {
                     _logger.Warn("DynelCollision.json not found at " + path + "; doors keep the default trigger cylinder");
@@ -1489,7 +1485,7 @@ namespace ZoneEngine_New.Core.GameData
         /// </summary>
         private int[]? ReadDungeonExitDoors(int playfieldId)
         {
-            string path = Path.Combine(RootPath, GameDataPaths.PlayfieldRoomsRelativePath(playfieldId));
+            string path = GameDataPaths.ResolveFile(RootPath, GameDataPaths.PlayfieldRoomsRelativePath(playfieldId));
             if (!File.Exists(path))
                 return null;
 
@@ -1518,7 +1514,7 @@ namespace ZoneEngine_New.Core.GameData
 
         private PlayfieldMetaData? ReadPlayfieldMetaData(int playfieldId)
         {
-            string metadataPath = Path.Combine(
+            string metadataPath = GameDataPaths.ResolveFile(
                 RootPath,
                 GameDataPaths.PlayfieldMetadataRelativePath(playfieldId));
 
@@ -1572,10 +1568,10 @@ namespace ZoneEngine_New.Core.GameData
         private PlayfieldGeometryData ReadPlayfieldGeometry(int playfieldId)
         {
             PlayfieldWalls? walls = TryDeserializeRdbObject<PlayfieldWalls>(
-                Path.Combine(RootPath, GameDataPaths.PlayfieldWallsRelativePath(playfieldId)));
+                GameDataPaths.ResolveFile(RootPath, GameDataPaths.PlayfieldWallsRelativePath(playfieldId)));
             PlayfieldDynels? dynels = ReadPlayfieldDynels(playfieldId);
             PlayfieldDoors? doors = TryDeserializeRdbObject<PlayfieldDoors>(
-                Path.Combine(RootPath, GameDataPaths.PlayfieldDoorsRelativePath(playfieldId)));
+                GameDataPaths.ResolveFile(RootPath, GameDataPaths.PlayfieldDoorsRelativePath(playfieldId)));
 
             PlayfieldCollisionSet collision = PlayfieldCollisionLoader.Load(RootPath, playfieldId);
 

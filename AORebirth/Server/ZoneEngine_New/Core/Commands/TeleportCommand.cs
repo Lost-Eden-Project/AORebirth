@@ -160,11 +160,9 @@ namespace ZoneEngine_New.Core.Commands
                 return;
             }
 
-            // A quest dungeon has no GameData folder; the one the issuer stands in is still a valid destination.
-            string playfieldDir = Path.Combine(
-                _gameData.RootPath,
-                GameDataPaths.PlayfieldRelativeDirectory(playfieldId));
-            if (!Directory.Exists(playfieldDir) && context.Player.Playfield?.Identity.Instance != playfieldId)
+            // A quest dungeon has no GameData folder; the one the issuer stands in is still a valid destination. A playfield
+            // whose folder is only in the override folder (a new one pulled in) is in GameData.
+            if (!GameDataPaths.PlayfieldExists(_gameData.RootPath, playfieldId) && context.Player.Playfield?.Identity.Instance != playfieldId)
             {
                 GmCommandFeedback.Send(
                     context.Session,

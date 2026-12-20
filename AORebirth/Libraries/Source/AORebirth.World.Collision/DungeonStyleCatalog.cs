@@ -110,9 +110,9 @@ namespace AORebirth.World.Collision
             if (rooms.Count == 0)
                 return false;
 
-            string folder = Path.Combine(gameDataRoot, GameDataPaths.PlayfieldRelativeDirectory(styleId));
-            byte[] gnda = TryReadGreyPng(Path.Combine(folder, "GNDA.png"), meta.Width, meta.Height);
-            byte[] dcga = TryReadGreyPng(Path.Combine(folder, "DCGA.png"), meta.Width, meta.Height);
+            string folder = GameDataPaths.PlayfieldRelativeDirectory(styleId);
+            byte[] gnda = TryReadGreyPng(GameDataPaths.ResolveFile(gameDataRoot, Path.Combine(folder, "GNDA.png")), meta.Width, meta.Height);
+            byte[] dcga = TryReadGreyPng(GameDataPaths.ResolveFile(gameDataRoot, Path.Combine(folder, "DCGA.png")), meta.Width, meta.Height);
             catalog = new DungeonStyleCatalog(
                 styleId,
                 meta,
@@ -128,7 +128,7 @@ namespace AORebirth.World.Collision
         static IReadOnlyDictionary<int, IReadOnlyList<PlayfieldWaterEntry>> ReadRoomWater(string gameDataRoot, int styleId)
         {
             var map = new Dictionary<int, IReadOnlyList<PlayfieldWaterEntry>>();
-            string waterPath = Path.Combine(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(styleId));
+            string waterPath = GameDataPaths.ResolveFile(gameDataRoot, GameDataPaths.PlayfieldWaterRelativePath(styleId));
             if (!File.Exists(waterPath))
                 return map;
 
@@ -160,7 +160,7 @@ namespace AORebirth.World.Collision
         static bool TryReadMetaData(string gameDataRoot, int styleId, out PlayfieldMetaData? meta)
         {
             meta = null;
-            string metadataPath = Path.Combine(
+            string metadataPath = GameDataPaths.ResolveFile(
                 gameDataRoot,
                 GameDataPaths.PlayfieldMetadataRelativePath(styleId));
             if (!File.Exists(metadataPath))
@@ -197,7 +197,7 @@ namespace AORebirth.World.Collision
 
         static IReadOnlyList<StyleRoomTemplate> ReadRooms(string gameDataRoot, int styleId)
         {
-            string roomsPath = Path.Combine(
+            string roomsPath = GameDataPaths.ResolveFile(
                 gameDataRoot,
                 GameDataPaths.PlayfieldRoomsRelativePath(styleId));
             if (File.Exists(roomsPath))
@@ -233,7 +233,7 @@ namespace AORebirth.World.Collision
 
         static IReadOnlyDictionary<int, byte[]> ReadSurfaces(string gameDataRoot, int styleId)
         {
-            string surfacesPath = Path.Combine(
+            string surfacesPath = GameDataPaths.ResolveFile(
                 gameDataRoot,
                 GameDataPaths.PlayfieldSurfacesRelativePath(styleId));
             var map = new Dictionary<int, byte[]>();

@@ -58,7 +58,7 @@ namespace AORebirth.World.Collision
         static bool TryReadRooms(string gameDataRoot, int playfieldId, out PlayfieldRoomsData? rooms)
         {
             rooms = null;
-            string path = Path.Combine(gameDataRoot, GameDataPaths.PlayfieldRoomsRelativePath(playfieldId));
+            string path = GameDataPaths.ResolveFile(gameDataRoot, GameDataPaths.PlayfieldRoomsRelativePath(playfieldId));
             if (!File.Exists(path))
                 return false;
 
