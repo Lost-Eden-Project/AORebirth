@@ -3919,10 +3919,17 @@ namespace ZoneEngine_New.Core.Entities
             return value;
         }
 
+        /// <summary>
+        /// One line per inventory slot on every FullCharacter build (login, zone, reconnect): 30,000 lines per half hour
+        /// of production log, so it is a Zoning-detail debug dump now.
+        /// </summary>
         void LogFullCharacterInventory(FullCharacterMessage message)
         {
+            if (!LogUtil.HasDetail(DebugInfoDetail.Zoning))
+                return;
+
             InventorySlot[] slots = message.InventorySlots ?? [];
-            Logger.Info(
+            Logger.Debug(
                 string.Format(
                     CultureInfo.InvariantCulture,
                     "FullCharacter inventory character={0} count={1}",
@@ -3932,7 +3939,7 @@ namespace ZoneEngine_New.Core.Entities
             for (int i = 0; i < slots.Length; i++)
             {
                 InventorySlot slot = slots[i];
-                Logger.Info(
+                Logger.Debug(
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "FullCharacter item[{0}] placement={1} identity={2}:{3} low={4} high={5} ql={6} count={7} flags={8}",

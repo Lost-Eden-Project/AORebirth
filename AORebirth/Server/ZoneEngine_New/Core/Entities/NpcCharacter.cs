@@ -467,7 +467,35 @@ namespace ZoneEngine_New.Core.Entities
 
         public override InfoPacketMessage BuildInfoPacket()
         {
-            return BuildCharacterInfoPacket(1, InfoPacketType.Monster, string.Empty, string.Empty);
+            int[]? factions = SidedFactions();
+            if (factions == null)
+                return BuildCharacterInfoPacket(1, InfoPacketType.Monster, string.Empty, string.Empty);
+
+            // Retail's sided-mob packet (0x70): level and title level 1, the twelve faction values after the info text.
+            InfoPacketMessage message = BuildCharacterInfoPacket(1, InfoPacketType.SidedMonster, string.Empty, string.Empty);
+            message.Info.ProfessionLevel = 1;
+            message.Info.TitleLevel = 1;
+            message.Info.Factions = factions;
+            return message;
+        }
+
+        /// <summary>
+        /// This monster's twelve faction stats in the info packet's order (ClanSentinels to ClanRedeemed); null when it
+        /// carries none of them, an unsided monster.
+        /// </summary>
+        int[]? SidedFactions()
+        {
+            int[]? factions = null;
+            for (int i = 0; i < 12; i++)
+            {
+                int value = Stats.GetOrZero(CharacterStat.ClanSentinels + i);
+                if (value == 0 || StatCollection.IsUnset(value))
+                    continue;
+                factions ??= new int[12];
+                factions[i] = value;
+            }
+
+            return factions;
         }
 
         /// <summary>

@@ -29,6 +29,12 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>An NPC: the info without the PvP block.</summary>
         Monster = InfoPacket.Unknown1Flag | InfoPacket.NoPvpFlag,
 
+        /// <summary>
+        /// A sided Shadowlands monster (retail 0x70, sent on target and on info): an NPC with its twelve faction stats
+        /// (ClanSentinels to ClanRedeemed) after the info text; level and title level go as 1.
+        /// </summary>
+        SidedMonster = Monster | InfoPacket.FactionsFlag,
+
         /// <summary>A land control tower: an NPC with its tower item (Low, High, QL) listed (Gamecode.dll reader 0x10045f12).</summary>
         Tower = Monster | InfoPacket.ItemsFlag,
 

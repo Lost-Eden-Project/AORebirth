@@ -68,6 +68,9 @@ namespace ZoneEngine_New.Core.Ai
         readonly Dictionary<int, NanoKind> _kinds = new();
         readonly List<Character> _allies = new();
         readonly List<Dynel> _nearby = new();
+        // The friendly targets of one TryCast, filled in place: an iterator here allocated on every idle check of every
+        // NPC with nanos (the largest steady allocator on the production ticks, 2026-12-20).
+        readonly List<Character> _candidates = new();
         readonly Random _random;
         DateTime _nextAttemptUtc;
 
@@ -255,8 +258,10 @@ namespace ZoneEngine_New.Core.Ai
                 // Random pick among nearby NPCs that can take it, so NPCs buff each other.
                 Character? chosen = null;
                 int eligible = 0;
-                foreach (Character candidate in FriendlyCandidates(spell, rules.SupportRange))
+                CollectFriendlyCandidates(spell, rules.SupportRange, _candidates);
+                for (int i = 0; i < _candidates.Count; i++)
                 {
+                    Character candidate = _candidates[i];
                     if (ReferenceEquals(candidate, Npc)
                         || HasNano(candidate, spell) || !NanoRuntime.CanStartCast(Npc, spell, candidate, nowUtc))
                         continue;
@@ -284,8 +289,10 @@ namespace ZoneEngine_New.Core.Ai
             bool mayHealFighters = Npc.Pet != null || InCombat;
             Character? hurt = null;
             int lowest = healBelow;
-            foreach (Character candidate in FriendlyCandidates(spell, rules.SupportRange))
+            CollectFriendlyCandidates(spell, rules.SupportRange, _candidates);
+            for (int i = 0; i < _candidates.Count; i++)
             {
+                Character candidate = _candidates[i];
                 if (ReferenceEquals(candidate, Npc) || (!mayHealFighters && IsInFight(candidate)))
                     continue;
 
@@ -319,27 +326,28 @@ namespace ZoneEngine_New.Core.Ai
         }
 
         /// <summary>
-        /// Self, then living NPCs in range and sight that are not player pets. A pet's friends are its owner and
-        /// the owner's other pets.
+        /// Self, then living NPCs in range and sight that are not player pets, into <paramref name="into"/> (cleared
+        /// first). A pet's friends are its owner and the owner's other pets.
         /// </summary>
-        IEnumerable<Character> FriendlyCandidates(NanoSpell spell, double supportRange)
+        void CollectFriendlyCandidates(NanoSpell spell, double supportRange, List<Character> into)
         {
-            yield return Npc;
+            into.Clear();
+            into.Add(Npc);
 
             if (!CanApplyOnFriendly(spell))
-                yield break;
+                return;
 
             if (Npc.PetOwner is Character owner)
             {
                 if (!owner.IsDead && InRange(spell, owner, supportRange))
-                    yield return owner;
+                    into.Add(owner);
                 foreach (NpcCharacter sibling in owner.OwnedPets.All)
                 {
                     if (!ReferenceEquals(sibling, Npc) && !sibling.IsDead && InRange(spell, sibling, supportRange))
-                        yield return sibling;
+                        into.Add(sibling);
                 }
 
-                yield break;
+                return;
             }
 
             if (_allies.Count == 0)
@@ -365,7 +373,7 @@ namespace ZoneEngine_New.Core.Ai
             {
                 Character ally = _allies[i];
                 if (!ally.IsDead && InRange(spell, ally, supportRange))
-                    yield return ally;
+                    into.Add(ally);
             }
         }
 

@@ -1,0 +1,1 @@
+- Changed: The Crashed Destroyer and the Excavated Tunnel are solo instances: everyone who goes in gets a copy of their own, even in a team.

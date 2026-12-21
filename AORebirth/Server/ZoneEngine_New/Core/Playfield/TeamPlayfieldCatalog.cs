@@ -140,6 +140,12 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         public GameplayLocation? Exit { get; init; }
 
+        /// <summary>
+        /// True: each character enters a copy of their own, in a team or not, and nobody else stays in it (the Crashed
+        /// Destroyer 8080 and the Excavated Tunnel 8070). False: one copy per team, and nobody alone.
+        /// </summary>
+        public bool Solo { get; init; }
+
         [System.Text.Json.Serialization.JsonIgnore]
         public bool IsValid => MaxCopies is >= 1 and <= MaxCopiesLimit && Exit is { IsValid: true };
     }

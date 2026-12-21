@@ -35,8 +35,16 @@ namespace ZoneEngine_New.Core.Entities
             int start = into.Count;
             foreach (Item item in equipment)
             {
-                foreach (ItemSpell spell in SpawnFunctions(item))
+                // The OnWear SpawnItem functions, read in place (see SpawnFunctions): this runs for every corpse.
+                if (!item.SpellList.TryGetValue(EventType.OnWear, out List<ItemSpell>? spells) || spells == null)
+                    continue;
+
+                for (int i = 0; i < spells.Count; i++)
                 {
+                    ItemSpell spell = spells[i];
+                    if (!spell.Is(FunctionType.SpawnItem))
+                        continue;
+
                     if (into.Count - start >= capacity)
                         return;
 

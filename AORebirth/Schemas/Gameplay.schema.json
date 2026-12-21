@@ -554,14 +554,26 @@
     "factions": {
       "type": "object",
       "properties": {
-        "lerpPercent": {
+        "stats": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "gainDistanceDivisor": {
+          "type": "integer"
+        },
+        "gainStandingPercent": {
           "type": "number"
         },
-        "minGainPercent": {
+        "minGain": {
+          "type": "integer"
+        },
+        "lossStandingPercent": {
           "type": "number"
         },
-        "lossPercent": {
-          "type": "number"
+        "minLoss": {
+          "type": "integer"
         },
         "minStanding": {
           "type": "integer"
@@ -571,24 +583,6 @@
         },
         "hostileAt": {
           "type": "integer"
-        },
-        "kills": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "mobStat": {
-                "type": "integer"
-              },
-              "gain": {
-                "type": "integer"
-              },
-              "lose": {
-                "type": "integer"
-              }
-            },
-            "additionalProperties": false
-          }
         },
         "shadowKnowledgeStandings": {
           "type": "object",

@@ -327,6 +327,12 @@ namespace ZoneEngine_New.Core.DebugMcp
                     dynamicAdaptation = GcConfiguration("GCDynamicAdaptationMode"),
                     heapMb = R(gc.HeapSizeBytes / 1048576.0),
                     committedMb = R(gc.TotalCommittedBytes / 1048576.0),
+                    // Live bytes per generation after the last GC (gen0, gen1, gen2, large objects, pinned objects):
+                    // what a 9 GB gen2 is made of needs a heap dump, but its size is what makes every gen0/gen1 pause long.
+                    generationMb = GenerationSizes(gc),
+                    fragmentedMb = R(gc.FragmentedBytes / 1048576.0),
+                    promotedMb = R(gc.PromotedBytes / 1048576.0),
+                    lastGcKind = gc.Generation + (gc.Compacted ? " compacting" : "") + (gc.Concurrent ? " background" : ""),
                     pauseTimePercent = R(gc.PauseTimePercentage),
                     lastPauseMs = R(ProcessSample.LastPauseMs(gc)),
                     totalPauseMs = R(now.GcPause.TotalMilliseconds),
@@ -351,6 +357,19 @@ namespace ZoneEngine_New.Core.DebugMcp
                 },
                 sincePreviousCall = interval
             });
+        }
+
+        static object GenerationSizes(GCMemoryInfo gc)
+        {
+            ReadOnlySpan<GCGenerationInfo> generations = gc.GenerationInfo;
+            return new
+            {
+                gen0 = generations.Length > 0 ? R(generations[0].SizeAfterBytes / 1048576.0) : 0,
+                gen1 = generations.Length > 1 ? R(generations[1].SizeAfterBytes / 1048576.0) : 0,
+                gen2 = generations.Length > 2 ? R(generations[2].SizeAfterBytes / 1048576.0) : 0,
+                loh = generations.Length > 3 ? R(generations[3].SizeAfterBytes / 1048576.0) : 0,
+                poh = generations.Length > 4 ? R(generations[4].SizeAfterBytes / 1048576.0) : 0
+            };
         }
 
         static object ProfilerHeader()

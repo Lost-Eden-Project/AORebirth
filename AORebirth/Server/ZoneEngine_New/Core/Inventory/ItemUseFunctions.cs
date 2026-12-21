@@ -1604,8 +1604,12 @@ namespace ZoneEngine_New.Core.Inventory
                 return true;
 
             isTeamPlayfield = true;
-            if (source.GetService<ZoneEngine_New.Core.Teams.TeamService>() is not { } teams
-                || !teams.TryGetTeamId(player, out int teamId, out _))
+            int teamId = 0;
+            if (rule.Solo)
+                // A solo playfield: the character's own copy, team or no team.
+                teamId = TeamPlayfieldCopies.SoloHolder(player.Identity.Instance);
+            else if (source.GetService<ZoneEngine_New.Core.Teams.TeamService>() is not { } teams
+                || !teams.TryGetTeamId(player, out teamId, out _))
             {
                 LogUtil.Debug(DebugInfoDetail.Network, string.Format(CultureInfo.InvariantCulture,
                     "Team playfield {0} refused character={1}: not in a team", destinationPlayfield, player.Identity.Instance));

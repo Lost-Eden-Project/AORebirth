@@ -11,7 +11,10 @@ namespace ZoneEngine_New.Core.Playfield.Locality
         private const int DefaultVisibilityNeighborLevel = 2;
         private const int DefaultHotNeighborLevel = 1;
         private const int DefaultWarmNeighborLevel = 2;
-        private const int DefaultCellSleepTimeSeconds = 30;
+        // A cell a player left stays awake this long before its spawn points sleep-despawn. At 30 s a roaming player
+        // left a trail of spawn/despawn cycles behind them (Lost Eden 2026-12-20: one playfield cycled 1,150 NPCs in
+        // 25 minutes for one player; every spawn mints its equipment); three minutes keeps the trail standing.
+        private const int DefaultCellSleepTimeSeconds = 180;
         private const int DefaultSpawnRate = 1;
 
         private LocalityPolicy(

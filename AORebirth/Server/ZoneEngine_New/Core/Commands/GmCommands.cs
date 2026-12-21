@@ -400,6 +400,10 @@ namespace ZoneEngine_New.Core.Commands
 
             int gmLevel = access.GmLevel;
             Playfield? issuedOn = player.Playfield;
+            // Every executed command is logged with what it cost the tick it ran on: a 270 ms, 725 MB text command on
+            // Lost Eden (2026-12-20) could not be attributed because nothing recorded which command a GM had run.
+            long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             try
             {
                 using (Modules.StatChangeScope.Begin(AORebirth.Modules.Events.StatChangeReason.Gm,
@@ -408,13 +412,36 @@ namespace ZoneEngine_New.Core.Commands
             }
             catch (Exception exception)
             {
+                LogExecuted(player, command.Name, args, startedAt, allocatedBefore, "failed: " + exception.Message);
                 context.SendUsage(string.Format(CultureInfo.InvariantCulture, "Command failed: {0}", exception.Message));
                 return;
             }
 
+            LogExecuted(player, command.Name, args, startedAt, allocatedBefore, "ok");
+
             // Only a command that ran is audited; a refusal for permission or a throw raises nothing.
             Modules.ModuleHooks.GmCommandUsed(issuedOn, player, command.Name, args, gmLevel, permission, access.Roles,
                 AORebirth.Modules.Events.GmCommandOutcome.Executed);
+        }
+
+        void LogExecuted(Player player, string name, string[] args, long startedAt, long allocatedBefore, string outcome)
+        {
+            if (_logger == null)
+                return;
+
+            double elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+            long allocatedKb = (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore) / 1024;
+            _logger.Info(string.Format(
+                CultureInfo.InvariantCulture,
+                "GM command .{0} {1} by {2} ({3}) on playfield {4}: {5}, {6:F1} ms, {7} KB allocated",
+                name,
+                string.Join(' ', args),
+                player.Name ?? string.Empty,
+                player.Identity.Instance,
+                player.Playfield?.Identity.Instance ?? 0,
+                outcome,
+                elapsedMs,
+                allocatedKb));
         }
     }
 }

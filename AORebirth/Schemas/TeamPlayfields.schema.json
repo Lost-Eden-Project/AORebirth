@@ -47,6 +47,9 @@
               }
             },
             "additionalProperties": false
+          },
+          "Solo": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

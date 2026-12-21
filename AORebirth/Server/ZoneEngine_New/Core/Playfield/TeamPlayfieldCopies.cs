@@ -42,6 +42,12 @@ namespace ZoneEngine_New.Core.Playfield
         static readonly Dictionary<int, Claim> s_byCopy = new();
 
         public static bool IsTeamCopy(int playfieldId) => playfieldId >= First && playfieldId < Cities.CityInsides.FirstPlayfield;
+
+        /// <summary>
+        /// The holder a solo copy (<see cref="TeamPlayfieldRule.Solo"/>) is claimed under: the character, negated, so it
+        /// never equals a team id (always positive) and a character never holds a team's claim or the reverse.
+        /// </summary>
+        public static int SoloHolder(int characterId) => -characterId;
         public static bool TryCreate(int resourcePlayfieldId, int slot, out int copyId)
         {
             copyId = 0;

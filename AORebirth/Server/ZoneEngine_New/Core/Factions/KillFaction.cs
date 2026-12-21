@@ -8,39 +8,55 @@ namespace ZoneEngine_New.Core.Factions
     using ZoneEngine_New.Core.Helpers;
 
     /// <summary>
-    /// Shadowlands kill faction (Gameplay.json factions). Killing an Unredeemed monster raises Faction with The Redeemed
-    /// and lowers Faction with The Unredeemed, and the other way round (client text: "If you kill an Unredeemed monster,
-    /// you need Redeemed faction and vice versa"). The monster's own faction stat is the most standing it can give.
+    /// Shadowlands kill faction (Gameplay.json factions), as retail's sided-mob info packets and recorded kills show it.
+    /// A monster carries a negative value on each faction it belongs to and the same amount, positive, on each opposing
+    /// faction (Guardian of Shadow positive only). A kill raises every standing the monster carries positive toward that
+    /// value and lowers every standing it carries negative: two up and two down on a two-faction monster.
     /// </summary>
     public static class KillFaction
     {
         /// <summary>
-        /// The first <see cref="GameplayFactions.Kills"/> rule whose mob stat <paramref name="victim"/> carries above 0, and
-        /// that value. False for a monster of no faction.
+        /// <paramref name="victim"/>'s value for faction <paramref name="stat"/>: positive for a standing its kill raises
+        /// (the most it raises it to), negative for a faction it belongs to, 0 for neither or unset.
         /// </summary>
-        public static bool TryGetRule(GameplayFactions rules, Character victim, out GameplayFactionKillRule rule, out int mobValue)
+        public static int MobValue(Character victim, int stat)
         {
-            IReadOnlyList<GameplayFactionKillRule> kills = rules.Kills;
-            for (int i = 0; i < kills.Count; i++)
+            int value = victim.Stats.GetOrZero((CharacterStat)stat);
+            return StatCollection.IsUnset(value) ? 0 : value;
+        }
+
+        /// <summary><paramref name="victim"/> carries any of the <see cref="GameplayFactions.Stats"/>: its kill moves a standing.</summary>
+        public static bool IsSided(GameplayFactions rules, Character victim)
+        {
+            IReadOnlyList<int> stats = rules.Stats;
+            for (int i = 0; i < stats.Count; i++)
             {
-                int value = victim.Stats.GetOrZero(kills[i].MobCharacterStat);
-                if (value > 0 && !StatCollection.IsUnset(value))
-                {
-                    rule = kills[i];
-                    mobValue = value;
+                if (MobValue(victim, stats[i]) != 0)
                     return true;
-                }
             }
 
-            rule = null!;
-            mobValue = 0;
+            return false;
+        }
+
+        /// <summary><paramref name="monster"/> belongs to a faction: it carries one of the <see cref="GameplayFactions.Stats"/> negative.</summary>
+        public static bool BelongsToFaction(GameplayFactions rules, Character monster)
+        {
+            IReadOnlyList<int> stats = rules.Stats;
+            for (int i = 0; i < stats.Count; i++)
+            {
+                if (MobValue(monster, stats[i]) < 0)
+                    return true;
+            }
+
             return false;
         }
 
         /// <summary>
-        /// Points one kill adds to <paramref name="standing"/>: <see cref="GameplayFactions.LerpPercent"/> of the distance
-        /// to <paramref name="mobValue"/>, at least <see cref="GameplayFactions.MinGainPercent"/> of the value and 1 point,
-        /// never past the value or <see cref="GameplayFactions.MaxStanding"/>. 0 when the standing is already there.
+        /// Points one kill adds to <paramref name="standing"/> toward <paramref name="mobValue"/>: the distance divided by
+        /// <see cref="GameplayFactions.GainDistanceDivisor"/> (rounded down), but no more than
+        /// <see cref="GameplayFactions.GainStandingPercent"/> of the standing or <see cref="GameplayFactions.MinGain"/>,
+        /// whichever is more; never past <see cref="GameplayFactions.MaxStanding"/>. Repeated kills stop at
+        /// value - (divisor - 1), where the distance divides to 0.
         /// </summary>
         public static int Gain(GameplayFactions rules, int mobValue, int standing)
         {
@@ -48,12 +64,25 @@ namespace ZoneEngine_New.Core.Factions
             if (mobValue <= 0 || distance <= 0)
                 return 0;
 
-            long lerp = (long)Math.Round(distance * rules.LerpPercent / 100, MidpointRounding.AwayFromZero);
-            long floor = (long)Math.Ceiling(mobValue * rules.MinGainPercent / 100);
-            long gain = Math.Max(1, Math.Max(lerp, floor));
-            gain = Math.Min(gain, distance);
+            long byDistance = distance / rules.GainDistanceDivisor;
+            long byStanding = Math.Max(rules.MinGain, (long)Math.Floor(Math.Max(0, standing) * rules.GainStandingPercent / 100));
+            long gain = Math.Min(byDistance, byStanding);
             gain = Math.Min(gain, (long)rules.MaxStanding - standing);
             return gain <= 0 ? 0 : (int)gain;
+        }
+
+        /// <summary>
+        /// Points one kill takes from <paramref name="standing"/> with a faction the monster belongs to:
+        /// <see cref="GameplayFactions.LossStandingPercent"/> of the standing's size (rounded down), at least
+        /// <see cref="GameplayFactions.MinLoss"/>; never below <see cref="GameplayFactions.MinStanding"/>, and a standing
+        /// already under it (set by hand) is not raised.
+        /// </summary>
+        public static int Loss(GameplayFactions rules, int standing)
+        {
+            long size = Math.Abs((long)standing);
+            long loss = Math.Max(rules.MinLoss, (long)Math.Floor(size * rules.LossStandingPercent / 100));
+            loss = Math.Min(loss, (long)standing - rules.MinStanding);
+            return loss <= 0 ? 0 : (int)loss;
         }
 
         /// <summary>
@@ -75,17 +104,22 @@ namespace ZoneEngine_New.Core.Factions
         }
 
         /// <summary>
-        /// <paramref name="monster"/>'s faction (its <see cref="GameplayFactions.Kills"/> rule) attacks <paramref name="player"/>
-        /// on sight: the player's standing with that faction, the rule's mob stat on the player, is at or below
-        /// <see cref="GameplayFactions.HostileAt"/> ("Disliked by" and worse on the client's scale). False for a monster of no faction.
+        /// <paramref name="monster"/> attacks <paramref name="player"/> on sight for faction: the player's standing with a
+        /// faction the monster belongs to is at or below <see cref="GameplayFactions.HostileAt"/> ("Disliked by" and worse on
+        /// the client's scale). False for a monster that belongs to no faction.
         /// </summary>
         public static bool IsHostileTo(GameplayFactions rules, Character monster, Character player)
-            => TryGetRule(rules, monster, out GameplayFactionKillRule rule, out _)
-               && player.Stats.GetOrZero(rule.MobCharacterStat, StatDetail.Base) <= rules.HostileAt;
+        {
+            IReadOnlyList<int> stats = rules.Stats;
+            for (int i = 0; i < stats.Count; i++)
+            {
+                if (MobValue(monster, stats[i]) < 0
+                    && player.Stats.GetOrZero((CharacterStat)stats[i], StatDetail.Base) <= rules.HostileAt)
+                    return true;
+            }
 
-        /// <summary>Points the same kill takes from the lose standing: <see cref="GameplayFactions.LossPercent"/> of <paramref name="gain"/>.</summary>
-        public static int Loss(GameplayFactions rules, int gain)
-            => gain <= 0 ? 0 : (int)Math.Min(int.MaxValue, Math.Round(gain * rules.LossPercent / 100, MidpointRounding.AwayFromZero));
+            return false;
+        }
 
         /// <summary>Index of the highest rank whose Min is at or below <paramref name="standing"/>; -1 below them all.</summary>
         public static int RankIndex(IReadOnlyList<GameplayFactionRank> ranks, int standing)
@@ -97,43 +131,48 @@ namespace ZoneEngine_New.Core.Factions
         }
 
         /// <summary>
-        /// Applies one kill of a <paramref name="rule"/> monster worth <paramref name="mobValue"/> to <paramref name="player"/>:
-        /// the gain, then the loss proportional to it, each with its client line and any rank change.
+        /// Applies one kill of <paramref name="victim"/> to <paramref name="player"/>: every standing the monster carries
+        /// positive gains (<see cref="Gain"/>), then every one it carries negative loses (<see cref="Loss"/>), each with
+        /// its client line and any rank change.
         /// </summary>
-        public static void Apply(Player player, GameplayFactions rules, GameplayFactionKillRule rule, int mobValue)
+        public static void Apply(Player player, GameplayFactions rules, Character victim)
         {
-            int gainBefore = player.Stats.GetOrZero(rule.GainStat, StatDetail.Base);
-            int gain = Gain(rules, mobValue, gainBefore);
-            if (gain <= 0)
+            IReadOnlyList<int> stats = rules.Stats;
+            for (int i = 0; i < stats.Count; i++)
+            {
+                int value = MobValue(victim, stats[i]);
+                if (value > 0)
+                    Move(player, rules, stats[i], Gain(rules, value, Standing(player, stats[i])));
+            }
+
+            for (int i = 0; i < stats.Count; i++)
+            {
+                if (MobValue(victim, stats[i]) < 0)
+                    Move(player, rules, stats[i], -Loss(rules, Standing(player, stats[i])));
+            }
+        }
+
+        static int Standing(Player player, int stat)
+        {
+            int standing = player.Stats.GetOrZero((CharacterStat)stat, StatDetail.Base);
+            return StatCollection.IsUnset(standing) ? 0 : standing;
+        }
+
+        static void Move(Player player, GameplayFactions rules, int stat, int change)
+        {
+            if (change == 0)
                 return;
 
             // Standings go to the player's own client only, not to everyone nearby (no dirty flag, so no broadcast);
             // saving follows the base change.
-            int gainAfter = gainBefore + gain;
-            player.Stats.Set(rule.GainStat, gainAfter, StatDetail.Base);
-            player.SendOwnStat(rule.GainStat, gainAfter);
+            int before = Standing(player, stat);
+            int after = before + change;
+            player.Stats.Set((CharacterStat)stat, after, StatDetail.Base);
+            player.SendOwnStat((CharacterStat)stat, after);
 
-            // A rule without a lose standing (Guardian of Shadow) only goes up.
-            int loseBefore = rule.HasLoss ? player.Stats.GetOrZero(rule.LoseStat, StatDetail.Base) : 0;
-            // A standing already under the floor (set by hand) is not raised by a loss.
-            int loseAfter = rule.HasLoss
-                ? (int)Math.Min(loseBefore, Math.Max(rules.MinStanding, (long)loseBefore - Loss(rules, gain)))
-                : loseBefore;
-            if (loseAfter != loseBefore)
-            {
-                player.Stats.Set(rule.LoseStat, loseAfter, StatDetail.Base);
-                player.SendOwnStat(rule.LoseStat, loseAfter);
-            }
-
-            ClientFeedback.SendFormattedInCategory(player, ClientFeedback.FactionCategoryId, ClientFeedback.FactionGained,
-                FactionName(rule.Gain), gain);
-            TellRankChange(player, rules.Ranks, rule.Gain, gainBefore, gainAfter);
-            if (loseAfter == loseBefore)
-                return;
-
-            ClientFeedback.SendFormattedInCategory(player, ClientFeedback.FactionCategoryId, ClientFeedback.FactionLost,
-                FactionName(rule.Lose), loseBefore - loseAfter);
-            TellRankChange(player, rules.Ranks, rule.Lose, loseBefore, loseAfter);
+            ClientFeedback.SendFormattedInCategory(player, ClientFeedback.FactionCategoryId,
+                change > 0 ? ClientFeedback.FactionGained : ClientFeedback.FactionLost, FactionName(stat), Math.Abs(change));
+            TellRankChange(player, rules.Ranks, stat, before, after);
         }
 
         static ClientFeedback.TextReference FactionName(int stat) => new(ClientFeedback.FactionNameCategoryId, stat);

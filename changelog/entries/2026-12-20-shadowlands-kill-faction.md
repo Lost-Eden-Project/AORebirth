@@ -1,0 +1,3 @@
+- Changed: Shadowlands kills move faction the way they did on retail: a kill raises your standing with the factions opposing the creature's own and lowers your standing with the creature's factions, including Followers, Operators, Devoted and Conservers.
+- Changed: Faction gains slow down as you near what a creature can give, and stop just short of it.
+- Fixed: Targeting a Shadowlands creature shows its faction information.

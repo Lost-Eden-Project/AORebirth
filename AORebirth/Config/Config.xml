@@ -20,7 +20,8 @@
     <VisibilityNeighborLevel>2</VisibilityNeighborLevel>
     <HotNeighborLevel>1</HotNeighborLevel>
     <WarmNeighborLevel>2</WarmNeighborLevel>
-    <CellSleepTime>30</CellSleepTime>
+    <!-- Seconds a cell every player has left stays awake before its spawns sleep-despawn (default 180). -->
+    <CellSleepTime>180</CellSleepTime>
     <!-- Max hash-spawns per awake cell tick (default 1). -->
     <SpawnRate>1</SpawnRate>
   </Locality>

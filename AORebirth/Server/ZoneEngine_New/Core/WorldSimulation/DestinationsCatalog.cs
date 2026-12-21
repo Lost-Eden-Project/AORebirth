@@ -11,7 +11,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
     /// <summary>
     /// Process-wide sparse Destinations maps keyed by playfield id (wall landing lines).
-    /// Loaded lazily from Destinations.dat (raw RDBPlayfield / resource 1000001 payload).
+    /// Loaded lazily from Destinations.dat (raw RDBPlayfield / resource 1000001 payload), which also gives each
+    /// playfield's name.
     /// </summary>
     public sealed class DestinationsCatalog
     {
@@ -19,6 +20,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
         readonly object _sync = new();
         readonly Dictionary<int, Dictionary<byte, PlayfieldDestination>> _byPlayfield = new();
+        // The record's name, "" when the playfield has no file or the record names nothing.
+        readonly Dictionary<int, string> _names = new();
         string? _rootPath;
 
         public void ConfigureRoot(string gameDataRoot)
@@ -28,6 +31,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
             {
                 _rootPath = gameDataRoot;
                 _byPlayfield.Clear();
+                _names.Clear();
             }
         }
 
@@ -45,6 +49,12 @@ namespace ZoneEngine_New.Core.WorldSimulation
                     if (!keep.Contains(playfieldId))
                         _byPlayfield.Remove(playfieldId);
                 }
+
+                foreach (int playfieldId in _names.Keys.ToArray())
+                {
+                    if (!keep.Contains(playfieldId))
+                        _names.Remove(playfieldId);
+                }
             }
         }
 
@@ -59,6 +69,28 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 return false;
 
             return map.TryGetValue(destinationIndex, out destination) && destination != null;
+        }
+
+        /// <summary>
+        /// The playfield's name as its RDBPlayfield record gives it (<c>Omni-1 Trade</c>); null when it has no
+        /// Destinations.dat (a generated dungeon or copy) or the record names nothing.
+        /// </summary>
+        public string? PlayfieldName(int playfieldId)
+        {
+            lock (_sync)
+            {
+                if (!_names.TryGetValue(playfieldId, out string? name))
+                {
+                    if (string.IsNullOrEmpty(_rootPath))
+                        return null;
+
+                    (Dictionary<byte, PlayfieldDestination> loaded, name) = TryLoadFromFile(ResolvePath(playfieldId));
+                    _byPlayfield.TryAdd(playfieldId, loaded);
+                    _names[playfieldId] = name;
+                }
+
+                return name.Length > 0 ? name : null;
+            }
         }
 
         public void Register(int playfieldId, Dictionary<byte, PlayfieldDestination> destinations)
@@ -78,30 +110,33 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 if (string.IsNullOrEmpty(_rootPath))
                     return null;
 
-                string path = GameDataPaths.ResolveFile(
-                    _rootPath,
-                    GameDataPaths.PlayfieldDestinationsRelativePath(playfieldId));
-                Dictionary<byte, PlayfieldDestination> loaded = TryLoadFromFile(path);
+                (Dictionary<byte, PlayfieldDestination> loaded, string name) = TryLoadFromFile(ResolvePath(playfieldId));
                 _byPlayfield[playfieldId] = loaded;
+                _names[playfieldId] = name;
                 return loaded;
             }
         }
 
-        static Dictionary<byte, PlayfieldDestination> TryLoadFromFile(string path)
+        string ResolvePath(int playfieldId)
+            => GameDataPaths.ResolveFile(_rootPath!, GameDataPaths.PlayfieldDestinationsRelativePath(playfieldId));
+
+        static (Dictionary<byte, PlayfieldDestination> Destinations, string Name) TryLoadFromFile(string path)
         {
             var result = new Dictionary<byte, PlayfieldDestination>();
+            string name = string.Empty;
             if (!File.Exists(path))
-                return result;
+                return (result, name);
 
             try
             {
                 byte[] bytes = File.ReadAllBytes(path);
                 if (bytes.Length == 0)
-                    return result;
+                    return (result, name);
 
                 RDBPlayfield? record = DeserializePlayfield(bytes);
+                name = record?.Name?.Trim('\0', ' ') ?? string.Empty;
                 if (record?.Destinations == null)
-                    return result;
+                    return (result, name);
 
                 // AODB 1.0.7+ keys Destinations by DestinationId = (lineIndex << 16) | playfieldId.
                 // Wall borders and LineTeleport look up by that lineIndex (same as AODB 1.0.6
@@ -140,7 +175,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 // Missing/corrupt Destinations.dat → empty map (wall landings fail soft).
             }
 
-            return result;
+            return (result, name);
         }
 
         static RDBPlayfield? DeserializePlayfield(byte[] payload)

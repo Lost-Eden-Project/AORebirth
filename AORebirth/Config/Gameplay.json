@@ -131,17 +131,15 @@
     "topTargetSettleSeconds": 2
   },
   "factions": {
-    "lerpPercent": 5,
-    "minGainPercent": 1,
-    "lossPercent": 100,
+    "stats": [ 566, 567, 568, 569, 570, 571, 572 ],
+    "gainDistanceDivisor": 10,
+    "gainStandingPercent": 15,
+    "minGain": 5,
+    "lossStandingPercent": 5,
+    "minLoss": 5,
     "minStanding": -50000,
     "maxStanding": 50000,
     "hostileAt": -1001,
-    "kills": [
-      { "mobStat": 569, "gain": 572, "lose": 569 },
-      { "mobStat": 572, "gain": 569, "lose": 572 },
-      { "mobStat": 566, "gain": 566 }
-    ],
     "shadowKnowledgeStandings": { "neutral": 566, "clan": 572, "omni": 569 },
     "ranks": [
       { "min": -50000, "raised": "dreaded by", "lowered": "dreaded and hated foe to" },

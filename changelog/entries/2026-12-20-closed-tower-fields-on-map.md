@@ -1,0 +1,1 @@
+- Fixed: Tower fields that are closed no longer show as open fields on the Lost Eden client's maps: the playfield map draws them as ground where no tower can stand, and the planet map leaves them out.

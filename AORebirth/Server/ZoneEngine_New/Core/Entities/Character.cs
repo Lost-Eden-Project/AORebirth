@@ -1327,7 +1327,7 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
-        /// Shadowlands faction (<see cref="Factions.KillFaction"/>) for a monster of a Gameplay.json factions.kills faction:
+        /// Shadowlands faction (<see cref="Factions.KillFaction"/>) for a monster carrying any Gameplay.json factions.stats:
         /// every player with kill credit and their living teammates anywhere on this playfield each move by the full
         /// amount, whatever the monster's level is to them (no grey, team level-share or distance limit). None from pets,
         /// summoned adds or NoXp templates.
@@ -1335,7 +1335,7 @@ namespace ZoneEngine_New.Core.Entities
         void AwardFaction(Playfield playfield, IReadOnlyList<int> present)
         {
             if (IsPlayer || HasNoXpFeature || playfield.GetService<GameplaySettings>()?.Factions is not GameplayFactions rules
-                || !Factions.KillFaction.TryGetRule(rules, this, out GameplayFactionKillRule rule, out int mobValue))
+                || !Factions.KillFaction.IsSided(rules, this))
                 return;
 
             DynelRegistry registry = playfield.GetRequiredService<DynelRegistry>();
@@ -1354,7 +1354,7 @@ namespace ZoneEngine_New.Core.Entities
 
                     using var kill = Modules.StatChangeScope.Default(AORebirth.Modules.Events.StatChangeReason.Kill,
                         KillSource(victim, player, killer));
-                    Factions.KillFaction.Apply(player, rules, rule, mobValue);
+                    Factions.KillFaction.Apply(player, rules, this);
                 }
             }
         }

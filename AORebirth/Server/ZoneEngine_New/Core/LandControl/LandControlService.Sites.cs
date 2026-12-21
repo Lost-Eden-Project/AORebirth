@@ -17,13 +17,15 @@ namespace ZoneEngine_New.Core.LandControl
     /// The planet-wide tower field view for updated clients (<see cref="LandControlSitesMessage"/>): after a client's
     /// hello it is sent every site of its planet (Rubi-Ka or the Shadowlands, by the playfield it stands in), one
     /// playfield per message, with each Control Tower's position, QL, owner, gas and the seconds to the gas's next
-    /// change; after that, each site that changes, alone, whatever playfield the client is in. Every instance builds the
+    /// change; after that, each site that changes, alone, whatever playfield the client is in. A site switched off in
+    /// LandControl.json (Enabled false) is sent closed (<see cref="SiteEntry.DisabledFlag"/>), so the client draws its
+    /// district as ground where nothing may stand and leaves it off the planet map. Every instance builds the
     /// view from its own cache of every site (the database is the authority, <see cref="Sync"/> follows other
     /// instances' changes), so a client sees the whole planet from any zone.
     /// </summary>
     public sealed partial class LandControlService
     {
-        /// <summary>The gas each site was last shown at planet-wide (<see cref="GasCode"/>): a change is sent to every viewer.</summary>
+        /// <summary>What each site was last shown as planet-wide (<see cref="GasCode"/>): a change is sent to every viewer.</summary>
         readonly ConcurrentDictionary<(int, int), int> _siteGasShown = new();
 
         /// <summary>Whether <paramref name="playfieldId"/> is in the Shadowlands, by its metadata (no metadata: Rubi-Ka).</summary>
@@ -63,7 +65,7 @@ namespace ZoneEngine_New.Core.LandControl
             {
                 if (IsShadowlands(playfieldId) != shadowlands)
                     continue;
-                List<SiteEntry> entries = _catalog.SitesOn(playfieldId).Where(s => s.Enabled)
+                List<SiteEntry> entries = _catalog.SitesOn(playfieldId)
                     .Select(s => Entry(s, SiteState(s.PlayfieldId, s.Site), nowUtc, here)).ToList();
                 for (int i = 0; i < entries.Count; i += LandControlSitesMessage.MaxSites)
                     messages.Add(new LandControlSitesMessage
@@ -83,7 +85,8 @@ namespace ZoneEngine_New.Core.LandControl
 
         /// <summary>
         /// One site as the client shows it: its field and position (the Control Tower's while one is planted, else the
-        /// site's centre), and while planted its owner, QL, gas, seconds to the next gas change and flags. The controller's
+        /// site's centre), and while planted its owner, QL, gas, seconds to the next gas change and flags. A closed site
+        /// (Enabled false) is its field and centre with <see cref="SiteEntry.DisabledFlag"/>, whatever it holds. The controller's
         /// SimpleChar is named only on the viewer's own playfield (<paramref name="here"/>, whose towers this instance
         /// runs); elsewhere it is 0:0. On <paramref name="here"/>'s tick.
         /// </summary>
@@ -99,6 +102,11 @@ namespace ZoneEngine_New.Core.LandControl
                 Z = site.CentreZ,
                 SecondsToChange = -1,
             };
+            if (!site.Enabled)
+            {
+                entry.Flags = SiteEntry.DisabledFlag;
+                return entry;
+            }
             if (!state.IsPlanted || state.PlantedAtUtc is not { } planted || state.Controller is not { } controller)
                 return entry;
             entry.X = controller.X;
@@ -123,9 +131,16 @@ namespace ZoneEngine_New.Core.LandControl
             return entry;
         }
 
-        /// <summary>What <see cref="_siteGasShown"/> records for a site: its gas while planted, -1 while not.</summary>
+        /// <summary>
+        /// What <see cref="_siteGasShown"/> records for a site: <see cref="ClosedCode"/> while it is switched off, its gas
+        /// while planted, -1 while not. A LandControl.json reload that closes or opens a site moves the code, so the next
+        /// gas tick sends the site.
+        /// </summary>
         int GasCode(LandControlSite site, LandControlSiteState state, DateTime nowUtc)
-            => state.IsPlanted ? (int)state.GasAt(nowUtc, site.Timing, Rules) : -1;
+            => !site.Enabled ? ClosedCode : state.IsPlanted ? (int)state.GasAt(nowUtc, site.Timing, Rules) : -1;
+
+        /// <summary><see cref="GasCode"/> of a closed site.</summary>
+        const int ClosedCode = -2;
 
         /// <summary>Records every site's gas as shown now, so the first gas tick sends only changes. At start.</summary>
         void PrimeSiteGas()
@@ -135,13 +150,14 @@ namespace ZoneEngine_New.Core.LandControl
                 _siteGasShown[site.Key] = GasCode(site, SiteState(site.PlayfieldId, site.Site), now);
         }
 
-        /// <summary>The gas cycle, planet-wide: every site whose gas changed since it was last shown goes to every viewer of its planet.</summary>
+        /// <summary>
+        /// The gas cycle, planet-wide: every site whose gas (or open or closed state) changed since it was last shown goes to
+        /// every viewer of its planet.
+        /// </summary>
         void SiteGasTick(DateTime nowUtc)
         {
             foreach (LandControlSite site in _catalog.Sites)
             {
-                if (!site.Enabled)
-                    continue;
                 int code = GasCode(site, SiteState(site.PlayfieldId, site.Site), nowUtc);
                 if (_siteGasShown.TryGetValue(site.Key, out int shown) && shown == code)
                     continue;
@@ -150,7 +166,10 @@ namespace ZoneEngine_New.Core.LandControl
             }
         }
 
-        /// <summary>A published site change (planted, lost, terminated, attacked, its shield): the site goes to every viewer of its planet.</summary>
+        /// <summary>
+        /// A published site change (planted, lost, terminated, attacked, its shield): the site goes to every viewer of its
+        /// planet. A closed site shows none of that, so it is not sent again.
+        /// </summary>
         void BroadcastSite(LandControlSiteState state)
         {
             if (!_catalog.TryGetSite(state.PlayfieldId, state.Site, out LandControlSite site) || !site.Enabled)

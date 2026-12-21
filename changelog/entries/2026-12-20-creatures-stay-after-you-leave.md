@@ -1,0 +1,1 @@
+- Changed: creatures in an area you have left stay in the world for a few minutes instead of vanishing after half a minute, so coming back finds the same mobs standing where they were.

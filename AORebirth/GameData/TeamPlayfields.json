@@ -11,6 +11,8 @@
     "6017": { "Note": "Mitaar, Teachers' Chamber, through its door in 6013", "MaxCopies": 255, "Exit": { "Playfield": 6013, "X": 348.0, "Y": 310.9, "Z": 408.1 } },
     "6055": { "Note": "Dust Brigade 2, Inside The Machine (Ground Chief Aune), through its door in 570", "MaxCopies": 255, "Exit": { "Playfield": 570, "X": 2122.492, "Y": 0.426, "Z": 2768.502 } },
     "6061": { "Note": "Ground Chief Vortexx, Engineers' Dugout, through its door in 6013", "MaxCopies": 255, "Exit": { "Playfield": 6013, "X": 523.961, "Y": 310.912, "Z": 306.964 } },
-    "6123": { "Note": "Crashed alien ship, through its door in Sector 7's Unicorn camp", "MaxCopies": 255, "Exit": { "Playfield": 4468, "X": 312.142, "Y": 25.541, "Z": 129.311 } }
+    "6123": { "Note": "Crashed alien ship, through its door in Sector 7's Unicorn camp", "MaxCopies": 255, "Exit": { "Playfield": 4468, "X": 312.142, "Y": 25.541, "Z": 129.311 } },
+    "8070": { "Note": "Excavated Tunnel, through its entrance in 665; one copy per character", "Solo": true, "MaxCopies": 255, "Exit": { "Playfield": 665, "X": 903.859, "Y": 21.202, "Z": 1692.963 } },
+    "8080": { "Note": "Crashed Destroyer, through its entrance in 791; one copy per character", "Solo": true, "MaxCopies": 255, "Exit": { "Playfield": 791, "X": 834.15, "Y": 1.2, "Z": 1520.56 } }
   }
 }

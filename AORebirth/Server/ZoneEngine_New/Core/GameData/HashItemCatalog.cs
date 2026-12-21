@@ -181,8 +181,15 @@ namespace ZoneEngine_New.Core.GameData
         public void CollectSpawns(string hash, List<HashInstance> into, Func<string, string, bool>? canPick)
         {
             ArgumentNullException.ThrowIfNull(into);
-            CollectSpawns(hash, into, new HashSet<string>(StringComparer.Ordinal), canPick);
+            // The visit trail is per thread and empty between calls (every Add has its Remove in a finally): a loot roll
+            // on the playfield tick allocates nothing here.
+            HashSet<string> trail = _trailScratch ??= new HashSet<string>(StringComparer.Ordinal);
+            trail.Clear();
+            CollectSpawns(hash, into, trail, canPick);
         }
+
+        [ThreadStatic]
+        static HashSet<string>? _trailScratch;
 
         /// <summary>
         /// Appends every leaf <see cref="HashInstance"/> reachable from <paramref name="hash"/> to

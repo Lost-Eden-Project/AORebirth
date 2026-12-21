@@ -24,7 +24,11 @@ namespace ZoneEngine_New.Core.Entities
 
         const int CloseActionIdentity = 0x66;
 
-        static readonly Random LootRandom = new();
+        // Every playfield tick rolls loot on its own thread; System.Random is not thread-safe, Random.Shared is.
+        static Random LootRandom => Random.Shared;
+
+        [ThreadStatic]
+        static List<(int LowId, int HighId, int Quality)>? _rowScratch;
 
         int _inventoryHandle;
         bool _wasOpened;
@@ -129,9 +133,14 @@ namespace ZoneEngine_New.Core.Entities
                 return;
 
             int start = into.Count;
-            var spawned = new List<(int LowId, int HighId, int Quality)>();
-            foreach (MobItemTableEntry entry in itemTable)
+            // Per thread, never handed out: a corpse roll on the playfield tick allocates no list of its own.
+            List<(int LowId, int HighId, int Quality)> spawned = _rowScratch ??= new List<(int LowId, int HighId, int Quality)>();
+            if (ReferenceEquals(spawned, into))
+                spawned = new List<(int LowId, int HighId, int Quality)>();
+            spawned.Clear();
+            for (int entryIndex = 0; entryIndex < itemTable.Count; entryIndex++)
             {
+                MobItemTableEntry entry = itemTable[entryIndex];
                 if (entry == null || string.IsNullOrEmpty(entry.Hash) || entry.Repeats <= 0)
                     continue;
 

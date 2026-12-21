@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Core.Commands
     using System.Collections.Generic;
     using System.Globalization;
     using System.Linq;
+    using System.Threading.Tasks;
 
     using AORebirth.Core.GameData;
     using AORebirth.Enums;
@@ -18,12 +19,17 @@ namespace ZoneEngine_New.Core.Commands
     using ZoneEngine_New.Core.Inventory;
     using ZoneEngine_New.Core.Mobs;
     using ZoneEngine_New.Core.Nanos;
+    using ZoneEngine_New.Core.Network;
     using ZoneEngine_New.Core.Playfield;
 
     public sealed class NpcCommand : IGmCommand
     {
         /// <summary>Upper bound for one .npc loot roll simulation.</summary>
-        const int MaxLootRolls = 10000;
+        // 10,000 rolls of a ten-row table ran 270 ms and allocated 725 MB on a Lost Eden playfield tick (2026-12-20).
+        // The roll runs off the tick now, from a snapshot of the corpse's equipment, and stays bounded.
+        const int MaxLootRolls = 1000;
+
+        static readonly TimeSpan ReportWait = TimeSpan.FromSeconds(30);
 
         private readonly IGameData _gameData;
         private readonly IItemTemplateCatalog _items;
@@ -102,7 +108,7 @@ namespace ZoneEngine_New.Core.Commands
                         return;
                     }
 
-                    GmCommandFeedback.SendLines(context.Session, context.Player, SimulateLoot(npc, rolls));
+                    SimulateLootOffTick(context.Player, npc, rolls);
                     return;
                 }
 
@@ -605,19 +611,64 @@ namespace ZoneEngine_New.Core.Commands
         }
 
         /// <summary>
-        /// Rolls the target's loot table <paramref name="rolls"/> times with the corpse's own roll (no items minted)
-        /// and lists each item and quality with its drop count and effective drop rate (drops per corpse).
+        /// Snapshots what the corpse's roll reads (equipment, table, level) on the tick, rolls on a worker thread and
+        /// hands the report back to the GM's playfield tick. The roll only reads shared catalog data and per-thread
+        /// scratch, so it is safe off the tick; the equipment snapshot keeps a despawn or re-equip from racing it.
         /// </summary>
-        IReadOnlyList<string> SimulateLoot(NpcCharacter npc, int rolls)
+        void SimulateLootOffTick(Player gm, NpcCharacter npc, int rolls)
         {
             MobTemplate? template = npc.MobTemplate;
             if (template == null)
-                return ["No mob template on target."];
+            {
+                if (gm.Session is IZoneSession session)
+                    GmCommandFeedback.SendLines(session, gm, ["No mob template on target."]);
+                return;
+            }
 
             string npcName = string.IsNullOrWhiteSpace(template.Name) ? npc.Name ?? "NPC" : template.Name;
             int level = npc.Stats.GetOrOne(CharacterStat.Level);
             int variance = npc.Playfield?.GetService<Configuration.GameplaySettings>()?.Loot.QualityVariancePercent
                 ?? new Configuration.GameplayLoot().QualityVariancePercent;
+            Item[] equipment = npc.Equipment.Content.Values.ToArray();
+            List<MobItemTableEntry>? itemTable = template.ItemTable;
+
+            _ = Task.Run(async () =>
+            {
+                IReadOnlyList<string> lines;
+                try
+                {
+                    lines = SimulateLoot(npcName, equipment, itemTable, level, variance, rolls);
+                }
+                catch (Exception exception)
+                {
+                    lines = ["Loot roll failed: " + exception.Message];
+                }
+
+                DateTime deadline = DateTime.UtcNow + ReportWait;
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (gm.Session is IZoneSession session && session.State == SessionState.InPlay && gm.Playfield is Playfield here)
+                    {
+                        here.DispatchPlayerProjection(gm, () =>
+                        {
+                            if (gm.Session is IZoneSession current)
+                                GmCommandFeedback.SendLines(current, gm, lines);
+                        });
+                        return;
+                    }
+
+                    await Task.Delay(500).ConfigureAwait(false);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Rolls the loot table <paramref name="rolls"/> times with the corpse's own roll (no items minted) and lists
+        /// each item and quality with its drop count and effective drop rate (drops per corpse).
+        /// </summary>
+        IReadOnlyList<string> SimulateLoot(
+            string npcName, Item[] equipment, List<MobItemTableEntry>? itemTable, int level, int variance, int rolls)
+        {
             var drops = new Dictionary<(int LowId, int HighId, int Quality), int>();
             var rolled = new List<(int LowId, int HighId, int Quality)>();
             int emptyCorpses = 0;
@@ -626,8 +677,8 @@ namespace ZoneEngine_New.Core.Commands
             {
                 rolled.Clear();
                 // The corpse's own order: what the equipment spawns first, then the item table into what is left.
-                EquipmentLoot.Roll(npc.Equipment.Content.Values, _minter, Corpse.LootCapacity, variance, rolled);
-                LootableDynel.RollItemTable(template.ItemTable, level, _minter, Corpse.LootCapacity - rolled.Count, variance, rolled);
+                EquipmentLoot.Roll(equipment, _minter, Corpse.LootCapacity, variance, rolled);
+                LootableDynel.RollItemTable(itemTable, level, _minter, Corpse.LootCapacity - rolled.Count, variance, rolled);
                 if (rolled.Count == 0)
                     emptyCorpses++;
                 totalItems += rolled.Count;

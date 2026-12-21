@@ -39,6 +39,15 @@ static class Program
               report gives how much of the fight the mob spent on the owner and the pet, aggro spell lengths and the
               damage split.
 
+          dojo tank <playfield> --at x,z [--mob HASH --mob-level N] [--heal-nano 223299] [--taunt-nano 270786]
+                    [--heal-target lowest|tank|self] [--heal-policy spam|needed] [--tank-damage 0,600] [--tank-hit-every 2]
+                    [--taunt on,off] [--tank-health 30000] [--healer-health 15000] [--level 220] [--skill 3000]
+                    [--init 1200] [--mob-dps 0]
+                    [--healer-range 15] [--fights 3] [--seconds 90] [--verbose]
+              Healer aggro: a doctor heals with the heal nano while an enforcer taunts with the taunt nano (and hits), both
+              cast through the engine's cast completion; reports how much of the fight the mob spent on each, and the
+              threat per heal and per taunt.
+
           dojo run <scenario.json>
               A pull scenario saved as JSON: the pull options by name, e.g.
               { "Playfield": 585, "At": [ 1234, 2345 ], "Pulls": [ "face", "taunt" ], "Trials": 20 }
@@ -64,6 +73,7 @@ static class Program
                 "nano" => Nano(args),
                 "calm" => Calm(args),
                 "aggro" => Aggro(args),
+                "tank" => Tank(args),
                 "pets" => Pets(args),
                 _ => throw new DojoException("Unknown command '" + args[0] + "'.\n" + Usage)
             };
@@ -177,6 +187,47 @@ static class Program
         using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
         options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
         return new AggroSim(world, options).Run();
+    }
+
+    static int Tank(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo tank <playfield> --at x,z ...");
+        static int[] Ints(string text) => text.Split(',', StringSplitOptions.TrimEntries).Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+        static int Int(string text) => int.Parse(text, CultureInfo.InvariantCulture);
+        static double Num(string text) => double.Parse(text, CultureInfo.InvariantCulture);
+        var o = new TankOptions
+        {
+            Playfield = playfield,
+            At = Floats(Option(args, "--at") ?? throw new DojoException("--at x,z is required")),
+            Mob = Option(args, "--mob"),
+            MobLevel = Option(args, "--mob-level") is string ml ? Int(ml) : null,
+            Gameplay = Option(args, "--gameplay"),
+            Verbose = args.Contains("--verbose")
+        };
+        if (Option(args, "--heal-nano") is string hn) o.HealNano = Int(hn);
+        if (Option(args, "--taunt-nano") is string tn) o.TauntNano = Int(tn);
+        if (Option(args, "--heal-target") is string ht) o.HealTarget = ht;
+        if (Option(args, "--heal-policy") is string hp) o.HealPolicy = hp;
+        if (Option(args, "--tank-damage") is string td) o.TankDamage = Ints(td);
+        if (Option(args, "--tank-hit-every") is string te) o.TankHitEvery = Num(te);
+        if (Option(args, "--taunt") is string t) o.Taunt = t.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (Option(args, "--tank-health") is string th) o.TankHealth = Int(th);
+        if (Option(args, "--healer-health") is string hh) o.HealerHealth = Int(hh);
+        if (Option(args, "--level") is string lv) o.Level = Int(lv);
+        if (Option(args, "--skill") is string sk) o.Skill = Int(sk);
+        if (Option(args, "--init") is string ni) o.Init = Int(ni);
+        if (Option(args, "--mob-dps") is string md) o.MobDps = Int(md);
+        if (Option(args, "--healer-range") is string hr) o.HealerRange = (float)Num(hr);
+        if (Option(args, "--fights") is string f) o.Fights = Int(f);
+        if (Option(args, "--seconds") is string s) o.Seconds = Num(s);
+        if (Option(args, "--spacing") is string sp) o.Spacing = (float)Num(sp);
+        if (o.Taunt.Any(value => value is not ("on" or "off")))
+            throw new DojoException("--taunt takes on and/or off.");
+
+        using DojoWorld world = DojoWorld.Open(o.Playfield, o.Gameplay, o.Verbose);
+        o.At = WithFloorHeight(world.Data, o.Playfield, o.At);
+        return new TankSim(world, o).Run();
     }
 
     static int Pull(PullOptions options)

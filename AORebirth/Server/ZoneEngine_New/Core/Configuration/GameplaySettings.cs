@@ -430,25 +430,53 @@ namespace ZoneEngine_New.Core.Configuration
     }
 
     /// <summary>
-    /// The factions section of Gameplay.json: kill faction for the Shadowlands standings (Faction with The Redeemed,
-    /// The Unredeemed, Guardian of Shadow). A monster belongs to a <see cref="Kills"/> rule's faction when its template
-    /// carries that rule's mob stat with a value above 0, that value being the most standing it can give. Each kill moves
-    /// the gain standing <see cref="LerpPercent"/> of the way to the monster's value (at least <see cref="MinGainPercent"/>
-    /// of the value, never past it) and takes <see cref="LossPercent"/> of that gain from the lose standing. A standing
-    /// already at or above the value changes nothing.
-    /// NOTE: the defaults and Gameplay.json values are stand-ins (5% lerp reaches the value in 52 kills from 0), not
-    /// retail's numbers.
+    /// The factions section of Gameplay.json: Shadowlands kill faction, as retail's sided-mob info packets (0x70) and
+    /// recorded kills show it. A monster carries each of its <see cref="Stats"/> with retail's sign: a negative value on
+    /// every faction it belongs to and the same amount, positive, on each of those factions' opposing faction (Followers
+    /// and Devoted, Operators and Conservers, The Unredeemed and The Redeemed); Guardian of Shadow positive only. A kill
+    /// raises every standing the monster carries positive toward that value (<see cref="Gain"/>) and lowers every standing
+    /// it carries negative (<see cref="Loss"/>), each on its own.
     /// </summary>
     public sealed class GameplayFactions
     {
-        /// <summary>Percent of the distance to the monster's value one kill closes.</summary>
-        public double LerpPercent { get; init; } = 5;
+        /// <summary>Faction with Omni-Armed Forces, the first of the client's faction standings.</summary>
+        public const int FirstFactionStat = (int)CharacterStat.OTArmedForces;
 
-        /// <summary>Smallest gain per kill as a percent of the monster's value (never below 1 point), so the last stretch does not crawl.</summary>
-        public double MinGainPercent { get; init; } = 1;
+        /// <summary>Faction with The Redeemed, the last of the client's faction standings.</summary>
+        public const int LastFactionStat = (int)CharacterStat.ClanRedeemed;
 
-        /// <summary>Lose-standing drop as a percent of the gain.</summary>
-        public double LossPercent { get; init; } = 100;
+        /// <summary>
+        /// The faction stats a kill reads on the monster and moves on the player: Guardian of Shadow, Followers, Operators,
+        /// The Unredeemed, Devoted, Conservers and The Redeemed. Empty turns kill faction off.
+        /// </summary>
+        public IReadOnlyList<int> Stats { get; init; } =
+        [
+            (int)CharacterStat.GOS,
+            (int)CharacterStat.OTFollowers,
+            (int)CharacterStat.OTOperator,
+            (int)CharacterStat.OTUnredeemed,
+            (int)CharacterStat.ClanDevoted,
+            (int)CharacterStat.ClanConserver,
+            (int)CharacterStat.ClanRedeemed,
+        ];
+
+        /// <summary>
+        /// A gain is at most the distance from the standing to the monster's value divided by this, rounded down, so
+        /// repeated kills stop at value - (divisor - 1): value - 9 at retail's 10.
+        /// </summary>
+        public int GainDistanceDivisor { get; init; } = 10;
+
+        /// <summary>A gain is also at most this percent of the standing (rounded down), or <see cref="MinGain"/> when that is more.</summary>
+        public double GainStandingPercent { get; init; } = 15;
+
+        /// <summary>The smallest gain a kill short of the stop gives (retail 5), from any standing at or below 0 up.</summary>
+        public int MinGain { get; init; } = 5;
+
+        /// <summary>A loss is this percent of the standing's size (rounded down), or <see cref="MinLoss"/> when that is more.</summary>
+        public double LossStandingPercent { get; init; } = 5;
+
+        /// <summary>The smallest loss a kill takes (retail 5).</summary>
+        public int MinLoss { get; init; } = 5;
 
         /// <summary>Lowest standing a kill loss takes a character to (the client's scale runs -50,000 to 50,000).</summary>
         public int MinStanding { get; init; } = -50000;
@@ -457,23 +485,11 @@ namespace ZoneEngine_New.Core.Configuration
         public int MaxStanding { get; init; } = 50000;
 
         /// <summary>
-        /// A monster of a <see cref="Kills"/> rule's faction attacks on sight a player whose standing with that faction (the
-        /// rule's mob stat on the player) is at or below this, unless it is gray to the player. -1001 is the top of the
-        /// client's "Disliked by" range. A value below <see cref="MinStanding"/> turns it off.
+        /// A monster attacks on sight a player whose standing with any faction it belongs to (a stat it carries negative) is
+        /// at or below this, unless it is gray to the player. -1001 is the top of the client's "Disliked by" range. A value
+        /// below <see cref="MinStanding"/> turns it off.
         /// </summary>
         public int HostileAt { get; init; } = -1001;
-
-        /// <summary>Which standing a monster of each faction raises and which it lowers. Empty turns kill faction off.</summary>
-        public IReadOnlyList<GameplayFactionKillRule> Kills { get; init; } =
-        [
-            new() { MobStat = (int)CharacterStat.OTUnredeemed,
-                Gain = (int)CharacterStat.ClanRedeemed,
-                Lose = (int)CharacterStat.OTUnredeemed },
-            new() { MobStat = (int)CharacterStat.ClanRedeemed,
-                Gain = (int)CharacterStat.OTUnredeemed,
-                Lose = (int)CharacterStat.ClanRedeemed },
-            new() { MobStat = (int)CharacterStat.GOS, Gain = (int)CharacterStat.GOS },
-        ];
 
         /// <summary>
         /// The standing that scales a player's Shadow Knowledge from every Shadowlands kill, by the player's side, whatever
@@ -486,32 +502,31 @@ namespace ZoneEngine_New.Core.Configuration
         /// </summary>
         public IReadOnlyList<GameplayFactionRank> Ranks { get; init; } = [];
 
+        internal static bool IsFactionStat(int stat) => stat >= FirstFactionStat && stat <= LastFactionStat;
+
         internal void Validate(string path)
         {
-            if (!double.IsFinite(LerpPercent) || LerpPercent <= 0 || LerpPercent > 100)
-                throw new InvalidDataException(path + ": factions.lerpPercent must be above 0, up to 100.");
-            if (!double.IsFinite(MinGainPercent) || MinGainPercent < 0 || MinGainPercent > 100)
-                throw new InvalidDataException(path + ": factions.minGainPercent must be 0 to 100.");
-            if (!double.IsFinite(LossPercent) || LossPercent < 0 || LossPercent > 1000)
-                throw new InvalidDataException(path + ": factions.lossPercent must be 0 to 1000.");
+            if (GainDistanceDivisor < 1)
+                throw new InvalidDataException(path + ": factions.gainDistanceDivisor must be 1 or more.");
+            if (!double.IsFinite(GainStandingPercent) || GainStandingPercent < 0 || GainStandingPercent > 100)
+                throw new InvalidDataException(path + ": factions.gainStandingPercent must be 0 to 100.");
+            if (!double.IsFinite(LossStandingPercent) || LossStandingPercent < 0 || LossStandingPercent > 100)
+                throw new InvalidDataException(path + ": factions.lossStandingPercent must be 0 to 100.");
+            if (MinGain < 0 || MinLoss < 0)
+                throw new InvalidDataException(path + ": factions.minGain and minLoss must be 0 or more.");
             if (MinStanding > 0 || MaxStanding < 0 || MinStanding >= MaxStanding)
                 throw new InvalidDataException(path + ": factions.minStanding must be 0 or less and maxStanding 0 or more, min below max.");
             if (HostileAt >= 0)
                 throw new InvalidDataException(path + ": factions.hostileAt must be below 0.");
-            if (Kills == null)
-                throw new InvalidDataException(path + ": factions.kills must be a list (it may be empty).");
-            var mobStats = new HashSet<int>();
-            foreach (GameplayFactionKillRule rule in Kills)
+            if (Stats == null)
+                throw new InvalidDataException(path + ": factions.stats must be a list (it may be empty).");
+            var seen = new HashSet<int>();
+            foreach (int stat in Stats)
             {
-                if (rule == null || !GameplayFactionKillRule.IsFactionStat(rule.MobStat)
-                    || !GameplayFactionKillRule.IsFactionStat(rule.Gain)
-                    || (rule.HasLoss && !GameplayFactionKillRule.IsFactionStat(rule.Lose)))
-                    throw new InvalidDataException(path + ": factions.kills mobStat, gain and lose (0 or omitted for none) must be faction stats ("
-                        + GameplayFactionKillRule.FirstFactionStat + " to " + GameplayFactionKillRule.LastFactionStat + ").");
-                if (rule.Gain == rule.Lose)
-                    throw new InvalidDataException(path + ": factions.kills gain and lose must be different stats (mobStat " + rule.MobStat + ").");
-                if (!mobStats.Add(rule.MobStat))
-                    throw new InvalidDataException(path + ": factions.kills has mobStat " + rule.MobStat + " more than once.");
+                if (!IsFactionStat(stat))
+                    throw new InvalidDataException(path + ": factions.stats must be faction stats (" + FirstFactionStat + " to " + LastFactionStat + ").");
+                if (!seen.Add(stat))
+                    throw new InvalidDataException(path + ": factions.stats has " + stat + " more than once.");
             }
             if (ShadowKnowledgeStandings == null)
                 throw new InvalidDataException(path + ": factions.shadowKnowledgeStandings must be an object.");
@@ -530,35 +545,6 @@ namespace ZoneEngine_New.Core.Configuration
                     throw new InvalidDataException(path + ": factions.ranks must be in rising min order without repeats.");
             }
         }
-    }
-
-    /// <summary>One factions.kills rule: a monster carrying <see cref="MobStat"/> raises <see cref="Gain"/> and lowers <see cref="Lose"/>.</summary>
-    public sealed class GameplayFactionKillRule
-    {
-        /// <summary>Faction with Omni-Armed Forces, the first of the client's faction standings.</summary>
-        public const int FirstFactionStat = (int)CharacterStat.OTArmedForces;
-
-        /// <summary>Faction with The Redeemed, the last of the client's faction standings.</summary>
-        public const int LastFactionStat = (int)CharacterStat.ClanRedeemed;
-
-        /// <summary>The faction stat whose value on a monster's template makes it this faction's (its value the most it gives).</summary>
-        public int MobStat { get; init; }
-
-        /// <summary>The killer's standing the kill raises.</summary>
-        public int Gain { get; init; }
-
-        /// <summary>The killer's standing the kill lowers; 0 (or omitted) for none, as Guardian of Shadow only goes up.</summary>
-        public int Lose { get; init; }
-
-        internal bool HasLoss => Lose != 0;
-
-        internal CharacterStat MobCharacterStat => (CharacterStat)MobStat;
-
-        internal CharacterStat GainStat => (CharacterStat)Gain;
-
-        internal CharacterStat LoseStat => (CharacterStat)Lose;
-
-        internal static bool IsFactionStat(int stat) => stat >= FirstFactionStat && stat <= LastFactionStat;
     }
 
     /// <summary>
@@ -589,9 +575,9 @@ namespace ZoneEngine_New.Core.Configuration
         {
             foreach (int stat in new[] { Neutral, Clan, Omni })
             {
-                if (stat != 0 && !GameplayFactionKillRule.IsFactionStat(stat))
+                if (stat != 0 && !GameplayFactions.IsFactionStat(stat))
                     throw new InvalidDataException(path + ": factions.shadowKnowledgeStandings neutral, clan and omni must be 0 or faction stats ("
-                        + GameplayFactionKillRule.FirstFactionStat + " to " + GameplayFactionKillRule.LastFactionStat + ").");
+                        + GameplayFactions.FirstFactionStat + " to " + GameplayFactions.LastFactionStat + ").");
             }
         }
     }

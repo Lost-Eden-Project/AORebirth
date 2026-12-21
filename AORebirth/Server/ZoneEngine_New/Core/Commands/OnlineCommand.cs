@@ -14,11 +14,15 @@ namespace ZoneEngine_New.Core.Commands
     /// <summary>
     /// <c>.online</c>: every player online, grouped by real profession (not VisualProfession), highest level first.
     /// Open to everyone, so each caller is held to a short cooldown. A caller who may use .tp gets a [TP] link beside
-    /// every other named player that says <c>.tp to &lt;name&gt;</c>.
+    /// every other named player that says <c>.tp to &lt;name&gt;</c>. <c>.online playfield</c> (staff with
+    /// <see cref="PlayfieldPermission"/>) lists everyone, hidden characters included, grouped by the playfield they are in.
     /// </summary>
     public sealed class OnlineCommand : IGmCommand
     {
         static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(5);
+
+        /// <summary>The permission that runs <c>.online playfield</c>.</summary>
+        public const string PlayfieldPermission = "online.playfield";
 
         readonly Lazy<PlayfieldManager> _playfields;
         readonly ZoneEngine_New.Core.World.WorldLink? _world;
@@ -31,25 +35,42 @@ namespace ZoneEngine_New.Core.Commands
             _world = world;
         }
 
-        internal sealed record Entry(string Name, bool Teleportable, int Level, int Profession);
+        internal sealed record Entry(string Name, bool Teleportable, int Level, int Profession, int PlayfieldId = 0);
 
         public string Name => "online";
 
-        public string Usage => ".online";
+        public string Usage => ".online [playfield]";
 
         public GmCommandHelp Help { get; } = new(
             "Lists every player online, grouped by profession, highest level first.",
             [
                 new(".online", "The online list."),
+                new(".online playfield", "Staff: everyone online, hidden characters included, grouped by playfield name."),
             ],
             [
                 new(".online", "Who is on."),
+                new(".online playfield", "Who is where."),
             ],
-            "Open to everyone, with a short cooldown. Callers who may use .tp get a [TP] link beside each player.");
+            "Open to everyone, with a short cooldown. Callers who may use .tp get a [TP] link beside each player. "
+            + "The playfield list needs the " + PlayfieldPermission + " permission.");
 
         public void Execute(GmCommandContext context)
         {
             ArgumentNullException.ThrowIfNull(context);
+
+            bool byPlayfield = false;
+            if (context.Args.Length > 0)
+            {
+                if (context.Args.Length > 1 || !string.Equals(context.Args[0], "playfield", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.SendUsage();
+                    return;
+                }
+
+                if (!context.Require(PlayfieldPermission))
+                    return;
+                byPlayfield = true;
+            }
 
             DateTime nowUtc = DateTime.UtcNow;
             int callerId = context.Player.Identity.Instance;
@@ -64,7 +85,7 @@ namespace ZoneEngine_New.Core.Commands
             bool canTeleport = context.Has(TeleportCommand.Permission);
 
             // Characters hidden with .visibility off are left off the list for players; GMs still see them.
-            bool showHidden = context.Player.IsGm;
+            bool showHidden = byPlayfield || context.Player.IsGm;
 
             if (_world != null)
             {
@@ -85,19 +106,23 @@ namespace ZoneEngine_New.Core.Commands
                             character.Name,
                             canTeleport && character.CharacterId != callerId,
                             character.Level,
-                            character.Profession)).ToList();
+                            character.Profession,
+                            character.PlayfieldId)).ToList();
                     }
                     catch (Exception)
                     {
                         online = LocalEntries(canTeleport, callerId, showHidden);
                     }
 
-                    caller.Playfield?.DispatchPlayerProjection(caller, () => Send(context, online));
+                    // Playfield names are read off the tick, here.
+                    IReadOnlyList<string> pages = Build(online, byPlayfield);
+                    caller.Playfield?.DispatchPlayerProjection(caller,
+                        () => GmCommandFeedback.SendLines(context.Session, context.Player, pages));
                 });
                 return;
             }
 
-            Send(context, LocalEntries(canTeleport, callerId, showHidden));
+            GmCommandFeedback.SendLines(context.Session, context.Player, Build(LocalEntries(canTeleport, callerId, showHidden), byPlayfield));
         }
 
         List<Entry> LocalEntries(bool canTeleport, int callerId, bool showHidden)
@@ -108,13 +133,68 @@ namespace ZoneEngine_New.Core.Commands
                     player.Name!,
                     canTeleport && player.Identity.Instance != callerId,
                     player.Stats.GetOrZero(CharacterStat.Level),
-                    player.Stats.GetOrZero(CharacterStat.Profession)))
+                    player.Stats.GetOrZero(CharacterStat.Profession),
+                    player.Playfield?.Identity.Instance ?? 0))
                 .ToList();
 
-        static void Send(GmCommandContext context, List<Entry> entries)
+        static IReadOnlyList<string> Build(List<Entry> entries, bool byPlayfield)
         {
             string title = string.Format(CultureInfo.InvariantCulture, "Players Online ({0})", entries.Count);
-            GmCommandFeedback.SendLines(context.Session, context.Player, Pages(title, entries));
+            return byPlayfield
+                ? PlayfieldPages(title, entries, ZoneEngine_New.Core.WorldSimulation.DestinationsCatalog.Instance.PlayfieldName)
+                : Pages(title, entries);
+        }
+
+        /// <summary>
+        /// The <c>.online playfield</c> popup link(s): one block per playfield, ordered by name, its players highest level
+        /// first with their profession. <paramref name="playfieldName"/> names a playfield id, null when it has no name.
+        /// </summary>
+        internal static IReadOnlyList<string> PlayfieldPages(string title, IReadOnlyList<Entry> entries, Func<int, string?> playfieldName)
+        {
+            ArgumentNullException.ThrowIfNull(playfieldName);
+            var blocks = new List<string>();
+            foreach (var group in entries
+                .GroupBy(entry => entry.PlayfieldId)
+                .Select(group => (Heading: PlayfieldHeading(group.Key, playfieldName), Players: group))
+                .OrderBy(group => group.Heading, StringComparer.OrdinalIgnoreCase))
+            {
+                var block = new System.Text.StringBuilder();
+                block.Append(DiagAoml.Section(DiagAoml.Safe(group.Heading)))
+                    .Append(' ')
+                    .Append(DiagAoml.Muted("(" + group.Players.Count().ToString(CultureInfo.InvariantCulture) + ")"));
+
+                foreach (var entry in group.Players
+                    .OrderByDescending(entry => entry.Level)
+                    .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    block.Append("<br>")
+                        .Append(DiagAoml.Indent)
+                        .Append(DiagAoml.Name(DiagAoml.Safe(entry.Name)))
+                        .Append("&#160;&#160;")
+                        .Append(DiagAoml.Label("Lvl"))
+                        .Append(' ')
+                        .Append(DiagAoml.Color(LevelColor(entry.Level), entry.Level.ToString(CultureInfo.InvariantCulture)))
+                        .Append("&#160;&#160;")
+                        .Append(DiagAoml.Muted(ProfessionName(entry.Profession)));
+                    if (entry.Teleportable)
+                        block.Append("&#160;&#160;").Append(DiagAoml.Link(".tp to " + DiagAoml.Safe(entry.Name), "[TP]"));
+                }
+
+                blocks.Add(block.ToString());
+            }
+
+            return DiagAoml.Pages(title, header: null, blocks);
+        }
+
+        /// <summary><c>Omni-1 Trade (565)</c>; <c>Playfield 6012</c> when it has no name; <c>Unknown playfield</c> for 0.</summary>
+        static string PlayfieldHeading(int playfieldId, Func<int, string?> playfieldName)
+        {
+            if (playfieldId <= 0)
+                return "Unknown playfield";
+
+            string id = playfieldId.ToString(CultureInfo.InvariantCulture);
+            string? name = playfieldName(playfieldId);
+            return string.IsNullOrWhiteSpace(name) ? "Playfield " + id : name + " (" + id + ")";
         }
 
         /// <summary>The popup link(s) for <paramref name="entries"/>: grouped by profession, highest level first.</summary>

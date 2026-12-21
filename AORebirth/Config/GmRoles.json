@@ -24,7 +24,7 @@
         "command.despawn", "command.diag", "command.features", "command.gametime", "command.get", "command.give",
         "command.npc", "command.playfield", "command.quests", "command.raidship", "command.serverstats", "command.set", "command.spawn",
         "command.staticdungeon", "command.tower", "command.tp", "command.weather",
-        "chat.channel.gm", "chat.channel.any"
+        "online.playfield", "chat.channel.gm", "chat.channel.any"
       ]
     },
     "senior_gm": {
@@ -46,7 +46,7 @@
       "description": "Player support: find and reach players, look up accounts and quests.",
       "gmLevel": 1,
       "permissions": [
-        "command.tp", "command.get", "command.quests",
+        "command.tp", "command.get", "command.quests", "online.playfield",
         "command.account", "account.info", "account.history",
         "chat.channel.gm"
       ]
@@ -55,7 +55,7 @@
       "description": "Moderator: suspensions, announcements and chat oversight; no bans.",
       "gmLevel": 1,
       "permissions": [
-        "command.tp", "command.announce", "command.visibility", "command.ac",
+        "command.tp", "command.announce", "command.visibility", "command.ac", "online.playfield",
         "command.account", "account.info", "account.history", "account.suspend",
         "chat.channel.gm", "chat.channel.any"
       ]

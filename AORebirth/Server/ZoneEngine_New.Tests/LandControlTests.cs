@@ -1113,6 +1113,75 @@ public sealed partial class CityPlotTests
         Assert.AreEqual((0, 0, 0, -1, 2740f, 4260f), (freed.ControllerQl, freed.OrgId, freed.Gas, freed.SecondsToChange, freed.X, freed.Z));
     }
 
+    /// <summary>LandControl.json with the rig's site and the far Rubi-Ka site, each open or closed (Enabled).</summary>
+    static void WriteSites(string root, bool rigSiteOpen, bool farSiteOpen) => File.WriteAllText(Path.Combine(root, GameDataPaths.LandControlFileName),
+        "{\"Enabled\":true,\"Sites\":["
+        + "{\"PlayfieldId\":" + LcPlayfield + ",\"Site\":" + LcSite + ",\"Name\":\"Test Field\",\"District\":\"Test Field\",\"MinLevel\":10,\"MaxLevel\":300,"
+        + "\"CentreX\":100,\"CentreZ\":100,\"Enabled\":" + (rigSiteOpen ? "true" : "false") + "},"
+        + "{\"PlayfieldId\":" + OtherRkPlayfield + ",\"Site\":1,\"Name\":\"Far Field\",\"District\":\"Far Field\",\"MinLevel\":60,\"MaxLevel\":90,"
+        + "\"CentreX\":2740,\"CentreZ\":4260,\"Enabled\":" + (farSiteOpen ? "true" : "false") + "}]}");
+
+    [TestMethod]
+    public void ASiteSwitchedOffIsSentClosedSoTheClientDrawsItsFieldAsNoTowerGround()
+    {
+        // Live bug (Lost Eden, 2026-12-20): 189 sites switched off in LandControl.json were left out of the list, so the
+        // Lost Eden client, which greys a district only for a site sent with DisabledFlag, drew every one as an open field.
+        string root = Path.Combine(Path.GetTempPath(), "lc-closed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            WriteSites(root, rigSiteOpen: true, farSiteOpen: false);
+            var catalog = new LandControlCatalog(root);
+            Assert.AreEqual(0, catalog.LoadProblems.Count, string.Join(" ", catalog.LoadProblems));
+            using var rig = new LandRig(loaded: catalog);
+            rig.Leader.OnClientHello(SessionOf(rig.Leader));
+            SessionOf(rig.Leader).Sent.Clear();
+
+            // The hello list names the closed site, on a playfield with no open site, as closed: its field and centre, no owner.
+            rig.LandControl.SendSites(rig.Leader);
+            LandControlSitesMessage[] sent = SiteMessages(rig.Leader);
+            CollectionAssert.AreEqual(new[] { LcPlayfield, OtherRkPlayfield }, sent.Select(m => m.Playfield).ToArray(), "a playfield of closed sites is still sent");
+            Assert.AreEqual(0, sent[0].Sites.Single().Flags & LostEden.Protocol.Messages.N3Messages.LandControlSite.DisabledFlag, "an open site is not closed");
+            LostEden.Protocol.Messages.N3Messages.LandControlSite closed = sent[1].Sites.Single();
+            Assert.AreEqual(LostEden.Protocol.Messages.N3Messages.LandControlSite.DisabledFlag, closed.Flags);
+            Assert.AreEqual((OtherRkPlayfield * 1000 + 1, "Far Field", 60, 90, 2740f, 4260f), (closed.Id, closed.Name, closed.MinQl, closed.MaxQl, closed.X, closed.Z),
+                "the client matches the name to its district");
+            Assert.AreEqual((0, 0, 0, -1), (closed.ControllerQl, closed.OrgId, closed.Gas, closed.SecondsToChange));
+
+            // A tower state on the closed site (another instance's write) shows nothing and is not sent.
+            SessionOf(rig.Leader).Sent.Clear();
+            rig.Store.Put(PlantedElsewhere(OtherRkPlayfield, DateTime.UtcNow.AddHours(-20), version: 21));
+            rig.LandControl.SyncNow();
+            rig.Settle();
+            rig.LandControl.GasNow();
+            rig.Settle();
+            Assert.AreEqual(0, SiteMessages(rig.Leader).Length, "a closed site's tower state is not sent");
+            rig.LandControl.SendSites(rig.Leader);
+            Assert.AreEqual((LostEden.Protocol.Messages.N3Messages.LandControlSite.DisabledFlag, 0), (SiteMessages(rig.Leader)[1].Sites.Single().Flags,
+                SiteMessages(rig.Leader)[1].Sites.Single().OrgId), "still closed, with no owner");
+
+            // A LandControl.json reload closes the rig's site and opens the far one: the next gas tick sends both, once.
+            WriteSites(root, rigSiteOpen: false, farSiteOpen: true);
+            Assert.IsTrue(catalog.Reload().Ok);
+            SessionOf(rig.Leader).Sent.Clear();
+            rig.LandControl.GasNow();
+            rig.Settle();
+            sent = SiteMessages(rig.Leader);
+            Assert.AreEqual(2, sent.Length, "each site whose state moved is sent");
+            LostEden.Protocol.Messages.N3Messages.LandControlSite nowClosed = sent.Single(m => m.Playfield == LcPlayfield).Sites.Single();
+            Assert.AreEqual(LostEden.Protocol.Messages.N3Messages.LandControlSite.DisabledFlag, nowClosed.Flags);
+            LostEden.Protocol.Messages.N3Messages.LandControlSite opened = sent.Single(m => m.Playfield == OtherRkPlayfield).Sites.Single();
+            Assert.AreEqual((0, 777, "Rivals", 60), (opened.Flags, opened.OrgId, opened.OrgName, opened.ControllerQl), "the opened site shows its tower");
+            rig.LandControl.GasNow();
+            rig.Settle();
+            Assert.AreEqual(2, SiteMessages(rig.Leader).Length, "nothing more once shown");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     static Session SessionOf(Player player) => (Session)player.Session!;
 
     /// <summary>

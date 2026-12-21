@@ -21,6 +21,17 @@ namespace ZoneEngine_New.Core.Inventory
         readonly ConcurrentDictionary<HashInstance, FamilySpan> _familySpans = new(ReferenceEqualityComparer.Instance);
         readonly ConcurrentDictionary<string, int[]> _ladderTiers = new(StringComparer.Ordinal);
 
+        // One loot roll used to allocate a list, a closure and a visit set per table row; a corpse's roll runs on the
+        // playfield tick, and the production zone minted several thousand rolls a minute. The pick predicate is one
+        // delegate per minter reading the calling thread's window, and the instance list is per thread.
+        readonly Func<string, string, bool> _canPickInWindow;
+
+        [ThreadStatic]
+        static PickWindow _pickWindow;
+
+        [ThreadStatic]
+        static List<HashInstance>? _rollScratch;
+
         public HashItemMinter(IGameData gameData, IItemTemplateCatalog catalog, IItemBuilder items)
         {
             ArgumentNullException.ThrowIfNull(gameData);
@@ -29,6 +40,14 @@ namespace ZoneEngine_New.Core.Inventory
             _gameData = gameData;
             _catalog = catalog;
             _items = items;
+            _canPickInWindow = CanPickInWindow;
+        }
+
+        struct PickWindow
+        {
+            public int Min;
+            public int Max;
+            public bool IgnoreLevel;
         }
 
         /// <summary>
@@ -441,9 +460,19 @@ namespace ZoneEngine_New.Core.Inventory
             int roll = Math.Clamp(rolledQuality, min, max);
 
             // A random category pick only lands on families the window can drop.
-            var instances = new List<HashInstance>();
-            _gameData.CollectHashSpawns(
-                hash, instances, (parent, child) => ignoreLevel || CanPick(parent, child, min, max));
+            List<HashInstance> instances = _rollScratch ??= new List<HashInstance>();
+            instances.Clear();
+            PickWindow outer = _pickWindow;
+            _pickWindow = new PickWindow { Min = min, Max = max, IgnoreLevel = ignoreLevel };
+            try
+            {
+                _gameData.CollectHashSpawns(hash, instances, _canPickInWindow);
+            }
+            finally
+            {
+                _pickWindow = outer;
+            }
+
             for (int i = 0; i < instances.Count; i++)
             {
                 // A leaf listed directly is not filtered by the pick above.
@@ -454,6 +483,14 @@ namespace ZoneEngine_New.Core.Inventory
                 if (TryRollIdsFor(instances[i], Math.Clamp(roll, span.Min, span.Max), out int lowId, out int highId, out int quality))
                     into.Add((lowId, highId, quality));
             }
+
+            instances.Clear();
+        }
+
+        bool CanPickInWindow(string parent, string child)
+        {
+            PickWindow window = _pickWindow;
+            return window.IgnoreLevel || CanPick(parent, child, window.Min, window.Max);
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.Inventory
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Globalization;
 
@@ -8,14 +9,24 @@ namespace ZoneEngine_New.Core.Inventory
 
     using LostEden.Protocol.GameData;
 
+    using Utility;
+
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Logging;
 
     public sealed class ItemBuilder : IItemBuilder
     {
+        /// <summary>
+        /// Effective definitions are shared by every item of the same (low, high, QL): the catalog is read-only after
+        /// load and nothing writes to an item's definition except a stored stats blob, which gets its own copy. More
+        /// distinct tuples than this and the cache starts over (a bounded memory ceiling, not an LRU).
+        /// </summary>
+        private const int MaxCachedDefinitions = 50_000;
+
         private readonly IItemTemplateCatalog _catalog;
         private readonly IItemInstanceIdAllocator? _ids;
         private readonly IZoneLogger _logger;
+        private readonly ConcurrentDictionary<(int LowId, int HighId, int Quality), CachedDefinition> _definitions = new();
 
         public ItemBuilder(IItemTemplateCatalog catalog, IZoneLogger logger)
         {
@@ -42,7 +53,12 @@ namespace ZoneEngine_New.Core.Inventory
             byte[]? statsBlob = null)
         {
             ItemTemplate definition = CreateTemplate(lowId, highId, quality);
-            ApplyStatsBlob(definition, statsBlob);
+            if (statsBlob != null && statsBlob.Length >= 8)
+            {
+                // A stored item's own stats never touch the shared definition.
+                definition = DeepCopy(definition, definition.Quality);
+                ApplyStatsBlob(definition, statsBlob);
+            }
 
             int clampedQuality = definition.Quality;
 
@@ -70,19 +86,25 @@ namespace ZoneEngine_New.Core.Inventory
                 Definition = definition
             };
             item.ApplyContainerIdentityIfBag();
-            _logger.Info(
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Item created name={0} low={1} high={2} ql={3} itemType={4} dynelType={5} statItemType={6} identity={7}:{8}",
-                    item.Name,
-                    item.LowId,
-                    item.HighId,
-                    item.Quality,
-                    definition.ItemType,
-                    definition.DynelType,
-                    item.GetStat(CharacterStat.ItemType),
-                    item.Identity.Type,
-                    item.Identity.Instance));
+            // One line per minted item was a third of the production log (every NPC spawn mints its equipment);
+            // it is a Memory-detail debug line now.
+            if (LogUtil.HasDetail(DebugInfoDetail.Memory))
+            {
+                _logger.Debug(
+                    string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Item created name={0} low={1} high={2} ql={3} itemType={4} dynelType={5} statItemType={6} identity={7}:{8}",
+                        item.Name,
+                        item.LowId,
+                        item.HighId,
+                        item.Quality,
+                        definition.ItemType,
+                        definition.DynelType,
+                        item.GetStat(CharacterStat.ItemType),
+                        item.Identity.Type,
+                        item.Identity.Instance));
+            }
+
             return item;
         }
 
@@ -113,16 +135,39 @@ namespace ZoneEngine_New.Core.Inventory
             };
         }
 
+        /// <summary>
+        /// The effective definition of (<paramref name="lowId"/>, <paramref name="highId"/>) at <paramref name="quality"/>,
+        /// shared with every other item of that tuple: callers read it and never write to it. A catalog reload swaps the
+        /// template objects, which the cache notices on the next lookup (the entry remembers what it was built from).
+        /// </summary>
         public ItemTemplate CreateTemplate(int lowId, int highId, int quality)
         {
-            ItemTemplate low = ResolveTemplate(lowId);
-            ItemTemplate high = highId == lowId || !_catalog.TryGet(highId, out ItemTemplate? highTemplate)
-                ? low
-                : highTemplate!;
+            _catalog.TryGet(lowId, out ItemTemplate? catalogLow);
+            ItemTemplate? catalogHigh = null;
+            if (highId != lowId)
+                _catalog.TryGet(highId, out catalogHigh);
 
+            (int, int, int) key = (lowId, highId, quality);
+            if (_definitions.TryGetValue(key, out CachedDefinition cached)
+                && ReferenceEquals(cached.Low, catalogLow)
+                && ReferenceEquals(cached.High, catalogHigh))
+                return cached.Definition;
+
+            ItemTemplate low = catalogLow ?? UnknownTemplate(lowId);
+            ItemTemplate high = highId == lowId || catalogHigh == null ? low : catalogHigh;
             int clampedQuality = ClampQuality(quality, low.Quality, high.Quality);
-            return BuildEffectiveDefinition(low, high, clampedQuality);
+            ItemTemplate definition = BuildEffectiveDefinition(low, high, clampedQuality);
+
+            if (_definitions.Count >= MaxCachedDefinitions)
+                _definitions.Clear();
+            _definitions[key] = new CachedDefinition(catalogLow, catalogHigh, definition);
+            return definition;
         }
+
+        /// <summary>How many effective definitions are cached right now (diagnostics).</summary>
+        public int CachedDefinitionCount => _definitions.Count;
+
+        private readonly record struct CachedDefinition(ItemTemplate? Low, ItemTemplate? High, ItemTemplate Definition);
 
         public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item)
         {
@@ -168,18 +213,13 @@ namespace ZoneEngine_New.Core.Inventory
             }
         }
 
-        private ItemTemplate ResolveTemplate(int aoid)
-        {
-            if (_catalog.TryGet(aoid, out ItemTemplate? template))
-                return template!;
-
-            return new ItemTemplate
+        private static ItemTemplate UnknownTemplate(int aoid)
+            => new()
             {
                 Id = aoid,
                 Name = string.Format(CultureInfo.InvariantCulture, "Unknown {0}", aoid),
                 Quality = 1
             };
-        }
 
         private static int ClampQuality(int quality, int lowQl, int highQl)
         {

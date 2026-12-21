@@ -66,7 +66,7 @@ namespace ZoneEngine_New.Core.Playfield
                 Player player = players[i];
                 int character = player.Identity.Instance;
                 if (!ReferenceEquals(player.Playfield, playfield) || player.Session is not { IsTransferring: false }
-                    || player.IsGm || player.IsDead || Belongs(player, teams, id, isCopy, nowUtc))
+                    || player.IsGm || player.IsDead || Belongs(player, teams, id, isCopy, rule.Solo, nowUtc))
                 {
                     s_out.TryRemove(character, out _);
                     continue;
@@ -92,8 +92,20 @@ namespace ZoneEngine_New.Core.Playfield
         /// here (built again by a login after a restart) is adopted by the first member's team that holds no other.
         /// </summary>
         public static bool Belongs(Player player, TeamService? teams, int playfieldId, bool isCopy, DateTime nowUtc)
+            => Belongs(player, teams, playfieldId, isCopy, solo: false, nowUtc);
+
+        /// <summary>
+        /// <see cref="Belongs(Player, TeamService?, int, bool, DateTime)"/>; in a solo copy (<paramref name="solo"/>) only
+        /// the character holding it belongs, and a copy nobody holds is adopted by the first character holding no other.
+        /// </summary>
+        public static bool Belongs(Player player, TeamService? teams, int playfieldId, bool isCopy, bool solo, DateTime nowUtc)
         {
-            if (!isCopy || teams == null || !teams.TryGetTeamId(player, out int teamId, out _))
+            if (!isCopy)
+                return false;
+            int teamId;
+            if (solo)
+                teamId = TeamPlayfieldCopies.SoloHolder(player.Identity.Instance);
+            else if (teams == null || !teams.TryGetTeamId(player, out teamId, out _))
                 return false;
             int holder = TeamPlayfieldCopies.HolderOf(playfieldId);
             return holder == teamId || (holder == 0 && TeamPlayfieldCopies.TryAdopt(teamId, playfieldId, nowUtc));

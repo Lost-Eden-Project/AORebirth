@@ -1363,11 +1363,11 @@ namespace ZoneEngine_New.Core.Ai
             CallForHelp(player.Identity, ZoneEngine_New.Core.Configuration.SocialCall.Proximity);
         }
 
-        /// <summary>Gameplay.json factions when this NPC belongs to a kill rule's faction; null otherwise.</summary>
+        /// <summary>Gameplay.json factions when this NPC belongs to a faction (carries a factions.stats negative); null otherwise.</summary>
         ZoneEngine_New.Core.Configuration.GameplayFactions? KillFactionRules()
         {
             var rules = Npc.Playfield?.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.Factions;
-            return rules != null && ZoneEngine_New.Core.Factions.KillFaction.TryGetRule(rules, Npc, out _, out _) ? rules : null;
+            return rules != null && ZoneEngine_New.Core.Factions.KillFaction.BelongsToFaction(rules, Npc) ? rules : null;
         }
 
         /// <summary>This NPC's faction dislikes <paramref name="player"/> enough to attack on sight (factions.hostileAt).</summary>
