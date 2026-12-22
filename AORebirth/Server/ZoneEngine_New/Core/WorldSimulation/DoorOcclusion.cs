@@ -63,6 +63,9 @@ namespace ZoneEngine_New.Core.WorldSimulation
         readonly float _touchCenterY;
         double _sinceTouch;
 
+        /// <summary>Playfield seconds ticked, for <see cref="Blocker.LastPassable"/>.</summary>
+        double _clock;
+
         public DoorOcclusion(float playerRadius, float playerCenterY)
         {
             _touchRadius = playerRadius;
@@ -70,6 +73,9 @@ namespace ZoneEngine_New.Core.WorldSimulation
         }
 
         public int Count => _blockers.Count;
+
+        /// <summary>A generated dungeon's doors, each between two known rooms.</summary>
+        public bool HasRoomDoors => _roomDoors.Count > 0;
 
         /// <summary>Raised when a door changes state, so cached sight lines through it are dropped.</summary>
         public event Action? Changed;
@@ -108,6 +114,78 @@ namespace ZoneEngine_New.Core.WorldSimulation
             Dictionary<int, int> groups = OpenRoomGroups(links);
             return groups.TryGetValue(roomA, out int groupA) && groups.TryGetValue(roomB, out int groupB) && groupA != groupB;
         }
+
+        /// <summary>
+        /// Seconds a doorway that could be walked through a moment ago still counts as passable for a client's reported
+        /// position. A running client reports only about every 5 s, so it may have gone through before the door locked.
+        /// </summary>
+        const double PassedBeforeLockSeconds = 8;
+
+        /// <summary>How two rooms are joined for a character on foot.</summary>
+        public enum RoomPassage
+        {
+            /// <summary>A way of doorways that are not locked shut joins them, or nothing is known to say otherwise.</summary>
+            Open,
+
+            /// <summary>Every way between them goes through a locked, closed door.</summary>
+            Locked,
+
+            /// <summary>No doorways join them at all: only the server's lifts could.</summary>
+            None
+        }
+
+        /// <summary>
+        /// Whether someone in <paramref name="roomA"/> could have walked to <paramref name="roomB"/>. Asked only when a
+        /// player changes room, so it walks the room links afresh each time.
+        /// </summary>
+        public RoomPassage PassageBetween(int roomA, int roomB, IReadOnlyDictionary<int, IReadOnlyList<int>> links)
+        {
+            ArgumentNullException.ThrowIfNull(links);
+            if (roomA == roomB || _roomDoors.Count == 0 || Joined(roomA, roomB, links, lockedToo: false))
+                return RoomPassage.Open;
+            return Joined(roomA, roomB, links, lockedToo: true) ? RoomPassage.Locked : RoomPassage.None;
+        }
+
+        bool Joined(int roomA, int roomB, IReadOnlyDictionary<int, IReadOnlyList<int>> links, bool lockedToo)
+        {
+            var seen = new HashSet<int> { roomA };
+            var reached = new List<int> { roomA };
+            for (int i = 0; i < reached.Count; i++)
+            {
+                if (!links.TryGetValue(reached[i], out IReadOnlyList<int>? linked))
+                    continue;
+                for (int j = 0; j < linked.Count; j++)
+                {
+                    int next = linked[j];
+                    if (seen.Contains(next) || (!lockedToo && !DoorwayPassable(reached[i], next)))
+                        continue;
+                    if (next == roomB)
+                        return true;
+                    seen.Add(next);
+                    reached.Add(next);
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Some doorway between the two rooms is not locked shut (or none of them has a quest door in it).</summary>
+        bool DoorwayPassable(int roomA, int roomB)
+        {
+            if (!_roomDoors.TryGetValue(RoomPair(roomA, roomB), out List<Blocker>? doors))
+                return true;
+            foreach (Blocker door in doors)
+            {
+                if (!IsShutForGood(door))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Locked and closed, and not merely since a moment ago.</summary>
+        bool IsShutForGood(Blocker door)
+            => door.IsLocked && !door.IsOpen && _clock - door.LastPassable > PassedBeforeLockSeconds;
 
         Dictionary<int, int> OpenRoomGroups(IReadOnlyDictionary<int, IReadOnlyList<int>> links)
         {
@@ -364,14 +442,15 @@ namespace ZoneEngine_New.Core.WorldSimulation
         /// <summary>
         /// True when one movement step from <paramref name="from"/> to <paramref name="to"/> (feet) goes through a locked,
         /// closed door, judged as a walked route is (<see cref="BlocksRoute"/>). Every moving character asks this every
-        /// step, so the cheap panel bounds test runs before the door's state is read.
+        /// step, so the cheap panel bounds test runs before the door's state is read. <paramref name="forgiveJustLocked"/>:
+        /// a door that could be walked through a moment ago does not count (<see cref="PassedBeforeLockSeconds"/>).
         /// </summary>
-        public bool BlocksStep(System.Numerics.Vector3 from, System.Numerics.Vector3 to)
+        public bool BlocksStep(System.Numerics.Vector3 from, System.Numerics.Vector3 to, bool forgiveJustLocked = false)
         {
             foreach (Blocker d in _blockers)
             {
                 if (Crosses(d, from.X, from.Y + PassageLift, from.Z, to.X, to.Y + PassageLift, to.Z, PassageSideMargin)
-                    && d.IsLocked && !d.IsOpen)
+                    && (forgiveJustLocked ? IsShutForGood(d) : d.IsLocked && !d.IsOpen))
                     return true;
             }
 
@@ -410,6 +489,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
         public void Tick(PlayfieldType playfield, double deltaTime)
         {
             _sinceTouch += deltaTime;
+            _clock += deltaTime;
             if (_sinceTouch < TouchIntervalSeconds || _blockers.Count == 0)
                 return;
             _sinceTouch = 0;
@@ -429,6 +509,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 if (d.IsLocked && !d.IsOpen)
                     continue;
 
+                d.LastPassable = _clock;
                 bool touched = IsTouched(locality, d, shared, out bool sendOpen, out bool sendClose);
                 if (touched && !d.IsOpen)
                 {
@@ -592,6 +673,9 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
             public bool IsLocked => _door?.IsLocked ?? (StaticEntity is { } door
                 ? (door.Stats.GetOrZero(CharacterStat.Flags) & Door.LockedFlag) != 0 : _locked);
+
+            /// <summary><see cref="_clock"/> when the door was last seen open or unlocked.</summary>
+            public double LastPassable { get; set; } = double.NegativeInfinity;
 
             /// <summary>A character was in contact at the last check.</summary>
             public bool Touched { get; set; }

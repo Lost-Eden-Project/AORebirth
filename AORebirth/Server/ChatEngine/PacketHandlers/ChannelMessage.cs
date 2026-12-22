@@ -37,6 +37,7 @@ namespace ChatEngine.PacketHandlers
     using System.Text;
 
     using AORebirth.ChatModules.Moderation;
+    using AORebirth.Core.Text;
 
     using ChatEngine.Channels;
     using ChatEngine.CoreClient;
@@ -81,6 +82,11 @@ namespace ChatEngine.PacketHandlers
             reader.ReadUInt16();
             reader.ReadByte();
             string text = reader.ReadString();
+            if (text.Length > PlayerText.MaxLineLength)
+            {
+                return;
+            }
+
             string channelName = channel.ChannelName;
             string logSender = client.Character.characterName;
             ChatModuleHost modules = client.ChatServer().Modules;
@@ -119,15 +125,23 @@ namespace ChatEngine.PacketHandlers
                     return;
                 }
 
-                string shown = text;
+                // EXPLOIT guard: a link in the line must not be able to run a command on the reader's client.
+                string shown = PlayerText.Line(filtered.Replaced ? filtered.Text : text, client.IsBot);
                 if (filtered.Replaced)
                 {
-                    shown = filtered.Text;
-                    packet = ReplaceText(packet, shown);
                     logSender += " [filtered by " + filtered.ReplacedBy + "]";
                 }
 
+                if (!string.Equals(shown, text, StringComparison.Ordinal))
+                {
+                    packet = ReplaceText(packet, shown);
+                }
+
                 byte[] newpacket = InsertSender(packet, senderId, ChatLineFlags.IsGm(client));
+                if (newpacket == null)
+                {
+                    return;
+                }
 
                 foreach (Client recipient in client.ChatServer().ConnectedClients.Values)
                 {
@@ -204,7 +218,9 @@ namespace ChatEngine.PacketHandlers
         /// The client's channel packet (type, length, channel type, channel id, text S, block S) relayed with the sender
         /// id after the channel id and a server-made block: the sender's macro entries kept, its line-flags entries
         /// dropped, and the GM entry 02 01 appended for a GM (<see cref="ChatLineFlags.SanitizeBlock"/>). A packet whose
-        /// text or block does not fit its length is relayed with an empty block.
+        /// text or block does not fit its length is relayed with an empty block. Null when the result would not fit the
+        /// packet's 16-bit length: a wrapped length put every reader's stream off its frame boundaries, and what followed
+        /// was read as packets the sender had written.
         /// </summary>
         internal static byte[] InsertSender(byte[] packet, byte[] senderId, bool gm)
         {
@@ -221,6 +237,11 @@ namespace ChatEngine.PacketHandlers
                     if (blockLengthOffset + 2 + blockLength <= packet.Length)
                         block = ChatLineFlags.SanitizeBlock(packet, blockLengthOffset + 2, blockLength, gm);
                 }
+            }
+
+            if (textEnd + senderId.Length + 2 + block.Length - 4 > ushort.MaxValue)
+            {
+                return null;
             }
 
             byte[] newpacket = new byte[textEnd + senderId.Length + 2 + block.Length];

@@ -476,7 +476,7 @@ namespace ZoneEngine_New.Core.Inventory
                 IdentityType.ArmorPage => player.Inventory.Armor,
                 IdentityType.ImplantPage => player.Inventory.Implant,
                 IdentityType.SocialPage => player.Inventory.Social,
-                IdentityType.BankByRef when player.Inventory.Bank.IsHydrated => player.Inventory.Bank,
+                IdentityType.BankByRef when BankAccess.Require(player) => player.Inventory.Bank,
                 IdentityType.OverflowWindow => player.Inventory.Overflow,
                 _ => null!
             };
@@ -525,7 +525,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (target.Instance != player.Identity.Instance)
                 return false;
 
-            if (!player.Inventory.Bank.IsHydrated)
+            if (!BankAccess.Require(player))
                 return false;
 
             destPage = player.Inventory.Bank;
@@ -659,7 +659,7 @@ namespace ZoneEngine_New.Core.Inventory
                 IdentityType.ImplantPage => player.Inventory.Implant,
                 IdentityType.SocialPage => player.Inventory.Social,
                 IdentityType.OverflowWindow => player.Inventory.Overflow,
-                IdentityType.BankByRef => player.Inventory.Bank,
+                IdentityType.BankByRef when BankAccess.Require(player) => player.Inventory.Bank,
                 _ => null!
             };
 
@@ -678,7 +678,8 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// The loot this player has open under <paramref name="handle"/>, a handle from their own pool (shared with their
-        /// bags, so it cannot also name a bag). Loot they closed, that despawned, or that someone else now has open is null.
+        /// bags, so it cannot also name a bag). Loot they closed, moved away from, that despawned, or that someone else now has
+        /// open is null.
         /// </summary>
         internal static LootableDynel? FindOpenLootByHandle(Player player, int handle)
         {
@@ -689,7 +690,8 @@ namespace ZoneEngine_New.Core.Inventory
             if (registry == null || !registry.TryGet(lootIdentity, out Dynel? dynel)
                 || dynel is not LootableDynel lootable
                 || lootable.OpenerIdentity != player.Identity
-                || lootable.InventoryHandle != handle)
+                || lootable.InventoryHandle != handle
+                || !lootable.IsInLootReach(player))
                 return null;
             return lootable;
         }

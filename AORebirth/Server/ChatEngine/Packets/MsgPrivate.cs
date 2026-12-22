@@ -10,6 +10,8 @@ namespace ChatEngine.Packets
 {
     using System;
 
+    using AORebirth.Core.Text;
+
     using ChatEngine.CoreClient;
 
     /// <summary>
@@ -99,13 +101,31 @@ namespace ChatEngine.Packets
                     return null;
                 }
 
-                for (int i = start; i < position; i++)
+                int strings = start + 1 + (tag == 0 ? 12 : 2);
+                for (int i = start; i < strings; i++)
                 {
                     kept.Add(block[i]);
                 }
+
+                AddCleanString(block, ref strings, kept);
+                AddCleanString(block, ref strings, kept);
             }
 
             return kept.ToArray();
+        }
+
+        /// <summary>
+        /// Copies one string already known to fit, its links made safe as in the line itself (<see cref="PlayerText"/>
+        /// keeps the length).
+        /// </summary>
+        private static void AddCleanString(byte[] block, ref int position, System.Collections.Generic.List<byte> kept)
+        {
+            int length = (block[position] << 8) | block[position + 1];
+            kept.Add(block[position]);
+            kept.Add(block[position + 1]);
+            string text = System.Text.Encoding.Latin1.GetString(block, position + 2, length);
+            kept.AddRange(System.Text.Encoding.Latin1.GetBytes(PlayerText.Line(text)));
+            position += 2 + length;
         }
 
         private static bool SkipString(byte[] block, int end, ref int position)

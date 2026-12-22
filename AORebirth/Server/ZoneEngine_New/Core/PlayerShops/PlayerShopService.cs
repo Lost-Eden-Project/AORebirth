@@ -1404,12 +1404,13 @@ namespace ZoneEngine_New.Core.PlayerShops
         static bool IsPrice(int price) => price > 0 && price <= TradeRules.MaxCash;
 
         /// <summary>
-        /// 1 to <paramref name="maxLength"/> printable ASCII characters, not only spaces, and no angle brackets: other
+        /// 1 to <paramref name="maxLength"/> printable ASCII characters, not only spaces, no angle brackets and no "~&amp;" client text reference: other
         /// players' clients show the name, and the client reads markup (&lt;font&gt;) in text it shows.
         /// </summary>
         internal static bool IsShowableName(string? name, int maxLength)
         {
-            if (string.IsNullOrWhiteSpace(name) || name.Length > maxLength)
+            if (string.IsNullOrWhiteSpace(name) || name.Length > maxLength
+                || name.Contains("~&", StringComparison.Ordinal))
                 return false;
             foreach (char c in name)
             {

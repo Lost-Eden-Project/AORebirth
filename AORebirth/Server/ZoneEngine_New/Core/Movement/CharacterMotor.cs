@@ -267,6 +267,12 @@ namespace ZoneEngine_New.Core.Movement
             || HasPath
             || _sim.Speed > MovementConfig.SpeedStopEpsilon;
 
+        /// <summary>
+        /// Moving, or still working off a move no tick saw (<see cref="NoteUnseenMove"/>): ranged weapons and the specials
+        /// that need a standing shooter wait.
+        /// </summary>
+        public bool HoldsFire => IsMoving || _unseenMoveSeconds > 0.0;
+
         /// <summary>In the air (falling or jumping) and not flying.</summary>
         public bool IsFalling => _sim.Airborne && _move.State != (int)MovementState.Fly;
 
@@ -486,6 +492,7 @@ namespace ZoneEngine_New.Core.Movement
                 return;
 
             ClearPath();
+            NoteServerStop(_ranSinceReport);
             _move.Apply((int)MovementAction.FullStop);
             _followTarget = target;
             _followMoving = false;
@@ -499,6 +506,7 @@ namespace ZoneEngine_New.Core.Movement
             if (_followTarget == null)
                 return;
 
+            NoteServerStop(_ranSinceReport);
             _followTarget = null;
             _followMoving = false;
             _sim.ClearFollowDynel();
@@ -671,6 +679,7 @@ namespace ZoneEngine_New.Core.Movement
         public bool StopForRoot()
         {
             bool moving = HasPath || CurrentFlags != MovementFlags.None || _sim.Speed > MovementConfig.SpeedStopEpsilon;
+            NoteServerStop(moving || _heldKeys != MovementFlags.None);
             ClearPath();
             if (IsPlayer)
                 _move.Apply((int)MovementAction.FullStop);
@@ -685,6 +694,8 @@ namespace ZoneEngine_New.Core.Movement
             ClearPath();
             EndFollow();
             ForgetLiquid();
+            _heldKeys = MovementFlags.None;
+            _catchUpDue = false;
             // A full status, no transition: standing still in the current mode, or a swimmer standing in its walk/run.
             RulesStatus.Fields fields = RulesStatus.Fields.Default;
             fields.Mode = _move.State == (int)MovementState.Swim ? DryMode : _move.State;
@@ -737,6 +748,9 @@ namespace ZoneEngine_New.Core.Movement
             _holdingOverVoid = false;
             // The server may put the body on another floor (a lift): the floor is read again from where it now stands.
             _floorPlayfield = null;
+            _roomPlayfield = null;
+            _ranSinceReport = false;
+            _movingTickSeconds = 0.0;
             // The server placed the body: the client's next move is measured from here and from now, as if standing here.
             ResetMoveBudget(position, DateTime.UtcNow);
             NoteSupport(position.yf);
@@ -780,11 +794,17 @@ namespace ZoneEngine_New.Core.Movement
             if (_character.IsRooted)
                 return ConsumeRooted(message);
 
+            var action = (MovementAction)message.MoveType;
+            _creditedMove = false;
+            HoldIdlePosition(message);
             if (!TryAcceptClientPosition(message))
+            {
+                // Refused here, but the client's key is still down and it will not say so again.
+                NoteHeldKeys(action);
                 return false;
+            }
 
             ClearPath();
-            var action = (MovementAction)message.MoveType;
             // A following client sends only Updates; any other action is the player taking the controls back, which ends
             // the follow on every client.
             if (action != MovementAction.Update)
@@ -801,8 +821,156 @@ namespace ZoneEngine_New.Core.Movement
 
             // A position update carries no transition, so it never goes through the state machine.
             bool accepted = action == MovementAction.Update || ApplyClientAction(action);
+            NoteHeldKeys(action);
             ApplyClientHeading(message);
             return accepted;
+        }
+
+        /// <summary>The translation keys the client has started and not stopped, as it reported them.</summary>
+        MovementFlags _heldKeys;
+
+        /// <summary>
+        /// The server ended the body's movement by itself (a root, the end of a follow, a reconnect). The client ran on until
+        /// it was told and never says where it stopped, so its next message may be that much further on: once.
+        /// </summary>
+        bool _catchUpDue;
+
+        /// <summary>The message in hand is that catch-up: the ticks saw the run it finishes.</summary>
+        bool _creditedMove;
+
+        /// <summary>A tick saw the body moving since the client's last accepted position, and for how long.</summary>
+        bool _ranSinceReport;
+        double _movingTickSeconds;
+
+        /// <summary>Time the body still owes for moves no tick saw (<see cref="NoteUnseenMove"/>).</summary>
+        double _unseenMoveSeconds;
+
+        /// <summary>Travel the ticks may miss without it counting: the timing of a message against the ticks.</summary>
+        const double UnseenMoveSlackSeconds = 0.25;
+
+        /// <summary>How far an idle client's report may be from where it last was: rounding. Real idle clients report 0.</summary>
+        const double IdleDriftMeters = 0.5;
+
+        /// <summary>
+        /// EXPLOIT guard: a client that is not moving cannot be somewhere else. Only a movement key or a follow moves a
+        /// client's body, and it reports the key; a modified one sent bare position updates instead, which walked it along
+        /// while everything here saw it standing still, so it could cast and shoot on the move. While nothing moves the
+        /// body, the reported XZ is ignored: the message keeps the last accepted spot, and a client that claims to be elsewhere
+        /// is put back. Its height still counts (a standing jump, a drop), and so do its action and heading.
+        /// </summary>
+        void HoldIdlePosition(CharDCMoveMessage message)
+        {
+            if (_character is not Player player || IsMoving || _followTarget != null
+                || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0)
+                return;
+
+            double x = _hasMoveBase ? _moveBaseX : _character.Position.x;
+            double z = _hasMoveBase ? _moveBaseZ : _character.Position.z;
+            double dx = message.Position.X - x;
+            double dz = message.Position.Z - z;
+            double drift = Math.Sqrt((dx * dx) + (dz * dz));
+            if (drift > IdleDriftMeters)
+            {
+                // Its key is still down and only the server lost it (a stop of the opposite strafe ends both here): the body
+                // runs again, with all that running does to a cast.
+                if (RestartHeldKeys())
+                    return;
+                if (_catchUpDue)
+                {
+                    _catchUpDue = false;
+                    _creditedMove = true;
+                    return;
+                }
+
+                DateTime now = DateTime.UtcNow;
+                _refusedMoves++;
+                if ((now - _lastJumpCorrectionUtc).TotalSeconds >= RootCorrectionSeconds)
+                {
+                    LastMoveCheck = new ClientMoveCheck((float)drift, (float)IdleDriftMeters, MoveCheckTopSpeed(),
+                        _lastAcceptedMoveUtc == default ? 0f : (float)Math.Max(0.0, (now - _lastAcceptedMoveUtc).TotalSeconds));
+                    JumpCorrectionDue = true;
+                    CorrectionRefusal = ClientMoveRefusal.Idle;
+                    _lastJumpCorrectionUtc = now;
+                    player.Logger.Warn(string.Format(CultureInfo.InvariantCulture,
+                        "Ignored CharDCMove position while standing character={0} action={1} from=({2:F1},{3:F1}) to=({4:F1},{5:F1}) distance={6:F1}m refused={7}",
+                        player.Identity.Instance, (MovementAction)message.MoveType, x, z, message.Position.X, message.Position.Z, drift, _refusedMoves));
+                }
+            }
+
+            MsgVector3 held = message.Position;
+            held.X = (float)x;
+            held.Z = (float)z;
+            message.Position = held;
+        }
+
+        bool RestartHeldKeys()
+        {
+            if ((_heldKeys & MovementFlags.Forward) != 0)
+                ApplyAction(MovementAction.ForwardStart);
+            if ((_heldKeys & MovementFlags.Backward) != 0)
+                ApplyAction(MovementAction.BackwardStart);
+            if ((_heldKeys & MovementFlags.StrafeLeft) != 0)
+                ApplyAction(MovementAction.StrafeLeftStart);
+            if ((_heldKeys & MovementFlags.StrafeRight) != 0)
+                ApplyAction(MovementAction.StrafeRightStart);
+            return IsMoving;
+        }
+
+        void NoteHeldKeys(MovementAction action)
+        {
+            _heldKeys = action switch
+            {
+                MovementAction.ForwardStart => (_heldKeys | MovementFlags.Forward) & ~MovementFlags.Backward,
+                MovementAction.BackwardStart => (_heldKeys | MovementFlags.Backward) & ~MovementFlags.Forward,
+                MovementAction.StrafeLeftStart => (_heldKeys | MovementFlags.StrafeLeft) & ~MovementFlags.StrafeRight,
+                MovementAction.StrafeRightStart => (_heldKeys | MovementFlags.StrafeRight) & ~MovementFlags.StrafeLeft,
+                MovementAction.ForwardStop => _heldKeys & ~MovementFlags.Forward,
+                MovementAction.BackwardStop => _heldKeys & ~MovementFlags.Backward,
+                MovementAction.StrafeLeftStop => _heldKeys & ~MovementFlags.StrafeLeft,
+                MovementAction.StrafeRightStop => _heldKeys & ~MovementFlags.StrafeRight,
+                MovementAction.FullStop => MovementFlags.None,
+                _ => _heldKeys
+            };
+        }
+
+        /// <summary>
+        /// The server stopped the body: see <see cref="_catchUpDue"/>. <paramref name="ran"/>: it really was running; a body
+        /// that was not has nothing to catch up. The last report may be 5 s old, so the client's next one is measured from
+        /// where the body stopped.
+        /// </summary>
+        void NoteServerStop(bool ran)
+        {
+            _heldKeys = MovementFlags.None;
+            if (!ran || !IsPlayer)
+                return;
+            AccrueMoveBudget(DateTime.UtcNow);
+            RebaseMove(_character.Position, charge: true);
+            _ranSinceReport = false;
+            _movingTickSeconds = 0.0;
+            _catchUpDue = true;
+        }
+
+        /// <summary>
+        /// EXPLOIT guard: a start and a stop sent together (or a follow begun and ended) move the body between two ticks, so
+        /// no tick saw it move and it cast and shot all the way. The travel the ticks did not see is made up here: it breaks
+        /// a cast as running does, and weapons wait as long as the way would have taken. An honest runner's ticks saw the run.
+        /// </summary>
+        void NoteUnseenMove(double distance, double fastest, double elapsed)
+        {
+            double seen = _movingTickSeconds;
+            _movingTickSeconds = 0.0;
+            _ranSinceReport = false;
+            if (_creditedMove || distance <= IdleDriftMeters || fastest <= 0.0)
+                return;
+            double unseen = (distance / fastest) - seen;
+            if (unseen <= UnseenMoveSlackSeconds)
+                return;
+
+            _unseenMoveSeconds = Math.Min(MovementConfig.ClientMoveBurstSeconds, _unseenMoveSeconds + unseen);
+            bool walked = State == MovementState.Walk
+                && distance <= (MoveCheckTopSpeed() * elapsed) + MovementConfig.ClientMoveJitterMeters;
+            if (!walked)
+                _character.InterruptTimedActions(TimedActionInterrupt.Movement);
         }
 
         /// <summary>
@@ -1122,6 +1290,143 @@ namespace ZoneEngine_New.Core.Movement
             return false;
         }
 
+        // The dungeon room the server last held this character in (each it may be in, where rooms overlap and it is not
+        // known which), and the playfield it holds for; null playfield: none known. A server placement (Warp) forgets it.
+        Playfield? _roomPlayfield;
+        readonly List<int> _rooms = new(4);
+        readonly List<int> _roomsAt = new(4);
+
+        /// <summary>
+        /// How <paramref name="position"/> is joined to the room the server last had this character in. Where two rooms' boxes
+        /// overlap (a doorway, a shared wall) either one will do. <paramref name="note"/>: the character stands there, so the
+        /// room it could have walked to becomes the known one. Open outside generated dungeons and for a GM.
+        /// </summary>
+        DoorOcclusion.RoomPassage JudgeRoom(Playfield? playfield, Vector3 position, bool note)
+        {
+            if (playfield == null || _character is not Player player
+                || playfield.WorldAccess.Instance?.Doors is not { HasRoomDoors: true } doors
+                || playfield.GetService<PlayfieldLocality>() is not { } locality)
+                return DoorOcclusion.RoomPassage.Open;
+
+            locality.CollectRoomsAt(position, _roomsAt);
+            if (_roomsAt.Count == 0 || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0)
+                return DoorOcclusion.RoomPassage.Open;
+
+            if (!ReferenceEquals(_roomPlayfield, playfield))
+            {
+                if (note)
+                {
+                    _roomPlayfield = playfield;
+                    _rooms.Clear();
+                    _rooms.AddRange(_roomsAt);
+                }
+
+                return DoorOcclusion.RoomPassage.Open;
+            }
+
+            if (_rooms.Exists(_roomsAt.Contains))
+            {
+                if (note)
+                    _rooms.RemoveAll(room => !_roomsAt.Contains(room));
+                return DoorOcclusion.RoomPassage.Open;
+            }
+
+            var worst = DoorOcclusion.RoomPassage.None;
+            foreach (int from in _rooms)
+            foreach (int room in _roomsAt)
+            {
+                DoorOcclusion.RoomPassage passage = doors.PassageBetween(from, room, locality.DungeonRoomLinks);
+                // Rooms no doorway joins are only known to be apart when they are on different floors.
+                if (passage == DoorOcclusion.RoomPassage.Open
+                    || (passage == DoorOcclusion.RoomPassage.None && !OnDifferentFloors(playfield, from, room)))
+                {
+                    if (note)
+                    {
+                        _rooms.Clear();
+                        _rooms.Add(room);
+                    }
+
+                    return DoorOcclusion.RoomPassage.Open;
+                }
+
+                if (passage == DoorOcclusion.RoomPassage.Locked)
+                    worst = passage;
+            }
+
+            return worst;
+        }
+
+        static bool OnDifferentFloors(Playfield playfield, int roomA, int roomB)
+            => playfield is AcgDungeonPlayfield { Layout.Generator.Rooms: { } rooms }
+               && roomA >= 0 && roomB >= 0 && roomA < rooms.Count && roomB < rooms.Count
+               && rooms[roomA].Floor != rooms[roomB].Floor;
+
+        /// <summary>
+        /// EXPLOIT guard against stepping into a locked room, or onto another floor of a dungeon whose floors lie side by
+        /// side. The travel budget only measures distance, so a modified client could report itself past a locked door, or
+        /// through the wall beside it, and loot the room. In a generated dungeon the rooms decide, not the straight line
+        /// from the last report: a client reports only about every 5 s, and an honest one may have walked around. Elsewhere
+        /// a line through a locked door is refused only when the navmesh has no way around it either.
+        /// </summary>
+        bool IsInOpenRoom(Player player, Playfield? playfield, float x, float y, float z, DateTime now)
+        {
+            if (playfield == null || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0
+                || playfield.WorldAccess.Instance?.Doors is not { Count: > 0 } doors)
+                return true;
+
+            var target = new Vector3(x, y, z);
+            JudgeRoom(playfield, _character.Position, note: true);
+            DoorOcclusion.RoomPassage passage = JudgeRoom(playfield, target, note: false);
+            bool canCorrect = (now - _lastJumpCorrectionUtc).TotalSeconds >= RootCorrectionSeconds;
+            if (passage == DoorOcclusion.RoomPassage.Open)
+            {
+                var from = new System.Numerics.Vector3(_character.Position.xf, _character.Position.yf, _character.Position.zf);
+                var to = new System.Numerics.Vector3(x, y, z);
+                if (!doors.BlocksStep(from, to, forgiveJustLocked: true))
+                    return true;
+                // One route query per pull-back interval, so a client cannot buy path searches with refused moves.
+                if (canCorrect && !IsWayBlocked(playfield, doors, from, to))
+                    return true;
+            }
+
+            _refusedMoves++;
+            if (canCorrect)
+            {
+                double dx = x - _character.Position.x;
+                double dz = z - _character.Position.z;
+                double sinceAccepted = _lastAcceptedMoveUtc == default ? 0.0 : Math.Max(0.0, (now - _lastAcceptedMoveUtc).TotalSeconds);
+                LastMoveCheck = new ClientMoveCheck((float)Math.Sqrt((dx * dx) + (dz * dz)), 0f, MoveCheckTopSpeed(), (float)sinceAccepted);
+                JumpCorrectionDue = true;
+                CorrectionRefusal = passage == DoorOcclusion.RoomPassage.None ? ClientMoveRefusal.Floor : ClientMoveRefusal.LockedDoor;
+                _lastJumpCorrectionUtc = now;
+                player.Logger.Warn(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Rejected CharDCMove {0} character={1} pos=({2:F1},{3:F1},{4:F1}) server=({5:F1},{6:F1},{7:F1}) refused={8}",
+                    passage == DoorOcclusion.RoomPassage.None ? "floor" : "locked door", player.Identity.Instance, x, y, z,
+                    _character.Position.x, _character.Position.y, _character.Position.z, _refusedMoves));
+                RebaseMove(_character.Position, charge: true);
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The playfield's navmesh, which no locked door lets through, has no complete way there: a way that ends just in front
+        /// of the door is none. Not blocked when the playfield has no navmesh to ask.
+        /// </summary>
+        static bool IsWayBlocked(Playfield playfield, DoorOcclusion doors, System.Numerics.Vector3 from, System.Numerics.Vector3 to)
+        {
+            if (playfield.Pathfinder is not { } finder)
+                return false;
+            var route = new List<System.Numerics.Vector3>(32);
+            return !finder.TryFindPath(from, to, route) || route.Count == 0
+                || System.Numerics.Vector3.DistanceSquared(route[^1], to) > WayAroundEndMeters * WayAroundEndMeters
+                || doors.BlocksStep(route[^1], to, forgiveJustLocked: true);
+        }
+
+        /// <summary>A way around that ends this near the reported position reaches it (its height is the navmesh's).</summary>
+        const float WayAroundEndMeters = 2f;
+
         void NoteSupport(float y)
         {
             _hasSupport = true;
@@ -1207,6 +1512,9 @@ namespace ZoneEngine_New.Core.Movement
             }
 
             MovementAction action = RootedAction((MovementAction)message.MoveType);
+            // The key was pressed before the client heard of the root: it ran on until then.
+            if ((byte)action != (byte)message.MoveType)
+                _catchUpDue = true;
             message.MoveType = (LostEden.Protocol.GameData.MovementAction)(byte)action;
 
             ClearPath();
@@ -1230,6 +1538,7 @@ namespace ZoneEngine_New.Core.Movement
 
         bool TryAcceptClientPosition(CharDCMoveMessage message)
         {
+            double fastest = Math.Max(MoveCheckTopSpeed(), _moveBudgetSpeed);
             // Playfield XZ is gated below; the distance since the last accepted move by IsPlausibleClientMove.
             float x = message.Position.X;
             float y = message.Position.Y;
@@ -1274,6 +1583,7 @@ namespace ZoneEngine_New.Core.Movement
             // Floor and height first: a refused one spends no travel.
             if (_character is Player mover
                 && (!IsOnServerFloor(mover, playfield, x, y, z, now)
+                    || !IsInOpenRoom(mover, playfield, x, y, z, now)
                     || !IsPlausibleClientHeight(mover, playfield, x, y, z, now)
                     || !IsPlausibleClientMove(mover, x, z, now)))
                 return false;
@@ -1289,12 +1599,21 @@ namespace ZoneEngine_New.Core.Movement
                 message.Position = corrected;
             }
 
+            if (_character is Player walker && walker.Stats.GetOrZero(CharacterStat.GmLevel) <= 0)
+            {
+                double mx = x - (_hasMoveBase ? _moveBaseX : _character.Position.x);
+                double mz = z - (_hasMoveBase ? _moveBaseZ : _character.Position.z);
+                NoteUnseenMove(Math.Sqrt((mx * mx) + (mz * mz)), fastest,
+                    _lastAcceptedMoveUtc == default ? 0.0 : Math.Max(0.0, (now - _lastAcceptedMoveUtc).TotalSeconds));
+            }
+
             _character.Position = new Vector3(x, y, z);
             _sim.Position = new Vec3(x, y, z);
             _lastAcceptedMoveUtc = now;
             _hasMoveBase = true;
             _moveBaseX = x;
             _moveBaseZ = z;
+            JudgeRoom(playfield, _character.Position, note: true);
             return true;
         }
 
@@ -1371,6 +1690,15 @@ namespace ZoneEngine_New.Core.Movement
             float dt = (float)deltaTime;
             if (dt <= 0f)
                 return;
+            if (IsPlayer)
+            {
+                _unseenMoveSeconds = Math.Max(0.0, _unseenMoveSeconds - dt);
+                if (IsMoving)
+                {
+                    _ranSinceReport = true;
+                    _movingTickSeconds += dt;
+                }
+            }
 
             ISurface? surface = BindSurface();
             _sim.Position = ToVec3(_character.Position);
@@ -1443,7 +1771,8 @@ namespace ZoneEngine_New.Core.Movement
                 return;
             DoorOcclusion? doors = _character.Playfield?.WorldAccess.Instance?.Doors;
             if (doors == null || doors.Count == 0
-                || !doors.BlocksStep(new System.Numerics.Vector3(from.X, from.Y, from.Z), new System.Numerics.Vector3(to.X, to.Y, to.Z)))
+                || (!doors.BlocksStep(new System.Numerics.Vector3(from.X, from.Y, from.Z), new System.Numerics.Vector3(to.X, to.Y, to.Z))
+                    && JudgeRoom(_character.Playfield, ToVector3(to), note: true) == DoorOcclusion.RoomPassage.Open))
                 return;
             _sim.Position = from;
         }

@@ -42,6 +42,7 @@ namespace ChatEngine.CoreServer
     using Cell.Core;
 
     using AORebirth.Communication.Messages;
+    using AORebirth.Core.Text;
     using AORebirth.Database.Dao;
 
     using ChatEngine.Channels;
@@ -449,8 +450,14 @@ namespace ChatEngine.CoreServer
                 return;
             }
 
+            if (message != null && message.Length > PlayerText.MaxLineLength)
+            {
+                return;
+            }
+
             this.SendToPrivateGroup(privateGroupId,
-                PrivateGroupMessage.Create(privateGroupId, sender.Character.CharacterId, message, string.Empty), null);
+                PrivateGroupMessage.Create(
+                    privateGroupId, sender.Character.CharacterId, PlayerText.Line(message, sender.IsBot), string.Empty), null);
         }
 
         /// <summary>The group owner removes one member.</summary>
@@ -599,29 +606,39 @@ namespace ChatEngine.CoreServer
             Func<IDisposable> acquireOwnership = client.IsBot
                 ? (Func<IDisposable>)(() => AcquireBotOwnership(unchecked((int)client.Character.CharacterId)))
                 : null;
-            return this.clientOwnership.Register(client.Character.CharacterId, client, acquireOwnership);
+            Client replaced;
+            bool registered = this.clientOwnership.Register(client.Character.CharacterId, client, acquireOwnership, out replaced);
+            if (replaced != null)
+            {
+                // The old connection no longer hears of kicks and channel changes, so it goes.
+                this.DisconnectClient(replaced);
+            }
+
+            return registered;
         }
+
+        /// <summary>Whether <paramref name="client"/> is still the session of the character it logged in with.</summary>
+        internal bool IsCurrentSession(Client client)
+        {
+            return client.Character != null && this.clientOwnership.IsCurrent(client.Character.CharacterId, client);
+        }
+
+        private static readonly SharedReservations BotReservations = new SharedReservations(id => World.Release(id));
 
         /// <summary>A bot is online through chat alone: it holds its own World lease and the Online flag.</summary>
         private static IDisposable AcquireBotOwnership(int characterId)
         {
-            string reason;
-            if (!World.TryAcquire(characterId, out reason))
-            {
-                throw new InvalidOperationException("World refused the bot character: " + reason);
-            }
-
-            try
-            {
-                CharacterDao.Instance.SetOnline(characterId);
-            }
-            catch
-            {
-                World.Release(characterId);
-                throw;
-            }
-
-            return new BotOwnership(characterId);
+            return BotReservations.Acquire(
+                characterId,
+                id =>
+                {
+                    string reason;
+                    if (!World.TryAcquire(id, out reason))
+                    {
+                        throw new InvalidOperationException("World refused the bot character: " + reason);
+                    }
+                },
+                id => CharacterDao.Instance.SetOnline(id));
         }
 
         /// <summary>Clears Online after a chat client leaves, unless a zone or another holder still owns it.</summary>
@@ -634,25 +651,6 @@ namespace ChatEngine.CoreServer
             }
 
             CharacterDao.Instance.SetOffline(id);
-        }
-
-        private sealed class BotOwnership : IDisposable
-        {
-            private readonly int characterId;
-            private int disposed;
-
-            public BotOwnership(int characterId)
-            {
-                this.characterId = characterId;
-            }
-
-            public void Dispose()
-            {
-                if (System.Threading.Interlocked.Exchange(ref this.disposed, 1) == 0)
-                {
-                    World.Release(this.characterId);
-                }
-            }
         }
 
         #endregion
@@ -1274,6 +1272,12 @@ namespace ChatEngine.CoreServer
                 }
 
                 text = filtered.Text;
+            }
+
+            // EXPLOIT guard: a link in a player's line must not be able to run a command on the listener's client.
+            if (player)
+            {
+                text = PlayerText.Line(text);
             }
 
             byte[] packet = MsgVicinity.Create(

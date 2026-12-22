@@ -400,7 +400,12 @@ namespace ZoneEngine_New.Core.Inventory
                     return;
 
                 if (!lane.Queue.TryPeek(out LaneEntry? entry))
-                    break;
+                {
+                    // Work queued since the look above goes first: another round runs it.
+                    if (until != null || FlushDirty(player, lane, hard))
+                        return;
+                    continue;
+                }
 
                 if (player.IsPersistenceQuarantined)
                 {
@@ -426,9 +431,6 @@ namespace ZoneEngine_New.Core.Inventory
                         throw new InvalidOperationException("Unknown persistence lane entry.");
                 }
             }
-
-            if (until == null)
-                FlushDirty(player, lane, hard);
         }
 
         /// <summary>True to continue with the next entry; false when the drive must stop (retry scheduled, or quarantined).</summary>
@@ -658,8 +660,10 @@ namespace ZoneEngine_New.Core.Inventory
         /// The dirty flush at the end of a lane run. Memory is snapshotted under the gate, with the new rows marked
         /// persisted right away (their insert now precedes everything queued later in this lane), then written without
         /// the gate. A transient failure keeps the taken snapshot as the lane's retry; a terminal one quarantines.
+        /// False, with nothing taken, when a transaction was queued meanwhile: what is dirty now may depend on it (a slot
+        /// it empties, a row it inserts), so it runs first. Transactions with item rows are queued under the gate.
         /// </summary>
-        void FlushDirty(Player player, PersistenceLane lane, bool hard)
+        bool FlushDirty(Player player, PersistenceLane lane, bool hard)
         {
             PendingWrite write;
             TrainedPerkChanges? trainedPerks;
@@ -674,10 +678,12 @@ namespace ZoneEngine_New.Core.Inventory
                 {
                     if (hard)
                         throw new InvalidOperationException("Inventory persistence is quarantined pending database reconciliation.");
-                    return;
+                    return true;
                 }
+                if (!lane.Queue.IsEmpty)
+                    return false;
                 if (!player.Inventory.IsHydrated || !HasDirtyMemoryState(player))
-                    return;
+                    return true;
 
                 PlayerInventory.InventoryDirtyFlush? inventory = player.Inventory.TakeDirty();
                 int[] nanos = player.DrainDirtyUploadedNanos();
@@ -720,10 +726,9 @@ namespace ZoneEngine_New.Core.Inventory
             else
                 player.Research.RestoreDirty(research);
 
-            if (write.IsEmpty)
-                return;
-
-            TryExecuteWrite(player, lane, write, hard);
+            if (!write.IsEmpty)
+                TryExecuteWrite(player, lane, write, hard);
+            return true;
         }
 
         /// <summary>True when the write landed; false when the drive must stop (retry scheduled, or quarantined).</summary>

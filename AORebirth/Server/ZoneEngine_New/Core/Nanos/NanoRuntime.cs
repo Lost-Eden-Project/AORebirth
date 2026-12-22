@@ -1419,6 +1419,8 @@ namespace ZoneEngine_New.Core.Nanos
         /// </summary>
         static void AddHostileThreat(Character caster, Character recipient)
         {
+            if (caster is Player player && recipient is NpcCharacter)
+                player.EndZoneInGrace();
             if (recipient is NpcCharacter npc && !ReferenceEquals(caster, recipient)
                 && (caster.IsPlayer || caster is NpcCharacter { PetOwner: Player }))
                 npc.Brain?.AddThreatFrom(caster, Ai.NpcAiRules.ProximityHate);

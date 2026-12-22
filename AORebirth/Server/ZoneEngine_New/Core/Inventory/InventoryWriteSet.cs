@@ -6,17 +6,16 @@ namespace ZoneEngine_New.Core.Inventory
     using ZoneEngine_New.Core.Data;
 
     /// <summary>
-    /// The rows one queued inventory transaction writes for one character: the plan the tick decided (places and
-    /// retires, with whether each item had a row then) folded with the dirty inventory taken when the transaction runs
-    /// in the lane. A dirty entry made after the plan (<see cref="PlayerInventory.DirtySequence"/>) is newer and wins
-    /// over the plan's place for that item; one made before it is overridden by the plan. Kept by the transaction
-    /// across retries: dirty entries taken on a failed attempt are not given back, they are folded again with whatever
-    /// was taken since.
+    /// The rows one queued inventory transaction writes for one character, complete when it is queued on the tick: the
+    /// dirty inventory as it stands then (<see cref="Capture"/>) with the plan's own rows over it (places and retires,
+    /// with whether each item had a row). Storage so goes through states memory has been in: a row written into a slot
+    /// always has the row that left that slot moved by the same transaction or an earlier one, and nothing that happens
+    /// after the plan is written ahead of what was queued before it. A retry writes the same rows again.
     /// </summary>
     /// <remarks>
     /// An item whose insert is queued counts as persisted from the moment it is queued (<see cref="Item.IsPersisted"/>),
-    /// so a dirty entry made for it afterwards resolves to a location update; here that update re-homes the queued
-    /// insert instead of updating a row that does not exist yet.
+    /// so a dirty entry made for it afterwards resolves to a location update, written behind that insert. A dirty entry
+    /// made while the plan was being applied (<see cref="PlayerInventory.DirtySequence"/>) wins over the plan's place.
     /// </remarks>
     internal sealed class InventoryWriteSet
     {
@@ -30,6 +29,30 @@ namespace ZoneEngine_New.Core.Inventory
         public IReadOnlyCollection<ItemLocationUpdate> Locations => _locations.Values;
 
         public int[] UploadedNanos => [.. _nanos];
+
+        /// <summary>
+        /// Takes everything the character has dirty now, for a transaction queued in the same gate section. The rows it
+        /// inserts count as persisted from here on. The caller holds the player's persistence gate until it has queued
+        /// the transaction, so the lane's own dirty flush cannot run in between.
+        /// </summary>
+        public static InventoryWriteSet Capture(Entities.Player player)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            if (!System.Threading.Monitor.IsEntered(player.PersistenceGate))
+                throw new InvalidOperationException("Capturing dirty inventory requires the player's persistence gate.");
+            var writes = new InventoryWriteSet();
+            PlayerInventory.InventoryDirtyFlush? taken = player.Inventory.TakeDirty();
+            taken?.MarkNewlyPersisted();
+            writes.Fold(taken, player.DrainDirtyUploadedNanos());
+            return writes;
+        }
+
+        /// <summary>A stored row moves to <paramref name="location"/>, whatever was folded for it before.</summary>
+        public void Relocate(ItemLocationUpdate location)
+        {
+            _inserts.Remove(location.InstanceId);
+            _locations[location.InstanceId] = location;
+        }
 
         /// <summary>Folds a dirty flush taken after everything already folded: its entries win over earlier folds.</summary>
         public void Fold(PlayerInventory.InventoryDirtyFlush? newer, IReadOnlyList<int> newerNanos)

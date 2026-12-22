@@ -283,11 +283,18 @@ public sealed class DungeonFloorCrossingTests
             Player.Motor.Warp(at);
         }
 
-        internal void Move(Vector3 to) => _moves.Handle(
+        /// <summary>A running client reports <paramref name="to"/>: only a moving client's position counts.</summary>
+        internal void Move(Vector3 to)
+        {
+            Send(Player.Position, MovementAction.ForwardStart);
+            Send(to, MovementAction.Update);
+        }
+
+        void Send(Vector3 to, MovementAction action) => _moves.Handle(
             new CharDCMoveMessage
             {
                 Identity = Player.Identity,
-                MoveType = (LostEden.Protocol.GameData.MovementAction)(byte)MovementAction.Update,
+                MoveType = (LostEden.Protocol.GameData.MovementAction)(byte)action,
                 Position = new LostEden.Protocol.GameData.Vector3 { X = to.xf, Y = to.yf, Z = to.zf },
                 Heading = new LostEden.Protocol.GameData.Quaternion
                 {

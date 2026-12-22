@@ -123,6 +123,18 @@ namespace LoginEngine.Packets
 
         #region Public Methods and Operators
 
+        /// <summary>The body sizes the creation screen offers: small, normal and tall.</summary>
+        public const int NormalScale = 100;
+
+        /// <summary>
+        /// <paramref name="scale"/> when it is one the creation screen offers, else the normal size: the client's number
+        /// was stored as sent, so an edited one made a giant.
+        /// </summary>
+        public static int ValidScale(int scale)
+        {
+            return scale == 90 || scale == NormalScale || scale == 110 ? scale : NormalScale;
+        }
+
         public const int MinNameLength = 4;
 
         public const int MaxNameLength = 12;
@@ -440,7 +452,7 @@ namespace LoginEngine.Packets
             stats.Add(new DBStats { Type = 50000, Instance = charID, StatId = 64, StatValue = this.HeadMesh });
 
             // MonsterScale
-            stats.Add(new DBStats { Type = 50000, Instance = charID, StatId = 360, StatValue = this.MonsterScale });
+            stats.Add(new DBStats { Type = 50000, Instance = charID, StatId = 360, StatValue = ValidScale(this.MonsterScale) });
 
             // Visual Sex (even better ^^)
             stats.Add(new DBStats { Type = 50000, Instance = charID, StatId = 369, StatValue = this.Gender });

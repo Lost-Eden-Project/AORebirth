@@ -171,7 +171,7 @@ namespace ZoneEngine_New.Core.Entities
             Character? wielder = Wielder;
             Character? target = wielder?.TryResolveFightingTarget();
             return wielder != null && target != null
-                && !(IsRanged() && wielder.Motor.IsMoving)
+                && !(IsRanged() && wielder.Motor.HoldsFire)
                 && IsInRange() && wielder.HasLineOfSightTo(target);
         }
 
@@ -183,7 +183,7 @@ namespace ZoneEngine_New.Core.Entities
             if (deltaTime <= 0.0)
                 return false;
 
-            if (IsRanged() && Wielder?.Motor.IsMoving == true)
+            if (IsRanged() && Wielder?.Motor.HoldsFire == true)
                 return false;
 
             if (IsReloading)

@@ -1169,6 +1169,8 @@ namespace ZoneEngine_New.Core.Playfield
             // Reject a damaged retained aggregate before stealing or publishing session ownership.
             PlayerSpawnPayloadValidator.RequireValid(player);
             PlayerSpawnPayloadValidator.RequireValidMessages(player.BuildSpawnMessage(), player.BuildFullCharacterMessage(), player.IsGm);
+            // EXPLOIT guard: reconnecting out of a fight was a fresh ten seconds of protection each time.
+            bool protect = player.ZoneReconnectPending || !player.IsOrPetInCombat;
             StealSessionIfNeeded(player, session);
             player.EnterOnline(session);
             // The reconnecting client starts with no keys held: whatever the old connection was doing (a crash never
@@ -1201,7 +1203,7 @@ namespace ZoneEngine_New.Core.Playfield
             SendRetailWorldEntryReadyBlock(session, player);
             session.Send(reconnectFull);
             SendRetailWorldEntryCompletion(session, player);
-            player.MarkServerInPlay(DateTime.UtcNow);
+            player.MarkServerInPlay(DateTime.UtcNow, protect);
             session.State = SessionState.InPlay;
             player.SendPerkActions();
             player.SendGrantedGlobalResearch();

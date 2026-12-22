@@ -192,6 +192,59 @@ public sealed class UniqueItemsBankTests
         Assert.IsTrue(UniqueItems.WouldDuplicate(w.Player, incoming, out _), "the loaded bank counts");
     }
 
+    /// <summary>
+    /// The bank stayed usable from anywhere once it had been opened: its contents are kept in memory, and that was the
+    /// only thing asked. Now the player has to be at the terminal they opened it at.
+    /// </summary>
+    [TestMethod]
+    public void TheBankIsUsableOnlyAtTheTerminalItWasOpenedAt()
+    {
+        using var w = new World();
+        Item stored = w.BankRow(TestWorld.CreateItem(instanceId: 25), 3);
+        Item carried = w.Carried(TestWorld.CreateItem(instanceId: 26), 64);
+        var moves = new InventoryMoveService(new StubLogger(), w.Flush, w.Actions);
+        var terminal = new PlayfieldStaticDynel(new Identity { Type = IdentityType.Terminal, Instance = 77 },
+            new ItemTemplate { Id = 77, Quality = 1, Name = "Bank Terminal" })
+        {
+            Playfield = w.Player.Playfield, Position = new AORebirth.Core.Vector.Vector3(100, 10, 100)
+        };
+        w.Player.Position = new AORebirth.Core.Vector.Vector3(101, 10, 100);
+        w.OpenBankAt(terminal);
+        Item loaded = w.Player.Inventory.Bank.Content[3];
+
+        w.Player.Position = new AORebirth.Core.Vector.Vector3(400, 10, 100);
+        Withdraw(w, moves, 3, 65);
+        Deposit(w, moves, 64);
+        Assert.IsFalse(w.Actions.TryDelete(w.Player, new Identity { Type = IdentityType.BankByRef, Instance = 3 }, 25));
+        Assert.AreSame(loaded, w.Player.Inventory.Bank.Content[3], "nothing leaves the bank from across the zone");
+        Assert.AreSame(carried, w.Player.Inventory.Inventory.Content[64], "nothing goes in either");
+
+        w.Player.Position = new AORebirth.Core.Vector.Vector3(101, 10, 100);
+        Withdraw(w, moves, 3, 65);
+        Deposit(w, moves, 64);
+        Assert.AreSame(loaded, w.Player.Inventory.Inventory.Content[65], "back at the terminal it works, without using it again");
+        Assert.IsTrue(w.Player.Inventory.Bank.Content.Values.Contains(carried));
+    }
+
+    [TestMethod]
+    public void ABankOpenedByACarriedItemWorksAnywhereUntilThePlayerLeavesTheZone()
+    {
+        using var w = new World();
+        w.BankRow(TestWorld.CreateItem(instanceId: 25), 3);
+        var moves = new InventoryMoveService(new StubLogger(), w.Flush, w.Actions);
+        w.OpenBankAt(null);
+        w.Player.Position = new AORebirth.Core.Vector.Vector3(400, 10, 100);
+        Withdraw(w, moves, 3, 65);
+        Assert.IsTrue(w.Player.Inventory.Inventory.Content.ContainsKey(65), "a portable bank has no terminal to stay at");
+
+        ZoneEngine_New.Core.Playfield.Playfield here = w.Player.Playfield!;
+        w.Player.Playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
+        Assert.IsFalse(BankAccess.IsOpen(w.Player), "another zone: open it again");
+        w.Player.MarkServerInPlay(System.DateTime.UtcNow);
+        w.Player.Playfield = here;
+        Assert.IsFalse(BankAccess.IsOpen(w.Player), "coming back does not open it");
+    }
+
     static void Withdraw(World w, InventoryMoveService moves, int bankSlot, int inventorySlot) =>
         moves.Handle(w.Player, new ClientMoveItemToInventory
         {
@@ -241,7 +294,12 @@ public sealed class UniqueItemsBankTests
         }
 
         /// <summary>The bank as OpenBank loads it, from its rows.</summary>
-        public void OpenBank() => Player.Inventory.EnsureBankHydrated(PlayerId, Repository, _items);
+        public void OpenBank() => OpenBankAt(null);
+
+        /// <summary>Runs the OpenBank function as a use of <paramref name="terminal"/>, or of something carried, does.</summary>
+        public void OpenBankAt(StaticDynel? terminal)
+            => Assert.IsTrue(ItemUseFunctions.TryExecute(1, Player, Player, new ItemSpell { FunctionType = (int)FunctionType.OpenBank },
+                Repository, _items, new SpellCriteria { UsedObject = terminal }));
 
         /// <summary>A stored item carried in the inventory slot.</summary>
         public Item Carried(Item item, int slot)

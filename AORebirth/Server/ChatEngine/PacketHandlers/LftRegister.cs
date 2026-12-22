@@ -2,6 +2,8 @@ namespace ChatEngine.PacketHandlers
 {
     using System;
 
+    using AORebirth.Core.Text;
+
     using ChatEngine.CoreClient;
     using ChatEngine.Lists;
 
@@ -38,6 +40,7 @@ namespace ChatEngine.PacketHandlers
                 return;
             }
 
+            comment = PlayerText.Line(comment.Length > PlayerText.MaxLineLength ? string.Empty : comment);
             LftRegistry.ApplyResult result = LftRegistry.Apply(
                 client.Character.CharacterId,
                 comment,

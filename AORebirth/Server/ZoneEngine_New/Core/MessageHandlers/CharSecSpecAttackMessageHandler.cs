@@ -54,7 +54,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
             // Queued, then tried at once: standing in reach it fires on this tick, as before.
             if (SpecialAttacks.Queue(player, target, (CharacterStat)message.Stat, message.Unknown))
+            {
+                player.EndZoneInGrace();
                 player.TickQueuedSpecials();
+            }
         }
     }
 }

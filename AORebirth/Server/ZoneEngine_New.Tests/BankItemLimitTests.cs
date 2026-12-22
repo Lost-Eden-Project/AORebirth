@@ -77,6 +77,7 @@ namespace ZoneEngine_New.Tests
         {
             Container bank = w.Player.Inventory.Bank;
             bank.IsHydrated = true;
+            BankAccess.Open(w.Player, terminal: null);
             for (int slot = 0; slot < items; slot++)
             {
                 Item stored = TestWorld.CreateItem(instanceId: 10000 + slot);

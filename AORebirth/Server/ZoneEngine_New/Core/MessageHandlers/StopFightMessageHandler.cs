@@ -31,12 +31,16 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return;
 
             player.SetFightingTarget(Identity.None);
-            player.Cell?.Announce(
-                new StopFightMessage
-                {
-                    Identity = player.Identity,
-                    Unknown1 = message.Unknown1
-                });
+            var stopped = new StopFightMessage
+            {
+                Identity = player.Identity,
+                Unknown1 = message.Unknown1
+            };
+            // A client repeating this told everyone nearby each time; past the limit only its own player hears.
+            if (player.GestureLimit.TryTake())
+                player.Cell?.Announce(stopped);
+            else
+                session.Send(stopped);
         }
     }
 }

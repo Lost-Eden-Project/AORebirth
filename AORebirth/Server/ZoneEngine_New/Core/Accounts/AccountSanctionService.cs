@@ -7,6 +7,8 @@ namespace ZoneEngine_New.Core.Accounts
     using System.Threading;
     using System.Threading.Tasks;
 
+    using AORebirth.Core.Security;
+
     using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
@@ -41,11 +43,12 @@ namespace ZoneEngine_New.Core.Accounts
         readonly Lazy<PlayfieldManager> _playfields;
         readonly IZoneLogger _logger;
         readonly ZoneEngine_New.Core.World.WorldCommands? _commands;
+        readonly StaffRoleCatalog? _roles;
         readonly Timer _sweep;
         int _sweeping;
 
         public AccountSanctionService(IAccountSanctionRepository repository, Lazy<PlayfieldManager> playfields, IZoneLogger logger,
-            ZoneEngine_New.Core.World.WorldCommands? commands = null)
+            ZoneEngine_New.Core.World.WorldCommands? commands = null, StaffRoleCatalog? roles = null)
         {
             ArgumentNullException.ThrowIfNull(repository);
             ArgumentNullException.ThrowIfNull(playfields);
@@ -54,6 +57,7 @@ namespace ZoneEngine_New.Core.Accounts
             _playfields = playfields;
             _logger = logger;
             _commands = commands;
+            _roles = roles;
             // Other instances hear of a sanction issued here at once; the sweep remains the backstop for sanctions
             // written by LoginEngine, the account broker or straight to the database.
             _commands?.Register(SanctionCommand, OnSanctionedElsewhere);
@@ -62,9 +66,11 @@ namespace ZoneEngine_New.Core.Accounts
 
         /// <summary>
         /// Records a suspension of <paramref name="seconds"/>, or a permanent ban when null, and removes the account's
-        /// characters in play here. <paramref name="issuedBy"/> and <paramref name="reason"/> are kept on the row.
+        /// characters in play here. <paramref name="issuedBy"/> and <paramref name="reason"/> are kept on the row. An
+        /// <paramref name="issuer"/> with a lower GM level than the account is refused; none is the server or the website,
+        /// which answers for its own staff.
         /// </summary>
-        public Task<SanctionIssueResult> Issue(string account, long? seconds, string issuedBy, string reason)
+        public Task<SanctionIssueResult> Issue(string account, long? seconds, string issuedBy, string reason, StaffAccess? issuer = null)
         {
             string name = (account ?? string.Empty).Trim();
             if (name.Length == 0)
@@ -75,6 +81,9 @@ namespace ZoneEngine_New.Core.Accounts
 
             return Task.Run(() =>
             {
+                if (OutranksRefusal(name, issuer) is string refused)
+                    return new SanctionIssueResult(null, refused, 0);
+
                 AccountSanction? sanction = _repository.Issue(name, seconds, issuedBy, reason);
                 if (sanction == null)
                     return new SanctionIssueResult(null, "No account named '" + name + "'.", 0);
@@ -92,7 +101,7 @@ namespace ZoneEngine_New.Core.Accounts
         }
 
         /// <summary>Lifts every active sanction of the account (and a legacy Flags ban). The rows stay as history.</summary>
-        public Task<SanctionLift> Lift(string account, string liftedBy, string reason)
+        public Task<SanctionLift> Lift(string account, string liftedBy, string reason, StaffAccess? issuer = null)
         {
             string name = (account ?? string.Empty).Trim();
             if (name.Length == 0)
@@ -100,6 +109,9 @@ namespace ZoneEngine_New.Core.Accounts
 
             return Task.Run(() =>
             {
+                if (OutranksRefusal(name, issuer) is string refused)
+                    return new SanctionLift(true, 0, false) { Refused = refused };
+
                 SanctionLift lift = _repository.Lift(name, liftedBy, reason);
                 if (lift.AccountFound)
                     _logger.Warn(string.Format(CultureInfo.InvariantCulture,
@@ -108,6 +120,13 @@ namespace ZoneEngine_New.Core.Accounts
                 return lift;
             });
         }
+
+        /// <summary>Why <paramref name="issuer"/> may not touch the account, or null. Reads its roles: a worker thread.</summary>
+        string? OutranksRefusal(string account, StaffAccess? issuer)
+            => issuer != null && _roles != null && _repository.Details(account) is { } details
+                && _roles.Resolve(details.Roles).GmLevel > issuer.GmLevel
+                    ? "'" + details.Account + "' has a higher GM level than you."
+                    : null;
 
         /// <summary>The account's sanctions, newest first.</summary>
         public Task<IReadOnlyList<AccountSanction>> History(string account, int limit = 20)

@@ -409,6 +409,12 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public string PaymentSubject { get; set; } = string.Empty;
 
         public string PaymentBody { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Set by the write. Send and Return: the character the letter was for no longer exists, so the acting character
+        /// keeps it. A sent letter is stored in their own mailbox, already returned; one they gave back stays where it is.
+        /// </summary>
+        public bool Undeliverable { get; set; }
     }
 
     /// <summary>A stored letter, as a mailbox reads it.</summary>

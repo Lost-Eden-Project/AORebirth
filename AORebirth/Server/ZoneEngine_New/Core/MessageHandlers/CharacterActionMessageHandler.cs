@@ -253,7 +253,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     // Leaving sneak announces StopSneaking from the motor; a player not sneaking still gets the answer.
                     if (player.Motor.State == MovementState.Sneak)
                         player.Motor.ApplyAction(MovementAction.LeaveSneak);
-                    else
+                    else if (player.GestureLimit.TryTake())
                         AnnounceAction(player, CharacterActionType.StopSneaking);
                     break;
 
@@ -469,7 +469,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
             player.Motor.ApplyAction(leave);
 
             Cell? cell = player.Cell;
-            if (cell == null)
+            // A client repeating this told everyone nearby each time.
+            if (cell == null || !player.GestureLimit.TryTake())
                 return;
 
             AnnounceAction(player, CharacterActionType.StandUp);

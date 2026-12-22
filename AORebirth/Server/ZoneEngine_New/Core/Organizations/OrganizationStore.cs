@@ -44,7 +44,8 @@ namespace ZoneEngine_New.Core.Organizations
 
         /// <summary>
         /// Runs <paramref name="work"/> in one transaction holding the organization's row lock, so every change to one
-        /// organization, from any zone instance, is serialized. Commits when it returns, rolls back when it throws.
+        /// organization, from any zone instance, is serialized. Commits when it returns, rolls back when it throws. A commit whose outcome
+        /// is unknown throws <see cref="Data.DatabaseCommitOutcomeUnknownException"/>.
         /// </summary>
         T Transact<T>(int organizationId, Func<OrgTransaction, T> work);
 
@@ -141,7 +142,16 @@ namespace ZoneEngine_New.Core.Organizations
             tx.LockAndLoad();
             T result = work(tx);
             tx.FinishWrites();
-            transaction.Commit();
+            try
+            {
+                transaction.Commit();
+            }
+            catch (Exception exception)
+            {
+                // The commit may have landed before the connection broke: callers must not undo the other half of it.
+                throw new Data.DatabaseCommitOutcomeUnknownException(exception);
+            }
+
             return result;
         }
 

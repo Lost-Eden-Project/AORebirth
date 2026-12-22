@@ -200,6 +200,15 @@ public sealed class CharacterCreationTests
     static CharacterStartProfessionPackage Package() => new CharacterStartProfessionPackage(1, "fixture", "test",
         Array.Empty<CharacterStartPackageItem>(), Array.Empty<int>());
     static System.Data.IDbConnection RefuseConnection() => throw new AssertFailedException("Invalid creation opened a database connection.");
+    [TestMethod]
+    public void OnlyTheThreeSizesTheCreationScreenOffersAreKept()
+    {
+        foreach (int offered in new[] { 90, 100, 110 })
+            Assert.AreEqual(offered, CharacterName.ValidScale(offered));
+        foreach (int forged in new[] { 0, -1, 1, 89, 95, 111, 5000, int.MaxValue, int.MinValue })
+            Assert.AreEqual(100, CharacterName.ValidScale(forged), forged.ToString());
+    }
+
     static void AssertRejectedBeforeConnection(Action operation)
     {
         Exception? failure = null;

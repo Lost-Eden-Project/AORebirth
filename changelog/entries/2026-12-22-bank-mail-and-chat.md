@@ -1,0 +1,7 @@
+- Changed: You need to stay near the bank terminal to use your bank. A portable bank works until you leave the zone.
+- Changed: The protection you have while a zone loads ends when you attack.
+- Changed: New characters are small, medium or tall.
+- Changed: Sending many lines quickly in vicinity chat is limited.
+- Changed: Links in chat that would run a command no longer work. Item links, info windows and chat bot menus still do.
+- Fixed: A letter to a character who no longer exists comes back to you with everything in it.
+- Fixed: Logging in to chat a second time closes the older connection.

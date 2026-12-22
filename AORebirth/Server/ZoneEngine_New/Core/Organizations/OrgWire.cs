@@ -4,6 +4,8 @@ namespace ZoneEngine_New.Core.Organizations
     using System.Buffers.Binary;
     using System.Text;
 
+    using AORebirth.Core.Text;
+
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages;
     using LostEden.Protocol.Messages.N3Messages;
@@ -31,9 +33,9 @@ namespace ZoneEngine_New.Core.Organizations
                 IOrgServerMessage = new OrganizationInfo
                 {
                     OrganizationName = state?.Name ?? string.Empty,
-                    Description = state?.Description ?? string.Empty,
-                    Objective = state?.Objective ?? string.Empty,
-                    History = state?.History ?? string.Empty,
+                    Description = PlayerText.Plain(state?.Description ?? string.Empty),
+                    Objective = PlayerText.Plain(state?.Objective ?? string.Empty),
+                    History = PlayerText.Plain(state?.History ?? string.Empty),
                     GoverningForm = governingForm,
                     LeaderName = state?.LeaderName ?? string.Empty,
                     Rank = rank,

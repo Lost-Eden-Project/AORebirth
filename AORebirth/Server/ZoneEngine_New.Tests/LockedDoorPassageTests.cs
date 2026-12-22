@@ -365,6 +365,244 @@ public sealed class LockedDoorPassageTests
     }
 
     /// <summary>
+    /// A modified client standing at a locked door reports itself in the room behind it: refused, pulled back, and the
+    /// server's body stays out, however deep behind the door it claims to be. Unlocked, the same report is taken.
+    /// </summary>
+    [TestMethod]
+    [DynamicData(nameof(Styles), DynamicDataSourceType.Method)]
+    public void AClientReportingItselfBehindALockedDoorIsRefused(int style)
+    {
+        using Rig rig = Rig.Build(style);
+        using ServiceProvider services = rig.BrainServices(new GameplaySettings());
+        Playfield playfield = Rig.BrainPlayfield(services);
+        typeof(Playfield).GetField("_pathfinder", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(playfield, rig.Finder);
+        int proven = 0;
+        foreach (DoorPair pair in rig.Pairs())
+        {
+            if (!rig.TryRoomPoints(pair.First, out NVector3 a, out NVector3 b) || !rig.Route(a, b, out _))
+                continue;
+            foreach ((NVector3 from, NVector3 to) in new[] { (a, b), (b, a) })
+            {
+                Player player = Rig.Fighter(services, playfield, 0x7000 + proven, from);
+                player.Motor.Warp(new AORebirth.Core.Vector.Vector3(from.X, from.Y, from.Z));
+                pair.Lock();
+                bool wayAround = rig.Route(from, to, out _);
+                bool taken = Report(player, to);
+                if (!wayAround)
+                {
+                    Assert.IsFalse(taken, $"style {style}: a report {NVector3.Distance(from, to):F1} m through a locked door was taken");
+                    Assert.AreEqual(ClientMoveRefusal.LockedDoor, player.Motor.CorrectionRefusal);
+                    Assert.AreEqual(from.X, player.Position.xf, 0.01f, "the server's body stays in front of the door");
+                    Assert.AreEqual(from.Z, player.Position.zf, 0.01f, "the server's body stays in front of the door");
+                    proven++;
+                }
+
+                // The same report with the door unlocked is an ordinary walk.
+                pair.Unlock();
+                player.Motor.Warp(new AORebirth.Core.Vector.Vector3(from.X, from.Y, from.Z));
+                Report(player, to);
+                Assert.AreNotEqual(ClientMoveRefusal.LockedDoor, player.Motor.CorrectionRefusal, "style " + style + ": refused with the door unlocked");
+            }
+        }
+
+        Assert.IsTrue(proven > 0, "style " + style + ": no doorway could be tried");
+    }
+
+    /// <summary>
+    /// Honest players must never be pulled back by the locked room rule: with half the doors locked, every position a
+    /// player can really walk to from where it last reported (the navmesh has a way that no locked door is on) is judged
+    /// open, wherever the straight line between the two reports runs. Every position it cannot walk to, where the room
+    /// is certain, is judged shut.
+    /// </summary>
+    [TestMethod]
+    [DynamicData(nameof(Styles), DynamicDataSourceType.Method)]
+    public void WalkingAnywhereAroundLockedDoorsIsNeverRefused(int style)
+    {
+        using Rig rig = Rig.Build(style);
+        using ServiceProvider services = rig.BrainServices(new GameplaySettings());
+        Playfield playfield = Rig.BrainPlayfield(services);
+        typeof(Playfield).GetField("_pathfinder", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(playfield, rig.Finder);
+        var locality = services.GetRequiredService<PlayfieldLocality>();
+        var random = new Random(style * 7);
+        var points = new List<NVector3>();
+        foreach (DungeonRoomBounds room in rig.Layout.Rooms)
+        {
+            for (int k = 0; k < 8; k++)
+            {
+                var wanted = new NVector3(room.Min.X + ((float)random.NextDouble() * (room.Max.X - room.Min.X)), room.Min.Y + 1f,
+                    room.Min.Z + ((float)random.NextDouble() * (room.Max.Z - room.Min.Z)));
+                if (rig.Finder.TrySnap(wanted, out NVector3 at) && MathF.Abs(at.X - wanted.X) < 0.5f && MathF.Abs(at.Z - wanted.Z) < 0.5f)
+                    points.Add(at);
+            }
+        }
+
+        // Doorways are where rooms are least certain: stand right in front of both sides of every door too.
+        foreach (DoorPair pair in rig.Pairs())
+        {
+            if (rig.TryRoomPoints(pair.First, out NVector3 a, out NVector3 b))
+            {
+                points.Add(a);
+                points.Add(b);
+            }
+        }
+
+        int walked = 0, shut = 0, missed = 0;
+        var rooms = new List<int>();
+        for (int round = 0; round < 4; round++)
+        {
+            foreach (DoorPair pair in rig.Pairs())
+            {
+                if (random.Next(2) == 0)
+                    pair.Lock();
+                else
+                    pair.Unlock();
+            }
+
+            for (int i = 0; i < 600; i++)
+            {
+                NVector3 from = points[random.Next(points.Count)], to = points[random.Next(points.Count)];
+                Player player = Mover(playfield, from);
+                player.Motor.Tick(0.05);
+                bool way = rig.Route(from, to, out _);
+                Report(player, to);
+                bool refused = player.Motor.CorrectionRefusal is ClientMoveRefusal.LockedDoor or ClientMoveRefusal.Floor;
+                if (way)
+                {
+                    Assert.IsFalse(refused, $"style {style}: an honest walk from {from} to {to} was pulled back ({player.Motor.CorrectionRefusal})");
+                    walked++;
+                }
+                else if (refused)
+                    shut++;
+                else
+                {
+                    // Taken: some room there must be joined to the start by unlocked doors (the navmesh may miss that way).
+                    locality.CollectRoomsAt(Vector(from), rooms);
+                    int start = rooms.Count == 1 ? rooms[0] : -1;
+                    locality.CollectRoomsAt(Vector(to), rooms);
+                    if (start >= 0 && rooms.Count > 0 && !rooms.Exists(room => rig.JoinedByUnlockedDoors(start, room)))
+                        missed++;
+                }
+            }
+        }
+
+        Console.WriteLine($"style {style}: walked {walked}, shut and refused {shut}, taken behind locked doors {missed}");
+        Assert.IsTrue(walked > 100 && shut > 20, $"style {style}: walked {walked}, refused {shut}: too little was tried");
+        Assert.IsTrue(missed == 0, $"style {style}: {missed} positions behind locked doors were taken");
+    }
+
+    /// <summary>
+    /// A client creeping through a locked door in small reports gets no deeper than the doorway itself: the reports stop
+    /// being taken at the panel, and the server's body holding forward from there goes no deeper either.
+    /// </summary>
+    [TestMethod]
+    [DynamicData(nameof(Styles), DynamicDataSourceType.Method)]
+    public void CreepingThroughALockedDoorStopsAtThePanel(int style)
+    {
+        using Rig rig = Rig.Build(style);
+        using ServiceProvider services = rig.BrainServices(new GameplaySettings());
+        Playfield playfield = Rig.BrainPlayfield(services);
+        typeof(Playfield).GetField("_pathfinder", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(playfield, rig.Finder);
+        int proven = 0;
+        float deepest = float.MinValue;
+        foreach (DoorPair pair in rig.Pairs())
+        {
+            if (!rig.TryRoomPoints(pair.First, out NVector3 a, out NVector3 b))
+                continue;
+            pair.Lock();
+            if (!rig.Route(a, b, out _))
+            {
+                NVector3 facing = Facing(pair.First);
+                var panel = new NVector3(pair.First.Position.xf, pair.First.Position.yf, pair.First.Position.zf);
+                Player player = Mover(playfield, a);
+                float yaw = MathF.Atan2(b.X - a.X, b.Z - a.Z);
+                for (int i = 1; i <= 40; i++)
+                {
+                    Report(player, NVector3.Lerp(a, b, i / 40f));
+                    player.Motor.Tick(0.05);
+                }
+
+                deepest = MathF.Max(deepest, NVector3.Dot(new NVector3(player.Position.xf, player.Position.yf, player.Position.zf) - panel, facing));
+                proven++;
+            }
+
+            pair.Unlock();
+        }
+
+        Assert.IsTrue(proven > 0, "style " + style + ": no doorway could be tried");
+        Assert.IsTrue(deepest < 0.1f, "style " + style + ": crept " + deepest + " m past a locked door");
+    }
+
+    /// <summary>
+    /// A client reports only about every 5 s. One that ran through an open door just before it locked reports from inside
+    /// the locked room: it is taken. Long after the door locked, it is not.
+    /// </summary>
+    [TestMethod]
+    public void AReportFromARoomEnteredJustBeforeItsDoorLockedIsTaken()
+    {
+        using Rig rig = Rig.Build(321);
+        using ServiceProvider services = rig.BrainServices(new GameplaySettings());
+        Playfield playfield = Rig.BrainPlayfield(services);
+        int proven = 0;
+        foreach (DoorPair pair in rig.Pairs())
+        {
+            if (!rig.TryRoomPoints(pair.First, out NVector3 a, out NVector3 b) || !rig.Route(a, b, out _))
+                continue;
+            pair.Lock();
+            bool only = !rig.Route(a, b, out _);
+            pair.Unlock();
+            if (!only)
+                continue;
+
+            Player player = Mover(playfield, a);
+            rig.World.Doors.Tick(playfield, 0.2);
+            pair.Lock();
+            for (int i = 0; i < 10; i++)
+                rig.World.Doors.Tick(playfield, 0.5);
+            Report(player, b);
+            Assert.AreNotEqual(ClientMoveRefusal.LockedDoor, player.Motor.CorrectionRefusal, "the door locked 5 s ago");
+
+            player = Mover(playfield, a);
+            for (int i = 0; i < 10; i++)
+                rig.World.Doors.Tick(playfield, 0.5);
+            Report(player, b);
+            Assert.AreEqual(ClientMoveRefusal.LockedDoor, player.Motor.CorrectionRefusal, "the door locked 10 s ago");
+            pair.Unlock();
+            proven++;
+            break;
+        }
+
+        Assert.AreEqual(1, proven, "no doorway could be tried");
+    }
+
+    static AORebirth.Core.Vector.Vector3 Vector(NVector3 at) => new(at.X, at.Y, at.Z);
+
+    static Player Mover(Playfield playfield, NVector3 at)
+    {
+        var player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = 0x633 }, new Logger(), new Items())
+        {
+            Playfield = playfield
+        };
+        player.Motor.Warp(new AORebirth.Core.Vector.Vector3(at.X, at.Y, at.Z));
+        return player;
+    }
+
+    /// <summary>The client's own position report, as CharDCMoveMessageHandler hands it to the motor.</summary>
+    static bool Report(Player player, NVector3 at)
+    {
+        // Running: only a moving client's position counts.
+        Move(player, new NVector3(player.Position.xf, player.Position.yf, player.Position.zf), ZoneEngine_New.Core.Movement.MovementAction.ForwardStart);
+        return Move(player, at, ZoneEngine_New.Core.Movement.MovementAction.Update);
+    }
+
+    static bool Move(Player player, NVector3 at, ZoneEngine_New.Core.Movement.MovementAction action) => player.Motor.Consume(new LostEden.Protocol.Messages.N3Messages.CharDCMoveMessage
+    {
+        Identity = player.Identity,
+        MoveType = (LostEden.Protocol.GameData.MovementAction)(byte)action,
+        Heading = new LostEden.Protocol.GameData.Quaternion { W = 1 },
+        Position = new LostEden.Protocol.GameData.Vector3 { X = at.X, Y = at.Y, Z = at.Z }
+    });
+
+    /// <summary>
     /// Two points on one line through the door, in the same sight-cache cell (PlayfieldWorldSimulation quantises every
     /// coordinate to a quarter metre): <paramref name="near"/> on the facing side of the panel, <paramref name="far"/>
     /// just past it.
@@ -613,6 +851,27 @@ public sealed class LockedDoorPassageTests
             route = _route;
             return Finder.TryFindPath(from, to, _route) && _route.Count > 0
                 && NVector3.Distance(_route[_route.Count - 1], to) < 1f;
+        }
+
+        /// <summary>A chain of doors that are not locked leads from one room to the other.</summary>
+        public bool JoinedByUnlockedDoors(int from, int to)
+        {
+            var seen = new HashSet<int> { from };
+            var next = new Queue<int>(seen);
+            while (next.TryDequeue(out int room))
+            {
+                if (room == to)
+                    return true;
+                foreach (DoorPair pair in _pairs.Where(p => !p.First.IsLocked))
+                {
+                    int one = pair.First.RoomLink >> 16, other = pair.First.RoomLink & 0xFFFF;
+                    int far = one == room ? other : other == room ? one : -1;
+                    if (far >= 0 && seen.Add(far))
+                        next.Enqueue(far);
+                }
+            }
+
+            return false;
         }
 
         public void Dispose()

@@ -191,7 +191,8 @@ namespace ZoneEngine_New.Core.Organizations
                 clean.Append(c is >= ' ' and <= '~' ? c : '?');
             }
 
-            return clean.ToString();
+            // The client opens the organization texts as a window, where a link runs its command without asking.
+            return AORebirth.Core.Text.PlayerText.Plain(clean.ToString());
         }
 
         static void AppendBase85(StringBuilder text, uint value)

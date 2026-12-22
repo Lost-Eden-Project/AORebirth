@@ -75,6 +75,36 @@ public sealed class BackpackCrashReconnectTests
             "a bag the client already knows only opens; its contents are not sent again");
     }
 
+    /// <summary>
+    /// Reconnecting with only a pet in the fight brought the zone-in protection back, and the pet shares it: it fought
+    /// on and could not be hurt, for as long as its owner kept reconnecting.
+    /// </summary>
+    [TestMethod]
+    public void Reconnecting_while_a_pet_fights_brings_no_protection()
+    {
+        using var w = new Rig();
+        Player player = w.Player(2);
+        Playfield playfield = w.Playfield(RubiKa);
+        w.Enter(player, playfield);
+        w.Crash(player, playfield);
+        Assert.IsTrue(player.InZoneInGrace(DateTime.UtcNow), "out of combat a loading client is protected");
+
+        var items = new StubItemBuilder();
+        var pet = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 6001 }, items);
+        var mob = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 7001 }, items);
+        foreach (CharacterStat stat in new[] { CharacterStat.MaxHealth, CharacterStat.Health })
+            pet.Stats.Set(stat, 1000, StatDetail.Base);
+        pet.BindPet(new ZoneEngine_New.Core.Pets.PetController(player, ZoneEngine_New.Core.Pets.PetTypes.Attack, "EMEN", 60, expiresUtc: null));
+        player.OwnedPets.Add(pet);
+        typeof(Character).GetMethod("AddAttacker", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(pet, [mob]);
+        Assert.IsTrue(pet.IsInCombat);
+        Assert.IsFalse(player.IsInCombat);
+        w.Crash(player, playfield);
+        Assert.IsFalse(player.InZoneInGrace(DateTime.UtcNow));
+        player.OwnedPets.Remove(pet);
+    }
+
     static void AssertBagIntroducedAfterCrash(bool closeBeforeCrash)
     {
         using var w = new Rig();

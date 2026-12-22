@@ -176,6 +176,10 @@ namespace ZoneEngine_New.Core.Playfield.Locality
             return true;
         }
 
+        /// <summary>Every dungeon room <paramref name="position"/> can be in (<see cref="CellGrid.CollectRoomsAt"/>).</summary>
+        internal void CollectRoomsAt(AORebirth.Core.Vector.Vector3 position, List<int> results)
+            => _grid.CollectRoomsAt(position, results);
+
         /// <summary>A dungeon whose rooms are applied, and <paramref name="position"/> lies outside every one of them.</summary>
         public bool IsOutsideDungeonRooms(AORebirth.Core.Vector.Vector3 position)
             => _grid.IsDungeon && !_grid.IsInsideDungeonRoom(position);

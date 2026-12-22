@@ -72,9 +72,40 @@
     <Compile Include="DoorNetworkIntegrationTests.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(PersistenceLaneFocusedTests)' == 'true'">
-    <!-- Self-contained: real flush lanes, trade and inventory-action services against an in-memory store. -->
+    <!-- Real flush lanes, trade and inventory-action services against an in-memory store. -->
     <Compile Remove="@(Compile)" />
+    <Compile Include="TestDoubles.cs" />
     <Compile Include="TradeQueuedInsertOrderTests.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ExploitGuardFocusedTests)' == 'true'">
+    <Compile Remove="@(Compile)" />
+    <Compile Include="TestDoubles.cs" />
+    <Compile Include="WorldLeaseReclaimTests.cs" />
+    <Compile Include="WorldDutyHandoverTests.cs" />
+    <Compile Include="OrganizationBankPayoutTests.cs" />
+    <Compile Include="LootReachTests.cs" />
+    <Compile Include="QuestDungeonChainItemTests.cs" />
+    <Compile Include="IdleMovementTests.cs" />
+    <Compile Include="LockedDoorPassageTests.cs" />
+    <Compile Include="MovementCheatGuardTests.cs" />
+    <Compile Include="DungeonFloorCrossingTests.cs" />
+    <Compile Include="CastMovementSwitchTests.cs" />
+    <Compile Include="TradeQueuedInsertOrderTests.cs" />
+    <Compile Include="PlayerTextTests.cs" />
+    <Compile Include="GmCommandConfirmationTests.cs" />
+    <Compile Include="ZoneInProtectionTests.cs" />
+    <Compile Include="ChatSpamLimitTests.cs" />
+    <Compile Include="BackpackCrashReconnectTests.cs" />
+    <Compile Include="LoginAttemptThrottleTests.cs" />
+    <Compile Include="ChatSessionOwnershipTests.cs" />
+    <Compile Include="GmRoleTests.cs" />
+    <Compile Include="MailTests.cs" />
+    <Compile Include="MailExploitTests.cs" />
+    <Compile Include="InventoryBagDeleteGuardTests.cs" />
+    <Compile Include="BankItemLimitTests.cs" />
+    <Compile Include="UniqueItemsBankTests.cs" />
+    <Compile Include="../ChatEngine/CoreServer/ChatSessionOwnership.cs" Link="ChatSessionOwnership.cs" />
+    <Compile Include="../LoginEngine/CoreServer/LoginAttemptThrottle.cs" Link="LoginAttemptThrottle.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(DailyLoginFocusedTests)' == 'true'">
     <Compile Remove="@(Compile)" />

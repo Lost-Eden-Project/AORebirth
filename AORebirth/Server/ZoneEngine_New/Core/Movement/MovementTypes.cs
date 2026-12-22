@@ -106,6 +106,12 @@ namespace ZoneEngine_New.Core.Movement
         Height,
 
         /// <summary>On another floor of a stacked dungeon than the server put the character on: only a lift changes floor.</summary>
-        Floor
+        Floor,
+
+        /// <summary>Behind a locked, closed door the character has no way around.</summary>
+        LockedDoor,
+
+        /// <summary>Moved without moving: no movement key is held, so the client's body cannot have left the spot.</summary>
+        Idle
     }
 }

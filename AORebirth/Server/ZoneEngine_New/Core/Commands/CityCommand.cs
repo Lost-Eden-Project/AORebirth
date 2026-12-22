@@ -12,7 +12,7 @@ namespace ZoneEngine_New.Core.Commands
     /// district; <c>raid start|stop</c> runs its alien raid without lowering the cloak; <c>cloak enable|disable</c> sets
     /// its cloak past the toggle cooldown; <c>release</c> takes it from its organization. The work is <see cref="CityService"/>'s (CityService.Gm.cs).
     /// </summary>
-    public sealed class CityCommand : IGmCommand
+    public sealed class CityCommand : IGmConfirmedCommand
     {
         readonly CityService _cities;
 
@@ -46,6 +46,13 @@ namespace ZoneEngine_New.Core.Commands
             ],
             "The district must be owned for a raid or a cloak. A raid stopped early leaves its music and ship effects to play "
             + "out on the clients. Waves scale to the raid group's members near the director and its highest level.");
+
+        public bool NeedsConfirmation(GmCommandContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string[] args = context.Args;
+            return args.Length == 1 && string.Equals(args[0], "release", StringComparison.OrdinalIgnoreCase);
+        }
 
         public void Execute(GmCommandContext context)
         {

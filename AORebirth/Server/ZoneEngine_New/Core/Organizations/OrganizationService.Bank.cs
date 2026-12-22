@@ -89,10 +89,18 @@ namespace ZoneEngine_New.Core.Organizations
                     }
 
                     Outcome done = outcome!;
-                    if (done.State == null)
-                        Dispatch(player, () => Refund(player, organizationId, amount, done));
-                    else
+                    if (done.State != null)
                         Deliver(player, done);
+                    else if (!done.Uncertain)
+                        PayOrElse(player, () => Refund(player, organizationId, amount, done),
+                            () => _logger.Error(string.Format(CultureInfo.InvariantCulture,
+                                "Organization bank deposit was refused after the player left; owed to character={0} org={1} amount={2}",
+                                characterId, organizationId, amount)));
+                    else
+                    {
+                        Deliver(player, done);
+                        BankChangedElsewhere(organizationId);
+                    }
                 });
             }
             catch
@@ -102,13 +110,24 @@ namespace ZoneEngine_New.Core.Organizations
             }
         }
 
-        // Runs in the player's lane. Anything but a committed deposit returns an outcome without a state: the caller refunds.
+        // Runs in the player's lane. A deposit that did not commit returns an outcome without a state: the caller refunds.
+        // EXPLOIT guard: when the connection broke during the commit nobody knows whether the bank grew. A refund then paid
+        // the credits a second time, so that one is logged for staff and never refunded.
         Outcome Deposit(Player player, int organizationId, int amount)
         {
             try
             {
                 return InOrganization(player, organizationId, (tx, state, me) =>
                     tx.TryAdjustBank(amount, Rules.BankCap) ? new Outcome() : ActorLine(player, OrgText.Org(OrgText.CreditsNotAllowed)));
+            }
+            catch (DatabaseCommitOutcomeUnknownException exception)
+            {
+                _logger.Error(exception, string.Format(CultureInfo.InvariantCulture,
+                    "Organization bank deposit outcome unknown, not refunded character={0} org={1} amount={2}",
+                    player.Identity.Instance, organizationId, amount));
+                Outcome unsure = ActorLine(player, "Your deposit could not be confirmed. If your organization bank did not receive it, please contact a GM.");
+                unsure.Uncertain = true;
+                return unsure;
             }
             catch (Exception exception)
             {
@@ -155,18 +174,74 @@ namespace ZoneEngine_New.Core.Organizations
                     return ActorLine(player, OrgText.Org(OrgText.BankInsufficient, state.Bank));
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,
                     "Organization bank withdrawal org={0} character={1} amount={2} balance={3}", state.Id, me.CharacterId, amount, state.Bank - amount));
-                return new Outcome { OnActorTick = actor => PayWithdrawal(actor, organizationId, amount) };
+                return Withdrawn(player, organizationId, amount);
             }));
         }
+
+        /// <summary>
+        /// The bank is <paramref name="amount"/> lower: the player gets it, or, should the player be gone before it is paid,
+        /// the bank has it back.
+        /// </summary>
+        Outcome Withdrawn(Player player, int organizationId, int amount) => new()
+        {
+            Payout = () => PayOrElse(player, () => PayWithdrawal(player, organizationId, amount), () => ReturnToBank(organizationId, amount))
+        };
 
         // The bank already paid: credit the character, and put back anything it can no longer hold.
         void PayWithdrawal(Player player, int organizationId, int amount)
         {
+            if (player.IsPersistenceQuarantined)
+            {
+                // Its memory is being thrown away: credits paid into it would be gone.
+                ReturnToBank(organizationId, amount);
+                return;
+            }
+
             int current = player.Stats.GetOrZero(CharacterStat.Cash, StatDetail.Base);
             int paid = Math.Min(amount, CashLimit.Room(current));
             PayOnTick(player, organizationId, paid);
             if (paid < amount)
                 ReturnToBank(organizationId, amount - paid);
+        }
+
+        const int PayoutAttempts = 20;
+        internal TimeSpan PayoutRetryDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+
+        /// <summary>
+        /// Exactly one of the two: <paramref name="pay"/> on the player's tick, tried again for a while should the player be
+        /// between playfields, or <paramref name="gone"/> once the player has left without being paid.
+        /// </summary>
+        void PayOrElse(Player player, Action pay, Action gone)
+        {
+            int settled = 0;
+            void TryPay() => Dispatch(player, () =>
+            {
+                if (System.Threading.Interlocked.Exchange(ref settled, 1) == 0)
+                    pay();
+            });
+
+            TryPay();
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    for (int attempt = 1; attempt <= PayoutAttempts; attempt++)
+                    {
+                        await System.Threading.Tasks.Task.Delay(PayoutRetryDelay).ConfigureAwait(false);
+                        if (System.Threading.Volatile.Read(ref settled) != 0)
+                            return;
+                        if (attempt < PayoutAttempts)
+                            TryPay();
+                    }
+                }
+                catch (Exception exception)
+                {
+                    _logger.Error(exception, "Organization payout retry failed character=" + player.Identity.Instance);
+                }
+
+                if (System.Threading.Interlocked.Exchange(ref settled, 1) == 0)
+                    gone();
+            });
         }
 
         void ReturnToBank(int organizationId, int amount)
@@ -176,7 +251,9 @@ namespace ZoneEngine_New.Core.Organizations
                 try
                 {
                     bool returned = _store.Transact(organizationId, tx => tx.Row != null && tx.TryAdjustBank(amount, Rules.BankCap));
-                    if (!returned)
+                    if (returned)
+                        BankChangedElsewhere(organizationId);
+                    else
                         _logger.Warn(string.Format(CultureInfo.InvariantCulture,
                             "Organization bank could not take back {0} credits org={1}", amount, organizationId));
                 }

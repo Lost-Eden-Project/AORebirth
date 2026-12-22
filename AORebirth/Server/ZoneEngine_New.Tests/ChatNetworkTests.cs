@@ -55,6 +55,32 @@ public sealed class ChatNetworkTests
         Assert.AreEqual(1, world.Recipient.Sent.Count, "a real group still receives its lines");
     }
 
+    /// <summary>A second login left the first connection open: unheard of by kicks, still posting.</summary>
+    [TestMethod]
+    public void AConnectionAnotherLoginReplacedIsClosedAndNoLongerSpeaks()
+    {
+        using var world = new ChatWorld();
+        world.Sender.Feed(TellFrame(RecipientId, "before"));
+        AssertTells(world, "before");
+
+        using CapturingClient again = world.Client(SenderId, "HelpbotFixture");
+        world.Recipient.Sent.Clear();
+        world.Sender.Feed(TellFrame(RecipientId, "from the old connection"));
+        Assert.AreEqual(0, world.Recipient.Sent.Count);
+
+        again.Feed(TellFrame(RecipientId, "from the new one"));
+        AssertTells(world, "from the new one");
+    }
+
+    [TestMethod]
+    public void ATellsLinksCannotRunACommandOnTheReadersClient()
+    {
+        using var world = new ChatWorld();
+        world.Sender.Feed(TellFrame(RecipientId, "<a href=\"text://<a href='chatcmd:///camp'>x</a>\">Loot</a> <a href=\"itemref://1/2/3\">Gun</a>"));
+
+        AssertTells(world, "<a href=\"text://(a href='chatcmd:///camp'>x</a>\">Loot</a> <a href=\"itemref://1/2/3\">Gun</a>");
+    }
+
     static PropertyInfo PrivateGroupProperty => typeof(ChatClient).GetProperty("PrivateGroupId", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     static uint GroupOf(ChatClient client) => (uint)PrivateGroupProperty.GetValue(client)!;
@@ -252,6 +278,9 @@ public sealed class ChatNetworkTests
             DisposeOnSend = true,
             DisposedReceiveExited = receiveExited
         };
+        // As every login does before it is chat-ready: only the registered session of a character is heard.
+        client.Character.CharacterId = SenderId;
+        InvokeChatServer(server, "RegisterClient", client);
         byte[] first = Frame(100, new byte[] { 1, 2 });
         byte[] wire = Join(first, Frame(100, new byte[] { 3, 4 }));
         pair.Peer.SendTimeout = 2000;
@@ -567,7 +596,7 @@ public sealed class ChatNetworkTests
             Recipient.KnownClients.Add(SenderId);
         }
 
-        CapturingClient Client(uint id, string name)
+        public CapturingClient Client(uint id, string name)
         {
             var client = new CapturingClient(server);
             // Character(0) avoids the normal DAO name lookup; the fixture supplies authenticated-state fields.

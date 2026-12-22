@@ -10,7 +10,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 /// <summary>
 /// LE-15: a wrong password only disconnected, so a guessing run was limited by nothing but the connection count and
 /// every guess cost a 200,000-iteration hash. The throttle locks the address and the account out after a few failures,
-/// for a growing time, before the hash is computed; a right password clears both.
+/// for a growing time, before the hash is computed. A right password used to clear both, so a guesser logged into an
+/// account of their own every few guesses and was never locked out; and one address could lock any player out by name.
 /// </summary>
 [TestClass]
 public sealed class LoginAttemptThrottleTests
@@ -34,7 +35,7 @@ public sealed class LoginAttemptThrottleTests
         throttle.RecordFailure(Attacker, "Mike");
         Assert.IsFalse(throttle.Allow(Attacker, "Mike"), "the next failure locks out");
         Assert.IsFalse(throttle.Allow(Attacker, "someone-else"), "the address is locked out for every account");
-        Assert.IsFalse(throttle.Allow(Victim, "mike"), "the account is locked out from every address, whatever its case");
+        Assert.IsTrue(throttle.Allow(Victim, "mike"), "one address's failures do not keep the owner out");
         Assert.IsTrue(throttle.Allow(Victim, "someone-else"), "another address and account are untouched");
 
         clock.Advance(LoginAttemptThrottle.FirstLockout);
@@ -48,34 +49,91 @@ public sealed class LoginAttemptThrottleTests
     }
 
     [TestMethod]
-    public void TheAccountLockoutIsCappedShortSoAGuesserCannotKeepItsOwnerOut()
+    public void GuessesFromManyAddressesLockTheAccountButNotAnAddressItIsKnownFrom()
     {
         var clock = new Clock();
         var throttle = new LoginAttemptThrottle(clock.Now);
+        throttle.RecordSuccess(Victim, "Mike");
+        for (int i = 0; i <= LoginAttemptThrottle.AccountFreeFailures; i++)
+            throttle.RecordFailure(new IPAddress(new byte[] { 10, 0, 0, (byte)i }), "Mike");
+
+        Assert.IsFalse(throttle.Allow(Attacker, "Mike"), "a fresh address gets no guess");
+        Assert.IsTrue(throttle.Allow(Victim, "mike"), "the owner's own address still logs in");
+        Assert.IsTrue(throttle.Allow(Attacker, "someone-else"));
+
         for (int i = 0; i < 40; i++)
             throttle.RecordFailure(Attacker, "Mike");
-
         clock.Advance(LoginAttemptThrottle.AccountLockoutCap);
-        Assert.IsTrue(throttle.Allow(Victim, "Mike"), "the owner logs in from their own address once the account cap passed");
-        Assert.IsFalse(throttle.Allow(Attacker, "Mike"), "the guessing address stays locked out longer");
+        Assert.IsTrue(throttle.Allow(IPAddress.Parse("198.51.100.77"), "Mike"), "the account lockout is short");
         clock.Advance(LoginAttemptThrottle.AddressLockoutCap);
         Assert.IsTrue(throttle.Allow(Attacker, "Mike"), "the address lockout never exceeds its cap");
     }
 
     [TestMethod]
-    public void ARightPasswordClearsTheAddressAndTheAccount()
+    public void LoggingIntoAnAccountOfOnesOwnForgivesNoGuess()
     {
         var clock = new Clock();
         var throttle = new LoginAttemptThrottle(clock.Now);
-        for (int i = 0; i <= LoginAttemptThrottle.FreeFailures; i++)
-            throttle.RecordFailure(Attacker, "Mike");
-        Assert.IsFalse(throttle.Allow(Attacker, "Mike"));
+        int guesses = 0;
+        for (int i = 0; i < 200; i++)
+        {
+            if (throttle.Allow(Attacker, "Mike"))
+            {
+                throttle.RecordFailure(Attacker, "Mike");
+                guesses++;
+            }
 
-        throttle.RecordSuccess(Attacker, "Mike");
+            if (throttle.Allow(Attacker, "own-account"))
+                throttle.RecordSuccess(Attacker, "own-account");
+        }
 
-        Assert.IsTrue(throttle.Allow(Attacker, "Mike"));
-        Assert.IsTrue(throttle.Allow(Attacker, "someone-else"));
-        Assert.IsTrue(throttle.Allow(Victim, "Mike"));
+        Assert.AreEqual(LoginAttemptThrottle.FreeFailures + 1, guesses);
+    }
+
+    /// <summary>One address, guessing at every moment it may for a day, still never locks the owner out elsewhere.</summary>
+    [TestMethod]
+    public void OnePatientAddressNeverLocksTheAccount()
+    {
+        foreach (int restAfter in new[] { int.MaxValue, 6, 10, 13, 14 })
+        {
+            var clock = new Clock();
+            var throttle = new LoginAttemptThrottle(clock.Now);
+            int guesses = 0;
+            for (int second = 0; second < 86_400; second++)
+            {
+                if (throttle.Allow(Attacker, "Mike"))
+                {
+                    throttle.RecordFailure(Attacker, "Mike");
+                    if (++guesses % restAfter == 0)
+                    {
+                        clock.Advance(LoginAttemptThrottle.ForgetAfter);
+                        second += (int)LoginAttemptThrottle.ForgetAfter.TotalSeconds;
+                    }
+                }
+
+                Assert.IsTrue(throttle.Allow(Victim, "Mike"), "after " + guesses + " guesses");
+                clock.Advance(TimeSpan.FromSeconds(1));
+            }
+        }
+    }
+
+    [TestMethod]
+    public void AFewMistakesAreForgottenAfterAQuietWhile()
+    {
+        var clock = new Clock();
+        var throttle = new LoginAttemptThrottle(clock.Now);
+        for (int day = 0; day < 10; day++)
+        {
+            for (int i = 0; i < LoginAttemptThrottle.FreeFailures; i++)
+            {
+                Assert.IsTrue(throttle.Allow(Victim, "Mike"));
+                throttle.RecordFailure(Victim, "Mike");
+            }
+
+            Assert.IsTrue(throttle.Allow(Victim, "Mike"));
+            throttle.RecordSuccess(Victim, "Mike");
+            clock.Advance(LoginAttemptThrottle.ForgetAfter);
+        }
     }
 
     [TestMethod]
@@ -83,7 +141,7 @@ public sealed class LoginAttemptThrottleTests
     {
         var clock = new Clock();
         var throttle = new LoginAttemptThrottle(clock.Now);
-        for (int i = 0; i <= LoginAttemptThrottle.FreeFailures; i++)
+        for (int i = 0; i <= LoginAttemptThrottle.AccountFreeFailures; i++)
             throttle.RecordFailure(null!, "Mike");
 
         Assert.IsFalse(throttle.Allow(null!, "Mike"));

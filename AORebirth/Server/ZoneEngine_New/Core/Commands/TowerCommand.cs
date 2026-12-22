@@ -11,7 +11,7 @@ namespace ZoneEngine_New.Core.Commands
     /// stands in; <c>list</c> every site of the playfield with its owner and gas; <c>release</c> frees the site (every tower
     /// goes, the owners are timed out as if it was lost). The work is <see cref="LandControlService"/>'s.
     /// </summary>
-    public sealed class TowerCommand : IGmCommand
+    public sealed class TowerCommand : IGmConfirmedCommand
     {
         readonly LandControlService _landControl;
 
@@ -37,6 +37,13 @@ namespace ZoneEngine_New.Core.Commands
                 new(".tower release", "Clear a test site."),
             ],
             "Towers are planted by using a tower item in a land control area, as players do.");
+
+        public bool NeedsConfirmation(GmCommandContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string[] args = context.Args;
+            return args.Length == 1 && string.Equals(args[0], "release", StringComparison.OrdinalIgnoreCase);
+        }
 
         public void Execute(GmCommandContext context)
         {

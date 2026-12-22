@@ -73,8 +73,8 @@ public sealed class QuestDungeonChainItemTests
         // 5SLV's reward, as a chain item: the Omni-Tek Node Logs the next step hands in.
         File.WriteAllText(Path.Combine(_overrideRoot, QuestRewardTable.FileName),
             "{\"" + RewardHash + "\":{\"Entries\":[{\"Items\":[{\"Id\":" + LogsLowId + ",\"Name\":\"Omni-Tek Node Logs\"}]}]}}");
-        // The dev GameData's Missions.json names two NPC hashes its NpcTemplates lacks (nascenceHive CPDN, nascenceTrial
-        // HOTL), which keeps the dungeon generator from loading. Neither mission is used here.
+        // The dev GameData's Missions.json names NPC hashes its NpcTemplates lacks, which keeps the dungeon generator from
+        // loading. The missions that name one are left out; none is used here.
         string missions = Path.Combine(root, "Missions", "Missions.json");
         if (File.Exists(missions))
         {
@@ -82,8 +82,14 @@ public sealed class QuestDungeonChainItemTests
             {
                 CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true
             })!.AsObject();
-            definitions.Remove("nascenceHive");
-            definitions.Remove("nascenceTrial");
+            string templates = File.ReadAllText(Path.Combine(root, "NpcTemplates.json"));
+            foreach (string name in definitions.Select(pair => pair.Key).ToArray())
+            {
+                string definition = definitions[name]?.ToJsonString() ?? string.Empty;
+                if (System.Text.RegularExpressions.Regex.Matches(definition, "\"([A-Z0-9]{4})\"")
+                    .Any(hash => !templates.Contains("\"" + hash.Groups[1].Value + "\"", StringComparison.Ordinal)))
+                    definitions.Remove(name);
+            }
             Directory.CreateDirectory(Path.Combine(_overrideRoot, "Missions"));
             File.WriteAllText(Path.Combine(_overrideRoot, "Missions", "Missions.json"), definitions.ToJsonString());
         }
@@ -129,6 +135,26 @@ public sealed class QuestDungeonChainItemTests
         rig.Settle();
         Assert.AreEqual(1, rig.Earns);
         Assert.AreEqual(1, rig.Player.Inventory.Inventory.Content.Count(pair => pair.Value.LowId == CardLowId));
+    }
+
+    /// <summary>
+    /// Filling the slot the card was to take, while its pick-up was still being stored, disconnected the player and undid
+    /// everything not saved yet: a rollback at will (open a random container, dislike the result, roll it back).
+    /// </summary>
+    [TestMethod]
+    public void FillingTheCardsSlotWhileItIsBeingStoredFailsNothing()
+    {
+        using var rig = new Rig(questsJsonCopy: true);
+        rig.PickUp();
+        Item filler = rig.FillFirstFreeSlot();
+        rig.Settle();
+
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined);
+        Assert.IsTrue(rig.HoldsCard);
+        Assert.IsTrue(rig.Player.Inventory.Inventory.Content.Values.Contains(filler));
+        Assert.AreEqual(IdentityType.OverflowWindow, (IdentityType)rig.EarnedRow!.ContainerType, "stored where no slot is");
+        Assert.IsFalse(rig.IsInWorld);
     }
 
     /// <summary>Two double-clicks on one tick, before the first pick-up lands: one card, one earn.</summary>
@@ -244,7 +270,7 @@ public sealed class QuestDungeonChainItemTests
             ResolvedDungeon? resolved = layouts.IsAvailable ? layouts.Resolve(null, 168, out _) : null;
             if (resolved == null)
             {
-                Assert.Inconclusive("The runtime GameData at " + root + " cannot generate mission dungeons.");
+                Assert.Inconclusive("The runtime GameData at " + root + " cannot generate mission dungeons. " + Log.Problems);
                 return;
             }
 
@@ -332,6 +358,23 @@ public sealed class QuestDungeonChainItemTests
 
         internal bool IsInWorld => _registry.TryGet(_card.Identity, out Dynel? registered) && ReferenceEquals(registered, _card);
 
+        internal MissionItemInstanceData? EarnedRow;
+
+        /// <summary>Another item takes the first free slot, as looting it would.</summary>
+        internal Item FillFirstFreeSlot()
+        {
+            Item filler = _items.CreateWithNewInstance(LogsLowId, LogsLowId, 1, ItemSource.Quest);
+            OnTick(() =>
+            {
+                lock (Player.PersistenceGate)
+                {
+                    Assert.IsTrue(Player.Inventory.TryPlace(filler, out Container page, out int slot));
+                    Player.Inventory.MarkDirty(filler, page, slot);
+                }
+            });
+            return filler;
+        }
+
         internal bool HoldsCard => Player.Inventory.Inventory.Content.Any(pair => pair.Value.LowId == CardLowId);
 
         /// <summary>The stored reward roll, or null when none was drawn.</summary>
@@ -408,6 +451,7 @@ public sealed class QuestDungeonChainItemTests
                     return new CharacterQuestCompletionResult { Status = CharacterQuestCompletionStatus.AlreadyEarned, Quest = Stored() };
                 Interlocked.Increment(ref Earns);
                 EarnGrants += request.Grants?.Count ?? 0;
+                EarnedRow = request.Grants?.FirstOrDefault();
                 return new CharacterQuestCompletionResult { Status = CharacterQuestCompletionStatus.Earned, Quest = Stored() };
             }
             CharacterQuestCompletionResult Complete(CharacterQuestCompletionRequest request)

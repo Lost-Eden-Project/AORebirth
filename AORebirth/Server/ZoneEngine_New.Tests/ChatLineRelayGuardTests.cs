@@ -76,6 +76,33 @@ public sealed class ChatLineRelayGuardTests
         CollectionAssert.AreEqual(ChannelPacket("x", Array.Empty<byte>(), senderId), relayed);
     }
 
+    /// <summary>
+    /// The frame's 16-bit length wrapped, so every reader's client took the rest of the line for packets of its own,
+    /// written by the sender.
+    /// </summary>
+    [TestMethod]
+    public void ALineTooLongForItsFrameIsNotRelayed()
+    {
+        byte[] senderId = { 0, 0, 0, 9 };
+        byte[] largest = ChannelPacket(new string('x', ushort.MaxValue - 9 - 4), Array.Empty<byte>());
+        Assert.IsNotNull(InsertSender(largest, senderId, gm: false));
+
+        byte[] one = ChannelPacket(new string('x', ushort.MaxValue - 9 - 3), Array.Empty<byte>());
+        Assert.IsNull(InsertSender(one, senderId, gm: false));
+    }
+
+    [TestMethod]
+    public void ALinkInAMacroEntryCannotRunACommand()
+    {
+        byte[] text = Encoding.Latin1.GetBytes("<a href='chatcmd:///camp'>");
+        byte[] block = Join(new byte[] { 0x01, 0x05, 0x06, 0x00, (byte)text.Length }, text, new byte[] { 0x00, 0x01, (byte)'!' });
+
+        byte[] relayed = ChatLineFlags.SanitizeBlock(block, 0, block.Length, gm: false);
+
+        Assert.AreEqual(block.Length, relayed.Length);
+        StringAssert.StartsWith(Encoding.Latin1.GetString(relayed, 5, text.Length), "(a href");
+    }
+
     /// <summary>type, length, channel type, channel id, [sender], text S, block S.</summary>
     static byte[] ChannelPacket(string text, byte[] block, byte[]? senderId = null)
     {

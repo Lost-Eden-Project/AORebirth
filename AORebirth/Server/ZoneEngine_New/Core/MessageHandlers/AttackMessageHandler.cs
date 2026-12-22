@@ -96,13 +96,17 @@ namespace ZoneEngine_New.Core.MessageHandlers
         static void ClearAttack(Player player)
         {
             player.SetFightingTarget(Identity.None);
-            player.Cell?.Announce(
-                new AttackMessage
-                {
-                    Identity = player.Identity,
-                    Target = Identity.None,
-                    Action = 0
-                });
+            var cleared = new AttackMessage
+            {
+                Identity = player.Identity,
+                Target = Identity.None,
+                Action = 0
+            };
+            // As StopFight: past the limit only its own player hears.
+            if (player.GestureLimit.TryTake())
+                player.Cell?.Announce(cleared);
+            else
+                player.Session?.Send(cleared);
         }
     }
 }

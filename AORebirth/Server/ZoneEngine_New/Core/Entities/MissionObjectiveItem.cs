@@ -79,20 +79,25 @@ public sealed class MissionObjectiveItem : WorldItem
             var registry = dungeon.GetRequiredService<DynelRegistry>();
             try
             {
-                var owned = player.Inventory.Inventory.Content.Single(pair => pair.Value.Identity == Identity);
+                // Not in the main inventory: it went to overflow, or the player moved it on already. The client was told then.
+                var owned = player.Inventory.Inventory.Content.FirstOrDefault(pair => pair.Value.Identity == Identity);
                 Network.IZoneSession session = player.Session
                     ?? throw new InvalidOperationException("The collector is no longer connected.");
                 // Both retained pickup traces acknowledge the original world identity, with a zero target and placement.
-                session.Send(new ContainerAddItem
+                if (owned.Value != null)
                 {
-                    Identity = player.Identity, Source = Identity, Target = Identity.None, Slot = 0
-                });
-                var ownedUpdate = (SimpleItemFullUpdateMessage)BuildSpawnMessage();
-                ownedUpdate.OwnerType = (int)player.Identity.Type;
-                ownedUpdate.OwnerInstance = player.Identity.Instance;
-                // The two bytes after the state machine: the inventory id (1), then the slot.
-                ownedUpdate.Unknown2 = (short)((1 << 8) | checked((byte)owned.Key));
-                session.Send(ownedUpdate);
+                    session.Send(new ContainerAddItem
+                    {
+                        Identity = player.Identity, Source = Identity, Target = Identity.None, Slot = 0
+                    });
+                    var ownedUpdate = (SimpleItemFullUpdateMessage)BuildSpawnMessage();
+                    ownedUpdate.OwnerType = (int)player.Identity.Type;
+                    ownedUpdate.OwnerInstance = player.Identity.Instance;
+                    // The two bytes after the state machine: the inventory id (1), then the slot.
+                    ownedUpdate.Unknown2 = (short)((1 << 8) | checked((byte)owned.Key));
+                    session.Send(ownedUpdate);
+                }
+
                 var locality = dungeon.GetRequiredService<PlayfieldLocality>();
                 locality.UnregisterDynel(this, transferredTo: player);
                 registry.UnregisterExact(this);

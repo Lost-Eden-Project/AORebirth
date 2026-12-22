@@ -34,7 +34,6 @@ namespace ZoneEngine_New.Core.Inventory
         readonly Container[] _pages;
         readonly int[] _slots;
         bool _published;
-        QueuedRowClaim? _claim;
 
         InventoryGrantPlan(Player player, Item[] items, Container[] pages, int[] slots)
         {
@@ -149,6 +148,37 @@ namespace ZoneEngine_New.Core.Inventory
         public bool PublishBeforeCommit() => Publish(committed: false, notify: true, from: null);
 
         /// <summary>
+        /// The queued commit stored the items at <see cref="ParkedRows"/> and they are shown only now: each goes to a slot
+        /// free at this moment (the one planned may have been filled while the commit waited; filling it on purpose made the
+        /// player's save fail, which undid everything not stored yet), else to overflow, and the write-behind moves its row
+        /// there. The client is told of the ones in overflow; the caller announces the rest. An item with no place at all
+        /// stays parked under overflow for the next login.
+        /// </summary>
+        public void PublishParkedAfterCommit(ItemPlace? from = null)
+        {
+            if (!Monitor.IsEntered(_player.PersistenceGate)) throw new InvalidOperationException("Grant publication requires the player's persistence gate.");
+            if (_published)
+                return;
+            _published = true;
+            foreach (Item item in _items)
+            {
+                item.IsPersisted = true;
+                if (!_player.Inventory.TryPlace(item, out Container page, out int slot))
+                {
+                    Log.Warn("Granted item has no free place, kept for the next login char=" + _player.Identity.Instance + " instance=" + item.InstanceId);
+                    continue;
+                }
+
+                _player.Inventory.MarkDirty(item, page, slot);
+                ModuleHooks.ItemMoved(_player, item, from ?? ModuleHooks.Place(ItemPlaceKind.None), ModuleHooks.Place(ItemPlaceKind.Inventory));
+                if (ReferenceEquals(page, _player.Inventory.Overflow))
+                    OverflowGrants.Send(_player, item);
+            }
+
+            OverflowGrants.Trim(_player);
+        }
+
+        /// <summary>
         /// The rows a queued commit inserts: under the character's overflow window at placement = instance id, the place
         /// a trade parks an offered item, which no slot uses. Nothing a later move writes can collide with them, and a
         /// crash before the move leaves them in overflow at the next login.
@@ -169,7 +199,6 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 foreach (Item item in _items)
                     item.IsPersisted = true;
-                _claim?.Release();
             }
         }
 
@@ -181,10 +210,6 @@ namespace ZoneEngine_New.Core.Inventory
                 if (_pages[i].Content.ContainsKey(_slots[i]) || _items[i].InstanceId != Rows[i].InstanceId || _items[i].IsPersisted)
                     throw new InvalidOperationException("Mission inventory grant plan changed before publication.");
             _published = true;
-            // Each item's move into its slot waits for the queued insert: a lane action queued ahead of it must not
-            // write that move as an update of a row that does not exist yet.
-            if (!committed)
-                _claim = new QueuedRowClaim([_player.Inventory], _items.Select(item => item.InstanceId));
             for (int i = 0; i < _items.Length; i++)
             {
                 _pages[i].Add(_slots[i], _items[i]);

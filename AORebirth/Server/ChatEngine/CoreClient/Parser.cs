@@ -87,6 +87,12 @@ namespace ChatEngine
                 client.Server.DisconnectClient(client);
                 return false;
             }
+            else if (!client.ChatServer().IsCurrentSession(client))
+            {
+                // EXPLOIT guard: a session a newer login replaced kept its channels after a kick and went on posting.
+                client.Server.DisconnectClient(client);
+                return false;
+            }
             else if (!client.TryTakePacket())
             {
                 return false;

@@ -93,8 +93,10 @@ namespace ZoneEngine_New.Core.Organizations
             public OrgState? State;
             /// <summary>Sent to the actor on its tick, after its own membership is brought up to date.</summary>
             public readonly List<MessageBody> Actor = [];
-            /// <summary>Run on the actor's tick before <see cref="Actor"/> (credits paid out of the bank).</summary>
-            public Action<Player>? OnActorTick;
+            /// <summary>Credits the bank has paid out to the actor (see <see cref="PayOrElse"/>).</summary>
+            public Action? Payout;
+            /// <summary>The database may or may not have committed: nothing is refunded.</summary>
+            public bool Uncertain;
             /// <summary>Lines for one member each, delivered by whichever instance has it.</summary>
             public readonly List<(int CharacterId, string Text)> Notices = [];
             /// <summary>Org Msg channel lines.</summary>
@@ -156,6 +158,8 @@ namespace ZoneEngine_New.Core.Organizations
             if (_disposed || !Rules.Enabled)
                 return;
             WatchSide(player);
+            // A deposit whose lane was discarded with the last session never let go of this: it must not outlive that session.
+            _busy.TryRemove(player.Identity.Instance, out _);
             _ = Task.Run(() =>
             {
                 try
@@ -290,6 +294,9 @@ namespace ZoneEngine_New.Core.Organizations
             {
                 _logger.Error(exception, "Organization outcome delivery failed org=" + outcome.OrganizationId);
             }
+
+            // Whatever became of the messages, credits already taken out of the bank are owed.
+            outcome.Payout?.Invoke();
         }
 
         void DeliverCore(Player? actor, Outcome outcome)
@@ -347,7 +354,6 @@ namespace ZoneEngine_New.Core.Organizations
         {
             ILookup<int, string> byCharacter = notices.ToLookup(n => n.CharacterId, n => n.Text);
             OrgState? state = organizationId > 0 && _cache.TryGetValue(organizationId, out OrgState? cached) ? cached : null;
-            bool actorHandled = false;
             foreach (Player player in _playfields.Value.SnapshotPlayers())
             {
                 int id = player.Identity.Instance;
@@ -356,7 +362,6 @@ namespace ZoneEngine_New.Core.Organizations
                     || (organizationId > 0 && (player.Organization?.Id == organizationId || state?.Member(id) != null));
                 if (!concerned)
                     continue;
-                actorHandled |= isActor;
                 string[] mine = byCharacter[id].ToArray();
                 Dispatch(player, () =>
                 {
@@ -364,7 +369,6 @@ namespace ZoneEngine_New.Core.Organizations
                         ReconcileOnTick(player, organizationId);
                     if (isActor && outcome != null)
                     {
-                        outcome.OnActorTick?.Invoke(player);
                         foreach (MessageBody message in outcome.Actor)
                             player.Session?.Send(message);
                     }
@@ -375,10 +379,6 @@ namespace ZoneEngine_New.Core.Organizations
                         player.Session?.Send(OrgText.Plain(player.Identity, OrgText.InfoUpdated));
                 });
             }
-
-            // The actor left this instance meanwhile: its replies have nobody to go to, but credits must not be lost.
-            if (actor != null && !actorHandled && outcome?.OnActorTick != null)
-                Dispatch(actor, () => outcome.OnActorTick(actor));
         }
 
         /// <summary>On the player's tick: its Clan and ClanLevel stats and visible organization from the cached organization.</summary>

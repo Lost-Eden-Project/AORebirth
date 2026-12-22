@@ -20,7 +20,7 @@ namespace ZoneEngine_New.Core.Commands
     /// comes back on the GM's own tick. Besides command.account, each action needs its own permission: account.info,
     /// account.suspend, account.ban, account.unban, account.history.
     /// </summary>
-    public sealed class AccountCommand(AccountSanctionService sanctions) : IGmCommand
+    public sealed class AccountCommand(AccountSanctionService sanctions) : IGmConfirmedCommand
     {
 
         const int HistoryShown = 15;
@@ -50,6 +50,19 @@ namespace ZoneEngine_New.Core.Commands
             + "Durations: s, m, h, d, w, combined like 1d12h (60 seconds to ten years). "
             + "Sanctions block login on every zone; characters in play are removed at once here and within a minute elsewhere. "
             + "Each action needs its own permission: account.info, account.suspend, account.ban, account.unban, account.history.");
+
+        public bool NeedsConfirmation(GmCommandContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string[] args = context.Args;
+            return args.Length > 0 && args[0].ToLowerInvariant() switch
+            {
+                "suspend" => args.Length >= 3 && context.Has(StaffPermission.AccountSuspend),
+                "ban" => args.Length >= 2 && context.Has(StaffPermission.AccountBan),
+                "unban" => args.Length >= 2 && context.Has(StaffPermission.AccountUnban),
+                _ => false
+            };
+        }
 
         public void Execute(GmCommandContext context)
         {
@@ -105,9 +118,10 @@ namespace ZoneEngine_New.Core.Commands
 
             string reason = Rest(args, 3);
             string issuer = Issuer(context.Player);
+            StaffAccess access = context.Player.Access;
             Run(context, args[1], async account =>
             {
-                SanctionIssueResult result = await sanctions.Issue(account, seconds, issuer, reason).ConfigureAwait(false);
+                SanctionIssueResult result = await sanctions.Issue(account, seconds, issuer, reason, access).ConfigureAwait(false);
                 return [result.Ok ? Issued(result) : result.Error];
             });
         }
@@ -116,9 +130,10 @@ namespace ZoneEngine_New.Core.Commands
         {
             string reason = Rest(args, 2);
             string issuer = Issuer(context.Player);
+            StaffAccess access = context.Player.Access;
             Run(context, args[1], async account =>
             {
-                SanctionIssueResult result = await sanctions.Issue(account, null, issuer, reason).ConfigureAwait(false);
+                SanctionIssueResult result = await sanctions.Issue(account, null, issuer, reason, access).ConfigureAwait(false);
                 return [result.Ok ? Issued(result) : result.Error];
             });
         }
@@ -127,9 +142,12 @@ namespace ZoneEngine_New.Core.Commands
         {
             string reason = Rest(args, 2);
             string issuer = Issuer(context.Player);
+            StaffAccess access = context.Player.Access;
             Run(context, args[1], async account =>
             {
-                SanctionLift lift = await sanctions.Lift(account, issuer, reason).ConfigureAwait(false);
+                SanctionLift lift = await sanctions.Lift(account, issuer, reason, access).ConfigureAwait(false);
+                if (lift.Refused != null)
+                    return [lift.Refused];
                 string line = lift.Lifted == 0 && !lift.LegacyFlagsCleared
                     ? account + " has no active suspension or ban."
                     : string.Format(CultureInfo.InvariantCulture, "{0}: {1} sanction(s) lifted{2}.", account, lift.Lifted,

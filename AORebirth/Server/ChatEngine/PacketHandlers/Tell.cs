@@ -33,6 +33,7 @@ namespace ChatEngine.PacketHandlers
 {
     #region Usings ...
 
+    using AORebirth.Core.Text;
     using AORebirth.Database.Dao;
 
     using ChatEngine.CoreClient;
@@ -66,6 +67,11 @@ namespace ChatEngine.PacketHandlers
             string message = reader.ReadString();
             client.Server.Debug(client, "{0} >> Tell: PlayerId: {1}", client.Character.characterName, playerId);
             reader.Finish();
+            if (message != null && message.Length > PlayerText.MaxLineLength)
+            {
+                return;
+            }
+
             if (client.ChatServer().BotRouter != null
                 && client.ChatServer().BotRouter.TryPublishTell(
                     playerId,
@@ -101,7 +107,7 @@ namespace ChatEngine.PacketHandlers
                 }
 
                 tellClient.Send(
-                    MsgPrivate.Create(client.Character.CharacterId, message, ChatLineFlags.IsGm(client)));
+                    MsgPrivate.Create(client.Character.CharacterId, PlayerText.Line(message, client.IsBot), ChatLineFlags.IsGm(client)));
             }
             else
             {

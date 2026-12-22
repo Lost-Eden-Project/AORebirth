@@ -259,15 +259,17 @@ namespace ZoneEngine_New.Core.Inventory
             ArgumentNullException.ThrowIfNull(expectedSource);
             int characterId = player.Identity.Instance;
             var location = new ItemLocationUpdate(item.InstanceId, (int)container.Type, container.Instance, placement);
-            // A later move of the item waits for this write: lane work queued ahead of it must not store that move
-            // first, or this older place would overwrite it.
-            var claim = new QueuedRowClaim([player.Inventory], [item.InstanceId]);
-            _flush.Enqueue(player, () =>
+            lock (player.PersistenceGate)
             {
-                _persistence.Persist(new InventoryMutationBatch(characterId, [], [location], [], []) { ExpectedSources = [expectedSource] });
-                lock (player.PersistenceGate)
-                    claim.Release();
-            });
+                // What memory changed before this take goes with it: the slot it fills may only just have been emptied.
+                InventoryWriteSet writes = InventoryWriteSet.Capture(player);
+                writes.Relocate(location);
+                _flush.Enqueue(player, () => _persistence.Persist(
+                    new InventoryMutationBatch(characterId, [.. writes.Inserts], [.. writes.Locations], [], writes.UploadedNanos)
+                    {
+                        ExpectedSources = [expectedSource]
+                    }));
+            }
         }
 
         /// <summary>
@@ -321,6 +323,7 @@ namespace ZoneEngine_New.Core.Inventory
                 && player.Inventory.Bank.IsHydrated
                 && player.Inventory.TryGetBackpackPageByHandle(handle, out page)
                 && page.LinkedItem is { Locked: false } bag && player.Inventory.Bank.Content.ContainsValue(bag)
+                && BankAccess.Require(player)
                 && page.IsHydrated && (page.Flags & ContainerFlags.CanRemove) != 0
                 && placement >= page.Offset && placement < page.Offset + page.Capacity
                 && page.Content.TryGetValue(placement, out item!) && !item.Locked && item.InstanceId > 0;
@@ -344,7 +347,7 @@ namespace ZoneEngine_New.Core.Inventory
                 IdentityType.ArmorPage => player.Inventory.Armor,
                 IdentityType.ImplantPage => player.Inventory.Implant,
                 IdentityType.SocialPage => player.Inventory.Social,
-                IdentityType.BankByRef when player.Inventory.Bank.IsHydrated => player.Inventory.Bank,
+                IdentityType.BankByRef when BankAccess.Require(player) => player.Inventory.Bank,
                 IdentityType.OverflowWindow => player.Inventory.Overflow,
                 _ => null!
             };
@@ -361,7 +364,7 @@ namespace ZoneEngine_New.Core.Inventory
         /// Applies an inventory mutation on the tick and queues its transaction in the player's lane
         /// (<see cref="InventoryFlushService.Enqueue"/>). <paramref name="validate"/> runs first, under the player's
         /// gate; <paramref name="publish"/> then changes memory and tells the client. The queued transaction writes the
-        /// rows the plan decided, folded with the dirty inventory it finds then (which is newer), in one batch with
+        /// rows the plan decided, with everything else dirty at that moment (<see cref="InventoryWriteSet.Capture"/>), in one batch with
         /// <paramref name="expectedSources"/> and <paramref name="finalStats"/>. Items the plan inserts count as persisted
         /// from here on: whatever moves or retires one later writes behind the insert in the lane. False when the action
         /// does not apply (nothing changed); a transaction that fails quarantines the player for a reload.
@@ -389,7 +392,7 @@ namespace ZoneEngine_New.Core.Inventory
                     if (item.InstanceId <= 0 || change.FinalCount <= 0)
                         throw new InvalidOperationException("Invalid inventory mutation identity or count.");
                     rows[i] = new PlannedRow(item, change.Container, change.Placement, change.FinalCount, change.Retired,
-                        HadRow: item.IsPersisted, CountBefore: item.StackCount, change.PreviousQuality, item.Quality);
+                        HadRow: item.IsPersisted, change.PreviousQuality, item.Quality);
                 }
                 int[] emptyContainersBeforeRetire = changes
                     .Where(change => change.Retired && InventoryMoveService.IsBagItem(change.Item))
@@ -412,17 +415,13 @@ namespace ZoneEngine_New.Core.Inventory
                 foreach (PlannedRow row in rows)
                     if (!row.Retired && !row.HadRow)
                         row.Item.IsPersisted = true; // Its insert is queued below, ahead of any later move or retire.
-                // The transaction queued below decides these rows: lane work queued ahead of it leaves their dirty
-                // entries for it.
-                var claim = new QueuedRowClaim([player.Inventory], rows.Select(row => row.Item.InstanceId));
-
-                var writes = new InventoryWriteSet();
+                InventoryWriteSet writes = PlanWrites(player, rows, planSequence);
                 int characterId = player.Identity.Instance;
                 IReadOnlyList<StatRecord> stats = finalStats ?? [];
                 IReadOnlyList<ItemInstanceRecord> sources = expectedSources ?? [];
                 _flush.Enqueue(player, () =>
                 {
-                    Persist(player, characterId, writes, rows, claim, planSequence, stats, sources, emptyContainersBeforeRetire, playerShop, mail);
+                    Persist(characterId, writes, rows, stats, sources, emptyContainersBeforeRetire, playerShop, mail);
                     // Committed: a throw from here on must not reach the lane, which would retry a stored transaction.
                     try
                     {
@@ -438,40 +437,40 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// The queued transaction, in the player's lane. <paramref name="writes"/> keeps what was taken across a retry
-        /// of a transient failure, so dirty entries taken by a failed attempt are written by the next.
+        /// The rows the plan's transaction writes, complete when it is queued: the dirty inventory as it stands now, with
+        /// the plan's own rows over it. The caller holds the gate.
         /// </summary>
-        void Persist(Player player, int characterId, InventoryWriteSet writes, PlannedRow[] rows, QueuedRowClaim claim,
-            long planSequence, IReadOnlyList<StatRecord> finalStats, IReadOnlyList<ItemInstanceRecord> expectedSources,
+        static InventoryWriteSet PlanWrites(Player player, PlannedRow[] rows, long planSequence)
+        {
+            InventoryWriteSet writes = InventoryWriteSet.Capture(player);
+            foreach (PlannedRow row in rows)
+            {
+                if (row.Retired)
+                    writes.Retire(row.Item, row.HadRow, row.Container, row.Placement);
+                else
+                    writes.Place(row.Item, row.HadRow, row.Container, row.Placement, row.FinalCount, planSequence);
+            }
+            return writes;
+        }
+
+        /// <summary>The queued transaction, in the player's lane. A retry writes the same rows again.</summary>
+        void Persist(int characterId, InventoryWriteSet writes, PlannedRow[] rows,
+            IReadOnlyList<StatRecord> finalStats, IReadOnlyList<ItemInstanceRecord> expectedSources,
             int[] emptyContainersBeforeRetire, PlayerShopWrite? playerShop,
             AORebirth.Interfaces.Persistence.Characters.MailMutationData? mail)
         {
-            lock (player.PersistenceGate)
-            {
-                // The plan's rows are decided with what is taken now: their dirty entries are folded in.
-                claim.Release();
-                PlayerInventory.InventoryDirtyFlush? taken = player.Inventory.TakeDirty();
-                taken?.MarkNewlyPersisted();
-                writes.Fold(taken, player.DrainDirtyUploadedNanos());
-            }
-
-            var stacks = new List<ItemStackUpdate>();
+            // Counts travel on the rows themselves (their final count): a separate check against the count before would
+            // read what this same transaction has just written, and refuse it.
             var qualities = new List<ItemQualityUpdate>();
             foreach (PlannedRow row in rows)
             {
                 if (row.Retired)
-                {
-                    writes.Retire(row.Item, row.HadRow, row.Container, row.Placement);
                     continue;
-                }
-                writes.Place(row.Item, row.HadRow, row.Container, row.Placement, row.FinalCount, planSequence);
-                if (row.FinalCount != row.CountBefore)
-                    stacks.Add(new ItemStackUpdate(row.Item.InstanceId, row.CountBefore, row.FinalCount));
                 if (row.PreviousQuality > 0 && row.PreviousQuality != row.Quality)
                     qualities.Add(new ItemQualityUpdate(row.Item.InstanceId, row.PreviousQuality, row.Quality));
             }
 
-            _persistence.Persist(new InventoryMutationBatch(characterId, [.. writes.Inserts], [.. writes.Locations], stacks, writes.UploadedNanos)
+            _persistence.Persist(new InventoryMutationBatch(characterId, [.. writes.Inserts], [.. writes.Locations], [], writes.UploadedNanos)
             {
                 ExpectedSources = expectedSources,
                 FinalStats = finalStats,
@@ -484,7 +483,7 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>One row of a <see cref="TryCommit"/> plan, as the tick decided it: whether the item had a row then decides insert or update.</summary>
         sealed record PlannedRow(Item Item, Identity Container, int Placement, int FinalCount, bool Retired, bool HadRow,
-            int CountBefore, int PreviousQuality, int Quality);
+            int PreviousQuality, int Quality);
     }
 
     /// <param name="PreviousQuality">The stored QL of a persisted <paramref name="Item"/> that replaces it in place at a new QL; 0 otherwise.</param>

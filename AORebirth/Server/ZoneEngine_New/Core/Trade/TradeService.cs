@@ -792,19 +792,21 @@ namespace ZoneEngine_New.Core.Trade
                     int partnerCash = checked(partner.Stats.GetOrZero(CharacterStat.Cash) - partnerCredits + initiatorCredits);
                     TradePlan plan = PlanRows(initiator, initiatorCash, partner, partnerCash, deliveries, [], Identity.None);
                     applied = true;
+                    // One transaction for both, off the tick, in both lanes: after everything either already holds, and
+                    // ahead of anything the changes below may queue.
+                    _flush.EnqueueJoint(initiator, partner, () => PersistPlan(plan));
                     session.InitiatorOffer.DrainAll();
                     session.PartnerOffer.DrainAll();
                     ApplyDeliveries(deliveries);
-                    // One transaction for both, off the tick, in both lanes: after everything either already holds.
-                    _flush.EnqueueJoint(initiator, partner, () => PersistPlan(plan));
-                    // Neither side keeps a page for a bag that changed hands; its holder loads the contents on first use.
+                    // A bag that changed hands takes its loaded page along: nothing is read back from storage.
                     // A traded bag loses its name: the giver's is dropped and the receiver starts with none.
                     foreach (Delivery delivery in deliveries)
                     {
                         if (!InventoryMoveService.IsBagItem(delivery.Item))
                             continue;
-                        initiator.Inventory.ForgetBackpackPage(delivery.Item.Identity);
-                        partner.Inventory.ForgetBackpackPage(delivery.Item.Identity);
+                        Player giver = ReferenceEquals(delivery.Receiver, initiator) ? partner : initiator;
+                        giver.Inventory.HandOverBackpackPage(delivery.Item.Identity, delivery.Receiver.Inventory, delivery.Item,
+                            new Identity { Type = delivery.Page.Identity.Type, Instance = delivery.Slot });
                         initiator.BagNames.Remove(delivery.Item.InstanceId);
                         partner.BagNames.Remove(delivery.Item.InstanceId);
                         tradedBags.Add(delivery.Item.Identity);
@@ -1032,27 +1034,23 @@ namespace ZoneEngine_New.Core.Trade
         /// What a trade commit writes, decided on the tick from memory as it stands then (<see cref="PlanRows"/>) and
         /// stored off the tick (<see cref="PersistPlan"/>). Each item is recorded with whether it had a row at the plan,
         /// and an item the plan inserts counts as persisted from then on: its insert runs ahead of anything that moves or
-        /// retires it later in its receiver's lane. Kept across retries of a transient failure.
+        /// retires it later in its receiver's lane.
         /// </summary>
         sealed class TradePlan
         {
-            public TradePlan(Player first, Player? second, List<TradeCharacterWrite> characters, long sequence)
+            public TradePlan(Player first, List<TradeCharacterWrite> characters, long sequence)
             {
                 First = first;
-                Second = second;
                 Characters = characters;
                 Sequence = sequence;
-                SecondWrites = second == null ? null : new InventoryWriteSet();
             }
 
             public Player First { get; }
-            public Player? Second { get; }
             public List<PlannedTradeRow> Rows { get; } = new();
             public List<TradeCharacterWrite> Characters { get; }
             public long Sequence { get; }
-            public QueuedRowClaim Claim { get; set; } = null!;
-            public InventoryWriteSet FirstWrites { get; } = new();
-            public InventoryWriteSet? SecondWrites { get; }
+            public InventoryWriteSet FirstWrites { get; set; } = null!;
+            public InventoryWriteSet? SecondWrites { get; set; }
 
             public InventoryWriteSet WritesFor(Player owner) => ReferenceEquals(owner, First) ? FirstWrites : SecondWrites!;
 
@@ -1062,8 +1060,9 @@ namespace ZoneEngine_New.Core.Trade
         /// <summary>
         /// Decides the trade's rows on the tick, before the deliveries are applied in memory: which items are inserted
         /// (no row yet; they count as persisted from here on), moved, retired to a graveyard or never written. Nothing
-        /// changes until every check has passed; then the plan claims its rows (<see cref="QueuedRowClaim"/>) in both
-        /// participants, so lane work queued ahead of its transaction leaves their dirty entries for it.
+        /// changes until every check has passed; then the plan takes both participants' dirty inventory
+        /// (<see cref="InventoryWriteSet.Capture"/>) and settles its own rows over it. The caller queues the transaction
+        /// in the same gate section.
         /// </summary>
         static TradePlan PlanRows(Player first, int firstCash, Player? second, int secondCash,
             List<Delivery> deliveries, IReadOnlyList<Item> retired, Identity graveyard,
@@ -1076,7 +1075,7 @@ namespace ZoneEngine_New.Core.Trade
                     : new(first.Identity.Instance, firstCash, [])
             };
             if (second != null) characters.Add(new(second.Identity.Instance, secondCash, []));
-            var plan = new TradePlan(first, second, characters, PlayerInventory.DirtySequence);
+            var plan = new TradePlan(first, characters, PlayerInventory.DirtySequence);
 
             var stackTotals = new Dictionary<Item, int>(ReferenceEqualityComparer.Instance);
             foreach (Delivery delivery in deliveries)
@@ -1120,32 +1119,15 @@ namespace ZoneEngine_New.Core.Trade
             foreach (PlannedTradeRow row in plan.Rows)
                 if (row.Kind == TradeRowKind.Place && !row.HadRow)
                     row.Item.IsPersisted = true;
-            plan.Claim = new QueuedRowClaim(second == null ? [first.Inventory] : [first.Inventory, second.Inventory],
-                plan.Rows.Select(row => row.Item.InstanceId));
+            plan.FirstWrites = InventoryWriteSet.Capture(first);
+            plan.SecondWrites = second == null ? null : InventoryWriteSet.Capture(second);
+            SettleRows(plan);
             return plan;
         }
 
-        /// <summary>
-        /// The queued trade transaction, in the participants' lanes: the plan's rows folded with each participant's
-        /// dirty inventory taken now (an entry made since the plan wins; one made before it, or one a giver still holds
-        /// for an item that changed hands, is overridden), their uploaded nanos and final cash, in one transaction.
-        /// </summary>
-        void PersistPlan(TradePlan plan)
+        /// <summary>The plan's rows over the participants' dirty inventory; an item that changed hands leaves nothing with its giver.</summary>
+        static void SettleRows(TradePlan plan)
         {
-            Player[] players = plan.Second == null ? [plan.First] : [plan.First, plan.Second];
-            WithGates(plan.First, plan.Second, () =>
-            {
-                // The plan's rows are decided with what is taken now: their dirty entries are folded in.
-                plan.Claim.Release();
-                foreach (Player player in players)
-                {
-                    PlayerInventory.InventoryDirtyFlush? taken = player.Inventory.TakeDirty();
-                    taken?.MarkNewlyPersisted();
-                    plan.WritesFor(player).Fold(taken, player.DrainDirtyUploadedNanos());
-                }
-            });
-
-            // An item that changed hands leaves nothing behind in its giver's writes.
             foreach (PlannedTradeRow row in plan.Rows)
                 plan.OtherWritesFor(row.Owner)?.Drop(row.Item.InstanceId);
             foreach (PlannedTradeRow row in plan.Rows)
@@ -1164,7 +1146,14 @@ namespace ZoneEngine_New.Core.Trade
                         break;
                 }
             }
+        }
 
+        /// <summary>
+        /// The queued trade transaction, in the participants' lanes: the rows the plan settled on the tick, both
+        /// participants' uploaded nanos and final cash, in one transaction. A retry writes the same again.
+        /// </summary>
+        void PersistPlan(TradePlan plan)
+        {
             var inserts = new List<ItemInstanceRecord>(plan.FirstWrites.Inserts);
             var updates = new List<ItemLocationUpdate>(plan.FirstWrites.Locations);
             var characters = new List<TradeCharacterWrite>
@@ -1353,6 +1342,7 @@ namespace ZoneEngine_New.Core.Trade
                     TradePlan plan = PlanRows(player, checked((int)finalCash), null, 0, deliveries, retiredItems, machine.Identity,
                         currency, payInCash ? 0 : checked((int)finalCurrency));
                     applied = true;
+                    _flush.Enqueue(player, () => PersistPlan(plan));
                     offer.DrainAll();
                     ApplyDeliveries(deliveries);
                     // A sold bag leaves no page behind: nothing can be moved into it after the sale.
@@ -1365,7 +1355,6 @@ namespace ZoneEngine_New.Core.Trade
                         player.Stats.Set(currency, (int)finalCurrency, StatDetail.Base, dirty: true);
                     SetCash(player, finalCash, AORebirth.Modules.Events.StatChangeReason.Shop, ModuleHooks.ShopSource(machine));
                     foreach (Delivery delivery in deliveries) SendDelivery(delivery);
-                    _flush.Enqueue(player, () => PersistPlan(plan));
                 });
             }
             catch (Exception exception)
@@ -1764,9 +1753,9 @@ namespace ZoneEngine_New.Core.Trade
                 {
                     TradePlan plan = PlanRows(player, finalCash, null, 0, [], given, npc.Identity);
                     applied = true;
+                    _flush.Enqueue(player, () => PersistPlan(plan));
                     offer.DrainAll();
                     SetCash(player, finalCash, AORebirth.Modules.Events.StatChangeReason.Dialogue, ModuleHooks.SourceOf(npc));
-                    _flush.Enqueue(player, () => PersistPlan(plan));
                 });
             }
             catch (Exception exception)

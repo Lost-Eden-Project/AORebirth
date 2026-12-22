@@ -381,6 +381,53 @@ public sealed class MailTests
         rig.AssertNothingLostOrMade(items: 1);
     }
 
+    /// <summary>
+    /// A letter for a character deleted between the check and the write failed the whole save, and the player was put
+    /// back to what was last stored: everything of that moment undone, on demand. It is a plain refusal now.
+    /// </summary>
+    [TestMethod]
+    public void ALetterForACharacterJustDeletedStaysWithWhoeverHasItAndUndoesNothing()
+    {
+        using var rig = new Rig();
+        Item sword = rig.Give(rig.Alice, 0x41, 1000);
+        rig.Send(rig.Alice, "Bob", subject: "cod", item: sword, credits: -10_000);
+        rig.Store();
+        rig.WaitCooldown();
+        ulong cod = rig.Open(rig.Bob).Single().MailId;
+
+        // Bob gives it back; Alice is deleted before that is stored.
+        rig.Return(rig.Bob, cod);
+        rig.Db.Names.Remove(AliceId);
+        rig.Store();
+        Assert.IsFalse(rig.Bob.IsPersistenceQuarantined, "nothing of the reader's is undone");
+        StringAssert.Contains(rig.Text(rig.Bob), "no longer exists");
+        MailEntry kept = rig.Open(rig.Bob).Single();
+        Assert.AreEqual((cod, "cod"), (kept.MailId, kept.Subject), "the letter is still there, whole");
+        rig.Return(rig.Bob, cod);
+        rig.Store();
+        Assert.AreEqual(1, rig.Open(rig.Bob).Count);
+        rig.AssertStorageMatchesMemory();
+        rig.AssertNothingLostOrMade(items: 1);
+
+        // Carol writes to Alice, who goes after being found and before the letter is stored.
+        rig.Db.Names[AliceId] = "Alice";
+        Item gem = rig.Give(rig.Carol, 0x42, 2000);
+        rig.Send(rig.Carol, "Alice", subject: "gone", item: gem, credits: -5_000);
+        rig.Db.Names.Remove(AliceId);
+        rig.Store();
+        Assert.IsFalse(rig.Carol.IsPersistenceQuarantined);
+        StringAssert.Contains(rig.Text(rig.Carol), "no longer exists");
+        ulong back = rig.Open(rig.Carol).Single().MailId;
+        Assert.AreEqual(0, rig.Read(rig.Carol, back).Credits, "her own charge is not asked of her");
+        rig.Return(rig.Carol, back);
+        rig.Take(rig.Carol, back);
+        rig.Take(rig.Carol, back);
+        rig.Store();
+        Assert.AreEqual(1, rig.Carol.Inventory.Inventory.Content.Values.Count(i => i.InstanceId == gem.InstanceId), "the item came back, once");
+        rig.AssertStorageMatchesMemory();
+        rig.AssertNothingLostOrMade(items: 2);
+    }
+
     [TestMethod]
     public void TheEnvelopeCountsUnreadLetters()
     {
@@ -835,15 +882,18 @@ public sealed class MailTests
                         throw new ArgumentException("A letter is sent by the acting character to another character.");
                     if (mail.Credits < 0 || mail.Cod < 0 || mail.ItemInstanceId < 0 || (mail.Cod > 0 && (mail.ItemInstanceId == 0 || mail.Credits > 0)))
                         throw new ArgumentOutOfRangeException(nameof(mail));
-                    if (string.IsNullOrEmpty(mail.SenderName) || !Names.ContainsKey(mail.RecipientId) || Mail.ContainsKey(mail.MailId))
-                        throw new InvalidOperationException("No sender name, no recipient, or a duplicate letter.");
+                    if (string.IsNullOrEmpty(mail.SenderName) || Mail.ContainsKey(mail.MailId))
+                        throw new InvalidOperationException("No sender name, or a duplicate letter.");
+                    mail.Undeliverable = !Names.ContainsKey(mail.RecipientId);
                     if (mail.ItemInstanceId > 0
                         ? Held(mail.MailId) != 1 || !Items.TryGetValue(mail.ItemInstanceId, out Row put) || put.Type != MailType
                             || put.Instance != mail.MailId || put.Slot != 0
                         : Held(mail.MailId) != 0)
                         throw new InvalidOperationException("The letter's item is not the one the same transaction put in it.");
-                    Mail[mail.MailId] = new Letter(mail.RecipientId, me, mail.SenderName, mail.Subject, mail.Body, mail.Credits, mail.Cod,
-                        mail.ItemInstanceId, false, Now, false);
+                    Mail[mail.MailId] = mail.Undeliverable
+                        ? new Letter(me, 0, mail.SenderName, mail.Subject, mail.Body, mail.Credits, 0, mail.ItemInstanceId, true, Now, false)
+                        : new Letter(mail.RecipientId, me, mail.SenderName, mail.Subject, mail.Body, mail.Credits, mail.Cod,
+                            mail.ItemInstanceId, false, Now, false);
                     SendsStored++;
                     return;
                 case MailMutationKind.MarkRead:
@@ -886,9 +936,11 @@ public sealed class MailTests
                     if (!Mail.TryGetValue(mail.MailId, out Letter? letter) || letter.Recipient != me || letter.Sender != mail.ExpectedSenderId
                         || letter.Credits != mail.Credits || letter.Cod != mail.Cod || letter.Item != mail.ItemInstanceId)
                         throw new InvalidOperationException("The letter changed before it could be returned.");
-                    if (letter.Returned || letter.Sender <= 0 || letter.Sender == me || string.IsNullOrEmpty(mail.SenderName)
-                        || !Names.ContainsKey(letter.Sender))
+                    if (letter.Returned || letter.Sender <= 0 || letter.Sender == me || string.IsNullOrEmpty(mail.SenderName))
                         throw new InvalidOperationException("The letter cannot be returned.");
+                    mail.Undeliverable = !Names.ContainsKey(letter.Sender);
+                    if (mail.Undeliverable)
+                        return;
                     if (letter.Item > 0 ? Held(mail.MailId) != 1 || Items[letter.Item].Instance != mail.MailId || Items[letter.Item].Type != MailType
                         : Held(mail.MailId) != 0)
                         throw new InvalidOperationException("The letter's item is not in it.");

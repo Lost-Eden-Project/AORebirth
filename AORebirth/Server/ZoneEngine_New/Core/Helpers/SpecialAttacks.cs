@@ -197,7 +197,7 @@ namespace ZoneEngine_New.Core.Helpers
                 return Dropped(attacker, target, special, requestTimestamp, ActionRefusal.Target, "cannot attack target");
 
             // A stun pauses specials as it pauses the weapon bars; they fire once it ends.
-            if (attacker.IsStunned || (WaitsForStandingStill(special) && attacker.Motor.IsMoving))
+            if (attacker.IsStunned || (WaitsForStandingStill(special) && attacker.Motor.HoldsFire))
                 return FireResult.Waiting;
 
             // Sneak Attack lost (a nano buff ran out) after the client was given Backstab: refused, as at queue time.

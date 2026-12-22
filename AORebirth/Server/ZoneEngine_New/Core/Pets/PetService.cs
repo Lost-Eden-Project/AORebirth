@@ -641,6 +641,7 @@ namespace ZoneEngine_New.Core.Pets
                             break;
                         if (ResolveAttackTarget(owner, pet) is Character target)
                         {
+                            owner.EndZoneInGrace();
                             controller.Attack(target.Identity);
                             Answer(owner, pet, command.ToString());
                         }
@@ -728,7 +729,7 @@ namespace ZoneEngine_New.Core.Pets
                 return;
             }
 
-            string name = requested?.Trim() ?? string.Empty;
+            string name = AORebirth.Core.Text.PlayerText.Line(requested?.Trim() ?? string.Empty);
             if (!AORebirth.Core.Text.NameFilter.For(_playfield.GetRequiredService<IGameData>().RootPath).IsAllowed(name))
             {
                 Helpers.ClientFeedback.SendFormatted(owner, Helpers.ClientFeedback.PlainText, "That pet name is not allowed.");

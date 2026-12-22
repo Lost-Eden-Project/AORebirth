@@ -269,6 +269,9 @@ namespace ZoneEngine_New.Core.Commands
         private readonly ZoneEngine_New.Core.Logging.IZoneLogger? _logger;
         private readonly StaffRoleCatalog? _roles;
 
+        /// <summary>Calls waiting for their issuer's typed code (<see cref="IGmConfirmedCommand"/>).</summary>
+        internal GmCommandConfirmation Confirmation { get; } = new();
+
         public GmCommandDispatcher(
             IEnumerable<IGmCommand> commands,
             ZoneEngine_New.Core.Modules.ZoneModuleHost? modules = null,
@@ -375,7 +378,19 @@ namespace ZoneEngine_New.Core.Commands
 
             StaffAccess access = player.Access;
             Dictionary<string, IGmCommand> commands = Volatile.Read(ref _commands);
-            if (!commands.TryGetValue(name, out IGmCommand? command))
+            bool confirmed = string.Equals(name, GmCommandConfirmation.CommandName, StringComparison.OrdinalIgnoreCase);
+            IGmCommand? command;
+            if (confirmed)
+            {
+                // The issuer's roles are checked again below, as they are now.
+                command = Confirmation.Redeem(player, args, out args, out string refused);
+                if (command == null)
+                {
+                    GmCommandFeedback.SendError(session, player, refused);
+                    return;
+                }
+            }
+            else if (!commands.TryGetValue(name, out command))
             {
                 GmCommandFeedback.SendError(session, player, "Unknown command: ." + name);
                 GmCommandFeedback.Send(session, player, GmCommandHelpAoml.BuildIndexLink(commands.Values, access));
@@ -395,6 +410,12 @@ namespace ZoneEngine_New.Core.Commands
             if (GmCommandHelpAoml.IsHelpRequest(args))
             {
                 GmCommandFeedback.Send(session, player, GmCommandHelpAoml.BuildLink(command));
+                return;
+            }
+
+            if (!confirmed && command is IGmConfirmedCommand guarded && guarded.NeedsConfirmation(context))
+            {
+                GmCommandFeedback.Send(session, player, Confirmation.Ask(player, command, args));
                 return;
             }
 

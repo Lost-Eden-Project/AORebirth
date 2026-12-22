@@ -18,7 +18,7 @@ namespace ZoneEngine_New.Core.Commands
     /// (<see cref="AccountRoleService.Refusal"/>). Database work runs on a worker thread; the answer comes back on the GM's
     /// own tick.
     /// </summary>
-    public sealed class RoleCommand(AccountRoleService roles, AccountSanctionService accounts) : IGmCommand
+    public sealed class RoleCommand(AccountRoleService roles, AccountSanctionService accounts) : IGmConfirmedCommand
     {
         public string Name => "role";
 
@@ -47,6 +47,14 @@ namespace ZoneEngine_New.Core.Commands
             + "or revoked only by someone holding every permission it gives and at least its GM level. The account's "
             + "characters in play get the change at once; roles are defined in Config/GmRoles.json. A role written straight "
             + "to the database applies at the next login, or at once with .role refresh.");
+
+        public bool NeedsConfirmation(GmCommandContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string[] args = context.Args;
+            return args.Length == 3 && args[0].ToLowerInvariant() is ("grant" or "revoke")
+                && roles.Refusal(context.Player.Access, args[2], out _) == null;
+        }
 
         public void Execute(GmCommandContext context)
         {

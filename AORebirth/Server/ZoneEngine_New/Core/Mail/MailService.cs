@@ -544,6 +544,11 @@ namespace ZoneEngine_New.Core.Mail
             var letterContainer = new Identity { Type = ItemContainerType, Instance = mailId };
             string senderName = player.Name ?? string.Empty;
             int recipientId = recipient.CharacterId;
+            var mutation = new MailMutationData
+            {
+                Kind = MailMutationKind.Send, MailId = mailId, RecipientId = recipientId, SenderId = me, SenderName = senderName,
+                Subject = draft.Subject, Body = draft.Body, Credits = draft.Credits, Cod = draft.Cod, ItemInstanceId = item?.InstanceId ?? 0
+            };
             bool committed = _inventory.TryCommit(player,
                 item != null ? [new InventoryRowChange(item, letterContainer, 0, item.StackCount)] : [],
                 () => StillHeld() && Cash(player) == cash && !player.IsDead && senderName.Length > 0,
@@ -563,12 +568,14 @@ namespace ZoneEngine_New.Core.Mail
                         SetCash(player, newCash, terminal);
                 },
                 draft.Cost > 0 ? [new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = newCash }] : null,
-                mail: new MailMutationData
+                mail: mutation,
+                stored: () =>
                 {
-                    Kind = MailMutationKind.Send, MailId = mailId, RecipientId = recipientId, SenderId = me, SenderName = senderName,
-                    Subject = draft.Subject, Body = draft.Body, Credits = draft.Credits, Cod = draft.Cod, ItemInstanceId = item?.InstanceId ?? 0
-                },
-                stored: () => Delivered(recipientId));
+                    if (mutation.Undeliverable)
+                        CameBack(player, "The recipient of your letter no longer exists. It is in your own mailbox.");
+                    else
+                        Delivered(recipientId);
+                });
             if (!committed)
             {
                 RequirementFeedback.SendText(player, "The letter could not be sent.");
@@ -807,7 +814,10 @@ namespace ZoneEngine_New.Core.Mail
                 stored: () =>
                 {
                     Stored(box);
-                    Delivered(senderId);
+                    if (mutation.Undeliverable)
+                        CameBack(player, "The sender of that mail no longer exists. It is still in your mailbox.");
+                    else
+                        Delivered(senderId);
                 });
             if (!committed)
                 return;
@@ -864,6 +874,16 @@ namespace ZoneEngine_New.Core.Mail
             }
             if (_commands != null)
                 _ = _commands.ToCharacterAsync(characterId, ArrivedCommand, characterId.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// On the lane's writer: the character a letter was for is gone, and storage left it with <paramref name="player"/>.
+        /// Their mailbox is read again when next opened.
+        /// </summary>
+        void CameBack(Player player, string line)
+        {
+            Arrived(player);
+            Dispatch(player, () => RequirementFeedback.SendText(player, line));
         }
 
         void OnArrivedElsewhere(AORebirth.World.Contracts.V1.InstanceCommand command)
@@ -1073,7 +1093,8 @@ namespace ZoneEngine_New.Core.Mail
                 if (c is < ' ' or > '~' or '<' or '>')
                     return false;
             }
-            return true;
+            // "~&" starts a client text reference, which it expands before it reads the markup.
+            return !text.Contains("~&", StringComparison.Ordinal);
         }
 
         static string Clip(string text, int maxLength) => text.Length <= maxLength ? text : text[..maxLength];

@@ -6,7 +6,7 @@ namespace ZoneEngine_New.Core.Commands
     using ZoneEngine_New.Core.Lifecycle;
 
     /// <summary><c>.shutdown &lt;seconds&gt;</c> schedules a timed engine shutdown with a chat countdown; <c>.shutdown abort</c> cancels it.</summary>
-    public sealed class ShutdownCommand : IGmCommand
+    public sealed class ShutdownCommand : IGmConfirmedCommand
     {
         readonly ShutdownScheduler _scheduler;
 
@@ -32,6 +32,13 @@ namespace ZoneEngine_New.Core.Commands
                 new(".shutdown 300", "Shut down in 5 minutes."),
                 new(".shutdown abort", "Cancel it."),
             ]);
+
+        public bool NeedsConfirmation(GmCommandContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string[] args = context.Args;
+            return args.Length == 1 && !string.Equals(args[0], "abort", StringComparison.OrdinalIgnoreCase);
+        }
 
         public void Execute(GmCommandContext context)
         {

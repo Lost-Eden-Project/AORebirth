@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,6 +28,26 @@ public sealed class ChatSessionOwnershipTests
         Assert.AreEqual(0, cleared);
         Assert.AreEqual(0, removed);
         Assert.IsFalse(owners.Register(101, oldClient, () => throw new Exception("Obsolete client marked online.")));
+    }
+
+    /// <summary>A replaced session heard of no kick, kept its channels and went on posting in them.</summary>
+    [TestMethod]
+    public void TheReplacedSessionIsHandedBackToBeClosedAndSpeaksForNobody()
+    {
+        var owners = new ChatSessionOwnership<object>();
+        var oldClient = new object();
+        var newClient = new object();
+        Assert.IsTrue(owners.Register(101, oldClient, null!, out object replaced));
+        Assert.IsNull(replaced);
+        Assert.IsTrue(owners.IsCurrent(101, oldClient));
+
+        Assert.IsTrue(owners.Register(101, newClient, null!, out replaced));
+        Assert.AreSame(oldClient, replaced);
+        Assert.IsFalse(owners.IsCurrent(101, oldClient));
+        Assert.IsTrue(owners.IsCurrent(101, newClient));
+
+        Assert.IsTrue(owners.Register(101, newClient, null!, out replaced), "registering again replaces nobody");
+        Assert.IsNull(replaced);
     }
 
     [TestMethod]
@@ -120,6 +141,43 @@ public sealed class ChatSessionOwnershipTests
             }
             finally { owners.Disconnect(101, current, clear, _ => { }); owners.Disconnect(101, oldClient, clear, _ => { }); }
         });
+    }
+
+    /// <summary>
+    /// World keeps one reservation per character. A bot that logged in over its own earlier session was told it already
+    /// had it, and closing the earlier session then gave it away: the bot ran on with its character free to be taken.
+    /// </summary>
+    [TestMethod]
+    public void ABotLoggingInOverItselfKeepsItsReservation()
+    {
+        var world = new HashSet<int>();
+        var shared = new SharedReservations(id => world.Remove(id));
+        var owners = new ChatSessionOwnership<object>();
+        var first = new object();
+        var second = new object();
+        Func<IDisposable> acquire = () => shared.Acquire(101, id => world.Add(id), _ => { });
+
+        Assert.IsTrue(owners.Register(101, first, acquire));
+        Assert.IsTrue(owners.Register(101, second, acquire));
+        Assert.IsTrue(world.Contains(101), "the new session still holds it");
+        Assert.IsFalse(owners.Disconnect(101, first, _ => Assert.Fail(), _ => Assert.Fail()));
+        Assert.IsTrue(world.Contains(101));
+
+        Assert.ThrowsExactly<IOException>(() => owners.Register(101, new object(),
+            () => shared.Acquire(101, id => world.Add(id), _ => throw new IOException("Online write failed."))));
+        Assert.IsTrue(world.Contains(101), "a login that failed gives nothing away");
+
+        Assert.IsTrue(owners.Disconnect(101, second, _ => { }, _ => { }));
+        Assert.IsFalse(world.Contains(101), "and the last session gives it back");
+
+        Assert.ThrowsExactly<IOException>(() => owners.Register(101, new object(),
+            () => shared.Acquire(101, id => world.Add(id), _ => throw new IOException("Online write failed."))));
+        Assert.IsFalse(world.Contains(101), "a first login that failed keeps nothing");
+
+        // The game client taking over from the bot frees it for the zone.
+        owners.Register(101, new object(), acquire);
+        owners.Register(101, new object(), null!);
+        Assert.IsFalse(world.Contains(101));
     }
 
     [TestMethod]

@@ -615,8 +615,10 @@ namespace AORebirth.Database.Domain.Characters
                     + "a charge needs an item, and a letter carries credits or a charge, not both.");
             if (string.IsNullOrEmpty(mail.SenderName))
                 throw new ArgumentException("A letter shows its sender's name.", nameof(mail));
-            if (Count(c, t, "SELECT COUNT(*) FROM characters WHERE Id=@Recipient", "@Recipient", mail.RecipientId) != 1)
-                throw new InvalidOperationException("The letter's recipient no longer exists.");
+            // Deleted since the sender's check: an ordinary refusal, not a disagreement between memory and storage, and
+            // failing the transaction would undo everything else in it. The letter comes back to its sender with what it
+            // holds, from the mail system (SenderId 0) and returned, so it can never go back or be charged for.
+            mail.Undeliverable = Count(c, t, "SELECT COUNT(*) FROM characters WHERE Id=@Recipient", "@Recipient", mail.RecipientId) != 1;
             long held = MailItemCount(c, t, mail.MailId);
             if (mail.ItemInstanceId > 0
                 ? held != 1 || Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE InstanceId=@Item AND ContainerType=@Type "
@@ -625,9 +627,11 @@ namespace AORebirth.Database.Domain.Characters
                 : held != 0)
                 throw new InvalidOperationException("The letter's item is not the one the same transaction put in it.");
             Execute(c, t, "INSERT INTO mail (MailId,RecipientId,SenderId,SenderName,Subject,Body,Credits,Cod,ItemInstanceId,Returned,SentAtUtc,ReadAtUtc) "
-                + "VALUES (@Mail,@Recipient,@Sender,@Name,@Subject,@Body,@Credits,@Cod,@Item,0,UTC_TIMESTAMP(6),NULL)",
-                "@Mail", mail.MailId, "@Recipient", mail.RecipientId, "@Sender", characterId, "@Name", mail.SenderName,
-                "@Subject", mail.Subject ?? string.Empty, "@Body", mail.Body ?? string.Empty, "@Credits", mail.Credits, "@Cod", mail.Cod,
+                + "VALUES (@Mail,@Recipient,@Sender,@Name,@Subject,@Body,@Credits,@Cod,@Item,@Returned,UTC_TIMESTAMP(6),NULL)",
+                "@Mail", mail.MailId, "@Recipient", mail.Undeliverable ? characterId : mail.RecipientId,
+                "@Sender", mail.Undeliverable ? 0 : characterId, "@Name", mail.SenderName,
+                "@Subject", mail.Subject ?? string.Empty, "@Body", mail.Body ?? string.Empty, "@Credits", mail.Credits,
+                "@Cod", mail.Undeliverable ? 0 : mail.Cod, "@Returned", mail.Undeliverable ? 1 : 0,
                 "@Item", mail.ItemInstanceId > 0 ? (object)mail.ItemInstanceId : DBNull.Value);
         }
 
@@ -670,8 +674,10 @@ namespace AORebirth.Database.Domain.Characters
                 throw new InvalidOperationException("The letter cannot be returned: returned before, or not from another character.");
             if (string.IsNullOrEmpty(mail.SenderName))
                 throw new ArgumentException("A returned letter shows its returner's name.", nameof(mail));
-            if (Count(c, t, "SELECT COUNT(*) FROM characters WHERE Id=@Sender", "@Sender", letter.SenderId) != 1)
-                throw new InvalidOperationException("The letter's sender no longer exists.");
+            // Deleted since the mailbox was read: the letter stays with its reader, whole, and the server reads it again.
+            mail.Undeliverable = Count(c, t, "SELECT COUNT(*) FROM characters WHERE Id=@Sender", "@Sender", letter.SenderId) != 1;
+            if (mail.Undeliverable)
+                return;
             long held = MailItemCount(c, t, mail.MailId);
             if (letter.ItemInstanceId > 0
                 ? held != 1 || Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE InstanceId=@Item AND ContainerType=@Type AND ContainerInstance=@Mail",

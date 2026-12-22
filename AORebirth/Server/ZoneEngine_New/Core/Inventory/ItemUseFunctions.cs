@@ -59,7 +59,7 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 case FunctionType.OpenBank:
                     return target is Player bankPlayer
-                        && OpenBank(bankPlayer, inventoryRepository, items);
+                        && OpenBank(bankPlayer, inventoryRepository, items, criteria?.UsedObject ?? criteria?.TriggerContext?.Owner as StaticDynel);
                 case FunctionType.Hit:
                     return Hit(target, source, spell, addDamage, Origin(templateId, sourceTemplate));
                 // SpecialHit (perk attacks such as Pulverize [Health, -72, -145, 0]) carries Hit's arguments; with
@@ -230,13 +230,14 @@ namespace ZoneEngine_New.Core.Inventory
             }
         }
 
-        static bool OpenBank(Player player, IInventoryRepository inventoryRepository, IItemBuilder items)
+        static bool OpenBank(Player player, IInventoryRepository inventoryRepository, IItemBuilder items, StaticDynel? terminal)
         {
             if (player.Session == null)
                 return false;
 
             int characterId = player.Identity.Instance;
             player.Inventory.EnsureBankHydrated(characterId, inventoryRepository, items);
+            BankAccess.Open(player, terminal);
             player.Session.Send(player.Inventory.BuildBankMessage(player.Identity));
             return true;
         }

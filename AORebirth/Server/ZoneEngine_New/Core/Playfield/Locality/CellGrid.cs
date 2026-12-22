@@ -79,6 +79,45 @@ namespace ZoneEngine_New.Core.Playfield.Locality
             => _roomById.TryGetValue(room, out DungeonRoomBounds bounds)
                && DungeonRoomCellResolver.HoldsAlone(_rooms, bounds, new System.Numerics.Vector3(position.xf, position.yf, position.zf));
 
+        /// <summary>
+        /// Every room <paramref name="position"/> can be in on its own floor, whatever room it came from: those whose floor
+        /// tiles are under it (or that know no tiles), else, at a wall or doorway off every room's tiles, those whose box
+        /// holds it. None outside every room's box.
+        /// </summary>
+        internal void CollectRoomsAt(Vector3 position, List<int> results)
+        {
+            results.Clear();
+            var point = new System.Numerics.Vector3(position.xf, position.yf, position.zf);
+            float topBase = float.MinValue;
+            for (int i = 0; i < _rooms.Length; i++)
+            {
+                if (_rooms[i].Min.Y > topBase && _rooms[i].Contains(point))
+                    topBase = _rooms[i].Min.Y;
+            }
+
+            if (topBase == float.MinValue)
+                return;
+
+            bool onTiles = false;
+            for (int i = 0; i < _rooms.Length; i++)
+            {
+                ref readonly DungeonRoomBounds candidate = ref _rooms[i];
+                // A floor below's box reaches up into this one (DungeonRoomCellResolver.Resolve).
+                if (!candidate.Contains(point) || candidate.Min.Y < topBase - (0.5f * (candidate.Max.Y - candidate.Min.Y)))
+                    continue;
+                bool on = !candidate.HasFootprint || candidate.OnFootprint(point);
+                if (onTiles && !on)
+                    continue;
+                if (on && !onTiles)
+                {
+                    onTiles = true;
+                    results.Clear();
+                }
+
+                results.Add(candidate.Index);
+            }
+        }
+
         /// <summary>True when some dungeon room's box holds <paramref name="position"/>; false outside every room or with no rooms.</summary>
         internal bool IsInsideDungeonRoom(Vector3 position)
         {

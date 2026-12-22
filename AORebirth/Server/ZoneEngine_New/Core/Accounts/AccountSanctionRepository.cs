@@ -37,7 +37,11 @@ namespace ZoneEngine_New.Core.Accounts
     public readonly record struct AccountBlock(string Account, DateTime? EndsAtUtc);
 
     /// <summary>What a lift found: whether the account exists, the sanctions lifted, and whether a legacy Flags ban was cleared.</summary>
-    public readonly record struct SanctionLift(bool AccountFound, int Lifted, bool LegacyFlagsCleared);
+    public readonly record struct SanctionLift(bool AccountFound, int Lifted, bool LegacyFlagsCleared)
+    {
+        /// <summary>Why nothing was lifted because the issuer may not; null otherwise.</summary>
+        public string? Refused { get; init; }
+    }
 
     /// <summary>One character on an account, for <c>.account info</c>. Level and profession are 0 when not stored.</summary>
     public sealed record AccountCharacter(int Id, string Name, int Level, int Profession, int PlayfieldId, bool Online);

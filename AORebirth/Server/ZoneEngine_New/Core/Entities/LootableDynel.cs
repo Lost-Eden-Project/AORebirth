@@ -187,6 +187,10 @@ namespace ZoneEngine_New.Core.Entities
                 return false;
             }
 
+            // EXPLOIT guard: a corpse pays its credits on opening, before Tick would close it again for being too far off.
+            if (!IsInLootReach(player))
+                return false;
+
             if (!CanOpenLoot(player))
             {
                 OnOpenRefusedNoRights(player);
@@ -206,6 +210,10 @@ namespace ZoneEngine_New.Core.Entities
             NotifyLootChanged();
             return true;
         }
+
+        /// <summary>On this playfield and within the client's use range: what opening and every take need.</summary>
+        internal bool IsInLootReach(Player player)
+            => ReferenceEquals(player.Playfield, Playfield) && GetEdgeDistanceTo(player) <= OpenRange;
 
         /// <summary>Called when a player newly opens this lootable (not on close toggle).</summary>
         protected virtual void OnOpened(Player player)

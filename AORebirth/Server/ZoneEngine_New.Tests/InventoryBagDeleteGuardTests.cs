@@ -282,7 +282,7 @@ public sealed class InventoryBagDeleteGuardTests
             foreach (ItemLocationUpdate location in batch.Locations)
             {
                 ItemInstanceRecord row = next[location.InstanceId];
-                next[location.InstanceId] = Copy(row, location.ContainerType, location.ContainerInstance, location.ContainerPlacement, row.StackCount);
+                next[location.InstanceId] = Copy(row, location.ContainerType, location.ContainerInstance, location.ContainerPlacement, location.StackCount ?? row.StackCount);
             }
             foreach (var stack in batch.Stacks)
             {

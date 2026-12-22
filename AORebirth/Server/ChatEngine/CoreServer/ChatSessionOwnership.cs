@@ -5,6 +5,85 @@ namespace ChatEngine.CoreServer
     using System.Collections.Generic;
     using System.Runtime.CompilerServices;
 
+    /// <summary>
+    /// The World reservations bots hold. World keeps one per character and answers a second request with the same one, so
+    /// a bot that logs in over its own earlier session shares it: it is given back when the last holder lets go.
+    /// </summary>
+    internal sealed class SharedReservations
+    {
+        private readonly object sync = new object();
+        private readonly Dictionary<int, int> holders = new Dictionary<int, int>();
+        private readonly Action<int> release;
+
+        public SharedReservations(Action<int> release)
+        {
+            if (release == null) throw new ArgumentNullException("release");
+            this.release = release;
+        }
+
+        /// <summary>
+        /// One more holder. <paramref name="reserve"/> throws when refused; when <paramref name="activate"/> fails the
+        /// reservation goes back unless an earlier session still holds it.
+        /// </summary>
+        public IDisposable Acquire(int characterId, Action<int> reserve, Action<int> activate)
+        {
+            if (reserve == null) throw new ArgumentNullException("reserve");
+            if (activate == null) throw new ArgumentNullException("activate");
+            lock (this.sync)
+            {
+                int count;
+                this.holders.TryGetValue(characterId, out count);
+                reserve(characterId);
+                try
+                {
+                    activate(characterId);
+                }
+                catch
+                {
+                    if (count == 0) this.release(characterId);
+                    throw;
+                }
+
+                this.holders[characterId] = count + 1;
+                return new Holder(this, characterId);
+            }
+        }
+
+        private void Release(int characterId)
+        {
+            lock (this.sync)
+            {
+                int count = this.holders[characterId] - 1;
+                if (count > 0)
+                {
+                    this.holders[characterId] = count;
+                    return;
+                }
+
+                this.holders.Remove(characterId);
+                this.release(characterId);
+            }
+        }
+
+        private sealed class Holder : IDisposable
+        {
+            private readonly int characterId;
+            private SharedReservations owner;
+
+            public Holder(SharedReservations owner, int characterId)
+            {
+                this.owner = owner;
+                this.characterId = characterId;
+            }
+
+            public void Dispose()
+            {
+                SharedReservations held = System.Threading.Interlocked.Exchange(ref this.owner, null);
+                if (held != null) held.Release(this.characterId);
+            }
+        }
+    }
+
     /// <summary>Serializes accepted chat owners and their disconnect side effects.</summary>
     internal sealed class ChatSessionOwnership<TClient> where TClient : class
     {
@@ -17,6 +96,27 @@ namespace ChatEngine.CoreServer
 
         public bool Register(uint characterId, TClient client, Func<IDisposable> acquireOwnership)
         {
+            TClient replaced;
+            return this.Register(characterId, client, acquireOwnership, out replaced);
+        }
+
+        /// <summary>
+        /// True when <paramref name="client"/> is the session that speaks for <paramref name="characterId"/> now. A
+        /// session another login replaced is not: it hears of no kick, so it must not act for the character either.
+        /// </summary>
+        public bool IsCurrent(uint characterId, TClient client)
+        {
+            TClient current;
+            return this.clients.TryGetValue(characterId, out current) && ReferenceEquals(current, client);
+        }
+
+        /// <summary>
+        /// Makes <paramref name="client"/> the character's session. <paramref name="replaced"/> is the session it took
+        /// over from, if any, for the caller to close.
+        /// </summary>
+        public bool Register(uint characterId, TClient client, Func<IDisposable> acquireOwnership, out TClient replaced)
+        {
+            replaced = null;
             if (client == null) throw new ArgumentNullException("client");
             lock (this.sync)
             {
@@ -34,7 +134,11 @@ namespace ChatEngine.CoreServer
                 IDisposable previousLease;
                 this.ownershipLeases.TryGetValue(characterId, out previousLease);
                 if (this.clients.TryGetValue(characterId, out previous) && !ReferenceEquals(previous, client))
+                {
                     this.retired.GetValue(previous, ignored => new object());
+                    replaced = previous;
+                }
+
                 this.clients[characterId] = client;
                 if (acquired == null) this.ownershipLeases.Remove(characterId);
                 else this.ownershipLeases[characterId] = acquired;

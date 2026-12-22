@@ -80,7 +80,22 @@ namespace WorldEngine.State
 
         public ulong NextRequestId() => (ulong)Interlocked.Increment(ref _requestId);
 
-        LeaseToken NewToken() => new() { Epoch = Epoch, Generation = ++_generation };
+        // The generation of the last lease each character was given in this epoch, kept after the lease is gone.
+        readonly Dictionary<int, ulong> _lastGenerations = new();
+
+        LeaseToken NewToken(int characterId)
+        {
+            _lastGenerations[characterId] = ++_generation;
+            return new() { Epoch = Epoch, Generation = _generation };
+        }
+
+        /// <summary>
+        /// A token of this epoch that is not the character's latest: another owner has loaded, played and saved the
+        /// character since, so what the asserting zone still has in memory is older than storage.
+        /// </summary>
+        bool IsSuperseded(LeaseAssertion assertion)
+            => assertion.Token?.Epoch == Epoch
+                && (!_lastGenerations.TryGetValue(assertion.CharacterId, out ulong last) || last != assertion.Token.Generation);
 
         // ------------------------------------------------------------------------------------------ registry
 
@@ -250,11 +265,14 @@ namespace WorldEngine.State
                 }
 
                 // Unknown to this World: a restart forgot it. Only a re-registration inside the recovery window, or
-                // one from this same epoch, may take it back; anything older has fenced itself and is stale.
-                bool reclaimable = current == null && (recovering || assertion.Token?.Epoch == Epoch);
+                // one from this same epoch, may take it back; anything older has fenced itself and is stale. EXPLOIT guard:
+                // a character another zone has owned since is never handed back, or its old memory would overwrite newer
+                // saves (a rollback that brings back traded items).
+                bool reclaimable = current == null && !IsSuperseded(assertion) && !_deleting.ContainsKey(assertion.CharacterId)
+                    && (recovering || assertion.Token?.Epoch == Epoch);
                 if (reclaimable)
                 {
-                    var lease = new CharacterLease(assertion.CharacterId, instance.Name, NewToken(), assertion.Account ?? string.Empty);
+                    var lease = new CharacterLease(assertion.CharacterId, instance.Name, NewToken(assertion.CharacterId), assertion.Account ?? string.Empty);
                     ApplyPresence(lease, assertion);
                     _leases[lease.CharacterId] = lease;
                     accepted.Leases.Add(ToAssertion(lease));
@@ -737,7 +755,7 @@ namespace WorldEngine.State
                     lease.Owner = instance.Name;
                     lease.State = LeaseState.InPlay;
                     lease.TransferTarget = null;
-                    lease.Token = NewToken();
+                    lease.Token = NewToken(lease.CharacterId);
                     kind = ClaimKind.ClaimTransfer;
                 }
                 else if (lease != null)
@@ -745,13 +763,13 @@ namespace WorldEngine.State
                     if (!string.Equals(lease.Owner, instance.Name, StringComparison.OrdinalIgnoreCase)
                         || lease.State != LeaseState.InPlay)
                         return ClaimRefused("character_busy");
-                    lease.Token = NewToken();
+                    lease.Token = NewToken(lease.CharacterId);
                     lease.Account = ticket.Account;
                     kind = ClaimKind.ClaimReconnect;
                 }
                 else
                 {
-                    lease = new CharacterLease(request.CharacterId, instance.Name, NewToken(), ticket.Account);
+                    lease = new CharacterLease(request.CharacterId, instance.Name, NewToken(request.CharacterId), ticket.Account);
                     _leases[request.CharacterId] = lease;
                     kind = ClaimKind.ClaimLogin;
                 }
@@ -805,7 +823,7 @@ namespace WorldEngine.State
                     return new ServiceLeaseReply { Accepted = true, Reason = "already_owned", Token = lease.Token };
                 }
 
-                lease = new CharacterLease(request.CharacterId, instance.Name, NewToken(), string.Empty);
+                lease = new CharacterLease(request.CharacterId, instance.Name, NewToken(request.CharacterId), string.Empty);
                 _leases[request.CharacterId] = lease;
                 return new ServiceLeaseReply { Accepted = true, Reason = "granted", Token = lease.Token };
             }
@@ -843,7 +861,7 @@ namespace WorldEngine.State
                 lease.State = LeaseState.Transferring;
                 lease.TransferTarget = target.Name;
                 // The source is fenced from here on: its token no longer matches.
-                lease.Token = NewToken();
+                lease.Token = NewToken(lease.CharacterId);
                 lease.LinkDead = false;
                 lease.PlayfieldId = request.Envelope.DestinationPlayfield;
                 _tickets[request.CharacterId] = new HandoffTicket

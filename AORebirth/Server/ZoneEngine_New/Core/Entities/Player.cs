@@ -136,10 +136,14 @@ namespace ZoneEngine_New.Core.Entities
         const double ClientInPlayFallbackSeconds = 10.0;
 
         /// <summary>The session is in play from the server's side; the client has yet to say so.</summary>
-        internal void MarkServerInPlay(DateTime nowUtc)
+        /// <param name="nowUtc">Now.</param>
+        /// <param name="protect">False for a client that comes back to a character still in a fight: no new protection.</param>
+        internal void MarkServerInPlay(DateTime nowUtc, bool protect = true)
         {
+            _zoneInGraceEnded = !protect;
             ClientInPlay = false;
             InPlaySinceUtc = nowUtc;
+            BankAccess.Close(this);
         }
 
         internal bool AcceptsClientMoves(DateTime nowUtc)
@@ -157,14 +161,31 @@ namespace ZoneEngine_New.Core.Entities
             _clientInPlaySinceUtc = nowUtc;
         }
 
+        bool _zoneInGraceEnded;
+
+        /// <summary>
+        /// EXPLOIT guard: the player attacked something themselves or sent a pet at it. A client that never said it had
+        /// loaded fought for ten seconds with nothing able to hit back. A pet defending itself is not the player's doing
+        /// and leaves a player still loading protected.
+        /// </summary>
+        internal void EndZoneInGrace() => _zoneInGraceEnded = true;
+
+        /// <summary>What this player's lines and gestures may make the server tell the players around them.</summary>
+        internal RateLimit SpeechLimit { get; } = new(20, 4);
+
+        internal RateLimit GestureLimit { get; } = new(20, 4);
+
         /// <summary>
         /// Still zoning in: awaiting the zone reconnect, the client's CharInPlay (up to the fallback), or within
-        /// Gameplay.json zoneInGraceSeconds of it. NPCs neither aggro on nor attack the player meanwhile.
+        /// Gameplay.json zoneInGraceSeconds of it. NPCs neither aggro on nor attack the player meanwhile. A player who
+        /// attacks (<see cref="EndZoneInGrace"/>) has given it up.
         /// </summary>
         public bool InZoneInGrace(DateTime nowUtc)
         {
             if (ZoneReconnectPending)
                 return true;
+            if (_zoneInGraceEnded)
+                return false;
             double grace = Playfield?.GetService<GameplaySettings>()?.ZoneInGraceSeconds ?? 0;
             return ClientInPlay
                 ? (nowUtc - _clientInPlaySinceUtc).TotalSeconds < grace
@@ -667,6 +688,9 @@ namespace ZoneEngine_New.Core.Entities
 
             return false;
         }
+
+        /// <summary>In combat, or a pet of theirs is.</summary>
+        internal bool IsOrPetInCombat => InCombatWithPets(this);
 
         static bool InCombatWithPets(Character character)
         {

@@ -1,0 +1,6 @@
+- Fixed: Items in a bag you trade arrive with the bag, exactly as they were when you traded it.
+- Fixed: Moving many items quickly no longer risks a disconnect or items going back to where they were.
+- Fixed: Credits you take out of the organization bank go back to the bank if you leave before you receive them.
+- Changed: You need to be next to a corpse or chest to open it and to take items from it.
+- Fixed: Locked doors in missions and dungeons keep everyone out until they are opened.
+- Fixed: Picking up a mission item while your bags are changing no longer disconnects you.

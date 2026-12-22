@@ -89,14 +89,14 @@ namespace ZoneEngine_New.Core.Trade
                         ? PlanRows(player, remaining, null, 0, deliveries, [], dynel.Identity)
                         : PlanRows(player, cash, null, 0, deliveries, [], dynel.Identity, currency, remaining);
                     applied = true;
+                    // Stored off the tick, in the player's lane, behind everything their inventory already queued.
+                    _flush.Enqueue(player, () => PersistPlan(plan));
                     ApplyDeliveries(deliveries);
                     using (Modules.StatChangeScope.Begin(AORebirth.Modules.Events.StatChangeReason.Shop,
                         dynel is NpcCharacter { Shop: { } npcShop } ? Modules.ModuleHooks.ShopSource(npcShop) : Modules.ModuleHooks.SourceOf(dynel)))
                         player.Stats.Set(currency, remaining, StatDetail.Base, dirty: true);
                     foreach (Delivery delivery in deliveries)
                         SendDelivery(delivery);
-                    // Stored off the tick, in the player's lane, behind everything their inventory already queued.
-                    _flush.Enqueue(player, () => PersistPlan(plan));
                 });
             }
             catch (Exception exception)

@@ -257,6 +257,7 @@ namespace ZoneEngine_New.Tests
             backpack.IsHydrated = true;
             Item stored = TestWorld.CreateItem(instanceId: 22);
             Container bank = w.Player.Inventory.Bank; bank.IsHydrated = true;
+            BankAccess.Open(w.Player, terminal: null);
             bank.Add(bank.Offset, stored);
             w.Persistence.Rows[22] = stored.ToRecord(bank.Identity, bank.Offset, 1);
             var moves = new InventoryMoveService(new StubLogger(), w.Flush, w.Actions);
@@ -489,7 +490,7 @@ namespace ZoneEngine_New.Tests
                 foreach (var location in batch.Locations)
                 {
                     var row = next[location.InstanceId];
-                    next[location.InstanceId] = Copy(row, location.ContainerType, location.ContainerInstance, location.ContainerPlacement, row.StackCount);
+                    next[location.InstanceId] = Copy(row, location.ContainerType, location.ContainerInstance, location.ContainerPlacement, location.StackCount ?? row.StackCount);
                 }
                 foreach (var stack in batch.Stacks)
                 {

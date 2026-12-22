@@ -410,7 +410,7 @@ public sealed partial class QuestService
                         QuestId = quest.QuestId, AssignedAtUtcTicks = stored.AssignedAtUtcTicks,
                         ExpectedDefinitionJson = stored.DefinitionJson,
                         ExpectedAcgBuildingGeneratorJson = stored.AcgBuildingGeneratorJson,
-                        NowUtcTicks = _now().Ticks, Grants = grant.Rows.Select(ToMissionItem).ToArray()
+                        NowUtcTicks = _now().Ticks, Grants = grant.ParkedRows().Select(ToMissionItem).ToArray()
                     };
                     return returnItem
                         ? (tx as ICharacterQuestObjectiveCollectionTransaction
@@ -430,8 +430,7 @@ public sealed partial class QuestService
                     }
                     try
                     {
-                        grant.PublishAfterCommit(notify: false,
-                            from: ModuleHooks.Place(AORebirth.Modules.Events.ItemPlaceKind.World, objective.Identity));
+                        grant.PublishParkedAfterCommit( ModuleHooks.Place(AORebirth.Modules.Events.ItemPlaceKind.World, objective.Identity));
                         quest.Progress = returnItem ? 1 : quest.RequiredCount;
                         quest.NextRewardRetryUtcTicks = 0;
                         if (!returnItem)

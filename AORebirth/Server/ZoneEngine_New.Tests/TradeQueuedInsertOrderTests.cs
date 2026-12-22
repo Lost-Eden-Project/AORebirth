@@ -101,6 +101,34 @@ public sealed class TradeQueuedInsertOrderTests
         rig.AssertStoredWhereHeld(reward);
     }
 
+    /// <summary>An item offered before its first save kept its old slot in the pending insert, so refilling that slot failed the save.</summary>
+    [TestMethod]
+    public void RefillingTheSlotOfAFreshlyLootedOfferedItemStoresBoth()
+    {
+        using var rig = new Rig();
+        Item offered = rig.Carried(51222101, persisted: false);
+        lock (rig.Player.PersistenceGate)
+            rig.Player.Inventory.MarkDirty(offered, rig.Player.Inventory.Inventory, rig.SlotOf(offered));
+        int slot = rig.SlotOf(offered);
+        TradeSession trade = rig.OpenPlayerTrade();
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, offered));
+        Item refill = rig.Carried(51222102, persisted: false);
+        Assert.AreEqual(slot, rig.SlotOf(refill), "the refill takes the slot the offer left");
+        lock (rig.Player.PersistenceGate)
+            rig.Player.Inventory.MarkDirty(refill, rig.Player.Inventory.Inventory, slot);
+
+        rig.Flush.HardFlush(rig.Player);
+
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined);
+        rig.AssertStoredWhereHeld(refill);
+        Assert.IsTrue(rig.Store.Has(offered.InstanceId));
+        rig.CommitPlayerTrade(trade);
+        rig.Flush.HardFlush(rig.Player);
+        rig.Flush.HardFlush(rig.Partner);
+        rig.AssertHealthy();
+        rig.AssertStoredWhereHeld(rig.Partner, offered);
+    }
+
     [TestMethod]
     public void SellingAFreshlyLootedItemAheadOfAQueuedRewardStoresTheReward()
     {
@@ -228,7 +256,7 @@ public sealed class TradeQueuedInsertOrderTests
         rig.Flush.HardFlush(rig.Player);
 
         rig.AssertHealthy();
-        Assert.IsFalse(rig.Store.Has(looted.InstanceId), "A deleted item that was never stored gets no row.");
+        rig.Store.AssertRetired(looted);
         rig.AssertStoredWhereHeld(rig.Player, kept);
         rig.AssertStoredWhereHeld(rig.Player, reward);
     }
@@ -254,7 +282,7 @@ public sealed class TradeQueuedInsertOrderTests
     // in, sold (credits paid) or traded away (a duplicate insert).
 
     [TestMethod]
-    public void HandingInAFreshlyLootedItemBehindAnotherQueuedActionLeavesNoRow()
+    public void HandingInAFreshlyLootedItemBehindAnotherQueuedActionLeavesNoLiveRow()
     {
         using var rig = new Rig();
         Item kept = rig.Carried(rig.Player, 51222008, persisted: true);
@@ -267,7 +295,7 @@ public sealed class TradeQueuedInsertOrderTests
         rig.Flush.HardFlush(rig.Player);
 
         rig.AssertHealthy();
-        Assert.IsFalse(rig.Store.Has(looted.InstanceId), "A handed-in item that was never stored gets no row.");
+        rig.Store.AssertRetired(looted);
         rig.AssertStorageMatchesMemory();
     }
 
@@ -332,7 +360,7 @@ public sealed class TradeQueuedInsertOrderTests
     }
 
     [TestMethod]
-    public void SellingAFreshlyLootedItemBehindAnotherQueuedActionLeavesNoRow()
+    public void SellingAFreshlyLootedItemBehindAnotherQueuedActionLeavesNoLiveRow()
     {
         using var rig = new Rig();
         Item kept = rig.Carried(rig.Player, 51222010, persisted: true);
@@ -346,12 +374,12 @@ public sealed class TradeQueuedInsertOrderTests
         rig.Flush.HardFlush(rig.Player);
 
         rig.AssertHealthy();
-        Assert.IsFalse(rig.Store.Has(looted.InstanceId), "A sold item that was never stored gets no row.");
+        rig.Store.AssertRetired(looted);
         rig.AssertStorageMatchesMemory();
     }
 
     [TestMethod]
-    public void DeletingAFreshlyLootedItemBehindAnotherQueuedActionLeavesNoRow()
+    public void DeletingAFreshlyLootedItemBehindAnotherQueuedActionLeavesNoLiveRow()
     {
         using var rig = new Rig();
         Item kept = rig.Carried(rig.Player, 51222012, persisted: true);
@@ -362,7 +390,7 @@ public sealed class TradeQueuedInsertOrderTests
         rig.Flush.HardFlush(rig.Player);
 
         rig.AssertHealthy();
-        Assert.IsFalse(rig.Store.Has(looted.InstanceId), "A deleted item that was never stored gets no row.");
+        rig.Store.AssertRetired(looted);
         rig.AssertStorageMatchesMemory();
     }
 
@@ -886,7 +914,8 @@ public sealed class TradeQueuedInsertOrderTests
         rig.CommitPlayerTrade(trade);
 
         Assert.AreSame(rig.Partner, rig.Holder(bag), "the bag changed hands as offered");
-        Assert.IsFalse(rig.Player.Inventory.TryGetBackpackPage(bag.Identity, out _), "the giver forgot the bag's page");
+        Assert.IsFalse(rig.Player.Inventory.TryGetBackpackPage(bag.Identity, out _), "the giver no longer has the bag's page");
+        Assert.IsTrue(rig.Partner.Inventory.TryGetBackpackPage(bag.Identity, out Container moved) && ReferenceEquals(moved, rig.Bag), "it went with the bag");
         moves.Tick(rig.Player.Playfield!, 60);
         Assert.AreSame(worn, rig.Player.Inventory.Armor.Content[wornSlot]);
         rig.Flush.HardFlush(rig.Player);
@@ -952,6 +981,63 @@ public sealed class TradeQueuedInsertOrderTests
         rig.Store.AssertRow(worn, (int)IdentityType.ArmorPage, CharacterId, wornSlot);
     }
 
+    /// <summary>
+    /// EXPLOIT: an item taken out of a bag just before the bag is traded. The receiver opened the bag before the database
+    /// caught up, loaded the old row and both players held the item. The page now goes with the bag, so there is one copy.
+    /// </summary>
+    [TestMethod]
+    public void ABagTradedRightAfterAnItemLeftItHoldsNoSecondCopyForTheReceiver()
+    {
+        using var rig = new Rig();
+        Item kept = rig.InBag(51222201);
+        Item taken = rig.InBag(51222202);
+        Item bag = rig.BagItem;
+        rig.BagToInventory(rig.Player, taken);
+        TradeSession trade = rig.OpenPlayerTrade();
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, bag));
+        rig.CommitPlayerTrade(trade);
+
+        // Nothing has reached the database yet: the row of the taken item still says "in the bag".
+        rig.Store.AssertRow(taken, (int)IdentityType.Container, rig.Bag.Identity.Instance, rig.Store.Rows().Single(row => row.Key == taken.InstanceId).Value.Slot);
+        Assert.IsTrue(rig.Partner.Inventory.TryGetBackpackPage(bag.Identity, out Container page) && page.IsHydrated,
+            "the receiver never loads the bag from rows that are behind");
+        Assert.IsTrue(page.Content.Values.Any(item => ReferenceEquals(item, kept)));
+        Assert.IsFalse(page.Content.Values.Any(item => item.InstanceId == taken.InstanceId), "a second copy");
+        Assert.IsFalse(page.IsOpen);
+        Assert.AreEqual(0, page.InventoryHandle, "the receiver's client is introduced to it on first use");
+        Assert.AreSame(bag, page.LinkedItem);
+        Assert.IsFalse(rig.Player.Inventory.TryGetBackpackPage(bag.Identity, out _), "the giver can no longer reach into it");
+
+        rig.Flush.HardFlush(rig.Partner);
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// EXPLOIT: X is deleted, then Y is deleted and Z moved into Y's slot, before the lane runs. X's transaction used to
+    /// take Z's move with it while Y's row still held the slot; the database refused and the character was thrown out,
+    /// rolled back to storage, on demand.
+    /// </summary>
+    [TestMethod]
+    public void ASlotEmptiedByALaterQueuedActionIsNotFilledInStorageAheadOfIt()
+    {
+        using var rig = new Rig();
+        Item moved = rig.Carried(51222211, persisted: true);
+        Item vacates = rig.Carried(51222212, persisted: true);
+        Item first = rig.Carried(51222213, persisted: true);
+        int slot = rig.SlotOf(vacates);
+        Assert.IsTrue(rig.Delete(rig.Player, first));
+        Assert.IsTrue(rig.Delete(rig.Player, vacates));
+        rig.DirtyMove(rig.Player, moved);
+        Assert.AreEqual(slot, rig.SlotOf(moved), "the emptied slot is the first free one");
+
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
     [TestMethod]
     public void RandomInterleavingsOfQueuedCommitsKeepStorageInStepWithMemory()
     {
@@ -962,6 +1048,7 @@ public sealed class TradeQueuedInsertOrderTests
             {
                 using var rig = new Rig();
                 var random = new Random(seed);
+                _ = rig.Bag; // seeded in storage directly, so before anything else moves
                 for (int step = 0; step < 150; step++)
                 {
                     steps.Add(rig.RandomStep(random));
@@ -981,9 +1068,9 @@ public sealed class TradeQueuedInsertOrderTests
     }
 
     /// <summary>
-    /// The ordering above holds only because each place that counts an item as persisted ahead of its row's insert has
-    /// its rows claimed by the queued commit (<c>QueuedRowClaim</c>). A new place that sets <c>Item.IsPersisted</c> fails
-    /// here until it is reviewed: either its row exists by then, or its commit claims the row and a case above covers it.
+    /// An item may count as persisted ahead of its row's insert only when that insert is already fixed in a queued
+    /// transaction (<c>InventoryWriteSet.Capture</c> on the tick, or a reward's parked rows). A new place that sets
+    /// <c>Item.IsPersisted</c> fails here until it is reviewed.
     /// </summary>
     [TestMethod]
     public void EveryPlaceThatMarksAnItemPersistedIsReviewed()
@@ -991,12 +1078,12 @@ public sealed class TradeQueuedInsertOrderTests
         // File under ZoneEngine_New -> assignments to IsPersisted, and whether it marks items ahead of a queued insert.
         var reviewed = new Dictionary<string, (int Count, bool AheadOfInsert)>(StringComparer.Ordinal)
         {
-            ["Core/Inventory/InventoryActionService.cs"] = (1, true),        // TryCommit: the plan's inserts, claimed.
-            ["Core/Inventory/InventoryGrantPlan.cs"] = (2, true),            // Publish before commit, claimed; MarkStored.
-            ["Core/Trade/TradeService.cs"] = (2, true),                      // PlanRows: the plan's inserts, claimed; ApplyDeliveries.
+            ["Core/Inventory/InventoryActionService.cs"] = (1, true),        // TryCommit: the plan's inserts, captured.
+            ["Core/Inventory/InventoryGrantPlan.cs"] = (3, false),           // Publish behind its queued parked insert; PublishParkedAfterCommit and MarkStored: stored.
+            ["Core/Trade/TradeService.cs"] = (2, true),                      // PlanRows: the plan's inserts, captured; ApplyDeliveries.
             ["Core/Inventory/InventoryMoveService.cs"] = (1, false),         // A rescaled item keeps its instance id and state.
             ["Core/Inventory/ItemBuilder.cs"] = (1, false),                  // Built from a stored row.
-            ["Core/Inventory/PlayerInventory.cs"] = (1, false),              // MarkNewlyPersisted: after the insert ran.
+            ["Core/Inventory/PlayerInventory.cs"] = (1, false),              // MarkNewlyPersisted: in the snapshot being written.
             ["Core/Quests/Dungeons/MissionChestPopulation.cs"] = (1, false), // Rebuilt from the chest's stored rows.
         };
 
@@ -1011,18 +1098,17 @@ public sealed class TradeQueuedInsertOrderTests
         foreach (string file in reviewed.Keys.Where(file => !found.ContainsKey(file)))
             problems.Add(file + " no longer sets IsPersisted; drop it from the reviewed list");
         foreach (string file in reviewed.Where(pair => pair.Value.AheadOfInsert && found.ContainsKey(pair.Key)).Select(pair => pair.Key))
-            if (!ClaimsRows(file))
-                problems.Add(file + " marks items persisted ahead of their insert but no longer claims their rows (QueuedRowClaim)");
+            if (!CapturesAtPlan(file))
+                problems.Add(file + " marks items persisted ahead of their insert but no longer captures its writes on the tick (InventoryWriteSet.Capture)");
 
         Assert.AreEqual(0, problems.Count, "A write queued ahead of an item's insert turns its move into an update of a missing"
             + " row, which quarantines the character. Review each change:" + Environment.NewLine + string.Join(Environment.NewLine, problems));
     }
 
     /// <summary>
-    /// Each commit queued in a player's lane that writes item rows planned on the tick must claim those rows
-    /// (<c>QueuedRowClaim</c>). Otherwise lane work queued ahead of it stores a newer state of the item first, and the
-    /// commit's older plan then overwrites it, or inserts a row the plan drops. A new queued commit fails here until it
-    /// is reviewed: either it writes no item rows planned on the tick, or it claims them and a case above covers it.
+    /// Each commit queued in a player's lane that writes item rows must fix them on the tick, together with everything
+    /// dirty then (<c>InventoryWriteSet.Capture</c>). Deciding rows when the lane runs mixes in later changes, whose slots
+    /// may still be taken in storage. A new queued commit fails here until it is reviewed.
     /// </summary>
     [TestMethod]
     public void EveryQueuedLaneCommitIsReviewed()
@@ -1033,7 +1119,7 @@ public sealed class TradeQueuedInsertOrderTests
             ["Core/Inventory/InventoryActionService.cs"] = (2, true),      // Shared-source relocation; TryCommit.
             ["Core/Trade/TradeService.cs"] = (3, true),                    // Player trade (joint), sale, Knubot hand-in.
             ["Core/Trade/TradeService.Purchase.cs"] = (1, true),           // Purchase: PlanRows.
-            ["Core/Quests/QuestService.Completion.cs"] = (4, true),        // Rewards through InventoryGrantPlan (claimed in
+            ["Core/Quests/QuestService.Completion.cs"] = (4, true),        // Rewards through InventoryGrantPlan (parked rows, then
                                                                            // PublishBeforeCommit); mission transactions and
                                                                            // stat mutations write no item rows.
             ["Core/Quests/QuestService.cs"] = (1, false),                  // Quest state row.
@@ -1058,19 +1144,27 @@ public sealed class TradeQueuedInsertOrderTests
         foreach (string file in reviewed.Keys.Where(file => !found.ContainsKey(file)))
             problems.Add(file + " no longer queues lane commits; drop it from the reviewed list");
         foreach (string file in reviewed.Where(pair => pair.Value.WritesPlannedItemRows && found.ContainsKey(pair.Key)).Select(pair => pair.Key))
-            if (!ClaimsRows(file) && !File.ReadAllText(Path.Combine(EngineRoot(), file)).Contains("PublishBeforeCommit(", StringComparison.Ordinal))
-                problems.Add(file + " queues commits that write planned item rows but claims none (QueuedRowClaim)");
+            if (!CapturesAtPlan(file) && !File.ReadAllText(Path.Combine(EngineRoot(), file)).Contains("PublishBeforeCommit(", StringComparison.Ordinal))
+                problems.Add(file + " queues commits that write item rows but does not capture them on the tick (InventoryWriteSet.Capture)");
 
-        Assert.AreEqual(0, problems.Count, "A lane commit that writes item rows planned on the tick without claiming them"
-            + " lets earlier lane work write the item first. Review each change:" + Environment.NewLine + string.Join(Environment.NewLine, problems));
+        Assert.AreEqual(0, problems.Count, "A lane commit that writes item rows it did not fix on the tick"
+            + " can write a slot another row still holds. Review each change:" + Environment.NewLine + string.Join(Environment.NewLine, problems));
     }
 
-    static bool ClaimsRows(string file)
+    /// <summary>Dirty inventory is taken in two places only: a plan's capture, and the lane's flush once nothing is queued.</summary>
+    [TestMethod]
+    public void DirtyInventoryIsTakenOnlyByAPlansCaptureAndTheLanesFlush()
+    {
+        Dictionary<string, int> found = CountInEngineSource(new Regex(@"Inventory\.TakeDirty\(\)"));
+        CollectionAssert.AreEquivalent(
+            new[] { "Core/Inventory/InventoryWriteSet.cs=1", "Core/Inventory/InventoryFlushService.cs=1" },
+            found.Where(pair => pair.Key.Contains("Inventory", StringComparison.Ordinal)).Select(pair => pair.Key + "=" + pair.Value).ToArray());
+    }
+
+    static bool CapturesAtPlan(string file)
     {
         string text = File.ReadAllText(Path.Combine(EngineRoot(), file));
-        return (text.Contains("new QueuedRowClaim(", StringComparison.Ordinal) || text.Contains("Claim = new QueuedRowClaim(", StringComparison.Ordinal)
-            || text.Contains("PlanRows(", StringComparison.Ordinal))
-            && (text.Contains(".Release()", StringComparison.Ordinal) || text.Contains("PersistPlan(", StringComparison.Ordinal));
+        return text.Contains("InventoryWriteSet.Capture(", StringComparison.Ordinal) || text.Contains("PlanRows(", StringComparison.Ordinal);
     }
 
     static Dictionary<string, int> CountInEngineSource(Regex pattern)
@@ -1163,10 +1257,10 @@ public sealed class TradeQueuedInsertOrderTests
             Item item = _items.Create(5000, 5000, 1, ItemSource.Loot, instanceId: instanceId);
             item.IsPersisted = true;
             var chest = new Identity { Type = IdentityType.Container, Instance = ChestId };
-            Store.Seed(item, (int)chest.Type, ChestId, 0);
+            Store.Seed(item, (int)chest.Type, ChestId, instanceId);
             lock (player.PersistenceGate)
             {
-                Actions.QueueSharedSourceRelocation(player, item, item.ToRecord(chest, 0, item.StackCount), page.Identity, slot);
+                Actions.QueueSharedSourceRelocation(player, item, item.ToRecord(chest, instanceId, item.StackCount), page.Identity, slot);
                 Assert.IsTrue(page.Add(slot, item));
             }
             return item;
@@ -1188,6 +1282,7 @@ public sealed class TradeQueuedInsertOrderTests
         {
             Container bank = player.Inventory.Bank;
             bank.IsHydrated = true;
+            BankAccess.Open(player, terminal: null);
             int slot = bank.FindFreeSlot();
             Item item = TestWorld.CreateItem(lowId: 3000, highId: 3000, flags: ItemFlags.Unique, instanceId: instanceId, name: "Only One");
             Assert.IsTrue(bank.Add(slot, item));
@@ -1272,7 +1367,7 @@ public sealed class TradeQueuedInsertOrderTests
             string side = who == Player ? "P" : "Q";
             int free = who.Inventory.Inventory.Capacity - who.Inventory.Inventory.Content.Count;
             Item? held = Pick(random, who);
-            switch (random.Next(12))
+            switch (random.Next(16))
             {
                 case 0 when free > 4:
                     Carried(who, Interlocked.Increment(ref _nextLooted), persisted: false);
@@ -1324,10 +1419,11 @@ public sealed class TradeQueuedInsertOrderTests
                 case 9 when free > 4:
                     TakeFromChest(who, Interlocked.Increment(ref _nextLooted));
                     return side + " chest-take";
-                case 10 when who == Player && Bag.FindFreeSlot() >= 0:
+                case 10 when who == Player && HoldsBag(Player) && Bag.FindFreeSlot() >= 0:
                 {
+                    OpenBag(Player);
                     // Handed in straight from an open bag, or taken back out of the window into the main inventory.
-                    Item bagged = InBag(Interlocked.Increment(ref _nextLooted));
+                    Item bagged = LootIntoBag(Interlocked.Increment(ref _nextLooted));
                     TradeSession knubot = OpenKnubot();
                     OfferToKnubotFromBag(knubot, bagged);
                     Assert.IsTrue(knubot.InitiatorOffer.Items.Values.Any(offered => ReferenceEquals(offered, bagged)), "the bag item is on the table");
@@ -1341,9 +1437,58 @@ public sealed class TradeQueuedInsertOrderTests
                     Invoke("Unregister", Player);
                     return "P bag take-back " + bagged.InstanceId;
                 }
+                case 12 when held != null && HoldsBag(who) && Bag.FindFreeSlot() >= 0:
+                    InventoryToBag(who, held);
+                    return side + " into bag " + held.InstanceId;
+                case 13 when free > 0 && HoldsBag(who) && Bag.Content.Count > 0:
+                {
+                    Item inside = Bag.Content.Values.ElementAt(random.Next(Bag.Content.Count));
+                    BagToInventory(who, inside);
+                    return side + " out of bag " + inside.InstanceId;
+                }
+                case 14 when PlayerTradeFits():
+                {
+                    Player giver = HoldsBag(Player) ? Player : Partner;
+                    TradeSession trade = OpenPlayerTrade();
+                    Assert.IsTrue(TryOffer(giver, trade, giver.Inventory.Inventory.Content.Values.Single(item => item.InstanceId == BagId)), "the bag is offered");
+                    CommitPlayerTrade(trade);
+                    Assert.IsFalse(HoldsBag(giver), "the bag changed hands");
+                    return (giver == Player ? "P" : "Q") + " trades the bag";
+                }
                 default:
                     return "-";
             }
+        }
+
+        bool HoldsBag(Player player)
+        {
+            _ = Bag;
+            return player.Inventory.Inventory.Content.Values.Any(item => item.InstanceId == BagId);
+        }
+
+        void OpenBag(Player player)
+        {
+            Bag.IsOpen = true;
+            Bag.InventoryHandle = BagHandle;
+            player.Inventory.RegisterBackpackHandle(BagHandle, Bag.Identity);
+        }
+
+        /// <summary>A plain move between the inventory and the bag, stored by the coalesced flush.</summary>
+        internal void InventoryToBag(Player player, Item item)
+        {
+            int to = Bag.FindFreeSlot();
+            player.Inventory.Inventory.Content.Remove(SlotOf(player, item));
+            Assert.IsTrue(Bag.Add(to, item));
+            player.Inventory.MarkDirty(item, Bag, to);
+        }
+
+        internal void BagToInventory(Player player, Item item)
+        {
+            Container page = player.Inventory.Inventory;
+            int to = page.FindFreeSlot();
+            Bag.Content.Remove(Bag.Content.Single(pair => ReferenceEquals(pair.Value, item)).Key);
+            Assert.IsTrue(page.Add(to, item));
+            player.Inventory.MarkDirty(item, page, to);
         }
 
         bool PlayerTradeFits()
@@ -1448,6 +1593,16 @@ public sealed class TradeQueuedInsertOrderTests
             return item;
         }
 
+        /// <summary>A freshly looted item in the bag's next free slot: its insert is dirty.</summary>
+        Item LootIntoBag(int instanceId)
+        {
+            int slot = Bag.FindFreeSlot();
+            Item item = _items.Create(5000, 5000, 1, ItemSource.Loot, instanceId: instanceId);
+            Assert.IsTrue(Bag.Add(slot, item));
+            Player.Inventory.MarkDirty(item, Bag, slot);
+            return item;
+        }
+
         /// <summary>Everything the client was told since the last call, oldest first.</summary>
         internal MessageBody[] TakeSent()
         {
@@ -1534,6 +1689,15 @@ public sealed class TradeQueuedInsertOrderTests
                 foreach (Container page in pages)
                     foreach (Item item in page.Content.Values)
                         AssertStoredWhereHeld(player, item);
+                if (_bag != null && player.Inventory.TryGetBackpackPage(_bag.Identity, out Container inBag))
+                {
+                    foreach ((int slot, Item item) in inBag.Content)
+                        Store.AssertRow(item, (int)IdentityType.Container, _bag.Identity.Instance, slot);
+                    foreach ((int id, (int Type, int Owner, int Slot) row) in Store.Rows())
+                        if (row.Type == (int)IdentityType.Container && row.Owner == _bag.Identity.Instance)
+                            Assert.IsTrue(inBag.Content.TryGetValue(row.Slot, out Item? held) && held.InstanceId == id,
+                                "Row of item " + id + " sits in the bag's slot " + row.Slot + ", which does not hold it: " + Store.History(id));
+                }
                 foreach ((int id, (int Type, int Owner, int Slot) row) in Store.Rows())
                 {
                     Container? page = pages.FirstOrDefault(p => (int)p.Identity.Type == row.Type && p.Identity.Instance == row.Owner);
@@ -1691,6 +1855,18 @@ public sealed class TradeQueuedInsertOrderTests
             }
         }
 
+        /// <summary>
+        /// The item is gone from every page and bag: an earlier queued action may already have carried its insert, in
+        /// which case its row is retired to a graveyard.
+        /// </summary>
+        internal void AssertRetired(Item item)
+        {
+            lock (_sync)
+                Assert.IsTrue(!_rows.TryGetValue(item.InstanceId, out var row) || row.Type != (int)IdentityType.Inventory
+                    && row.Type != (int)IdentityType.OverflowWindow && row.Type != (int)IdentityType.Container,
+                    "Item " + item.InstanceId + " can still be loaded: " + History(item.InstanceId));
+        }
+
         internal void Insert(IReadOnlyList<ItemInstanceRecord> rows) => Write(rows, []);
 
         public void Persist(IReadOnlyList<ItemInstanceRecord> inserts, IReadOnlyList<ItemLocationUpdate> updates, int characterId,
@@ -1728,6 +1904,19 @@ public sealed class TradeQueuedInsertOrderTests
                 foreach (ItemInstanceRecord insert in inserts)
                     if (_rows.ContainsKey(insert.InstanceId))
                         throw new InvalidOperationException("Duplicate insert for InstanceId=" + insert.InstanceId);
+                // UX_item_instances_location: the DAO stages its own batch's rows out of the way, so only a row the batch
+                // does not move can hold a place it writes.
+                var moving = new HashSet<int>(updates.Select(update => update.InstanceId));
+                var taken = new Dictionary<(int Type, int Owner, int Slot), int>();
+                foreach ((int id, (int Type, int Owner, int Slot) row) in _rows)
+                    if (!moving.Contains(id))
+                        taken[row] = id;
+                foreach ((int id, (int Type, int Owner, int Slot) place) in inserts
+                    .Select(row => (row.InstanceId, (row.ContainerType, row.ContainerInstance, row.ContainerPlacement)))
+                    .Concat(updates.Select(row => (row.InstanceId, (row.ContainerType, row.ContainerInstance, row.ContainerPlacement)))))
+                    if (!taken.TryAdd(place, id))
+                        throw new InvalidOperationException("Duplicate entry " + place + " for item " + id + ", held by item " + taken[place]
+                            + ": " + History(taken[place]));
                 int batch = ++_batches;
                 foreach (ItemInstanceRecord insert in inserts)
                 {
