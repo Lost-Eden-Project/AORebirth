@@ -157,14 +157,61 @@ public sealed class ShadowKnowledgeTests
     [TestMethod]
     public void QuestRewardsPayNoSkAndNoXpAtShadowlevels()
     {
-        using var rig = new Rig(level: 200, sk: 100, pool: 50);
+        using var rig = new Rig(level: 200, sk: 100, pool: 0);
 
         rig.Player.AwardXp(1_000_000, XpSource.Quest);
 
         Assert.AreEqual(100, rig.Stat(CharacterStat.SK));
-        Assert.AreEqual(50, rig.Pool);
+        Assert.AreEqual(0, rig.Pool);
         Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
         Assert.AreEqual(200, rig.Stat(CharacterStat.Level));
+    }
+
+    /// <summary>Bug #1063: a quest at 200 and up gave no lost SK back.</summary>
+    [DataTestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AQuestAtAShadowlevelGivesLostSkBackAnywhere(bool shadowlands)
+    {
+        using var rig = new Rig(level: 200, sk: 100, pool: 1_200, shadowlands: shadowlands);
+
+        // Half of 1,000,000 XP at 1,000 XP a point is 500 SK, then the 200 left: never more than was lost.
+        rig.Player.AwardXp(1_000_000, XpSource.Quest);
+        Assert.AreEqual(600, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(700, rig.Pool);
+        for (int i = 0; i < 3; i++)
+            rig.Player.AwardXp(1_000_000, XpSource.Quest);
+        Assert.AreEqual(1_300, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+    }
+
+    [TestMethod]
+    public void AQuestsLostSkIsHeldToTheQuestCapAndOtherXpGivesNone()
+    {
+        using var rig = new Rig(level: 200, sk: 0, pool: 1_000_000);
+
+        rig.Player.AwardXp(1_000_000, XpSource.Other);
+        Assert.AreEqual(0, rig.Stat(CharacterStat.SK));
+
+        // 20% of the SK bar is the most a quest counts for, and half of that comes back.
+        rig.Player.AwardXp(int.MaxValue, XpSource.Quest);
+        Assert.AreEqual(Bar200 / 10, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(1_000_000 - Bar200 / 10, rig.Pool);
+    }
+
+    [TestMethod]
+    public void AQuestAt219WithAHugePoolStopsAtTheStartOf220()
+    {
+        using var rig = new Rig(level: 219, sk: Sk220Start - 1, pool: int.MaxValue);
+        rig.Player.Stats.Set(CharacterStat.RegainXPPercentage, 650);
+
+        for (int i = 0; i < 3; i++)
+            rig.Player.AwardXp(int.MaxValue, XpSource.Quest);
+
+        Assert.AreEqual(220, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
     }
 
     [TestMethod]

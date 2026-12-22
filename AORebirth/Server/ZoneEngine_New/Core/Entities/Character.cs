@@ -716,7 +716,11 @@ namespace ZoneEngine_New.Core.Entities
             if (shadow)
             {
                 if (!CanEarnShadowKnowledge(source, shadowKnowledgePercent, shadowKnowledgeFaction))
+                {
+                    if (source == XpSource.Quest)
+                        RecoupShadowKnowledge(gameData, current, amount);
                     return;
+                }
                 if (shadowKnowledgePercent < 100)
                     amount = (int)Math.Max(1, Math.Round((long)amount * shadowKnowledgePercent / 100.0, MidpointRounding.AwayFromZero));
             }
@@ -878,8 +882,23 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
+        /// A quest at a shadowlevel pays no SK of its own, but gives back lost SK from the death pool in proportion to its
+        /// XP, as a kill of that XP would, held to the quest cap (bug #1063). Nothing while XP gain is off, or at 220.
+        /// </summary>
+        void RecoupShadowKnowledge(IGameData gameData, XpLevelEntry current, int amount)
+        {
+            if (current.Level >= MaxXpLevel || this is not Player { IsNormalXpSuppressed: false })
+                return;
+            int earned = ApplyXpRateModifier(amount);
+            if (earned <= 0)
+                return;
+            using var reason = Modules.StatChangeScope.Default(AORebirth.Modules.Events.StatChangeReason.Quest);
+            AwardShadowKnowledge(gameData, current, xp: 0, earned, sideBonusXp: 0, XpSource.Quest, suppressed: null);
+        }
+
+        /// <summary>
         /// The shadowlevel half of <see cref="AwardXp"/>: the grant's XP after the research share, divided by Gameplay.json
-        /// xp.xpPerShadowKnowledge, is SK, capped at xp.caps percent of the level's SK bar. A kill or daily reward also gives back from the
+        /// xp.xpPerShadowKnowledge, is SK, capped at xp.caps percent of the level's SK bar. A kill, quest or daily reward also gives back from the
         /// death pool (lost SK) xp.defaultXpPoolRecoveryPercent of its own, at least 1, held to the same cap. SK levels
         /// the character from 200 to 220; XP no longer moves. Live sends UnsavedXP, then SK, then the recoup line (capture
         /// 2026-11-29T06:18:56Z: a grey kill at 200 gave no SK of its own, recouped 1 and left 516 in the pool).

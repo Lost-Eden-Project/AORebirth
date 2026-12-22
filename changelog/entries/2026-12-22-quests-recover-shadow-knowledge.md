@@ -1,0 +1,1 @@
+- Fixed: Quests at level 200 and above now give back part of the Shadow Knowledge you lost by dying. Only finished quests with an XP reward count, and you never get back more than you lost.
