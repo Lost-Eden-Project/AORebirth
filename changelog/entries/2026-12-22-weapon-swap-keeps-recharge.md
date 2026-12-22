@@ -1,0 +1,1 @@
+- Fixed: Changing weapons, armor or other worn items in a fight no longer skips the recharge of your last attack.

@@ -158,6 +158,9 @@ namespace AORebirth.Database.Domain.Characters
                 case PlayerShopMutationKind.Abandon:
                     if (LockOwnedShop(c, t, shop, account) != 0)
                         throw new InvalidOperationException("The shop still holds credits.");
+                    // The price of an item retired while it was for sale (a mission key, ContainerType 0) holds nothing.
+                    Execute(c, t, "DELETE p FROM player_shop_items p INNER JOIN item_instances i ON i.InstanceId=p.ItemInstanceId "
+                        + "WHERE p.ShopId=@Shop AND i.ContainerType=0", "@Shop", shop.ShopId);
                     if (Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE ContainerType=@Type AND ContainerInstance=@Shop",
                             "@Type", ShopItems, "@Shop", shop.ShopId) != 0
                         || Count(c, t, "SELECT COUNT(*) FROM player_shop_items WHERE ShopId=@Shop", "@Shop", shop.ShopId) != 0)
@@ -328,32 +331,23 @@ namespace AORebirth.Database.Domain.Characters
         }
 
         /// <summary>
-        /// The server's rent change of a shop, in its own transaction: a charge from the balance, or the lapse that frees
-        /// the booth. Each is refused (throws) unless the row is exactly what the server's memory says.
+        /// The server's rent change of a shop, in its own transaction: the lapse that frees the booth. Refused (throws)
+        /// unless the row is exactly what the server's memory says.
         /// </summary>
         public void WritePlayerShopRent(PlayerShopRentMutationData rent)
         {
             if (rent == null) throw new ArgumentNullException(nameof(rent));
-            if (rent.ShopId <= 0 || rent.PlayfieldId <= 0 || rent.TerminalInstance == 0 || rent.Rent < 0)
+            if (rent.ShopId <= 0 || rent.PlayfieldId <= 0 || rent.TerminalInstance == 0)
                 throw new ArgumentOutOfRangeException(nameof(rent));
             Transaction((c, t) =>
             {
                 switch (rent.Kind)
                 {
-                    case PlayerShopRentMutationKind.Charge:
-                        if (rent.PeriodSeconds <= 0)
-                            throw new ArgumentOutOfRangeException(nameof(rent));
-                        if (Execute(c, t, "UPDATE player_shops SET Balance=Balance-@Rent,PaidUntil=PaidUntil+@Seconds "
-                                + "WHERE ShopId=@Shop AND PlayfieldId=@Playfield AND TerminalInstance=@Terminal AND Balance>=@Rent",
-                                "@Rent", rent.Rent, "@Seconds", (long)rent.PeriodSeconds, "@Shop", rent.ShopId,
-                                "@Playfield", rent.PlayfieldId, "@Terminal", rent.TerminalInstance) != 1)
-                            throw new InvalidOperationException("The shop could not pay its rent.");
-                        return 0;
                     case PlayerShopRentMutationKind.Lapse:
                         if (Execute(c, t, "UPDATE player_shops SET PlayfieldId=NULL,TerminalInstance=NULL,LapsedAtUtc=UTC_TIMESTAMP(6) "
-                                + "WHERE ShopId=@Shop AND PlayfieldId=@Playfield AND TerminalInstance=@Terminal AND PaidUntil=@Paid AND Balance<@Rent",
+                                + "WHERE ShopId=@Shop AND PlayfieldId=@Playfield AND TerminalInstance=@Terminal AND PaidUntil=@Paid",
                                 "@Shop", rent.ShopId, "@Playfield", rent.PlayfieldId, "@Terminal", rent.TerminalInstance,
-                                "@Paid", rent.PaidUntil, "@Rent", rent.Rent) != 1)
+                                "@Paid", rent.PaidUntil) != 1)
                             throw new InvalidOperationException("The shop changed before it lapsed.");
                         return 0;
                     default:
@@ -364,7 +358,9 @@ namespace AORebirth.Database.Domain.Characters
 
         public IList<PersistedPlayerShopPriceData> LoadPlayerShopPrices()
         {
-            return Query("SELECT ItemInstanceId,ShopId,Price FROM player_shop_items",
+            // Not the price of an item retired while it was for sale: a price without its item locks the shop, for good.
+            return Query("SELECT p.ItemInstanceId,p.ShopId,p.Price FROM player_shop_items p "
+                + "LEFT JOIN item_instances i ON i.InstanceId=p.ItemInstanceId WHERE i.InstanceId IS NULL OR i.ContainerType<>0",
                 r => new PersistedPlayerShopPriceData { ItemInstanceId = r.GetInt32(0), ShopId = r.GetInt32(1), Price = r.GetInt32(2) });
         }
 

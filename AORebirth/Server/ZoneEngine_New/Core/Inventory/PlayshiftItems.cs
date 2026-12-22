@@ -14,7 +14,8 @@ namespace ZoneEngine_New.Core.Inventory
     /// client gets <see cref="ItemFlags.Disabled"/> (0x40) in the item's slot flags so it stops counting it too. A
     /// Yalmaha (117322: playfield not indoors, no expansion playfield, MonsterData 0, flying allowed) stops flying in a
     /// playfield that forbids it, and works again in one that allows it. Re-checked on every playfield arrival, before
-    /// the FullCharacter that carries the slot flags.
+    /// the FullCharacter that carries the slot flags. Armor worn with a social armour suit it may not be worn with
+    /// (<see cref="SocialArmour.IsHeldOff"/>: saved that way before the rule) is disabled the same way.
     /// </summary>
     public static class PlayshiftItems
     {
@@ -37,7 +38,8 @@ namespace ZoneEngine_New.Core.Inventory
                 bool meets = definition.MeetsActionRequirements(
                     stat => WithoutOwnBonus(player, item, stat),
                     ActionType.PlayShiftRequirements,
-                    player.ResolveRequirement);
+                    player.ResolveRequirement)
+                    && !SocialArmour.IsHeldOff(player.Inventory, item);
                 if (item.PlayshiftSuppressed != meets)
                     continue;
 

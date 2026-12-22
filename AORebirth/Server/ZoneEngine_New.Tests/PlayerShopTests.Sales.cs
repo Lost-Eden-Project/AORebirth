@@ -223,7 +223,7 @@ public sealed partial class PlayerShopTests
         rig.Act(rig.Buyer, PlayerShopAction.Buy, slot: 0, item: sword.InstanceId, price: 500);
         rig.Store();
 
-        // Its balance cannot pay the rent: it lapses, and its owner comes back to the free booth.
+        // Its paid time runs out: it lapses, and its owner comes back to the free booth.
         PlayerShop shop = rig.ShopA;
         rig.PassDue(shop);
         rig.Shops.Tick(rig.World);

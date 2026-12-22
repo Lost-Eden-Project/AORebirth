@@ -2682,6 +2682,13 @@ namespace ZoneEngine_New.Core.Entities
                 if (weapon != null && weapon.State == WeaponState.Recharging)
                     weapon.Tick(deltaTime);
             }
+
+            TickOwedRecharge(deltaTime);
+        }
+
+        /// <summary>Runs whenever recharging weapons do, for recharge no armed weapon carries (a player's emptied hand).</summary>
+        protected virtual void TickOwedRecharge(double deltaTime)
+        {
         }
 
         void TickWeapons(double deltaTime)
@@ -2730,6 +2737,8 @@ namespace ZoneEngine_New.Core.Entities
                 if (weapon != null && weapon.State == WeaponState.Recharging)
                     weapon.Tick(deltaTime);
             }
+
+            TickOwedRecharge(deltaTime);
         }
 
         void ProcessWeaponSwing(CharacterWeapon characterWeapon)
@@ -3412,7 +3421,27 @@ namespace ZoneEngine_New.Core.Entities
                 : current >= oldMax
                     ? max
                     : (long)current * max / oldMax;
+            // Still on the last point an earlier drop left it: scaled from what it had before, or that point would grow
+            // back into more health than it lost.
+            if (currentStat == CharacterStat.Health && _healthBeforeFloor is (int had, int of))
+            {
+                if (current == 1)
+                    scaled = (long)had * max / of;
+                else
+                    _healthBeforeFloor = null;
+            }
             int value = (int)Math.Clamp(scaled, 0, Math.Max(0, max));
+            // A max changing never kills: 1 HP of a buffed max rounded down to 0 when the buff ended, a death with no hit.
+            if (currentStat == CharacterStat.Health && current > 0)
+            {
+                if (value >= 1)
+                    _healthBeforeFloor = null;
+                else
+                {
+                    value = 1;
+                    _healthBeforeFloor ??= (current, oldMax);
+                }
+            }
             if (value == current)
                 return;
 
@@ -3426,6 +3455,9 @@ namespace ZoneEngine_New.Core.Entities
                 _applyingVitalFromPercent = false;
             }
         }
+
+        /// <summary>Health and max health before a shrinking max left the character on its last point; null when none did.</summary>
+        (int Health, int Max)? _healthBeforeFloor;
 
         /// <summary>Full max of each vital (MaxHealth, MaxNanoEnergy) as of its last rebase.</summary>
         readonly Dictionary<CharacterStat, int> _vitalMaxes = new();

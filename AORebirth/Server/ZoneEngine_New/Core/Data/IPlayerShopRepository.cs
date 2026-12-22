@@ -55,19 +55,16 @@ namespace ZoneEngine_New.Core.Data
     /// <summary>What a <see cref="PlayerShopRentWrite"/> does.</summary>
     public enum PlayerShopRentWriteKind
     {
-        /// <summary>Takes the rent from the balance and moves the rent paid on by one period.</summary>
-        Charge = 1,
-
-        /// <summary>Frees the booth of a shop whose balance cannot pay its rent; its items and balance stay stored.</summary>
+        /// <summary>Frees the booth of a shop whose paid rent ran out; its items and balance stay stored.</summary>
         Lapse = 2
     }
 
     /// <summary>
     /// The server's own rent change of a shop, stored with no character's lane (the player shop service's rent
-    /// writer). Refused by storage unless the shop still holds the booth and, for a lapse, still owes the rent.
+    /// writer). Refused by storage unless the shop still holds the booth and its rent was not paid on since.
     /// </summary>
     public sealed record PlayerShopRentWrite(PlayerShopRentWriteKind Kind, int ShopId, int PlayfieldId, int TerminalInstance,
-        long Rent, int PeriodSeconds, long PaidUntil);
+        long PaidUntil);
 
     /// <summary>
     /// A shop as stored. PlayfieldId and TerminalInstance are 0 when it lapsed and holds no booth. Account is the login

@@ -52,7 +52,7 @@ namespace ZoneEngine_New.Core.Data
             _persistence.WritePlayerShopRent(new PlayerShopRentMutationData
             {
                 Kind = (PlayerShopRentMutationKind)(int)write.Kind, ShopId = write.ShopId, PlayfieldId = write.PlayfieldId,
-                TerminalInstance = write.TerminalInstance, Rent = write.Rent, PeriodSeconds = write.PeriodSeconds, PaidUntil = write.PaidUntil
+                TerminalInstance = write.TerminalInstance, PaidUntil = write.PaidUntil
             });
         }, _logger);
     }

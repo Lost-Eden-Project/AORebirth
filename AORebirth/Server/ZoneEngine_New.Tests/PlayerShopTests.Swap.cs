@@ -157,6 +157,141 @@ public sealed partial class PlayerShopTests
         rig.AssertStorageMatchesMemory();
     }
 
+    /// <summary>
+    /// A booth rented and stocked on the old instance after the new one started: once the copy runs on the new one, the
+    /// booth is that shop's there too, not for rent, and its owner still reaches the item in it.
+    /// </summary>
+    [TestMethod]
+    public void AShopRentedOnTheOldInstanceDuringASwapIsKnownWhenItsCopyIsBuiltHere()
+    {
+        using var rig = new Rig();
+        PlayerShopService swapped = rig.NewService();
+        swapped.Start();
+        rig.RentA();
+        Item sword = StockA(rig, Sword, 777);
+
+        swapped.ReadBackCopy(PlayfieldId);
+        Assert.AreEqual(PlayerShopResult.Busy, Act(rig, swapped, rig.Buyer, PlayerShopAction.Buy, 0, sword.InstanceId, 777));
+        swapped.Tick(rig.World);
+
+        Assert.IsTrue(swapped.TryGetShop(PlayfieldId, TerminalA, out PlayerShop shop), "the booth is not for rent");
+        Assert.IsTrue(swapped.TryGetShopOf(rig.Owner, out PlayerShop owned));
+        Assert.AreSame(shop, owned);
+        PlayerShopListing listing = shop.Listings.Values.Single();
+        Assert.AreEqual(sword.InstanceId, listing.Item.InstanceId);
+        Assert.AreEqual(PlayerShopResult.Done, Act(rig, swapped, rig.Owner, PlayerShopAction.Unstock, listing.Slot, sword.InstanceId, 0));
+        rig.Store();
+        swapped.Tick(rig.World);
+        Assert.IsFalse(rig.Owner.IsPersistenceQuarantined, rig.Log.Problems);
+        Assert.AreEqual(((int)IdentityType.Inventory, OwnerId), (rig.Db.Items[sword.InstanceId].Type, rig.Db.Items[sword.InstanceId].Instance));
+        Assert.AreEqual(1, rig.Owner.Inventory.Inventory.Content.Values.Count(item => item.InstanceId == sword.InstanceId), "taken once");
+    }
+
+    /// <summary>A shop given up on the old instance leaves its booth free on the new one, for whoever rented it next.</summary>
+    [TestMethod]
+    public void ABoothGivenUpAndRentedAgainOnTheOldInstanceIsTheNewTenantsHere()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        PlayerShopService swapped = rig.NewService();
+        swapped.Start();
+        int givenUp = rig.ShopA.ShopId;
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Abandon));
+        rig.Store();
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Other, PlayerShopAction.Rent, price: rig.Rules.RentCost));
+        rig.Store();
+
+        swapped.ReadBackCopy(PlayfieldId);
+        swapped.Tick(rig.World);
+
+        Assert.IsTrue(swapped.TryGetShop(PlayfieldId, TerminalA, out PlayerShop shop));
+        Assert.AreNotEqual(givenUp, shop.ShopId);
+        Assert.IsFalse(shop.Locked);
+        Assert.IsTrue(swapped.TryGetShopOf(rig.Other, out PlayerShop others));
+        Assert.AreSame(shop, others);
+        Assert.IsFalse(swapped.TryGetShopOf(rig.Owner, out _), "the former tenant may rent again");
+    }
+
+    /// <summary>A copy rebuilt in place still runs here: a rent stored after storage was read is not forgotten.</summary>
+    [TestMethod]
+    public void RebuildingARunningCopyForgetsNoShop()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        MemoryDb.ShopRow row = rig.Db.Shops[rig.ShopA.ShopId];
+        int id = rig.ShopA.ShopId;
+        rig.Db.Shops.Remove(id); // what a read begun before the rent stored saw
+        rig.Shops.ReadBackCopy(PlayfieldId, running: true);
+        rig.Db.Shops[id] = row;
+        rig.Shops.Tick(rig.World);
+        Assert.AreEqual(id, rig.ShopA.ShopId);
+        Assert.IsTrue(rig.Shops.TryGetShopOf(rig.Owner, out _));
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// Two instances run a copy for a moment during a swap: rent paid on one is not lapsed by the other's stale memory,
+    /// and a lapse both decide is stored once. Neither takes a credit.
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void RentRunningOutOnTwoInstancesEndsAsStorageHasIt(bool paidOnTheOldOne)
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        BuyA(rig, StockA(rig, Sword, 777));
+        PlayerShopService swapped = rig.NewService();
+        swapped.Start();
+        int id = rig.ShopA.ShopId;
+        long due = rig.ShopA.PaidUntil;
+        if (paidOnTheOldOne)
+        {
+            Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.PayRent, price: rig.Rules.RentCost));
+            rig.Store();
+        }
+
+        rig.Now = DateTimeOffset.FromUnixTimeSeconds(due + 1);
+        for (int i = 0; i < 4; i++)
+        {
+            rig.Shops.Tick(rig.World);
+            swapped.Tick(rig.World);
+            Assert.IsTrue(rig.Shops.RentWritesIdle().Wait(10000) && swapped.RentWritesIdle().Wait(10000));
+        }
+
+        Assert.AreEqual(paidOnTheOldOne ? PlayfieldId : 0, rig.Db.Shops[id].PlayfieldId);
+        Assert.AreEqual(777, rig.Db.Shops[id].Balance);
+        foreach (PlayerShopService service in new[] { rig.Shops, swapped })
+        {
+            Assert.IsTrue(service.TryGetShopById(id, out PlayerShop shop));
+            Assert.IsFalse(shop.Locked);
+            Assert.AreEqual(!paidOnTheOldOne, shop.IsLapsed);
+            Assert.AreEqual(777, shop.Balance);
+            Assert.AreEqual(rig.Db.Shops[id].PaidUntil, shop.PaidUntil);
+        }
+    }
+
+    /// <summary>A shop that moved booths, or lapsed, on the old instance stands here as storage has it.</summary>
+    [TestMethod]
+    public void AShopThatLapsedOnTheOldInstanceIsLapsedHereWhenItsCopyIsBuilt()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        Item sword = StockA(rig, Sword, 777);
+        PlayerShopService swapped = rig.NewService();
+        swapped.Start();
+        Lapse(rig);
+
+        swapped.ReadBackCopy(PlayfieldId);
+        swapped.Tick(rig.World);
+
+        Assert.IsFalse(swapped.TryGetShop(PlayfieldId, TerminalA, out _), "its booth is free");
+        swapped.Open(rig.Owner, rig.B);
+        PlayerShopViewMessage view = rig.LastView(rig.Owner);
+        Assert.AreEqual(PlayerShopState.Lapsed, view.State);
+        Assert.AreEqual(sword.InstanceId, view.Items.Single().ItemInstance);
+    }
+
     /// <summary>An action at <paramref name="shops"/> (another zone instance's service), as the action message on the tick.</summary>
     static PlayerShopResult Act(Rig rig, PlayerShopService shops, Player player, PlayerShopAction action, int slot, int item, int price,
         PlayerShopTerminal? terminal = null)

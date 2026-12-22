@@ -537,7 +537,10 @@ namespace ZoneEngine_New.Core.Playfield
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,
                     "Market copy {0} is playfield {1} slot {2}", playfieldId, resourceId, ZoneEngine_New.Core.PlayerShops.PlayerMarkets.SlotOf(playfieldId)));
                 // Another zone instance may have run this copy until now (a swap): its shops are read back before use.
-                PlayerShops?.ReadBackCopy(playfieldId);
+                bool running;
+                lock (_sync)
+                    running = _playfields.ContainsKey(playfieldId);
+                PlayerShops?.ReadBackCopy(playfieldId, running);
             }
             else if (ZoneEngine_New.Core.Cities.CityInsides.IsCityInside(playfieldId))
             {

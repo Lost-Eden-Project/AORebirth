@@ -144,6 +144,77 @@ public sealed partial class PlayerShopTests
         rig.AssertStorageMatchesMemory();
     }
 
+    /// <summary>
+    /// A mission key is retired with its mission wherever it is, and a temporary item runs out: either left a shop selling
+    /// something that was gone, which disconnected its buyer and locked the shop.
+    /// </summary>
+    [TestMethod]
+    public void MissionKeysAndTemporaryItemsCannotBeStocked()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        Item key = rig.Give(rig.Owner, 0x41, ZoneEngine_New.Core.Quests.Dungeons.QuestDungeonService.KeyLowId);
+        Item temporary = rig.Give(rig.Owner, 0x42, 1000);
+        temporary.ExpiresAtUtc = DateTime.UtcNow.AddHours(1);
+
+        Assert.AreEqual(PlayerShopResult.ItemRefused, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x41, price: 5));
+        Assert.AreEqual(PlayerShopResult.ItemRefused, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x42, price: 5));
+
+        Assert.AreSame(key, rig.Owner.Inventory.Inventory.Content[0x41]);
+        Assert.AreSame(temporary, rig.Owner.Inventory.Inventory.Content[0x42]);
+        rig.Store();
+        Assert.AreEqual(0, rig.ShopA.Count);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>One stocked before the rule is not sold; its owner takes it back.</summary>
+    [TestMethod]
+    public void ATemporaryItemAlreadyInAShopIsNotSoldButComesBack()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        Item item = rig.Give(rig.Owner, 0x41, 1000);
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x41, price: 5));
+        rig.Store();
+        item.ExpiresAtUtc = DateTime.UtcNow.AddHours(1);
+
+        int cash = rig.Cash(rig.Buyer);
+        Assert.AreEqual(PlayerShopResult.ItemRefused, rig.Act(rig.Buyer, PlayerShopAction.Buy, slot: 0, item: item.InstanceId, price: 5));
+        Assert.AreEqual(cash, rig.Cash(rig.Buyer));
+        Assert.IsFalse(rig.ShopA.Locked);
+        Assert.AreEqual(PlayerShopResult.ItemRefused, rig.Act(rig.Owner, PlayerShopAction.SetPrice, slot: 0, item: item.InstanceId, price: 6));
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Unstock, slot: 0, item: item.InstanceId));
+        rig.Store();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>A key whose mission ends while it is for sale leaves the shop, and its owner is not disconnected over it.</summary>
+    [TestMethod]
+    public void AKeyRetiredWhileForSaleLeavesTheShopWithoutHarmToItsOwner()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        Item key = rig.Give(rig.Owner, 0x41, 1000);
+        Item other = rig.Give(rig.Owner, 0x42, 1001);
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x41, price: 5));
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Stock, slot: 0x42, price: 5));
+        rig.Store();
+
+        // EndQuestKeys: the row is retired and its price goes with it.
+        rig.Db.Items.Remove(key.InstanceId);
+        rig.Db.Prices.Remove(key.InstanceId);
+        rig.Shops.ItemRetired(rig.ShopA.ShopId);
+        Assert.AreEqual(PlayerShopResult.Busy, rig.Act(rig.Owner, PlayerShopAction.Unstock, slot: 0, item: key.InstanceId));
+        rig.Store();
+        Assert.AreEqual(PlayerShopResult.Changed, rig.Act(rig.Owner, PlayerShopAction.Unstock, slot: 0, item: key.InstanceId));
+
+        rig.Store();
+        Assert.IsFalse(rig.Owner.IsPersistenceQuarantined, rig.Log.Problems);
+        Assert.IsFalse(rig.ShopA.Locked);
+        Assert.AreEqual(other.InstanceId, rig.ShopA.Listings.Values.Single().Item.InstanceId);
+        rig.AssertStorageMatchesMemory();
+    }
+
     [TestMethod]
     public void NoDropItemsBagsAndOtherPlayersCannotStock()
     {
@@ -982,13 +1053,8 @@ public sealed partial class PlayerShopTests
                     throw new InvalidOperationException("The shop no longer holds the booth.");
                 switch (write.Kind)
                 {
-                    case PlayerShopRentWriteKind.Charge:
-                        if (row.Balance < write.Rent)
-                            throw new InvalidOperationException("The shop could not pay its rent.");
-                        Shops[write.ShopId] = row with { Balance = row.Balance - write.Rent, PaidUntil = row.PaidUntil + write.PeriodSeconds };
-                        return;
                     case PlayerShopRentWriteKind.Lapse:
-                        if (row.PaidUntil != write.PaidUntil || row.Balance >= write.Rent)
+                        if (row.PaidUntil != write.PaidUntil)
                             throw new InvalidOperationException("The shop changed before it lapsed.");
                         Shops[write.ShopId] = row with { PlayfieldId = 0, TerminalInstance = 0 };
                         return;

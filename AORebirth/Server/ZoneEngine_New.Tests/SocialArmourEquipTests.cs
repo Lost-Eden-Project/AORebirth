@@ -148,6 +148,33 @@ public sealed class SocialArmourEquipTests
         rig.AssertNoFailure();
     }
 
+    /// <summary>
+    /// A character saved wearing a suit over other armor (before the rule) arrives with the other pieces disabled: worn,
+    /// nothing lost, but adding nothing. Once the suit is off, the next arrival brings them back.
+    /// </summary>
+    [TestMethod]
+    public void ArmorAlreadyWornWithASuitIsDisabledOnArrivalUntilTheSuitIsOff()
+    {
+        using var rig = new Rig();
+        Item suit = rig.Armor(64, 52410020, SuitSlot, socialArmour: true);
+        Item sleeves = rig.Armor(65, 52410021, SleeveSlot);
+        Item ring = rig.Armor(66, 52410022, SleeveSlot + 4, wornWithSocialArmour: true);
+        rig.PutOnUnchecked(64, SuitSlot);
+        rig.PutOnUnchecked(65, SleeveSlot);
+        rig.PutOnUnchecked(66, SleeveSlot + 4);
+
+        Assert.IsTrue(PlayshiftItems.Refresh(rig.Player));
+
+        CollectionAssert.AreEquivalent(new[] { suit, ring }, System.Linq.Enumerable.ToArray(rig.Player.Inventory.WornItems()));
+        Assert.AreSame(sleeves, rig.WornArmor(SleeveSlot), "still worn");
+        Assert.IsFalse(PlayshiftItems.Refresh(rig.Player), "a second arrival changes nothing");
+
+        rig.Unequip(SuitSlot, 70);
+        PlayshiftItems.Refresh(rig.Player);
+        CollectionAssert.AreEquivalent(new[] { sleeves, ring }, System.Linq.Enumerable.ToArray(rig.Player.Inventory.WornItems()));
+        rig.AssertNoFailure();
+    }
+
     [TestMethod]
     public void RetailSuitsCarryTheSocialArmourFlagAndBlockOtherArmor()
     {
@@ -250,6 +277,14 @@ public sealed class SocialArmourEquipTests
             Assert.IsTrue(Player.Inventory.Inventory.Add(slot, item));
             _store.Seed(item.InstanceId);
             return item;
+        }
+
+        /// <summary>Worn as a stored row loads it: no equip check.</summary>
+        internal void PutOnUnchecked(int inventorySlot, int relative)
+        {
+            Item item = Player.Inventory.Inventory.Content[inventorySlot];
+            Player.Inventory.Inventory.Content.Remove(inventorySlot);
+            Assert.IsTrue(Player.Inventory.Armor.Add(ArmorSlot(relative), item));
         }
 
         internal void Equip(int inventorySlot, int relative)

@@ -208,7 +208,7 @@ namespace ZoneEngine_New.Core.Inventory
 
             item.ClipRounds = rounds + take;
             weapon.ReloadPending = false;
-            weapon.ReloadingUntilUtc = DateTime.UtcNow.AddSeconds(ReloadSeconds(item));
+            item.ReloadingUntilUtc = DateTime.UtcNow.AddSeconds(ReloadSeconds(item));
 
             player.Session?.Send(new ReloadMessage
             {

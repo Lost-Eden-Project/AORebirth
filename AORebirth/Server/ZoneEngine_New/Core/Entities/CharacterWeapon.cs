@@ -120,13 +120,15 @@ namespace ZoneEngine_New.Core.Entities
 
         public bool IsFullyCharged => State == WeaponState.Attacking && _timer >= AttackSpeed;
 
+        /// <summary>Seconds of recharge this weapon still owes for its last swing; 0 while it is attacking.</summary>
+        public double RechargeRemaining => State == WeaponState.Recharging ? Math.Max(0.0, RechargeSpeed - _timer) : 0.0;
+
         /// <summary>
         /// While a reload runs (<see cref="Inventory.WeaponAmmo"/>), until this time, the weapon neither swings nor
-        /// advances its clock. MinValue when not reloading.
+        /// advances its clock. Kept on the gun itself, with its rounds: the weapons are armed anew whenever a worn item
+        /// changes, which must not end a reload.
         /// </summary>
-        public DateTime ReloadingUntilUtc { get; set; } = DateTime.MinValue;
-
-        public bool IsReloading => DateTime.UtcNow < ReloadingUntilUtc;
+        public bool IsReloading => Item is Item gun && DateTime.UtcNow < gun.ReloadingUntilUtc;
 
         /// <summary>The clip ran dry on the last shot: <see cref="Inventory.WeaponAmmo"/> reloads once that shot is shown.</summary>
         internal bool ReloadPending { get; set; }
@@ -198,9 +200,10 @@ namespace ZoneEngine_New.Core.Entities
                 if (wielder == null || target == null || !IsInRange() || !wielder.HasLineOfSightTo(target))
                     return false;
 
+                // Recharging before the hit lands: a proc of it that re-arms the weapons must see the recharge owed.
                 _timer = 0.0;
-                Attacked?.Invoke();
                 State = WeaponState.Recharging;
+                Attacked?.Invoke();
                 return true;
             }
 
@@ -227,6 +230,19 @@ namespace ZoneEngine_New.Core.Entities
         {
             _timer = 0.0;
             State = WeaponState.Attacking;
+        }
+
+        /// <summary>
+        /// Starts this weapon <paramref name="seconds"/> short of recharged, for a swing another weapon in its hand made.
+        /// More than its own recharge is kept in full.
+        /// </summary>
+        public void OweRecharge(double seconds)
+        {
+            if (seconds <= 0.0)
+                return;
+
+            _timer = RechargeSpeed - seconds;
+            State = WeaponState.Recharging;
         }
 
         public void ConfigureBaseSpeeds(double attackSpeedSeconds, double rechargeSpeedSeconds)

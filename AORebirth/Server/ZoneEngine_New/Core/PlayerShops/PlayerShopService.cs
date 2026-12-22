@@ -54,12 +54,12 @@ namespace ZoneEngine_New.Core.PlayerShops
     /// </para>
     /// <para>
     /// Shops stand in copies of the player market (<see cref="PlayerMarkets"/>) and pay rent every period. Renting pays the
-    /// first period from the character's credits; each later one is taken from the shop's balance on its copy's tick
-    /// when it falls due, through the rent writer (one write at a time, with no character's lane), and the owner may pay
-    /// periods ahead. A shop whose balance cannot pay lapses: once that is stored its booth is free, while its items and
-    /// balance stay stored under its id, and its owner reclaims them or reopens the shop at any free booth. A charge or a
-    /// lapse is decided only while nothing else of the shop is pending, and storage refuses it unless the shop's row is
-    /// what memory says; a refused one locks the shop until it is read back.
+    /// first period from the character's credits; the owner pays every later one, ahead of time, at the booth. Rent is
+    /// never taken from the shop's balance: when the time paid for runs out the shop lapses, on its copy's tick and
+    /// through the rent writer (one write at a time, with no character's lane). Once that is stored its booth is free,
+    /// while its items and balance stay stored under its id, and its owner reclaims them or reopens the shop at any free
+    /// booth. A lapse is decided only while nothing else of the shop is pending, and storage refuses it unless the shop's
+    /// row is what memory says; a refused one locks the shop until it is read back.
     /// </para>
     /// <para>
     /// Market Terminals (<see cref="PlayerMarketTerminal"/>) search what every open shop has for sale, from snapshots each
@@ -407,14 +407,105 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// A market copy is being built on this zone instance: its shops are read back from storage on its first ticks,
         /// before anyone can act at them. Until now another instance may have run the copy (the old instance during a
         /// zone swap, which this one read its shops from before it stopped), so what this one remembers of them may be
-        /// stale; acting on that would have storage refuse the write and disconnect the player. Off every tick.
+        /// stale; acting on that would have storage refuse the write and disconnect the player. A shop the other instance
+        /// rented, moved, lapsed or gave up since is put where storage has it (<see cref="PlaceAsStored"/>). Off every tick.
         /// </summary>
-        public void ReadBackCopy(int playfieldId)
+        /// <param name="running">The copy already runs here (rebuilt in place): its shops are this instance's own, so none is moved.</param>
+        public void ReadBackCopy(int playfieldId, bool running = false)
         {
-            if (!PlayerMarkets.IsMarketCopy(playfieldId) || !_byPlayfield.TryGetValue(playfieldId, out ConcurrentDictionary<int, PlayerShop>? terminals))
+            if (!PlayerMarkets.IsMarketCopy(playfieldId))
                 return;
-            foreach (PlayerShop shop in terminals.Values)
+            foreach (PlayerShop shop in Terminals(playfieldId).Values)
                 shop.RecoverFromStorage = true;
+            if (running)
+                return;
+            try
+            {
+                PlaceAsStored(playfieldId, _repository.LoadAll().Shops);
+            }
+            catch (Exception exception)
+            {
+                // The shops known here are still read back one by one on the first tick.
+                _logger.Error(exception, "Player shops of market copy " + playfieldId.ToString(CultureInfo.InvariantCulture)
+                    + " could not be compared with storage; one rented on another instance is missing until the next start");
+            }
+        }
+
+        /// <summary>
+        /// Storage retired an item this shop had for sale (a mission key whose mission ended): the shop is read back, so
+        /// its owner is not disconnected for taking back what is gone. A lapsed shop nobody attends is read back anyway
+        /// when its owner next uses a booth for it.
+        /// </summary>
+        public void ItemRetired(int shopId)
+        {
+            if (_byId.TryGetValue(shopId, out PlayerShop? shop) && (!shop.IsLapsed || shop.AttendedPlayfield != 0))
+                shop.RecoverFromStorage = true;
+        }
+
+        /// <summary>
+        /// Puts the copy's shops where storage has them, before the copy runs: a shop without a row is forgotten, one that
+        /// left or came to the copy is moved, and one this instance never heard of is added. Without that a booth rented
+        /// on the old instance during a swap stood here for rent, and its owner could reach neither items nor credits.
+        /// What a shop holds is read on the copy's first tick, or when its owner first uses a booth for it (lapsed).
+        /// </summary>
+        void PlaceAsStored(int playfieldId, IReadOnlyList<PlayerShopRecord> records)
+        {
+            Dictionary<int, PlayerShopRecord> stored = records.ToDictionary(record => record.ShopId);
+            var moved = new List<(PlayerShop Shop, PlayerShopRecord Record)>();
+            foreach (PlayerShop shop in Terminals(playfieldId).Values)
+            {
+                if (shop.HasPendingWrites || stored.ContainsKey(shop.ShopId))
+                    continue;
+                Unplace(shop);
+                Unregister(shop);
+                _byId.TryRemove(new KeyValuePair<int, PlayerShop>(shop.ShopId, shop));
+            }
+
+            foreach (PlayerShopRecord record in records)
+            {
+                bool lapsed = record.PlayfieldId == 0 || record.TerminalInstance == 0;
+                int at = lapsed ? 0 : record.PlayfieldId;
+                if (_byId.TryGetValue(record.ShopId, out PlayerShop? known))
+                {
+                    bool touchesCopy = at == playfieldId || known.PlayfieldId == playfieldId;
+                    if (!touchesCopy || known.HasPendingWrites || (known.PlayfieldId == at && known.TerminalInstance == (lapsed ? 0 : record.TerminalInstance)))
+                        continue;
+                    Unplace(known);
+                    moved.Add((known, record));
+                    continue;
+                }
+
+                var added = new PlayerShop(record.ShopId, 0, 0, record.OwnerId, record.OwnerName, record.Name, record.Balance,
+                    record.PaidUntil, record.Account);
+                // One shop per account: another one here for the account has been given up since, or storage held no second.
+                if (!added.IsCharacterOnly && _byAccount.TryGetValue(added.Account, out PlayerShop? former)
+                    && !stored.ContainsKey(former.ShopId) && !former.HasPendingWrites)
+                {
+                    Unplace(former);
+                    Unregister(former);
+                    _byId.TryRemove(new KeyValuePair<int, PlayerShop>(former.ShopId, former));
+                }
+                if (!Register(added))
+                {
+                    _logger.Error("Player shop " + record.ShopId + " rented on another instance shares its account with a shop here; not added");
+                    continue;
+                }
+                _byId[added.ShopId] = added;
+                moved.Add((added, record));
+            }
+
+            foreach ((PlayerShop shop, PlayerShopRecord record) in moved)
+            {
+                bool lapsed = record.PlayfieldId == 0 || record.TerminalInstance == 0;
+                shop.PlayfieldId = lapsed ? 0 : record.PlayfieldId;
+                shop.TerminalInstance = lapsed ? 0 : record.TerminalInstance;
+                shop.AttendedPlayfield = 0;
+                shop.RecoverFromStorage = !lapsed;
+                if (lapsed || !Terminals(record.PlayfieldId).TryAdd(record.TerminalInstance, shop))
+                    Attended(0)[shop.ShopId] = shop;
+                if (!lapsed && !ReferenceEquals(Terminals(record.PlayfieldId).GetValueOrDefault(record.TerminalInstance), shop))
+                    Lock(shop, "its stored booth is held by another shop");
+            }
         }
 
         ConcurrentDictionary<int, PlayerShop> Attended(int playfieldId) => _attended.GetOrAdd(playfieldId, _ => new());
@@ -480,7 +571,7 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>
         /// On the playfield tick: settles stored writes of its shops (and of the lapsed shops attended here), reads back
-        /// those that need it, charges rent that fell due or lapses a shop that cannot pay it, refreshes viewers, and
+        /// those that need it, lapses a shop whose paid rent ran out, refreshes viewers, and
         /// republishes what a market search sees of each shop that changed.
         /// </summary>
         public void Tick(ZoneEngine_New.Core.Playfield.Playfield playfield)
@@ -498,7 +589,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                         _logger.Error("Player shop " + shop.ShopId + " locked: a write was refused, or its character was quarantined before it was stored");
                     if (shop.RecoverFromStorage && !shop.HasPendingWrites)
                         changed |= Recover(playfield, shop);
-                    changed |= ChargeRent(playfield, shop, now);
+                    changed |= LapseUnpaid(playfield, shop, now);
                     if (changed)
                         RefreshShop(playfield, shop);
                     Publish(shop);
@@ -520,35 +611,20 @@ namespace ZoneEngine_New.Core.PlayerShops
         }
 
         /// <summary>
-        /// Rent that fell due: taken from the balance when it holds it, else the shop lapses. Only while nothing else of
-        /// the shop is pending, so storage holds exactly what memory does: a charge takes rent the stored balance holds,
-        /// and a lapse is decided on the stored balance and rent paid. True when the shop changed.
+        /// The time paid for ran out: the shop lapses, whatever its balance holds (only its owner pays rent). Only while
+        /// nothing else of the shop is pending, so a payment on its way counts, and the lapse is decided on the stored
+        /// rent paid. Rent that costs nothing never runs out. True when the shop changed.
         /// </summary>
-        bool ChargeRent(ZoneEngine_New.Core.Playfield.Playfield playfield, PlayerShop shop, long now)
+        bool LapseUnpaid(ZoneEngine_New.Core.Playfield.Playfield playfield, PlayerShop shop, long now)
         {
-            if (now < shop.PaidUntil || shop.IsLapsed || shop.Lapsing || shop.Opening || shop.Closing || shop.Locked
+            if (_rules.RentCost <= 0 || now < shop.PaidUntil || shop.IsLapsed || shop.Lapsing || shop.Opening || shop.Closing || shop.Locked
                 || shop.RecoverFromStorage || shop.HasPendingWrites || !PlayerMarkets.IsMarketCopy(shop.PlayfieldId))
                 return false;
 
-            long rent = _rules.RentCost;
-            int period = PeriodSeconds;
-            if (shop.Balance >= rent)
-            {
-                var charge = new PlayerShopRentWrite(PlayerShopRentWriteKind.Charge, shop.ShopId, shop.PlayfieldId, shop.TerminalInstance,
-                    rent, period, shop.PaidUntil);
-                shop.Balance -= rent;
-                shop.PaidUntil += period;
-                QueueRent(charge, shop.Track(null, () => { }));
-                AuditSystem("rent charged", shop, rent);
-            }
-            else
-            {
-                var lapse = new PlayerShopRentWrite(PlayerShopRentWriteKind.Lapse, shop.ShopId, shop.PlayfieldId, shop.TerminalInstance,
-                    rent, period, shop.PaidUntil);
-                shop.Lapsing = true;
-                QueueRent(lapse, shop.Track(null, () => Lapsed(playfield, shop)));
-                AuditSystem("rent unpaid, lapsing", shop, rent);
-            }
+            var lapse = new PlayerShopRentWrite(PlayerShopRentWriteKind.Lapse, shop.ShopId, shop.PlayfieldId, shop.TerminalInstance, shop.PaidUntil);
+            shop.Lapsing = true;
+            QueueRent(lapse, shop.Track(null, () => Lapsed(playfield, shop)));
+            AuditSystem("rent unpaid, lapsing", shop, _rules.RentCost);
             shop.Touch();
             return true;
         }
@@ -639,9 +715,9 @@ namespace ZoneEngine_New.Core.PlayerShops
             return false;
         }
 
-        /// <summary>Its rent is due and its balance cannot pay it: its booth will be free once the copy's tick lapses it.</summary>
+        /// <summary>Its paid rent ran out: its booth will be free once the copy's tick lapses it.</summary>
         bool WillLapse(PlayerShop shop, long now)
-            => !shop.Opening && !shop.Locked && now >= shop.PaidUntil && shop.Balance + shop.PendingSales < _rules.RentCost;
+            => !shop.Opening && !shop.Locked && _rules.RentCost > 0 && now >= shop.PaidUntil;
 
         /// <summary>The terminal was used: shows the shop (or the rent offer) to a client that reads player shops.</summary>
         public void Open(Player player, PlayerShopTerminal terminal)
@@ -718,7 +794,7 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>
         /// Every rented terminal's label on the player's playfield, after the client's hello; and, to an owner whose
-        /// shop lapsed or whose rent its balance cannot pay soon, a warning.
+        /// shop lapsed or whose paid rent runs out soon, a warning.
         /// </summary>
         public void SendNames(Player player)
         {
@@ -727,7 +803,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             SendLabels(player);
         }
 
-        /// <summary>A chat warning to an owner whose shop lapsed, or whose rent falls due soon and its balance cannot pay; at most hourly.</summary>
+        /// <summary>A chat warning to an owner whose shop lapsed, or whose paid rent runs out soon; at most hourly.</summary>
         void WarnOwner(Player player)
         {
             if (player.Session == null)
@@ -752,13 +828,13 @@ namespace ZoneEngine_New.Core.PlayerShops
                 RequirementFeedback.SendText(player, "Your shop \"" + shop.Name + "\" closed when shops became account-wide. Its items and credits "
                     + "are kept: take them back at any free booth in the player market and give it up. Your account may rent a shop of its own.");
             else if (shop.IsLapsed)
-                RequirementFeedback.SendText(player, "Your shop \"" + shop.Name + "\" has closed: its balance could not pay the rent of " + rent
-                    + " credits. Its items and credits are kept; reopen it or take them back at any free booth in the player market.");
-            else if (shop.PaidUntil - now <= (long)_rules.RentWarningHours * 3600 && shop.Balance + shop.PendingSales < _rules.RentCost)
+                RequirementFeedback.SendText(player, "Your shop \"" + shop.Name + "\" has closed: its rent of " + rent
+                    + " credits was not paid. Its items and credits are kept; reopen it or take them back at any free booth in the player market.");
+            else if (shop.PaidUntil - now <= (long)_rules.RentWarningHours * 3600 && _rules.RentCost > 0)
             {
                 long hours = Math.Max(0, (shop.PaidUntil - now + 3599) / 3600);
-                RequirementFeedback.SendText(player, "Your shop \"" + shop.Name + "\" owes " + rent + " credits rent in "
-                    + hours.ToString(CultureInfo.InvariantCulture) + " hours and its balance cannot pay it. Pay ahead at its booth, or it closes.");
+                RequirementFeedback.SendText(player, "Your shop \"" + shop.Name + "\" closes in " + hours.ToString(CultureInfo.InvariantCulture)
+                    + " hours unless you pay its rent of " + rent + " credits at its booth. Rent is not taken from the shop's sales.");
             }
             else
                 return;
@@ -1148,7 +1224,7 @@ namespace ZoneEngine_New.Core.PlayerShops
 
             Container page = player.Inventory.Inventory;
             if (!page.Content.TryGetValue(inventorySlot, out Item? item) || !IsSellable(player, item))
-                return Refuse(player, PlayerShopResult.ItemRefused, "Only tradeable items from your inventory, not bags, can be sold in your shop.");
+                return Refuse(player, PlayerShopResult.ItemRefused, "Only tradeable items from your inventory can be sold in your shop, not bags, temporary items or mission keys.");
 
             var listing = new PlayerShopListing(item, slot, price) { Pending = true };
             var shopContainer = new Identity { Type = IdentityType.PlayerShopInventory, Instance = shop.ShopId };
@@ -1189,6 +1265,8 @@ namespace ZoneEngine_New.Core.PlayerShops
                 return Refuse(player, PlayerShopResult.BadPrice, "A price is 1 to " + TradeRules.MaxCash.ToString("N0", CultureInfo.InvariantCulture) + " credits.");
             if (!shop!.TryGetListing(slot, itemInstance, out PlayerShopListing listing) || listing.Pending)
                 return Refuse(player, PlayerShopResult.Changed, "That item is still being changed; try again in a moment.");
+            if (IsShortLived(listing.Item))
+                return Refuse(player, PlayerShopResult.ItemRefused, "That item can no longer be sold; take it back.");
             int old = listing.Price;
             if (old == price)
                 return PlayerShopResult.Done;
@@ -1257,6 +1335,9 @@ namespace ZoneEngine_New.Core.PlayerShops
                 return Refuse(player, PlayerShopResult.NotOwner, "You cannot buy from your own account's shop; take the item back instead.");
             if (!shop.TryGetListing(slot, itemInstance, out PlayerShopListing listing) || listing.Pending || listing.Price != shownPrice)
                 return Refuse(player, PlayerShopResult.Changed, "The shop was altered by the owner. Trade aborted.");
+            // Stocked before such items were refused: only its owner may take it back.
+            if (IsShortLived(listing.Item))
+                return Refuse(player, PlayerShopResult.ItemRefused, "That item can no longer be sold.");
             int price = listing.Price;
             if (Cash(player) < price)
                 return Refuse(player, PlayerShopResult.NotEnoughCredits, "You do not have enough credits.");
@@ -1395,11 +1476,19 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>
         /// An item the owner may put up for sale: a loose main-inventory item with a stored or storable instance, not
-        /// NoDrop, not a bag (a container's contents would go with it), and not locked for a move, trade or use.
+        /// NoDrop, not a bag (a container's contents would go with it), not locked for a move, trade or use, and not one
+        /// that ceases to exist on its own (<see cref="IsShortLived"/>).
         /// </summary>
         static bool IsSellable(Player player, Item item)
             => item.InstanceId > 0 && item.StackCount > 0 && !item.Locked && !player.Inventory.IsLockedForTransfer(item)
-                && !InventoryMoveService.IsBagItem(item) && !TradeRules.IsNoDrop(item);
+                && !InventoryMoveService.IsBagItem(item) && !TradeRules.IsNoDrop(item) && !IsShortLived(item);
+
+        /// <summary>
+        /// A temporary item, or a mission key (retired with its mission, wherever its row is): a shop would go on selling
+        /// what is gone, and storage refusing that sale disconnects the buyer.
+        /// </summary>
+        static bool IsShortLived(Item item)
+            => item.ExpiresAtUtc != null || item.LowId == Quests.Dungeons.QuestDungeonService.KeyLowId;
 
         static bool IsPrice(int price) => price > 0 && price <= TradeRules.MaxCash;
 

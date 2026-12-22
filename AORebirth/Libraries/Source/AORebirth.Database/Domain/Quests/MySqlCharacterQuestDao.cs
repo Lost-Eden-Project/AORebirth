@@ -494,6 +494,8 @@ namespace AORebirth.Database.Domain.Quests
                 string list = InList(keys.ConvertAll(key => key.KeyInstanceId), "@K", parameters);
                 Execute(c, t, "UPDATE item_instances SET ContainerType=0,ContainerInstance=0,ContainerPlacement=InstanceId "
                     + "WHERE InstanceId IN (" + list + ") AND ContainerType<>0", parameters.ToArray());
+                // One a player shop had for sale is for sale no more.
+                Execute(c, t, "DELETE FROM player_shop_items WHERE ItemInstanceId IN (" + list + ")", parameters.ToArray());
                 return keys;
             });
         }

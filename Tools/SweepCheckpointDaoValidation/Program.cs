@@ -43,6 +43,7 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
                 ValidateSweepAndCheckpoint(disposable.ApplicationConnectionString);
                 ValidateLegacyItemTypeTransfers(disposable.ApplicationConnectionString);
                 ValidateUndeliverableMail(disposable.ApplicationConnectionString);
+                ValidateRetiredShopKeys(disposable.ApplicationConnectionString);
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_TEST_MODE=ISOLATED_PRODUCTION_SOURCES");
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_CHECKS=" + checks.ToString(CultureInfo.InvariantCulture));
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_MYSQL_INTEGRATION=PASS");
@@ -64,7 +65,7 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
         private static void ApplySchemas(MySqlConnection connection, string root)
         {
             string directory = Path.Combine(root, "AORebirth", "Libraries", "Source", "AORebirth.Database", "SqlTables");
-            foreach (string name in new[] { "characters.sql", "stats.sql", "item_instances.sql", "characterquests.sql", "generatedquests.sql", "questdungeonkeys.sql" })
+            foreach (string name in new[] { "characters.sql", "stats.sql", "login.sql", "item_instances.sql", "characterquests.sql", "generatedquests.sql", "questdungeonkeys.sql" })
             {
                 using (var command = new MySqlCommand(File.ReadAllText(Path.Combine(directory, name)), connection))
                     command.ExecuteNonQuery();
@@ -72,7 +73,8 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
 
             // Columns the live schema gained by migration after the table scripts were written.
             string migrations = Path.Combine(root, "AORebirth", "Libraries", "Source", "AORebirth.Database", "Migrations");
-            foreach (string name in new[] { "20261213_item_instances_expiry.sql", "20261215_mail.sql" })
+            foreach (string name in new[] { "20261213_item_instances_expiry.sql", "20261215_mail.sql", "20261125_player_shops.sql",
+                         "20261215_player_market_rent.sql", "20261218_player_shops_account.sql", "20261218_player_shop_sales.sql" })
             {
                 using (var command = new MySqlCommand(File.ReadAllText(Path.Combine(migrations, name)), connection))
                     command.ExecuteNonQuery();

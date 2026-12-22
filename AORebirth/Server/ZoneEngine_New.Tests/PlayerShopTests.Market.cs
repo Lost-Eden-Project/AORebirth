@@ -17,8 +17,8 @@ using ZoneEngine_New.Core.PlayerShops;
 using Vector3 = AORebirth.Core.Vector.Vector3;
 
 /// <summary>
-/// The player market on the players' path: shops rented only in market copies, rent taken from a shop's balance as it
-/// falls due, a shop that cannot pay lapsing (its booth freed, its items and credits kept for its owner to reclaim or
+/// The player market on the players' path: shops rented only in market copies, rent only its owner
+/// pays, a shop whose paid time runs out lapsing (its booth freed, its items and credits kept for its owner to reclaim or
 /// reopen), paying ahead, the copy the market door opens, and the Market Terminal's search and travel. Every test ends
 /// with storage equal to memory, and the race tests store the rent writer and the lanes in both orders.
 /// </summary>
@@ -46,7 +46,7 @@ public sealed partial class PlayerShopTests
         rig.Store();
     }
 
-    /// <summary>Rent falls due on a shop whose balance cannot pay it, and the lapse is stored.</summary>
+    /// <summary>A shop's paid time runs out, and the lapse is stored.</summary>
     static PlayerShop Lapse(Rig rig)
     {
         PlayerShop shop = rig.ShopA;
@@ -88,27 +88,48 @@ public sealed partial class PlayerShopTests
         rig.AssertStorageMatchesMemory();
     }
 
+    /// <summary>Rent is the owner's to pay: a full balance does not keep the shop open, and none of it is taken.</summary>
     [TestMethod]
-    public void RentFallsDueAndIsTakenFromTheShopsBalanceOncePerPeriod()
+    public void AShopWhosePaidTimeRunsOutClosesHoweverMuchItsBalanceHolds()
     {
         using var rig = new Rig();
         rig.RentA();
-        BuyA(rig, StockA(rig, Sword, rig.Rules.RentCost + 5));
-        PlayerShop shop = rig.ShopA;
-        long paid = shop.PaidUntil;
+        int balance = 3 * rig.Rules.RentCost;
+        BuyA(rig, StockA(rig, Sword, balance));
+        Item kept = StockA(rig, Shield, 50, slot: 0x42);
 
-        rig.PassDue(shop);
-        rig.Store();
-        Assert.AreEqual(5, shop.Balance, "the rent comes out of the shop's balance at once");
-        Assert.AreEqual(paid + Period(rig), shop.PaidUntil);
-        rig.StoreRent();
+        PlayerShop shop = Lapse(rig);
+
+        Assert.AreEqual(balance, shop.Balance, "no rent comes out of the sales");
+        Assert.AreEqual(balance, rig.Db.Shops[shop.ShopId].Balance);
+        Assert.AreSame(kept, shop.Listings.Values.Single().Item);
+        Assert.IsFalse(rig.Shops.TryGetShop(PlayfieldId, TerminalA, out _), "its booth is free");
         rig.AssertStorageMatchesMemory();
 
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Withdraw, price: 0, terminal: rig.B));
+        rig.Store();
+        Assert.AreEqual(StartCash - rig.Rules.RentCost + balance, rig.Cash(rig.Owner), "the owner takes every credit back");
+        rig.AssertStorageMatchesMemory();
+    }
+
+    [TestMethod]
+    public void ARentPaidByTheOwnerKeepsTheShopOpenAnotherPeriod()
+    {
+        using var rig = new Rig();
+        rig.RentA();
+        PlayerShop shop = rig.ShopA;
+        long paid = shop.PaidUntil;
+        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.PayRent, price: rig.Rules.RentCost));
+        rig.Store();
+
+        rig.Now = DateTimeOffset.FromUnixTimeSeconds(paid);
         rig.Store();
         rig.StoreRent();
-        Assert.AreEqual(5, shop.Balance, "a period is charged once");
-        Assert.AreEqual(StartCash - rig.Rules.RentCost, rig.Cash(rig.Owner), "later rent never touches the owner's own credits");
-        Assert.IsFalse(shop.Locked);
+        Assert.IsFalse(shop.IsLapsed || shop.Lapsing);
+        rig.PassDue(shop);
+        rig.Store();
+        rig.StoreRent();
+        Assert.IsTrue(shop.IsLapsed, "and no longer");
         rig.AssertStorageMatchesMemory();
     }
 
@@ -228,76 +249,61 @@ public sealed partial class PlayerShopTests
     }
 
     /// <summary>
-    /// The rent writer and the owner's lane store independently: a charge queued on the tick and a withdrawal of the rest
-    /// of the balance must end the same, with no credit made or lost, whichever is stored first.
+    /// The rent writer and the owner's lane store independently: a payment or withdrawal still on its way holds the lapse
+    /// off until it is stored, so the lapse never overtakes it and no credit is made or lost.
     /// </summary>
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public void ARentChargeAndTheOwnersWithdrawalInEitherStoreOrderNeverMakeCredits(bool rentFirst)
+    public void AnOwnersPaymentOrWithdrawalOnItsWayIsStoredBeforeAnyLapse(bool pays)
     {
         using var rig = new Rig();
         rig.RentA();
         int rent = rig.Rules.RentCost;
         BuyA(rig, StockA(rig, Sword, 2 * rent + 7));
         PlayerShop shop = rig.ShopA;
+        rig.Now = DateTimeOffset.FromUnixTimeSeconds(shop.PaidUntil - 1);
+        Assert.AreEqual(PlayerShopResult.Done, pays
+            ? rig.Act(rig.Owner, PlayerShopAction.PayRent, price: rent)
+            : rig.Act(rig.Owner, PlayerShopAction.Withdraw, price: 0));
 
-        rig.Db.RentGate.Reset();
-        rig.PassDue(shop);
-        rig.Shops.Tick(rig.World);
-        Assert.AreEqual(rent + 7, shop.Balance);
-        Assert.AreEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Withdraw, price: 0));
-        Assert.AreEqual(0, shop.Balance);
-        Assert.AreEqual(PlayerShopResult.NotEnoughCredits, rig.Act(rig.Owner, PlayerShopAction.Withdraw, price: 1), "the charged rent cannot be withdrawn");
-
-        if (rentFirst)
-        {
-            rig.Db.RentGate.Set();
-            rig.StoreRent();
-            rig.Store(rig.Owner);
-        }
-        else
-        {
-            rig.Store(rig.Owner);
-            rig.Db.RentGate.Set();
-            rig.StoreRent();
-        }
+        rig.Now += TimeSpan.FromSeconds(1);
+        rig.Store();
+        rig.StoreRent();
         rig.Store();
         rig.StoreRent();
 
+        Assert.AreEqual(!pays, shop.IsLapsed);
         Assert.IsFalse(shop.Locked, rig.Log.Problems);
+        Assert.IsFalse(rig.Owner.IsPersistenceQuarantined);
         rig.AssertStorageMatchesMemory();
         long credits = (long)rig.Cash(rig.Owner) + rig.Cash(rig.Buyer) + shop.Balance;
-        Assert.AreEqual(2L * StartCash - 2 * rent, credits, "only the rent at renting and the one charge left the players' hands");
+        Assert.AreEqual(2L * StartCash - (pays ? 2 : 1) * rent, credits, "only rent the owner paid left the players' hands");
     }
 
     [TestMethod]
-    public void ARefusedRentChargeLocksTheShopUntilItIsReadBackFromStorage()
+    public void ARefusedLapseLocksTheShopUntilItIsReadBackFromStorage()
     {
         using var rig = new Rig();
         rig.RentA();
-        int rent = rig.Rules.RentCost;
-        BuyA(rig, StockA(rig, Sword, rent + 7));
+        BuyA(rig, StockA(rig, Sword, 7));
         PlayerShop shop = rig.ShopA;
-        long paid = shop.PaidUntil;
         int refusals = 1;
         rig.Db.RefuseRent = _ => refusals-- > 0;
 
         rig.PassDue(shop);
         rig.Store();
-        Assert.AreEqual(7, shop.Balance);
         Assert.IsTrue(rig.Shops.RentWritesIdle().Wait(TimeSpan.FromSeconds(10)));
-        Assert.AreEqual(PlayerShopResult.Locked, rig.Act(rig.Owner, PlayerShopAction.Withdraw, price: 0),
-            "a refused charge locks the shop: nothing is withdrawn until it is read back");
+        Assert.AreNotEqual(PlayerShopResult.Done, rig.Act(rig.Owner, PlayerShopAction.Withdraw, price: 0),
+            "nothing is withdrawn until the shop is read back");
 
-        // The tick learns the charge was refused, locks, reads the shop back, and charges again.
+        // The tick learns the lapse was refused, reads the shop back, and lapses it again.
         rig.Shops.Tick(rig.World);
-        StringAssert.Contains(rig.Log.Problems, "rent Charge was not stored");
-        Assert.IsFalse(shop.Locked, rig.Log.Problems);
-        Assert.AreEqual(paid + Period(rig), shop.PaidUntil);
+        StringAssert.Contains(rig.Log.Problems, "rent Lapse was not stored");
         rig.StoreRent();
+        Assert.IsFalse(shop.Locked, rig.Log.Problems);
+        Assert.IsTrue(shop.IsLapsed);
         Assert.AreEqual(7, shop.Balance);
-        Assert.AreEqual(7, rig.Db.Shops[shop.ShopId].Balance);
         rig.AssertStorageMatchesMemory();
     }
 
@@ -549,6 +555,7 @@ public sealed partial class PlayerShopTests
     {
         using var rig = new Rig();
         rig.RentA();
+        BuyA(rig, StockA(rig, Sword, 3 * rig.Rules.RentCost));
         int Warnings() => rig.Sent<FormatFeedbackMessage>(rig.Owner).Count();
 
         int before = Warnings();
@@ -557,7 +564,7 @@ public sealed partial class PlayerShopTests
 
         rig.Now = DateTimeOffset.FromUnixTimeSeconds(rig.ShopA.PaidUntil - 3600);
         rig.Shops.SendNames(rig.Owner);
-        Assert.IsTrue(Warnings() > before, "rent due within the warning and a balance that cannot pay it");
+        Assert.IsTrue(Warnings() > before, "paid time about to run out, whatever the balance holds");
         int warned = Warnings();
         rig.Shops.SendNames(rig.Owner);
         Assert.AreEqual(warned, Warnings(), "warned at most hourly");

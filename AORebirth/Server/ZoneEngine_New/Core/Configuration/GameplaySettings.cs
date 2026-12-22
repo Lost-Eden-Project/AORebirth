@@ -1364,8 +1364,9 @@ namespace ZoneEngine_New.Core.Configuration
 
         /// <summary>
         /// Credits one rent period costs. Renting or reopening a shop pays the first period from the character's credits;
-        /// each later one is taken from the shop's balance when it falls due, and a shop whose balance cannot pay it lapses
-        /// (closes and frees its booth, keeping its items and balance for its owner). Never refunded. 0 rents for free.
+        /// the owner pays each later one at the booth (never taken from the shop's balance), and a shop whose paid time runs
+        /// out lapses (closes and frees its booth, keeping its items and balance for its owner). Never refunded. 0 rents
+        /// for free, and such a shop never lapses.
         /// </summary>
         public int RentCost { get; init; } = 100_000;
 
@@ -1375,7 +1376,7 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>How many periods an owner may have paid ahead at once (PayRent at the booth).</summary>
         public int MaxPrepaidPeriods { get; init; } = 4;
 
-        /// <summary>An owner logging in is warned when their shop's rent falls due within this many hours.</summary>
+        /// <summary>An owner logging in is warned when their shop's paid rent runs out within this many hours.</summary>
         public int RentWarningHours { get; init; } = 24;
 
         /// <summary>Most items a shop holds for sale at once.</summary>

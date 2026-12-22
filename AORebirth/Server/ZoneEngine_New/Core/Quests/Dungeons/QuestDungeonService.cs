@@ -1364,6 +1364,11 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             PlayfieldManager playfields = _playfields.Value;
             foreach (RetiredDungeonKey key in retired)
             {
+                if (key.ContainerType == (int)IdentityType.PlayerShopInventory)
+                {
+                    playfields.PlayerShops?.ItemRetired(key.ContainerInstance);
+                    continue;
+                }
                 int holder = HolderOf(key);
                 if (holder > 0 && playfields.FindPlayer(holder, out Player online) && online.Playfield is Playfield at)
                 {

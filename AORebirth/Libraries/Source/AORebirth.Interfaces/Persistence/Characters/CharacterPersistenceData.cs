@@ -211,14 +211,8 @@ namespace AORebirth.Interfaces.Persistence.Characters
     public enum PlayerShopRentMutationKind
     {
         /// <summary>
-        /// Takes Rent from the balance and moves PaidUntil on by PeriodSeconds; refused unless the shop still holds the
-        /// booth and its balance holds the rent.
-        /// </summary>
-        Charge = 1,
-
-        /// <summary>
         /// Frees the shop's booth (PlayfieldId and TerminalInstance NULL), keeping its items and balance; refused unless
-        /// the shop still holds the booth, its rent paid still ends at PaidUntil and its balance cannot pay Rent.
+        /// the shop still holds the booth and its rent paid still ends at PaidUntil.
         /// </summary>
         Lapse = 2
     }
@@ -230,8 +224,6 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public int ShopId { get; set; }
         public int PlayfieldId { get; set; }
         public int TerminalInstance { get; set; }
-        public long Rent { get; set; }
-        public int PeriodSeconds { get; set; }
         public long PaidUntil { get; set; }
     }
 

@@ -84,6 +84,51 @@ public sealed class NpcBuffVitalRebaseTests
         }
     }
 
+    /// <summary>1 HP of a buffed max scaled down to 0 and killed the NPC with no hit.</summary>
+    [TestMethod]
+    [DataRow(-1)]
+    [DataRow(-400)]
+    public void ABuffEndingOrAMaxHealthDebuffNeverKills(int debuff)
+    {
+        NpcCharacter npc = Spawned(maxHealth: 400, maxNano: 0);
+        Apply(npc, Buff(MaxHealthBuffId, CharacterStat.MaxHealth, 400));
+        npc.Stats.Set(CharacterStat.Health, 1, StatDetail.Base, dirty: true);
+
+        Assert.AreEqual(BuffRemovalOutcome.Removed, npc.TryRemoveBuff(MaxHealthBuffId, BuffRemovalReason.Expired, out _));
+        Assert.AreEqual(1, npc.Stats.GetOrZero(CharacterStat.Health), "the buff ending leaves it alive");
+        Assert.IsFalse(npc.IsDead);
+
+        Apply(npc, Buff(MaxHealthBuffId + 5, CharacterStat.MaxHealth, debuff));
+        Assert.AreEqual(1, npc.Stats.GetOrZero(CharacterStat.Health), "and so does a max health debuff");
+        Assert.IsFalse(npc.IsDead);
+    }
+
+    /// <summary>The last point a shrinking max leaves does not grow back into more health than there was.</summary>
+    [TestMethod]
+    [DataRow(-999)]
+    [DataRow(-900)]
+    public void HealthComesBackAsItWasAfterADropToTheLastPoint(int debuff)
+    {
+        NpcCharacter npc = Spawned(maxHealth: 1000, maxNano: 0);
+        npc.Stats.Set(CharacterStat.Health, 5, StatDetail.Base, dirty: true);
+        for (int i = 0; i < 3; i++)
+        {
+            Apply(npc, Buff(MaxHealthBuffId, CharacterStat.MaxHealth, debuff));
+            Assert.AreEqual(1, npc.Stats.GetOrZero(CharacterStat.Health));
+            Assert.AreEqual(BuffRemovalOutcome.Removed, npc.TryRemoveBuff(MaxHealthBuffId, BuffRemovalReason.Expired, out _));
+            Assert.AreEqual(5, npc.Stats.GetOrZero(CharacterStat.Health));
+        }
+    }
+
+    [TestMethod]
+    public void ADeadNpcStaysDeadThroughARebase()
+    {
+        NpcCharacter npc = Spawned(maxHealth: 400, maxNano: 0);
+        npc.Stats.Set(CharacterStat.Health, 0, StatDetail.Base, dirty: true);
+        npc.Rebase();
+        Assert.AreEqual(0, npc.Stats.GetOrZero(CharacterStat.Health));
+    }
+
     [TestMethod]
     public void AnNpcWithoutVitalsGainsNone()
     {

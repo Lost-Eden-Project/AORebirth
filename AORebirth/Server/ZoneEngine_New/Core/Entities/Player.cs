@@ -3286,14 +3286,110 @@ namespace ZoneEngine_New.Core.Entities
                 messages.Add(message);
         }
 
+        /// <summary>Recharge owed by weapon slots that hold no weapon now, for whatever is armed there next.</summary>
+        readonly Dictionary<WeaponSlot, double> _owedRecharge = new();
+
+        /// <summary>
+        /// Recharge owed by weapons that are not armed now, by item instance: a weapon put on in a hand that owes nothing
+        /// still owes its own last swing. A gun put away in a reload owes that too (<see cref="ReloadLeft"/>): in the hand
+        /// its recharge waits for the reload to end, so the two may not run out together off it.
+        /// </summary>
+        readonly Dictionary<int, double> _owedByWeapon = new();
+
+        /// <summary>What each slot was armed with; null for fists, which are minted anew on every rebase.</summary>
+        Dictionary<WeaponSlot, Item?> CollectOwedRecharge()
+        {
+            var armed = new Dictionary<WeaponSlot, Item?>();
+            foreach (KeyValuePair<WeaponSlot, CharacterWeapon> entry in Weapons)
+            {
+                if (entry.Value == null)
+                    continue;
+                armed[entry.Key] = entry.Value.IsSyntheticFist ? null : entry.Value.Item;
+                _owedRecharge[entry.Key] = entry.Value.RechargeRemaining;
+                if (WeaponInstanceOf(entry.Value) is int instance && entry.Value.RechargeRemaining > 0.0)
+                    _owedByWeapon[instance] = Math.Max(_owedByWeapon.GetValueOrDefault(instance),
+                        entry.Value.RechargeRemaining + ReloadLeft(entry.Value));
+            }
+
+            return armed;
+        }
+
+        static double ReloadLeft(CharacterWeapon weapon)
+            => weapon.IsReloading ? (weapon.Item!.ReloadingUntilUtc - DateTime.UtcNow).TotalSeconds : 0.0;
+
+        static int? WeaponInstanceOf(CharacterWeapon weapon)
+            => !weapon.IsSyntheticFist && weapon.Item is { InstanceId: > 0 } item ? item.InstanceId : null;
+
+        /// <summary>
+        /// A swing's recharge outlives the weapon that made it. Re-arming (any worn item changing, not only a weapon) used
+        /// to clear it, so a script that swapped after every swing never waited one out. A slot keeps what it owed. A
+        /// weapon that is new to its slot also takes over what a now empty slot owed, or a weapon could swing from one
+        /// hand and go on in the other, or trade places with the fists. The weapon owes it too
+        /// (<see cref="_owedByWeapon"/>), or two weapons trading hands would leave it behind. Only the recharge carries over: the
+        /// attack starts anew, as it always has.
+        /// </summary>
+        void RestoreOwedRecharge(Dictionary<WeaponSlot, Item?> before)
+        {
+            bool IsSame(WeaponSlot slot)
+                => before.TryGetValue(slot, out Item? was) && Weapons.TryGetValue(slot, out CharacterWeapon? now)
+                    && ReferenceEquals(was, now.IsSyntheticFist ? null : now.Item);
+
+            double displaced = 0.0;
+            foreach (KeyValuePair<WeaponSlot, double> owed in _owedRecharge)
+            {
+                // A slot that still holds a weapon passes its recharge on to that one alone.
+                if (!Weapons.ContainsKey(owed.Key))
+                    displaced = Math.Max(displaced, owed.Value);
+            }
+
+            foreach (KeyValuePair<WeaponSlot, CharacterWeapon> entry in Weapons)
+            {
+                double own = _owedRecharge.GetValueOrDefault(entry.Key);
+                double weapons = WeaponInstanceOf(entry.Value) is int instance
+                    ? _owedByWeapon.GetValueOrDefault(instance) - ReloadLeft(entry.Value) : 0.0;
+                entry.Value.OweRecharge(Math.Max(weapons, IsSame(entry.Key) ? own : Math.Max(own, displaced)));
+            }
+
+            // An armed weapon's own clock carries its recharge from here.
+            foreach (CharacterWeapon armed in Weapons.Values)
+                if (WeaponInstanceOf(armed) is int instance)
+                    _owedByWeapon.Remove(instance);
+
+            foreach (WeaponSlot slot in Weapons.Keys)
+                _owedRecharge.Remove(slot);
+        }
+
+        protected override void TickOwedRecharge(double deltaTime)
+        {
+            RunDown(_owedRecharge, deltaTime);
+            RunDown(_owedByWeapon, deltaTime);
+        }
+
+        static void RunDown<TKey>(Dictionary<TKey, double> owed, double deltaTime) where TKey : notnull
+        {
+            if (owed.Count == 0)
+                return;
+
+            foreach (TKey key in owed.Keys.ToArray())
+            {
+                double left = owed[key] - deltaTime;
+                if (left > 0.0)
+                    owed[key] = left;
+                else
+                    owed.Remove(key);
+            }
+        }
+
         public override void RebaseWeapons()
         {
+            Dictionary<WeaponSlot, Item?> before = CollectOwedRecharge();
             ClearWeapons();
 
             if (!Inventory.IsHydrated)
             {
                 ArmMartialArtsFist(_items, WeaponSlot.MainHand);
                 ResetAllWeaponAttacks();
+                RestoreOwedRecharge(before);
                 RebaseEquippedWeaponStats(martialArts: true);
                 return;
             }
@@ -3319,6 +3415,7 @@ namespace ZoneEngine_New.Core.Entities
             // MA-combined weapon next to a normal one does not.
             bool maCombined = QualifiesForCombinedMartialArts();
             FinishWeaponRebase(_items, armedMain, armedOff, maCombined);
+            RestoreOwedRecharge(before);
             RebaseEquippedWeaponStats(martialArts: maCombined || (!armedMain && !armedOff));
             if (maCombined != _combinedMartialArts)
             {

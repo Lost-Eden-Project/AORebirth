@@ -116,6 +116,9 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         public int? ClipRounds { get; internal set; }
 
+        /// <summary>Until when this gun's last reload runs (<see cref="WeaponAmmo"/>); MinValue when it never reloaded. Runtime only.</summary>
+        public DateTime ReloadingUntilUtc { get; internal set; } = DateTime.MinValue;
+
         /// <summary>
         /// The WeaponInstance identity this wielded weapon is announced under (WeaponItemFullUpdate). Kept for as long as
         /// the weapon stays on <see cref="WeaponInstancePlayfield"/>: retail keeps one per weapon (C74A:25ED9085 across

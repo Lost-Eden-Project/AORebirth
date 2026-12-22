@@ -54,6 +54,30 @@ namespace ZoneEngine_New.Core.Inventory
             return true;
         }
 
+        /// <summary>
+        /// Worn armor that could not go on beside the suit on the armor page: the suit (the first, should two be worn)
+        /// works and this piece does not. Only a character saved that way before the rule has any.
+        /// </summary>
+        public static bool IsHeldOff(PlayerInventory inventory, Item item)
+        {
+            ArgumentNullException.ThrowIfNull(inventory);
+            ArgumentNullException.ThrowIfNull(item);
+            if (CanBeWornWith(item))
+                return false;
+
+            Item? suit = null;
+            int suitSlot = int.MaxValue;
+            bool onArmorPage = false;
+            foreach ((int slot, Item worn) in inventory.Armor.Content)
+            {
+                onArmorPage |= ReferenceEquals(worn, item);
+                if (slot < suitSlot && IsSocialArmour(worn))
+                    (suit, suitSlot) = (worn, slot);
+            }
+
+            return onArmorPage && suit != null && !ReferenceEquals(suit, item);
+        }
+
         static bool WearsSocialArmour(Container page, Func<Item, bool> changing)
         {
             foreach (Item worn in page.Content.Values)
