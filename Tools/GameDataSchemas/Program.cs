@@ -182,6 +182,13 @@ JsonSchemaExporterOptions Exporter()
                 copiesNode["minimum"] = 1;
                 copiesNode["maximum"] = ZoneEngine_New.Core.Playfield.TeamPlayfieldRule.MaxCopiesLimit;
             }
+            // MonsterCombatRules.json: NpcBrain clamps DisplacedGraceSeconds to 0..MaxDisplacedGraceSeconds.
+            if (context.PropertyInfo is { Name: nameof(MonsterCombatRules.DisplacedGraceSeconds) } graceProperty
+                && graceProperty.DeclaringType == typeof(MonsterCombatRules) && node is JsonObject graceNode)
+            {
+                graceNode["minimum"] = 0;
+                graceNode["maximum"] = MonsterCombatRules.MaxDisplacedGraceSeconds;
+            }
             // Gameplay.json cities: multipliers GameplaySettings.Validate holds to 0..MaxModifier.
             if (context.PropertyInfo is { } priceProperty && priceProperty.DeclaringType == typeof(GameplayCities)
                 && node is JsonObject priceNode)

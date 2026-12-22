@@ -103,7 +103,21 @@ namespace ZoneEngine_New.Core.Nanos
                 Character? source = registry.TryGet(buff.Source, out Dynel? dynel) && dynel is Character caster
                     ? caster
                     : null;
-                buff.ExecutePeriodicSpell(character, source, spell, inventory, items);
+                if (character is not NpcCharacter npc)
+                {
+                    buff.ExecutePeriodicSpell(character, source, spell, inventory, items);
+                    continue;
+                }
+
+                npc.TakingTicks = true;
+                try
+                {
+                    buff.ExecutePeriodicSpell(character, source, spell, inventory, items);
+                }
+                finally
+                {
+                    npc.TakingTicks = false;
+                }
             }
         }
 
@@ -1423,7 +1437,11 @@ namespace ZoneEngine_New.Core.Nanos
                 player.EndZoneInGrace();
             if (recipient is NpcCharacter npc && !ReferenceEquals(caster, recipient)
                 && (caster.IsPlayer || caster is NpcCharacter { PetOwner: Player }))
+            {
                 npc.Brain?.AddThreatFrom(caster, Ai.NpcAiRules.ProximityHate);
+                if (!npc.TakingTicks)
+                    npc.Brain?.NoteAttackBy(caster);
+            }
         }
 
         /// <summary>Tells the client each buff a landing pushed out; a recast of the same nano is not a removal.</summary>

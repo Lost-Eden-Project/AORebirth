@@ -529,13 +529,23 @@ namespace ZoneEngine_New.Core.Entities
             base.Tick(deltaTime);
         }
 
+        /// <summary>
+        /// Repeating effects already on this NPC are running (NanoRuntime.TickPeriodicEffects): what they do is no fresh
+        /// attack by whoever cast them.
+        /// </summary>
+        internal bool TakingTicks { get; set; }
+
         protected override void OnDamaged(Character attacker, int hpRemoved, HitType hitType)
         {
             // A player's pet draws threat like its owner does, so a mob turns on the pet that hits it, and its owner
             // takes a share (NpcBrain.AddThreatFrom). Another NPC's hit counts the same way: the victim fights back and
             // calls its kind for help (Gameplay.json socialAggro.npcVsNpcDefaultRadius) as it would against a player.
             if ((attacker.IsPlayer || attacker is NpcCharacter) && !ReferenceEquals(attacker, this))
+            {
                 Brain?.AddThreatFrom(attacker, hpRemoved, fromDamage: true);
+                if (!TakingTicks)
+                    Brain?.NoteAttackBy(attacker);
+            }
 
             // The percent is only computed when the program listens for health thresholds.
             if (Scripts is { } scripts && scripts.Subscribes(NpcScripts.NpcScriptTrigger.HealthBelow))

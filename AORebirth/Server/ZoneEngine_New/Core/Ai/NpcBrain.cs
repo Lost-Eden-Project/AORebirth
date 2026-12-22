@@ -92,6 +92,7 @@ namespace ZoneEngine_New.Core.Ai
             _tree.Enable();
             _nanos = new NpcNanoCaster(this);
             _isEngageable = IsEngageable;
+            _isEngageableOrDisplaced = IsEngageableOrDisplaced;
             _isInReach = IsInReach;
             _thinkElapsed = ThinkPhase(npc);
             if (npc.Playfield?.GetService<GameData.IGameData>()?.RootPath is string root && root.Length > 0)
@@ -127,12 +128,16 @@ namespace ZoneEngine_New.Core.Ai
             _tree.Enable();
             _nanos = new NpcNanoCaster(this);
             _isEngageable = IsEngageable;
+            _isEngageableOrDisplaced = IsEngageableOrDisplaced;
             _isInReach = IsInReach;
             _thinkElapsed = ThinkPhase(npc);
         }
 
         /// <summary>The engage test, created once: passing the method group allocated a delegate on every call.</summary>
         readonly Func<Identity, bool> _isEngageable;
+
+        /// <summary>The leash's test while someone is displaced, created once like <see cref="_isEngageable"/>.</summary>
+        readonly Func<Identity, bool> _isEngageableOrDisplaced;
 
         /// <summary>Time gathered since the last think; the brain thinks once it reaches the think interval.</summary>
         double _thinkElapsed;
@@ -1151,6 +1156,7 @@ namespace ZoneEngine_New.Core.Ai
             _engageTarget = Identity.None;
             _lastChanceUtc = default;
             _lastChanceTarget = Identity.None;
+            _displaced.Clear();
         }
 
         public void OnOwnerDied()
@@ -1481,8 +1487,10 @@ namespace ZoneEngine_New.Core.Ai
             // than search again (and stop players standing out of reach from farming a stuck mob).
             // StickyAggro: no distance leash while anyone is still hated; once the list is empty it walks home as usual.
             Vector3? anchor = HasStickyAggro && !Hate.IsEmpty ? null : DistanceLeashAnchor();
+            SettleDisplaced();
             bool leash = _evading || _resetForUnreachable || (_resetForTargetReset && Hate.IsEmpty) || guardAwayFromPost
-                || NpcAiRules.ShouldLeash(Hate, anchor, Npc.Position, LeashRange(), _isEngageable);
+                || NpcAiRules.ShouldLeash(Hate, anchor, Npc.Position, LeashRange(),
+                    _displaced.Count == 0 ? _isEngageable : _isEngageableOrDisplaced);
             _resetForUnreachable = false;
             _resetForTargetReset = false;
             if (leash)
@@ -2885,6 +2893,83 @@ namespace ZoneEngine_New.Core.Ai
                 && !LostFromSight(target)
                 && HasChanceWithGrace(target);
         }
+
+        /// <summary>
+        /// Players this NPC teleported out of its own reach (MonsterCombatRules.json DisplacedGraceSeconds): when, and
+        /// until when each keeps it from resetting. Only the leash asks: they are no target, so whoever is still in reach
+        /// is fought meanwhile.
+        /// </summary>
+        readonly Dictionary<Identity, (DateTime SinceUtc, DateTime UntilUtc)> _displaced = new();
+
+        internal Dictionary<Identity, (DateTime SinceUtc, DateTime UntilUtc)> Displaced => _displaced;
+
+        /// <summary>
+        /// Attacks this soon after the teleport do not end the wait: a swing already under way, or an auto attack the
+        /// player has not had time to stop.
+        /// </summary>
+        internal const double DisplacedAttackLeewaySeconds = 3;
+
+        /// <summary>
+        /// Seconds <paramref name="player"/>, about to be teleported by this NPC, will keep it from resetting: 0 without a
+        /// rule, or when the player is not in its reach now (someone fighting it from safety earns no wait by being
+        /// moved). Read from the rules each time, so a reload counts for NPCs already in the world.
+        /// </summary>
+        internal double DisplacedGraceFor(Player player)
+        {
+            if (Pet != null || _evading || Npc.IsDead || !CanAttackNow(player)
+                || Npc.Playfield?.GetService<GameData.IGameData>()?.RootPath is not { Length: > 0 } root)
+                return 0;
+
+            var catalog = Mobs.MonsterCombatRulesCatalog.For(root);
+            double seconds = 0;
+            if (catalog.TryGet(Npc.SpawnHash, out Mobs.MonsterCombatRules rules) && rules.DisplacedGraceSeconds > 0)
+                seconds = rules.DisplacedGraceSeconds;
+            else if (catalog.TryGet(Npc.MobTemplate?.Hash, out rules))
+                seconds = rules.DisplacedGraceSeconds;
+            return Math.Clamp(seconds, 0, Mobs.MonsterCombatRules.MaxDisplacedGraceSeconds);
+        }
+
+        /// <summary>This NPC has just teleported <paramref name="player"/>; <paramref name="graceSeconds"/> is from before the move.</summary>
+        internal void MarkDisplaced(Player player, double graceSeconds)
+        {
+            if (graceSeconds <= 0 || !ReferenceEquals(player.Playfield, Npc.Playfield))
+                return;
+
+            DateTime now = DateTime.UtcNow;
+            _displaced[player.Identity] = (now, now.AddSeconds(graceSeconds));
+        }
+
+        /// <summary>
+        /// <paramref name="attacker"/> (or a player's pet, for its owner) made a fresh attack on this NPC. From out of
+        /// reach it ends the owner's wait: a teleport is no licence to shoot it from the water.
+        /// </summary>
+        internal void NoteAttackBy(Character attacker)
+        {
+            if (_displaced.Count == 0)
+                return;
+
+            Character player = attacker is NpcCharacter { PetOwner: Player owner } ? owner : attacker;
+            if (_displaced.TryGetValue(player.Identity, out (DateTime SinceUtc, DateTime UntilUtc) wait)
+                && (DateTime.UtcNow - wait.SinceUtc).TotalSeconds >= DisplacedAttackLeewaySeconds
+                && !IsInAttackRange(attacker))
+                _displaced.Remove(player.Identity);
+        }
+
+        /// <summary>Ends the wait for everyone whose time is up or who is back in reach.</summary>
+        void SettleDisplaced()
+        {
+            if (_displaced.Count == 0)
+                return;
+
+            DateTime now = DateTime.UtcNow;
+            foreach (KeyValuePair<Identity, (DateTime SinceUtc, DateTime UntilUtc)> wait in _displaced)
+            {
+                if (now >= wait.Value.UntilUtc || Resolve(wait.Key) is not Character player || CanAttackNow(player))
+                    _displaced.Remove(wait.Key);
+            }
+        }
+
+        bool IsEngageableOrDisplaced(Identity identity) => _displaced.ContainsKey(identity) || IsEngageable(identity);
 
         /// <summary>
         /// <paramref name="identity"/> is the owner of the pet this NPC is fighting (Gameplay.json pets

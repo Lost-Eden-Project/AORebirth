@@ -72,6 +72,11 @@
         "items": {
           "type": "integer"
         }
+      },
+      "DisplacedGraceSeconds": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 300
       }
     },
     "additionalProperties": false

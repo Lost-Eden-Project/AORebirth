@@ -137,6 +137,17 @@ namespace ZoneEngine_New.Core.Mobs
         /// </summary>
         public int[]? IgnoresWearers { get; set; }
 
+        /// <summary>
+        /// Seconds a player this NPC's own nano or proc teleported out of its reach keeps it from resetting (Muddy Dryad's
+        /// Dragged to the Deep throws players into the water, where a body that cannot move has nobody left to fight).
+        /// Only for a player who was in its reach when moved. It ends early once they are back in reach, attack from out
+        /// of reach, die or leave. 0 or absent: no such wait. At most <see cref="MaxDisplacedGraceSeconds"/>.
+        /// </summary>
+        public double DisplacedGraceSeconds { get; set; }
+
+        /// <summary>Longest <see cref="DisplacedGraceSeconds"/> used; a larger one counts as this.</summary>
+        public const double MaxDisplacedGraceSeconds = 300;
+
         /// <summary><see cref="Hates"/> as a set; null when the NPC hates no family. Not part of the file.</summary>
         [System.Text.Json.Serialization.JsonIgnore]
         public IReadOnlySet<int>? HatedFamilies

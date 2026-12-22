@@ -114,7 +114,7 @@ namespace ZoneEngine_New.Core.Inventory
                 // A door the door editor disabled (TeleportRoutes.json "Disabled") takes nobody anywhere when used.
                 case FunctionType.Teleport:
                     return target is Player teleportPlayer && !UsesDisabledStatel(teleportPlayer, criteria)
-                        && Teleport(teleportPlayer, spell);
+                        && TeleportBy(source, teleportPlayer, spell);
                 case FunctionType.LineTeleport:
                     return target is Player linePlayer && !UsesDisabledStatel(linePlayer, criteria) && LineTeleport(linePlayer, spell);
                 case FunctionType.TeleportProxy:
@@ -1184,6 +1184,22 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         /// <summary>How far above a vetoed landing's safe position the floor under it is looked for.</summary>
         const double SafeLandingLift = 1.0;
+
+        /// <summary>
+        /// A Teleport from <paramref name="source"/>'s nano or item. An NPC that throws a player out of its own reach
+        /// waits for them before it resets (MonsterCombatRules.json DisplacedGraceSeconds).
+        /// </summary>
+        static bool TeleportBy(Character? source, Player player, ItemSpell spell)
+        {
+            Ai.NpcBrain? thrower = (source as NpcCharacter)?.Brain;
+            // Judged where the player stands now: only one it could hit is waited for.
+            double grace = thrower?.DisplacedGraceFor(player) ?? 0;
+            if (!Teleport(player, spell))
+                return false;
+
+            thrower?.MarkDisplaced(player, grace);
+            return true;
+        }
 
         static bool Teleport(Player player, ItemSpell spell)
         {

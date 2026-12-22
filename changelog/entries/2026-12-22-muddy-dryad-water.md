@@ -1,0 +1,1 @@
+- Fixed: Muddy Dryad no longer resets when she drags the last player near her into the water. You have 30 seconds to swim back to her. Attacking her from the water ends the wait early.
