@@ -72,6 +72,12 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>Daily reward items (Daily Mission XP Reward): a share of the level bar, not capped by xp.caps.</summary>
         Daily,
+
+        /// <summary>
+        /// A door pick, a tradeskill or an item's flat XP hit (a garden save): capped like a quest, but gives nothing back
+        /// from the death pool, so repeating it does not empty the pool.
+        /// </summary>
+        Other,
     }
 
     /// <summary>
@@ -779,18 +785,19 @@ namespace ZoneEngine_New.Core.Entities
                 return;
             }
 
-            // A kill also gives back part of the XP lost on deaths since the last save (the death pool), in proportion to
-            // the kill's own XP before the side bonus, held to the same per-kill cap: a far higher mob's uncapped XP
-            // must not empty the pool in one kill.
+            // A kill, quest or daily reward also gives back part of the XP lost on deaths since the last save (the death
+            // pool), in proportion to its own XP before the side bonus, held to the same per-grant cap: a far higher mob's
+            // uncapped XP must not empty the pool in one kill.
             int recouped = 0;
-            if (source == XpSource.Kill && this is Player recovering)
+            if (Recoups(source) && this is Player recovering)
             {
                 recouped = recovering.TakeDeathPoolRecovery((int)Math.Min(earned, grantCap));
-                amount += recouped;
+                amount = (int)Math.Min(int.MaxValue, (long)amount + recouped);
             }
 
             int levelBefore = level;
-            int xp = Stats.GetOrZero(CharacterStat.XP) + amount;
+            // Near 200 the XP total is close to int.MaxValue: a daily reward plus what it recoups must not wrap it.
+            int xp = (int)Math.Min(int.MaxValue, (long)Stats.GetOrZero(CharacterStat.XP) + amount);
             // XP takes a character to 200 and no further: what it carries past 200's floor stays on the XP stat, as live
             // keeps it (2,061,256,842 on a fresh 200, capture 2026-11-29T05:49:38Z), and the levels after need SK.
             while (level < ShadowLevelStart
@@ -839,6 +846,9 @@ namespace ZoneEngine_New.Core.Entities
                 ClientFeedback.SendFormatted(this, ClientFeedback.DeathXpRecouped, recouped, poolLeft);
         }
 
+        /// <summary>Whether a grant gives back lost XP or SK from the death pool.</summary>
+        static bool Recoups(XpSource source) => source is XpSource.Kill or XpSource.Quest or XpSource.Daily;
+
         /// <summary>
         /// Whether a grant at a shadowlevel pays anything: a daily XP reward always; otherwise only an NPC kill (not quests,
         /// missions, tradeskills or door picks), only on a Shadowlands playfield ("No Shadowknowledge is learned! You are not in the Shadowlands!"),
@@ -869,7 +879,7 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// The shadowlevel half of <see cref="AwardXp"/>: the grant's XP after the research share, divided by Gameplay.json
-        /// xp.xpPerShadowKnowledge, is SK, capped at xp.caps percent of the level's SK bar. A kill also gives back from the
+        /// xp.xpPerShadowKnowledge, is SK, capped at xp.caps percent of the level's SK bar. A kill or daily reward also gives back from the
         /// death pool (lost SK) xp.defaultXpPoolRecoveryPercent of its own, at least 1, held to the same cap. SK levels
         /// the character from 200 to 220; XP no longer moves. Live sends UnsavedXP, then SK, then the recoup line (capture
         /// 2026-11-29T06:18:56Z: a grey kill at 200 gave no SK of its own, recouped 1 and left 516 in the pool).
@@ -895,7 +905,7 @@ namespace ZoneEngine_New.Core.Entities
             }
 
             int recouped = 0;
-            if (source == XpSource.Kill && this is Player recovering)
+            if (Recoups(source) && this is Player recovering)
             {
                 long killXp = capSk == long.MaxValue ? earnedXp : Math.Min(earnedXp, capSk * divider);
                 recouped = recovering.TakeDeathPoolRecovery((int)Math.Min(killXp, int.MaxValue), divider);

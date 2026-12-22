@@ -2,10 +2,12 @@ namespace ZoneEngine_New.Core.LandControl
 {
     using System;
     using System.Globalization;
+    using System.Linq;
 
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
 
+    using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
     using ZoneEngine_New.Core.Playfield;
@@ -37,7 +39,8 @@ namespace ZoneEngine_New.Core.LandControl
 
         /// <summary>
         /// The ChatCmd <c>/tower terminate</c> a client sends with the selected tower as its target: the same rules as
-        /// <see cref="HandleAction"/> (the real Control Tower NPC, the player in its area, an owning rank in the window),
+        /// <see cref="HandleAction"/> (the real tower NPC, the player in its area; a Control Tower for an owning rank in the
+        /// window, any other tower for the character who planted it),
         /// answered with the chat lines only. On the tick.
         /// </summary>
         public void TerminateTarget(Player player, Identity tower) => Terminate(player, tower, answer: false);
@@ -51,8 +54,9 @@ namespace ZoneEngine_New.Core.LandControl
         public void Terminate(Player player) => Terminate(player, tower: null, answer: false);
 
         /// <summary>
-        /// Terminate where the player stands, or the Control Tower a client names: that tower must be the controller of the
-        /// site the player stands in. With <paramref name="answer"/> a client action is also answered with its result.
+        /// Terminate where the player stands, or the tower a client names, which must stand in the site the player stands in:
+        /// a Control Tower takes the whole site down by the organization's rules, any other tower only itself, for whoever
+        /// planted it. With <paramref name="answer"/> a client action is also answered with its result.
         /// </summary>
         void Terminate(Player player, Identity? tower, bool answer)
         {
@@ -67,17 +71,23 @@ namespace ZoneEngine_New.Core.LandControl
             LandControlSite site;
             if (tower is { } named)
             {
-                if (!TryControllerSite(playfield, named, out site))
+                if (!TryStandingTower(playfield, named, out TowerNpc standingTower, out site))
                 {
-                    SendText(player, "That is not a Control Tower.");
+                    SendText(player, "That is not a land control tower.");
                     Answer(player, LandControlAction.Terminate, LandControlResult.NotAControlTower);
                     return;
                 }
 
                 if (!TrySiteAt(playfield, player, out LandControlSite standing) || standing.Key != site.Key)
                 {
-                    SendText(player, "You must stand in the Control Tower's area to terminate it.");
+                    SendText(player, "You must stand in the tower's area to terminate it.");
                     Answer(player, LandControlAction.Terminate, LandControlResult.TooFar);
+                    return;
+                }
+
+                if (!standingTower.IsController)
+                {
+                    TerminateOwnTower(player, standingTower, site, answer);
                     return;
                 }
             }
@@ -177,28 +187,96 @@ namespace ZoneEngine_New.Core.LandControl
         }
 
         /// <summary>
-        /// The site whose standing controller <paramref name="tower"/> is: the real Control Tower NPC on the player's
-        /// playfield, never the dummy (<see cref="ProxyIdentity"/>) a client draws for it far away. False for any other
-        /// identity, another tower type, or a controller the site no longer has.
+        /// The standing tower <paramref name="tower"/> names and its site: the real tower NPC on the player's playfield, never
+        /// the dummy (<see cref="ProxyIdentity"/>) a client draws for it far away. False for any other identity or a tower
+        /// the site no longer has.
         /// </summary>
-        bool TryControllerSite(PlayfieldInstance playfield, Identity tower, out LandControlSite site)
+        bool TryStandingTower(PlayfieldInstance playfield, Identity tower, out TowerNpc standing, out LandControlSite site)
         {
+            standing = null!;
             site = null!;
             if (playfield.GetService<DynelRegistry>() is not { } dynels || !dynels.TryGet(tower, out Dynel? dynel)
-                || dynel is not TowerNpc { IsController: true, IsDead: false, Retired: false } npc || !ReferenceEquals(npc.Service, this)
+                || dynel is not TowerNpc { IsDead: false, Retired: false } npc || !ReferenceEquals(npc.Service, this)
                 || npc.PlayfieldId != playfield.ResourceId)
                 return false;
             LandControlSiteState state = SiteState(npc.PlayfieldId, npc.Site);
-            if (!state.IsPlanted || state.Controller?.TowerId != npc.TowerId)
+            if (!state.IsPlanted || !state.StandingTowers.Any(t => t.TowerId == npc.TowerId && t.IsController == npc.IsController))
                 return false;
             foreach (LandControlSite candidate in _catalog.SitesOn(playfield.ResourceId))
                 if (candidate.Site == npc.Site)
                 {
+                    standing = npc;
                     site = candidate;
                     return true;
                 }
 
             return false;
+        }
+
+        /// <summary>
+        /// Takes down one tower that is no controller, for the character who planted it: whatever the gas, without its item back.
+        /// Never while it is damaged: under attack a planter could otherwise swap a nearly dead tower for a new one at full health.
+        /// The rest of the site stands. On the tick; the store checks the planter again under the site's row lock.
+        /// </summary>
+        void TerminateOwnTower(Player player, TowerNpc tower, LandControlSite site, bool answer)
+        {
+            int characterId = player.Identity.Instance;
+            void Refuse(string text)
+            {
+                SendText(player, text);
+                if (answer)
+                    Answer(player, LandControlAction.Terminate, LandControlResult.CannotUse);
+            }
+
+            if (tower.PlantedBy != characterId)
+            {
+                Refuse("You can only terminate towers you planted yourself.");
+                return;
+            }
+
+            if (tower.Stats.GetOrZero(CharacterStat.Health) < tower.Stats.GetOrZero(CharacterStat.MaxHealth))
+            {
+                Refuse("You can not terminate a damaged tower.");
+                return;
+            }
+
+            if (!BeginWork(player))
+            {
+                if (answer)
+                    Answer(player, LandControlAction.Terminate, LandControlResult.CannotUse);
+                return;
+            }
+
+            long towerId = tower.TowerId;
+            string towerName = tower.Name ?? "tower";
+            Queue(site.Key, () =>
+            {
+                TowerDestroyResult result;
+                try
+                {
+                    result = _store.TerminateTower(site.PlayfieldId, site.Site, towerId, characterId);
+                }
+                finally
+                {
+                    EndWork(player);
+                }
+
+                Publish(result.State);
+                if (!result.Destroyed)
+                {
+                    Dispatch(player, () => Refuse("That tower is already gone."));
+                    return;
+                }
+
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "Land control tower terminated site={0} tower={1} character={2}",
+                    site, towerId, characterId));
+                Dispatch(player, () =>
+                {
+                    SendText(player, string.Format(CultureInfo.InvariantCulture, "You terminated your tower {0}.", towerName));
+                    if (answer)
+                        Answer(player, LandControlAction.Terminate, LandControlResult.Done);
+                });
+            });
         }
 
         /// <summary>How a client's land control action went, to a client that reads it (it said hello). Its chat line went already.</summary>

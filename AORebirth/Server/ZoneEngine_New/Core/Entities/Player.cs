@@ -1583,11 +1583,12 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// A stat as a perk action's ToUse criteria read it. TargetFacing is not stored: it is 1 while this player stands
-        /// behind the action's target (Stab: [TargetFacing EqualTo 1]) and 0 otherwise, self-targeted included.
+        /// behind the action's target (Stab: [TargetFacing EqualTo 1]), 2 while in front of it (Groin Kick and Headbutt:
+        /// [TargetFacing EqualTo 2]), and 0 on oneself.
         /// </summary>
         int PerkActionStat(CharacterStat stat, Character target)
             => stat == CharacterStat.TargetFacing
-                ? (!ReferenceEquals(target, this) && SpecialAttacks.IsBehind(this, target) ? 1 : 0)
+                ? (ReferenceEquals(target, this) ? 0 : SpecialAttacks.IsBehind(this, target) ? 1 : 2)
                 : Stats.Get(stat);
 
         const string OutOfRangeFailure = "target out of range";
@@ -2503,8 +2504,8 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
-        /// The XP one kill gives back from the death pool, taken out of it: Gameplay.json xp.defaultXpPoolRecoveryPercent
-        /// plus Regain XP Percentage (stat 593) of the kill's own XP <paramref name="killXp"/>, at least 1, at most what
+        /// The XP one kill, quest or daily reward gives back from the death pool, taken out of it: Gameplay.json xp.defaultXpPoolRecoveryPercent
+        /// plus Regain XP Percentage (stat 593) of the grant's own XP <paramref name="killXp"/>, at least 1, at most what
         /// is left. Live gives back half with no bonus (capture 2026-10-27T16:10:51Z: a 662 XP kill recouped 331, the pool
         /// going 691 to 360). Regain XP Percentage comes from Insurance Claim (+50 to +150), Insurance Agent (+280 to +650),
         /// Explorer (+10 to +40) and similar; it adds percentage points to the default. 0 when the sum is 0.

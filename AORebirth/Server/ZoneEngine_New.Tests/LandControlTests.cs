@@ -639,7 +639,7 @@ public sealed partial class CityPlotTests
         SendTowerChatCmd(rig, rig.Leader, controller, "tower create");
         SendTowerChatCmd(rig, rig.Leader, new Identity(IdentityType.SimpleChar, 77011));
         SendTowerChatCmd(rig, rig.Leader, LandControlService.ProxyIdentity(LcSite * 100));
-        Assert.AreEqual(2, Feedback(rig.Leader).Count(t => t.Contains("not a Control Tower", StringComparison.Ordinal)));
+        Assert.AreEqual(2, Feedback(rig.Leader).Count(t => t.Contains("not a land control tower", StringComparison.Ordinal)));
         Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted);
 
         // Another character's identity on the message acts for nobody.
@@ -660,6 +660,98 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(1, rig.ChannelLines.Count(l => l.Type == 10 && l.Id == 2 && l.Text.Contains("lost their base", StringComparison.Ordinal)),
             "the loss is announced once");
         Assert.AreEqual(0, ActionResults(rig.Leader).Length);
+    }
+
+    /// <summary>A standing tower that is no controller, as an NPC on the rig's playfield.</summary>
+    static TowerNpc StandingTower(LandRig rig, int instance, LandControlTower tower)
+    {
+        var npc = new TowerNpc(new Identity(IdentityType.SimpleChar, instance), new Items())
+        {
+            Service = rig.LandControl, PlayfieldId = LcPlayfield, Site = LcSite, TowerId = tower.TowerId, TowerType = tower.TowerType,
+            Quality = tower.Quality, PlantedBy = tower.PlantedBy, Name = "Test Turret", Position = new Vector3(tower.X, tower.Y, tower.Z),
+        };
+        npc.Stats.Set(CharacterStat.MaxHealth, 1000);
+        npc.Stats.Set(CharacterStat.Health, 1000);
+        rig.World.GetRequiredService<DynelRegistry>().Register(npc);
+        return npc;
+    }
+
+    /// <summary>Bug #1153: "/tower terminate" on a tower one planted answered "That is not a Control Tower."</summary>
+    [TestMethod]
+    public void TheTowerTerminateChatCommandTakesDownOnlyTheSelectedTowerForWhoeverPlantedIt()
+    {
+        DateTime planted = DateTime.UtcNow.AddHours(-25.5); // outside the controller's window: it does not bind a tower
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        LandControlTower Tower(long id, float x, int planter) => new(id, 3, 5000, 5000, 150, x, 10, 100, planter, false, planted);
+        LandControlTower mine = Tower(901, 120, LcMemberId), alsoMine = Tower(902, 140, LcMemberId), leaders = Tower(903, 80, LcLeaderId);
+        rig.Store.Put(Planted(LcSite, 150, planted,
+            [new(LcSite * 100, TowerTypes.Controller, ControllerItem, ControllerItem, 150, 100, 10, 100, LcLeaderId, false, planted), mine, alsoMine, leaders],
+            version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        Assert.IsFalse(mine.IsController);
+        TowerNpc mineNpc = StandingTower(rig, 77021, mine);
+        Identity mineId = mineNpc.Identity, leadersId = StandingTower(rig, 77023, leaders).Identity;
+        long[] Standing() => rig.Store.Load(LcPlayfield, LcSite).Towers.Select(t => t.TowerId).Order().ToArray();
+        long controller = LcSite * 100;
+        long[] all = new[] { controller, 901L, 902L, 903L }.Order().ToArray();
+
+        // Nobody else's tower: not a member's leader's, not the leader over a member's, not through a spoofed sender.
+        SendTowerChatCmd(rig, rig.Member, leadersId);
+        SendTowerChatCmd(rig, rig.Leader, mineId);
+        SendTowerChatCmd(rig, rig.Member, mineId, sender: rig.Leader);
+        CollectionAssert.AreEqual(all, Standing());
+        Assert.AreEqual(1, Feedback(rig.Member).Count(t => t.Contains("only terminate towers you planted", StringComparison.Ordinal)));
+        Assert.AreEqual(1, Feedback(rig.Leader).Count(t => t.Contains("only terminate towers you planted", StringComparison.Ordinal)));
+
+        // A damaged tower can not be swapped for a new one in the middle of an attack.
+        mineNpc.Stats.Set(CharacterStat.Health, 50);
+        SendTowerChatCmd(rig, rig.Member, mineId);
+        CollectionAssert.AreEqual(all, Standing());
+        Assert.AreEqual(1, Feedback(rig.Member).Count(t => t.Contains("damaged tower", StringComparison.Ordinal)));
+        mineNpc.Stats.Set(CharacterStat.Health, 1000);
+
+        // The planter takes exactly that one down, once, and gets no tower item back.
+        int held = rig.Member.Inventory.Inventory.Content.Count();
+        SendTowerChatCmd(rig, rig.Member, mineId);
+        SendTowerChatCmd(rig, rig.Member, mineId);
+        CollectionAssert.AreEqual(new[] { controller, 902L, 903L }.Order().ToArray(), Standing());
+        Assert.IsTrue(rig.Store.Load(LcPlayfield, LcSite).IsPlanted, "the site stands");
+        Assert.AreEqual(1, Feedback(rig.Member).Count(t => t.Contains("You terminated your tower", StringComparison.Ordinal)));
+        Assert.AreEqual(held, rig.Member.Inventory.Inventory.Content.Count());
+        Assert.AreEqual(0, rig.LandControl.RequestsInFlight(rig.Member));
+    }
+
+    [TestMethod]
+    public void OnlyAStandingTowerThatIsNoControllerMayBeTerminatedByItsPlanter()
+    {
+        LandControlTower tower = new(901, TowerTypes.Turret, 5000, 5000, 150, 120, 10, 100, LcMemberId, false, DateTime.UtcNow);
+        Assert.IsTrue(tower.MayBeTerminatedBy(LcMemberId));
+        Assert.IsFalse(tower.MayBeTerminatedBy(LcLeaderId));
+        Assert.IsFalse((tower with { Pending = true }).MayBeTerminatedBy(LcMemberId), "its item is still being taken");
+        Assert.IsFalse((tower with { TowerType = TowerTypes.Controller }).MayBeTerminatedBy(LcMemberId), "a controller has its own rules");
+    }
+
+    [TestMethod]
+    public void TwoTerminatesOfOneTowerInOneTickTakeItDownOnce()
+    {
+        DateTime planted = DateTime.UtcNow.AddHours(-25.5);
+        using var rig = new LandRig(SiteTiming.Dynamic);
+        LandControlTower mine = new(901, 3, 5000, 5000, 150, 120, 10, 100, LcMemberId, false, planted);
+        rig.Store.Put(Planted(LcSite, 150, planted,
+            [new(LcSite * 100, TowerTypes.Controller, ControllerItem, ControllerItem, 150, 100, 10, 100, LcLeaderId, false, planted), mine], version: 1));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+        Identity tower = StandingTower(rig, 77021, mine).Identity;
+        rig.OnTick(() =>
+        {
+            rig.LandControl.TerminateTarget(rig.Member, tower);
+            rig.LandControl.TerminateTarget(rig.Member, tower);
+        });
+        rig.Settle();
+        Assert.AreEqual(LcSite * 100L, rig.Store.Load(LcPlayfield, LcSite).Towers.Single().TowerId);
+        Assert.AreEqual(1, Feedback(rig.Member).Count(t => t.Contains("You terminated your tower", StringComparison.Ordinal)));
+        Assert.AreEqual(0, rig.LandControl.RequestsInFlight(rig.Member));
     }
 
     // ------------------------------------------------------------------------------------------------ contracts
@@ -1927,6 +2019,17 @@ public sealed partial class CityPlotTests
                     Towers = copy.Towers.Where(t => t.TowerId != towerId).ToArray(),
                 });
                 return new TowerDestroyResult(true, false, null, next);
+            }
+        }
+
+        public TowerDestroyResult TerminateTower(int playfieldId, int site, long towerId, int characterId)
+        {
+            lock (_lock)
+            {
+                LandControlSiteState state = Get(playfieldId, site);
+                return state.Towers.Any(t => t.TowerId == towerId && t.MayBeTerminatedBy(characterId))
+                    ? DestroyTower(playfieldId, site, towerId)
+                    : new TowerDestroyResult(false, false, null, state);
             }
         }
 

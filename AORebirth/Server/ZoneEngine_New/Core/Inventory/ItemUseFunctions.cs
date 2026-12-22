@@ -334,7 +334,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (target.IsPlayer && IsLevelProgressStat(stat))
             {
                 if (stat == CharacterStat.XP && delta > 0)
-                    target.AwardXp(delta, XpSource.Quest);
+                    target.AwardXp(delta, XpSource.Other);
                 return stat == CharacterStat.XP && delta > 0;
             }
 

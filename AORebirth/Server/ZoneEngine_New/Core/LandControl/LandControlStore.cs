@@ -79,6 +79,12 @@ namespace ZoneEngine_New.Core.LandControl
         /// <summary>A tower destroyed. The controller takes its whole site: every tower goes and the site is free, its loser timed out.</summary>
         TowerDestroyResult DestroyTower(int playfieldId, int site, long towerId);
 
+        /// <summary>
+        /// /tower terminate on a tower that is no controller: whoever planted it takes that one tower down, checked under the
+        /// site's row lock. Not destroyed when it is gone, still pending, a controller or another character's.
+        /// </summary>
+        TowerDestroyResult TerminateTower(int playfieldId, int site, long towerId, int characterId);
+
         /// <summary>The organization attacked a site: its own sites' penalty starts again now. Returns the sites it holds.</summary>
         IReadOnlyList<(int PlayfieldId, int Site)> RecordAttack(int organizationId);
 
@@ -346,13 +352,19 @@ namespace ZoneEngine_New.Core.LandControl
 
         // ------------------------------------------------------------------------------------------------ war
 
-        public TowerDestroyResult DestroyTower(int playfieldId, int site, long towerId)
+        public TowerDestroyResult DestroyTower(int playfieldId, int site, long towerId) => TakeDown(playfieldId, site, towerId, planter: null);
+
+        public TowerDestroyResult TerminateTower(int playfieldId, int site, long towerId, int characterId)
+            => TakeDown(playfieldId, site, towerId, characterId);
+
+        /// <summary>Takes a tower down; with <paramref name="planter"/> only that character's own standing tower, never a controller.</summary>
+        TowerDestroyResult TakeDown(int playfieldId, int site, long towerId, int? planter)
         {
             using MySqlConnection connection = _open();
             using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
             LandControlSiteState state = LockSite(connection, transaction, playfieldId, site);
             LandControlTower? tower = state.Towers.FirstOrDefault(t => t.TowerId == towerId);
-            if (tower == null)
+            if (tower == null || (planter is { } character && !tower.MayBeTerminatedBy(character)))
             {
                 transaction.Commit();
                 return new TowerDestroyResult(false, false, null, state);

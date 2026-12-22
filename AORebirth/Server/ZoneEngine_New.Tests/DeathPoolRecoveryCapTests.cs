@@ -79,6 +79,40 @@ public sealed class DeathPoolRecoveryCapTests
         Assert.AreEqual(3 * 10_000 + 12_000, rig.Player.Stats.GetOrZero(CharacterStat.XP));
     }
 
+    /// <summary>Bug #1063: only kills gave lost XP back.</summary>
+    [TestMethod]
+    public void AQuestGivesLostXpBackHeldToTheQuestCap()
+    {
+        using var rig = new Rig(deathPool: 50_000);
+        rig.Player.AwardXp(4_000, XpSource.Quest);
+        Assert.AreEqual(48_000, rig.Pool);
+        Assert.AreEqual(6_000, rig.Player.Stats.GetOrZero(CharacterStat.XP));
+
+        // 20% of the 100,000 bar = 20,000, and half of that back, not half of 400,000.
+        rig.Player.AwardXp(400_000, XpSource.Quest);
+        Assert.AreEqual(38_000, rig.Pool);
+        Assert.AreEqual(36_000, rig.Player.Stats.GetOrZero(CharacterStat.XP));
+    }
+
+    [TestMethod]
+    public void RepeatedQuestsGiveBackNoMoreThanWasLost()
+    {
+        using var rig = new Rig(deathPool: 3_000);
+        for (int i = 0; i < 3; i++)
+            rig.Player.AwardXp(4_000, XpSource.Quest);
+        Assert.AreEqual(0, rig.Pool);
+        Assert.AreEqual(3 * 4_000 + 3_000, rig.Player.Stats.GetOrZero(CharacterStat.XP));
+    }
+
+    [TestMethod]
+    public void DoorPicksTradeskillsAndItemXpLeaveThePool()
+    {
+        using var rig = new Rig(deathPool: 3_000);
+        rig.Player.AwardXp(4_000, XpSource.Other);
+        Assert.AreEqual(3_000, rig.Pool);
+        Assert.AreEqual(4_000, rig.Player.Stats.GetOrZero(CharacterStat.XP));
+    }
+
     sealed class Rig : IDisposable
     {
         internal readonly Player Player;

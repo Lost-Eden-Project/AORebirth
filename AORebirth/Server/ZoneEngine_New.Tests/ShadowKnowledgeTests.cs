@@ -174,9 +174,9 @@ public sealed class ShadowKnowledgeTests
 
         rig.Player.AwardLevelPercentXp(10);
 
-        // 10% of the 80,000 SK bar, uncapped, outside the Shadowlands too; no XP, and nothing recouped.
-        Assert.AreEqual(100 + Bar200 / 10, rig.Stat(CharacterStat.SK));
-        Assert.AreEqual(50, rig.Pool);
+        // 10% of the 80,000 SK bar, uncapped, outside the Shadowlands too, and the lost SK it gives back; no XP.
+        Assert.AreEqual(100 + Bar200 / 10 + 50, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
         Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
         Assert.IsFalse(rig.Session.Sent.OfType<FeedbackMessage>()
             .Any(m => m.MessageId == ClientFeedback.NoShadowKnowledgeOutsideShadowlands));
@@ -406,6 +406,38 @@ public sealed class ShadowKnowledgeTests
         Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
         Assert.AreEqual(Bar200, rig.Stat(CharacterStat.LastXP));
         Assert.AreEqual(Bar200 + Bar201, rig.Stat(CharacterStat.NextXP));
+    }
+
+    [TestMethod]
+    public void ADailyRewardWithAHugePoolAt219StopsAtTheStartOf220()
+    {
+        using var rig = new Rig(level: 219, sk: Sk220Start - 1, pool: int.MaxValue);
+        rig.Player.Stats.Set(CharacterStat.RegainXPPercentage, 650);
+
+        rig.Player.AwardLevelPercentXp(100);
+        rig.Player.AwardLevelPercentXp(100);
+        rig.Player.AwardXp(1_000_000, XpSource.Quest);
+
+        Assert.AreEqual(220, rig.Stat(CharacterStat.Level));
+        Assert.AreEqual(Sk220Start, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(0, rig.Pool);
+    }
+
+    [TestMethod]
+    public void AQuestAt199WithAHugePoolStopsAt200AndDoesNotWrapTheXpTotal()
+    {
+        foreach (XpSource source in new[] { XpSource.Quest, XpSource.Daily })
+        {
+            using var rig = new Rig(level: 199, sk: 0, pool: int.MaxValue, xp: Floor200Xp - 1);
+            rig.Player.Stats.Set(CharacterStat.RegainXPPercentage, 650);
+
+            rig.Player.AwardXp(70_000_000, source);
+
+            Assert.AreEqual(200, rig.Stat(CharacterStat.Level), source.ToString());
+            Assert.IsTrue(rig.Stat(CharacterStat.XP) >= Floor200Xp, source + " XP " + rig.Stat(CharacterStat.XP));
+            Assert.AreEqual(0, rig.Stat(CharacterStat.SK));
+            Assert.AreEqual(0, rig.Pool, "reaching 200 wipes the pool");
+        }
     }
 
     [TestMethod]

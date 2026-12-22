@@ -26,6 +26,9 @@ namespace ZoneEngine_New.Core.LandControl
     {
         public bool IsController => TowerType == TowerTypes.Controller;
 
+        /// <summary>Whether the character may take this one tower down with /tower terminate: a standing tower they planted, no controller.</summary>
+        public bool MayBeTerminatedBy(int characterId) => !IsController && !Pending && PlantedBy == characterId;
+
         public float DistanceXZ(float x, float z) => MathF.Sqrt((X - x) * (X - x) + (Z - z) * (Z - z));
     }
 

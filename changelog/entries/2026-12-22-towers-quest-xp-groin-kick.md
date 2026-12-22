@@ -1,0 +1,3 @@
+- Added: /tower terminate on an undamaged tower you planted takes down that one tower. You do not get the tower back. Control Towers keep their own rules.
+- Changed: Quests below level 200, and daily XP rewards at any level, now give back part of the experience you lost by dying, the way kills do.
+- Fixed: Groin Kick and Headbutt work when you stand in front of your target.

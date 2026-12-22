@@ -47,6 +47,8 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>"You must be behind the target!".</summary>
         const int MustBeBehindTarget = 164102084;
+        /// <summary>"You must be in front of the target!"</summary>
+        const int MustBeInFrontOfTarget = 266000116;
 
         /// <summary>"This action requires that you have the first / second / third / fourth specialization completed!":
         /// [Specialization BitAnd 1 / 2 / 4 / 8].</summary>
@@ -216,6 +218,10 @@ namespace ZoneEngine_New.Core.Inventory
                 // Stab and the like: [TargetFacing EqualTo 1], 1 while standing behind the target.
                 case Operator.EqualTo when stat == CharacterStat.TargetFacing && requirement.Value == 1:
                     messageId = MustBeBehindTarget;
+                    return true;
+                // Groin Kick and Headbutt: [TargetFacing EqualTo 2], 2 while standing in front of the target.
+                case Operator.EqualTo when stat == CharacterStat.TargetFacing && requirement.Value == 2:
+                    messageId = MustBeInFrontOfTarget;
                     return true;
                 // The user's own SelectedTargetType says what is selected: the Health and Nano Stim 291043 refuses an NPC.
                 case Operator.NotBitAnd when !entry.OnTarget && stat == CharacterStat.SelectedTargetType

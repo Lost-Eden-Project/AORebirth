@@ -446,7 +446,7 @@ namespace ZoneEngine_New.Core.Tradeskills
             int xp = Xp(player, result.Quality);
             if (xp > 0)
                 using (Modules.StatChangeScope.Begin(AORebirth.Modules.Events.StatChangeReason.Tradeskill, combined))
-                    player.AwardXp(xp, XpSource.Quest);
+                    player.AwardXp(xp, XpSource.Other);
             player.Playfield?.GetService<Quests.QuestService>()?.OnItemAssembled(player, result);
             if (_windows.TryGetValue(player, out Window? window))
             {
