@@ -20,7 +20,7 @@ namespace ZoneEngine_New.Core.Ai
     /// <summary>
     /// Casts an NPC's uploaded nanos now and then, at the pace Gameplay.json npcNanos sets. Every cast goes through
     /// <see cref="NanoRuntime"/>, so requirements, nano cost, recharge and NCU are the same as for players.
-    /// In a fight the NPC casts hostile nanos (on its combat target) and pet summons first, then heals; buffs wait for
+    /// In a fight the NPC casts hostile nanos (on its combat target, or on itself when that is all they land on) and pet summons first, then heals; buffs wait for
     /// the fight to end unless npcNanos allows them in combat. Out of a fight it heals, then casts its lasting buffs
     /// (npcNanos idleBuffMinDurationSeconds; a short one waits for a fight). A buff goes on the
     /// caster when it lacks it, otherwise on a random nearby NPC that does. A heal goes on the caster when it is hurt,
@@ -236,6 +236,9 @@ namespace ZoneEngine_New.Core.Ai
             if (kind == NanoKind.Hostile)
             {
                 Character? enemy = Npc.FightingTarget.Instance != 0 ? _brain.ResolveCurrentTarget() : null;
+                if (spell.IsSelfOnly)
+                    return enemy != null && WorksAroundCaster(spell, enemy) && !HasNano(Npc, spell)
+                        && NanoRuntime.CanStartCast(Npc, spell, Npc, nowUtc) ? Npc : null;
                 if (enemy == null || !InRange(spell, enemy, NpcAiRules.NearbyRange) || HasNano(enemy, spell))
                     return null;
                 return NanoRuntime.CanStartCast(Npc, spell, enemy, nowUtc) ? enemy : null;
@@ -305,6 +308,67 @@ namespace ZoneEngine_New.Core.Ai
             }
 
             return hurt;
+        }
+
+        /// <summary>
+        /// Whether a hostile nano that only lands on its caster is worth casting against <paramref name="enemy"/>: an area
+        /// around the caster (Presence of the Master 162837, The Beast's Ring of Fire 245480) only with the enemy inside
+        /// it, a buff on the caster (Hit me hit you 246752) always (team request #193). One that brings monsters or items
+        /// (Call of Rat 149993, Hatch Mantis 158016) stays uncast, also when a nano it casts does (Figment of Imagination
+        /// 152800): nothing would bound how many an NPC makes.
+        /// </summary>
+        bool WorksAroundCaster(NanoSpell spell, Character enemy)
+        {
+            if (BringsSomething(spell, MaxCastDepth))
+                return false;
+            if (!spell.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells))
+                return false;
+
+            bool works = false;
+            for (int i = 0; i < spells.Count; i++)
+            {
+                switch ((FunctionType)spells[i].FunctionType)
+                {
+                    case FunctionType.AreaCastNano:
+                        if (!spells[i].TryReadInt(1, out int radius) || Npc.Distance3D(enemy) > radius)
+                            return false;
+                        works = true;
+                        break;
+                    default:
+                        works = true;
+                        break;
+                }
+            }
+
+            return works;
+        }
+
+        /// <summary>How many nanos deep <see cref="BringsSomething"/> follows casts; a longer chain counts as bringing something.</summary>
+        const int MaxCastDepth = 4;
+
+        /// <summary>
+        /// Whether any function of the nano, or of a nano it casts, spawns or summons something. A cast nano that cannot be
+        /// read, or a chain deeper than <paramref name="depth"/>, counts as one that does.
+        /// </summary>
+        bool BringsSomething(NanoSpell spell, int depth)
+        {
+            foreach (List<ItemSpell> spells in spell.SpellList.Values)
+            {
+                foreach (ItemSpell function in spells)
+                {
+                    var type = (FunctionType)function.FunctionType;
+                    if (type is FunctionType.SpawnMonster2 or FunctionType.SpawnMonsterRot or FunctionType.SpawnItem
+                        or FunctionType.SummonPet)
+                        return true;
+                    if (!NanoSpell.IsNanoLaunch(type) && type != FunctionType.CastChance)
+                        continue;
+                    if (depth == 0 || !function.TryReadInt(0, out int child)
+                        || !NanoRuntime.TryGetSpell(Npc, child, out NanoSpell? cast) || BringsSomething(cast!, depth - 1))
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

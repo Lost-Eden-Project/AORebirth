@@ -431,10 +431,10 @@ public sealed class KnubotService(KnubotCatalog catalog, KnubotEffectServices ef
             {
                 if (!Valid(conversation))
                 {
-                    // Walked away, NPC died, zoned or logged off: close the window if the player is still here.
+                    // Walked away, NPC died, zoned or logged off: close the window if the player is still here, saying why.
                     Remove(conversation);
                     if (Current(conversation.Transport, out Player player, out _) && ReferenceEquals(player, conversation.Player))
-                        conversation.Transport.Send(CloseMessage(conversation, 0));
+                        conversation.Transport.Send(CloseMessage(conversation, 0, LostReason(player, conversation.Npc)));
                 }
                 else if (!conversation.Closing && _milliseconds() - conversation.LastActivityAt > IdleMilliseconds)
                 {
@@ -549,7 +549,7 @@ public sealed class KnubotService(KnubotCatalog catalog, KnubotEffectServices ef
                 return effect.ToString();
         }
 
-        return "needs " + plan.SlotsNeeded + " free inventory slots, has " + KnubotItems.FreeSlots(conversation.Player);
+        return "needs room for " + plan.SlotsNeeded + " items, has " + KnubotEffect.RoomFor(line.Effects, conversation.Player);
     }
 
     void Fail(Conversation conversation, KnubotLine line, int chain)
@@ -803,10 +803,16 @@ public sealed class KnubotService(KnubotCatalog catalog, KnubotEffectServices ef
         Identity = conversation.Player.Identity, Target = conversation.Npc.Identity, Unknown1 = 2, Kind = kind, Text = text
     };
 
-    static KnuBotCloseChatWindowMessage CloseMessage(Conversation conversation, int seconds) => new()
+    static KnuBotCloseChatWindowMessage CloseMessage(Conversation conversation, int seconds, string? text = null) => new()
     {
-        Identity = conversation.Player.Identity, Target = conversation.Npc.Identity, Unknown = 0, Unknown1 = 2, Seconds = seconds, Text = string.Empty
+        Identity = conversation.Player.Identity, Target = conversation.Npc.Identity, Unknown = 0, Unknown1 = 2, Seconds = seconds, Text = text ?? string.Empty
     };
+
+    /// <summary>Retail's line for a chat that ended by itself: the NPC is gone, or the player walked off (team request #157).</summary>
+    static string LostReason(Player player, NpcCharacter npc)
+        => npc.IsDead || npc.Playfield == null || !ReferenceEquals(player.Playfield, npc.Playfield)
+            ? npc.Name + " is no longer available for conversation."
+            : "You are too far away from " + npc.Name + " to continue this conversation.";
 
     bool TryConversation(IZoneSession transport, Identity target, out Conversation conversation)
     {

@@ -40,6 +40,12 @@ namespace ZoneEngine_New.Core.Quests
             CharacterStat.MissionBits20          // server-only
         ];
 
+        /// <summary>
+        /// True for a stat that holds mission bits. A nano's SetFlag on one is a saved mark that outlives the nano
+        /// (Desecration 280749 marks the player's Pyramid of Home curse; team request #183), never a held modifier.
+        /// </summary>
+        public static bool IsMissionBitStat(int statId) => Array.IndexOf(Stats, (CharacterStat)statId) >= 0;
+
         public static bool IsValid(int bit) => bit >= 0 && bit < Count;
 
         /// <summary>The stat and mask holding <paramref name="bit"/>.</summary>

@@ -117,6 +117,15 @@ namespace ZoneEngine_New.Core.Quests
                     template.ExpiresAfterHours = null;
                 }
 
+                if (template.ExpiresAfterMinutes is int minutes and < 0)
+                {
+                    string warning = string.Format(CultureInfo.InvariantCulture, "Quest {0} ExpiresAfterMinutes {1} is negative; ignored",
+                        template.Hash, minutes);
+                    warnings.Add(warning);
+                    logger.Warn(warning);
+                    template.ExpiresAfterMinutes = null;
+                }
+
                 // Live's dumped compass point stands in for a waypoint nobody wrote by hand.
                 if (template.Waypoint == null && template.Waypoints is { Count: > 0 } && template.Waypoints[0] is { Playfield: > 0 } dumped)
                     template.Waypoint = new QuestWaypoint { Playfield = dumped.Playfield, Position = [dumped.X, dumped.Y, dumped.Z] };

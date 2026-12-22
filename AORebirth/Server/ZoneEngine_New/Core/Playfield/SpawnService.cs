@@ -366,7 +366,9 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>
         /// Spawns one resolved item family as a world dynel. Returns null when the quality band cannot be selected.
-        /// A <paramref name="lifetime"/> makes it temporary; null keeps it until despawned.
+        /// A <paramref name="lifetime"/> makes it temporary; null keeps it until despawned, unless
+        /// <paramref name="useItemLifetime"/> takes the item's own TimeExist (centiseconds; Cleansing Breeze 280803: 3 s,
+        /// team request #191). An item without one, or with -1, stays.
         /// </summary>
         public StaticDynel? SpawnStaticInstance(
             HashInstance instance,
@@ -376,7 +378,8 @@ namespace ZoneEngine_New.Core.Playfield
             SpawnSource spawnSource = SpawnSource.None,
             string? logHash = null,
             TimeSpan? lifetime = null,
-            Identity? fixedIdentity = null)
+            Identity? fixedIdentity = null,
+            bool useItemLifetime = false)
         {
             ArgumentNullException.ThrowIfNull(instance);
             ArgumentNullException.ThrowIfNull(position);
@@ -389,6 +392,9 @@ namespace ZoneEngine_New.Core.Playfield
 
             ItemTemplate template = _items.CreateTemplate(lowId, highId, quality);
             string hash = string.IsNullOrEmpty(logHash) ? instance.Hash : logHash;
+            if (useItemLifetime && lifetime == null
+                && template.Stats.TryGetValue(CharacterStat.TimeExist, out int timeExist) && timeExist > 0)
+                lifetime = TimeSpan.FromMilliseconds(timeExist * 10L);
 
             // A shop item spawned from a hash is a standing shop, as a Dynels.dat one is: a plain world item would let
             // the client open its pane with no stock behind it.
@@ -422,7 +428,9 @@ namespace ZoneEngine_New.Core.Playfield
             _playfield.WorldAccess.Instance?.RegisterVicinityDynel(
                 identity, template, position.xf, position.yf, position.zf);
 
-            _logger.Info(
+            // A short-lived one comes and goes every few seconds (Cleansing Breeze): not worth a line each time.
+            Action<string> log = dynel is WorldItem { ExpiresAtUtc: not null } ? _logger.Debug : _logger.Info;
+            log(
                 string.Format(
                     CultureInfo.InvariantCulture,
                     "Spawned static hash={0} name={1} id={2} template={3}/{4} ql={5} at ({6},{7},{8})",
@@ -546,7 +554,8 @@ namespace ZoneEngine_New.Core.Playfield
             _registry.Unregister(identity);
             dynel.Playfield = null;
 
-            _logger.Info(
+            Action<string> log = dynel is WorldItem { ExpiresAtUtc: not null } ? _logger.Debug : _logger.Info;
+            log(
                 string.Format(
                     CultureInfo.InvariantCulture,
                     "Despawned static id={0} playfield={1}",
@@ -838,7 +847,10 @@ namespace ZoneEngine_New.Core.Playfield
         /// <summary>Still on this playfield: an earlier pass this tick may have despawned it (Playfield is then null).</summary>
         bool IsLive(Dynel dynel) => ReferenceEquals(dynel.Playfield, _playfield);
 
-        /// <summary>Temporary world items (player drops) leave once their lifetime is up.</summary>
+        /// <summary>
+        /// Temporary world items (player drops) leave once their lifetime is up. One a spawn point placed comes back on the
+        /// point's own timer.
+        /// </summary>
         void DespawnExpiredWorldItems(List<Dynel> snapshot)
         {
             DateTime now = DateTime.UtcNow;
@@ -851,8 +863,12 @@ namespace ZoneEngine_New.Core.Playfield
 
             if (expired == null)
                 return;
+            HashSpawnSystem? points = _playfield.GetService<HashSpawnSystem>();
             foreach (WorldItem item in expired)
-                DespawnStatic(item);
+            {
+                if (points?.TryDespawnStaticAsDeath(item) != true)
+                    DespawnStatic(item);
+            }
         }
 
         void DespawnExpiredCorpses(List<Dynel> snapshot)

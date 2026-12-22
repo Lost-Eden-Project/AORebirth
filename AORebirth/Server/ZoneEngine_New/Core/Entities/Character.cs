@@ -1557,7 +1557,7 @@ namespace ZoneEngine_New.Core.Entities
         /// Grey for <paramref name="recipient"/>: the victim is more than the level delta (XPKillRange) of the recipient's
         /// Xp.json row below them. The XP table decides, not the character's own XPKillRange stat.
         /// </summary>
-        static bool IsGreyFor(Character recipient, int victimLevel, IGameData gameData)
+        internal static bool IsGreyFor(Character recipient, int victimLevel, IGameData gameData)
         {
             int level = recipient.Stats.GetOrOne(CharacterStat.Level);
             int range = gameData.TryGetXpLevel(level, out XpLevelEntry entry) ? entry.XpKillRange : 0;

@@ -232,6 +232,7 @@ namespace ZoneEngine_New.Core.Playfield
         private readonly IGameData _gameData;
         private readonly IZoneLogger _logger;
         private readonly bool _halloweenEnabled;
+        private readonly Dictionary<string, GameplaySeason> _seasonByEvent = new(StringComparer.Ordinal);
         private readonly Dictionary<int, List<HashSpawnPoint>> _pointsByCell = new();
         private readonly List<HashSpawnPoint> _allPoints = new();
         private readonly Dictionary<string, List<HashSpawnPoint>> _pointsByHash = new(StringComparer.Ordinal);
@@ -271,6 +272,11 @@ namespace ZoneEngine_New.Core.Playfield
             _gameData = gameData;
             _logger = logger;
             _halloweenEnabled = gameplay?.Events.Halloween.Enabled ?? false;
+            foreach (GameplaySeason season in gameplay?.Events.Seasons.Values.ToList() ?? [])
+            {
+                foreach (string name in season.Events)
+                    _seasonByEvent[name] = season;
+            }
         }
 
         internal int PointCount => _allPoints.Count;
@@ -325,6 +331,7 @@ namespace ZoneEngine_New.Core.Playfield
             var points = new List<HashSpawnPoint>();
             PlayfieldSpawnEntry[] entries = data.Spawns ?? [];
             SpawnExclusionCatalog exclusions = _gameData.SpawnExclusions;
+            var unresolved = new HashSet<string>(StringComparer.Ordinal);
             int skipped = 0;
             int excluded = 0;
 
@@ -369,12 +376,14 @@ namespace ZoneEngine_New.Core.Playfield
                 bool isMob = !isStatic && HasSpawnableMob(spawnHash, entry.MinLevel);
                 if (!isMob && !isStatic)
                 {
-                    _logger.Warn(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "Hash spawn skipped: unresolved or invalid template={0}, playfield={1}",
-                            spawnHash,
-                            _playfield.Identity.Instance));
+                    // Once per hash: a season's 644 leets without a template are one line, not 644.
+                    if (unresolved.Add(spawnHash))
+                        _logger.Warn(
+                            string.Format(
+                                CultureInfo.InvariantCulture,
+                                "Hash spawn skipped: unresolved or invalid template={0}, playfield={1}",
+                                spawnHash,
+                                _playfield.Identity.Instance));
                     skips.Add(DescribeSkip(spawnHash, entry.Position, "no NpcTemplates entry that can spawn at level "
                         + entry.MinLevel.ToString(CultureInfo.InvariantCulture)));
                     skipped++;
@@ -1416,6 +1425,12 @@ namespace ZoneEngine_New.Core.Playfield
                 string? name = events[i]?.Name;
                 if (string.IsNullOrEmpty(name))
                     continue;
+                if (_seasonByEvent.TryGetValue(name, out GameplaySeason? season))
+                {
+                    if (!season.IsActive(DateTime.UtcNow))
+                        return true;
+                    continue;
+                }
                 if (!events[i].Active || (!_halloweenEnabled && IsHalloweenEvent(name)))
                     return true;
             }
@@ -1792,7 +1807,8 @@ namespace ZoneEngine_New.Core.Playfield
                     heading,
                     instanceLevel,
                     SpawnSource.HashSpawn,
-                    instances[i].Hash);
+                    instances[i].Hash,
+                    useItemLifetime: point.RespawnsAfterDeath);
                 if (dynel == null)
                     continue;
 

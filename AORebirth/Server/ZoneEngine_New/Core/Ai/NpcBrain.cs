@@ -1341,12 +1341,12 @@ namespace ZoneEngine_New.Core.Ai
             // A sneaker whose Concealment beats this NPC's Perception goes unnoticed.
             if (player.Motor.State == Movement.MovementState.Sneak && !ZoneEngine_New.Core.Helpers.SpecialAttacks.CanSee(Npc, player))
                 return;
-            // A "gray" NPC (below the player's LevelEligibility.json range, the same rule that makes its kill worth
-            // 1 XP) never starts a fight. It still fights back when attacked. An Aggressive NPC starts it anyway.
+            // A "gray" NPC (more levels below the player than their Xp.json XPKillRange: its kill is worth no more than
+            // 1 XP, and the client shows it gray) never starts a fight; the team level range is wider and does not decide
+            // it (team request #187). It still fights back when attacked. An Aggressive NPC starts it anyway.
             if (!Npc.HasFeature(Mobs.NpcFeature.Aggressive)
-                && Teams.TeamLevelEligibility.Current.IsTooLowForMember(
-                    player.Stats.GetOrOne(CharacterStat.Level),
-                    Npc.Stats.GetOrOne(CharacterStat.Level)))
+                && Npc.Playfield?.GetService<GameData.IGameData>() is { } gameData
+                && Character.IsGreyFor(player, Npc.Stats.GetOrOne(CharacterStat.Level), gameData))
                 return;
             float range = ProximityRange();
             if (Npc.GetEdgeDistanceTo(player) > range)

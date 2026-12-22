@@ -107,7 +107,22 @@ public abstract record KnubotEffect
                 return false;
         }
 
-        return KnubotItems.FreeSlots(player) >= plan.SlotsNeeded;
+        return RoomFor(effects, player) >= plan.SlotsNeeded;
+    }
+
+    /// <summary>
+    /// How many items the line may give. Overflow counts only when nothing else on the line can hand out items: a quest's
+    /// reward or a used item's lands in overflow too, uncounted, and the line's own items would then push out held ones.
+    /// </summary>
+    internal static int RoomFor(KnubotEffect[] effects, Player player)
+    {
+        foreach (KnubotEffect effect in effects)
+        {
+            if (effect is KnubotAcceptQuest or KnubotCompleteQuest or KnubotUseItem)
+                return KnubotItems.FreeSlots(player);
+        }
+
+        return KnubotItems.Room(player);
     }
 
     /// <summary>
@@ -639,6 +654,14 @@ public static class KnubotItems
 
         return page.Capacity - used;
     }
+
+    /// <summary>
+    /// How many more items the player can be given: the free inventory slots, then what the overflow window takes before it
+    /// deletes its oldest item. A chat gives into overflow like any other reward (team request #188), but never so much
+    /// that something already held is lost.
+    /// </summary>
+    public static int Room(Player player)
+        => FreeSlots(player) + Math.Max(0, OverflowGrants.Capacity(player) - player.Inventory.Overflow.Content.Count);
 
     /// <param name="npc">The NPC giving it, for the module audit source (module API 1.17); null when none.</param>
     public static void Give(Player player, Item item, InventoryFlushService flush, NpcCharacter? npc = null)

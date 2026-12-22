@@ -697,6 +697,16 @@ namespace ZoneEngine_New.Core.Inventory
         {
             ModuleHooks.ActionAttempted(player, kind, abilityId, PlayerActionOutcome.Refused, refusal, item, target, cooldown,
                 readyIn, detail);
+            // Why, with the attacker count: an item that may not be used in a fight tests it (stat 410), and players have
+            // been refused by it after the fight was over (team request #186). Other refusals (a lock, a full queue) come as
+            // fast as a player clicks and say nothing about that.
+            if (refusal != ActionRefusal.Requirements)
+                return ItemUseStart.Rejected;
+            player.Logger.Info(string.Format(CultureInfo.InvariantCulture,
+                "Use refused char={0} kind={1} id={2} refusal={3} detail='{4}' target={5} opponents={6} attackers={7} fighting={8}",
+                player.Identity.Instance, kind, abilityId, refusal, detail, target,
+                player.Stats.GetOrZero(Characters.CharacterStat.NumberOfFightingOpponents), player.Attackers.Count,
+                player.FightingTarget.Instance));
             return ItemUseStart.Rejected;
         }
 

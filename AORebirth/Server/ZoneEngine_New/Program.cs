@@ -288,6 +288,7 @@ namespace ZoneEngine_New
             services.AddSingleton<WorldZoneBridge>();
             services.AddSingleton<CrossInstanceTransfer>();
             services.AddSingleton<WorldCommands>();
+            services.AddSingleton<ServerAnnouncements>();
             services.AddSingleton<AORebirth.Interfaces.Persistence.Characters.ICharacterPersistenceDao>(_ =>
                 new AORebirth.Database.Domain.Characters.MySqlCharacterPersistenceDao(() =>
                     new MySqlConnection(MySqlConnectionSettings.GetRequiredConnectionString())));

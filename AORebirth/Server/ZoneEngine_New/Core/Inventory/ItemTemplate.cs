@@ -849,9 +849,11 @@ namespace ZoneEngine_New.Core.Inventory
                 return true;
             }
 
+            // A SetFlag on a mission bit is written to the character as the buff lands and stays when the buff goes; any
+            // other SetFlag is held while the buff runs.
             if ((spell.Is(FunctionType.SetFlag) || spell.Is(FunctionType.ChangeActionRestriction)
                     || spell.Is(FunctionType.ChangeVariable) || spell.Is(FunctionType.HeadMesh))
-                && skipPassiveModifiers)
+                && skipPassiveModifiers && !SetsMissionBit(spell))
                 return true;
 
             // A buff landing (skipPassiveModifiers) leaves a delayed single tick to its NCU entry, which runs it one
@@ -864,6 +866,9 @@ namespace ZoneEngine_New.Core.Inventory
                 templateDamageType: Stats.TryGetValue(CharacterStat.DamageType, out int damageType) ? damageType : 0,
                 sourceTemplate: this);
         }
+
+        static bool SetsMissionBit(ItemSpell spell)
+            => spell.Is(FunctionType.SetFlag) && spell.TryReadInt(0, out int stat) && Quests.MissionBits.IsMissionBitStat(stat);
 
         internal bool ExecutePeriodicSpell(Character target, Character? source, ItemSpell spell,
             IInventoryRepository inventoryRepository, IItemBuilder items)

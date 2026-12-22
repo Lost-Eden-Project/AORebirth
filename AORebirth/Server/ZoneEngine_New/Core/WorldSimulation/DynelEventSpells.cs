@@ -103,7 +103,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
         /// Whether a walk-in list is also checked against NPCs that step into it: a row acting on the entering character
         /// (not the owner) tests its NPCFamily (Unicorn Laser Fence 278035: Set Health 0 and SetFlag NPCFlags on
         /// npcfamily == 220) or a nano it runs (Unstable Rift 302809: Reduce strain 821 if HasRunningNano 302808, which
-        /// only Phobettor runs; live capture 2026-12-13, team request #171). Ordinary pads (teleport rings, traps) stay
+        /// only Phobettor runs; live capture 2026-12-13, team request #171) or its template hash (Novictum Pool 281467:
+        /// CastNano if NpcTemplateHash is one of two; team request #182). Ordinary pads (teleport rings, traps) stay
         /// player-only; a list carrying an AreaTrigger belongs to the player-driven static event scheduler.
         /// </summary>
         public static bool TargetsNpcs(List<ItemSpell> rows)
@@ -119,7 +120,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 foreach (ItemRequirement leaf in row.Requirements)
                 {
                     if (leaf.StatNumber == (int)Characters.CharacterStat.NPCFamily
-                        || (Operator)leaf.Operator is Operator.HasRunningNano or Operator.HasRunningNanoLine)
+                        || (Operator)leaf.Operator is Operator.HasRunningNano or Operator.HasRunningNanoLine
+                            or Operator.NpcTemplateHash)
                         return true;
                 }
             }

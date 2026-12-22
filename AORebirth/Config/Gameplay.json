@@ -116,6 +116,12 @@
     "halloween": {
       "enabled": false
     },
+    "seasons": {
+      "christmas": {
+        "enabled": false,
+        "events": ["christmas_all", "christmas_decor", "christmas_fc_shop", "christmas_leets", "christmas_quests"]
+      }
+    },
     "globalBuff": {
       "nanoId": 10000004,
       "endUtc": "2027-01-01T00:00:00Z"

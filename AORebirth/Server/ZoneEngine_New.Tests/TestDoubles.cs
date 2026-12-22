@@ -35,6 +35,7 @@ namespace ZoneEngine_New.Tests
         readonly Dictionary<string, int[]> _monsterWeapons;
         readonly Dictionary<string, MobTemplate>? _mobs;
         readonly Dictionary<int, AlienXpLevelEntry>? _alienXp;
+        readonly Dictionary<int, XpLevelEntry>? _xp;
         readonly string _rootPath;
 
         public StubGameData(
@@ -44,8 +45,10 @@ namespace ZoneEngine_New.Tests
             Dictionary<string, int[]>? monsterWeapons = null,
             string? rootPath = null,
             Dictionary<string, MobTemplate>? mobs = null,
-            Dictionary<int, AlienXpLevelEntry>? alienXp = null)
+            Dictionary<int, AlienXpLevelEntry>? alienXp = null,
+            Dictionary<int, XpLevelEntry>? xp = null)
         {
+            _xp = xp;
             _alienXp = alienXp;
             _hashItems = hashItems;
             _machines = machines ?? new Dictionary<int, VendingMachineDefinition>();
@@ -112,7 +115,11 @@ namespace ZoneEngine_New.Tests
         public bool TryGetVendingMachine(int templateId, out VendingMachineDefinition definition)
             => _machines.TryGetValue(templateId, out definition!);
 
-        public bool TryGetXpLevel(int level, out XpLevelEntry entry) => throw new NotSupportedException();
+        public bool TryGetXpLevel(int level, out XpLevelEntry entry)
+        {
+            entry = null!;
+            return _xp != null && _xp.TryGetValue(level, out entry!);
+        }
 
         public int AlienXpLevelCount => _alienXp?.Count ?? 0;
 

@@ -105,7 +105,12 @@ namespace ZoneEngine_New.Core.Nanos
                     : null;
                 if (character is not NpcCharacter npc)
                 {
-                    buff.ExecutePeriodicSpell(character, source, spell, inventory, items);
+                    // A playfield nano's entry keeps acting as its owner's own nano (team request #185): its ticks' User and
+                    // Self rows, and the nanos they cast, are the player's, not the tower's or boss's that used it.
+                    if (buff.IsPlayfieldLanding && character is Player owner)
+                        RunAsPlayfieldLanding(owner, () => buff.ExecutePeriodicSpell(character, source, spell, inventory, items));
+                    else
+                        buff.ExecutePeriodicSpell(character, source, spell, inventory, items);
                     continue;
                 }
 
@@ -914,11 +919,18 @@ namespace ZoneEngine_New.Core.Nanos
         {
             ArgumentNullException.ThrowIfNull(player);
 
+            return RunAsPlayfieldLanding(player,
+                () => TryApplyImmediate(source, player, nanoId, items, inventory, nowUtc, gmApply: !attack));
+        }
+
+        /// <summary>Runs <paramref name="action"/> as part of a playfield nano landing on <paramref name="player"/>.</summary>
+        static bool RunAsPlayfieldLanding(Player player, Func<bool> action)
+        {
             Player? outer = PlayfieldLandingRecipient.Value;
             PlayfieldLandingRecipient.Value = player;
             try
             {
-                return TryApplyImmediate(source, player, nanoId, items, inventory, nowUtc, gmApply: !attack);
+                return action();
             }
             finally
             {
@@ -994,6 +1006,7 @@ namespace ZoneEngine_New.Core.Nanos
                 return false;
             }
 
+            applied.IsPlayfieldLanding = IsPlayfieldLandingOn(target);
             AnnounceReplaced(target, replaced, spell);
 
             // A GM's .give nano reads as one the GM executed, even a hostile-flagged one such as PvP Enabled.

@@ -554,7 +554,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 };
 
                 DateTime now = DateTime.UtcNow;
-                DateTime expires = source.ExpiresAfterHours is int hours and > 0 ? now.AddHours(hours)
+                DateTime expires = source.ExpiresAt(now) is DateTime own ? own
                     : mission.LifetimeHours is int missionHours ? now.AddHours(missionHours)
                     : now.AddSeconds(_layouts.AcceptedLifetimeSeconds);
                 return Establish(player, questId, ownerType, parameters, CopyTemplate(source, questId, rolled), dungeon,

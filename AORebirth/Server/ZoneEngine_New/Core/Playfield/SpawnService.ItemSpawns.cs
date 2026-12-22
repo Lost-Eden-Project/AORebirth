@@ -22,10 +22,13 @@ namespace ZoneEngine_New.Core.Playfield
     /// when the NPC spawns (Master of Biological Metamorphoses' EP3_HealTower 262910 puts a Regeneration Conduit 19 m
     /// either side of it; the Coccoon Attendant's EP3_CoccoonRoomFill items lay out its 43 cocoons), OnTerminate when it
     /// is killed (an Alien Coccoon's EP3_CoccoonSurprise 262886 leaves a Fresh Recruit where it died). Arguments, as the
-    /// stock items write them: [hash, level, x, y, z, ?, delay ms, mode, ?]. The level is interpolated with the item's
+    /// stock items write them: [hash, level, x, y, z, heading, delay ms, mode, flags]. The level is interpolated with the item's
     /// QL like any argument (1 on the QL 1 item, 250 on the QL 250 one), so the spawn follows the spawner's level; the
     /// offset is on world axes from the spawner; a death spawn starts on the killer when it may attack them. The mode
-    /// (0 heal towers, 2 death spawns, 10 room fill) decides only the heading; arguments 5 and 8 are not read.
+    /// (0 heal towers, 2 death spawns, 10 room fill) decides only the heading. Flags bit 1 makes x, y, z a point of the
+    /// playfield instead of an offset, faced by argument 5 in degrees: Botanicus_wallknocker 286149 opens the way behind
+    /// Sister Botanicus with three Immortal Guardians and The Secretary at fixed spots, wherever she died, and
+    /// Christmas2019 304805 lays out a whole cave (team request #184).
     /// </summary>
     /// <summary>
     /// Equipment spawns placed in a room's frame, as the alien ships' officers chain into each other (AI2_FP_1_001 on a
@@ -60,6 +63,11 @@ namespace ZoneEngine_New.Core.Playfield
         const int DelayArgument = 6;
 
         const int ModeArgument = 7;
+
+        const int FlagsArgument = 8;
+
+        /// <summary>DelayedSpawnNpc flags bit: the offset is a world position (as SpawnMonster2's flag of the same value).</summary>
+        const int AtWorldPosition = 1;
 
         readonly List<PendingItemSpawn> _pendingItemSpawns = new();
         readonly List<Item> _spawnItems = new();
@@ -227,13 +235,16 @@ namespace ZoneEngine_New.Core.Playfield
                 {
                     // World axes, not the spawner's frame: Master of Biological Metamorphoses faced -90 degrees with its
                     // conduits at world x +/-19, and the cocoons stood at the item offsets on world axes (captures 2026-11-09).
-                    at = new Vector3(npc.Position.x + ReadNumber(spell, 2), npc.Position.y + ReadNumber(spell, 3), npc.Position.z + ReadNumber(spell, 4));
+                    bool world = spell.TryReadInt(FlagsArgument, out int flags) && (flags & AtWorldPosition) != 0;
+                    Vector3 origin = world ? new Vector3(0, 0, 0) : npc.Position;
+                    at = new Vector3(origin.x + ReadNumber(spell, 2), origin.y + ReadNumber(spell, 3), origin.z + ReadNumber(spell, 4));
                     delay = spell.TryReadInt(DelayArgument, out int ms) ? Math.Clamp(ms, 0, MaxItemSpawnDelayMs) : 0;
 
                     // Heading, as the captures show it, never the spawner's: mode 0 (the heal towers) stands at heading 0
                     // whatever way its boss faces; mode 10 (room fill cocoons) and mode 2 (a cocoon's hatchling) each get
-                    // their own random yaw.
-                    heading = spell.TryReadInt(ModeArgument, out int mode) && mode != 0
+                    // their own random yaw. A fixed spot has its own.
+                    heading = world ? YawHeading(ReadNumber(spell, HeadingArgument) * Math.PI / 180.0)
+                        : spell.TryReadInt(ModeArgument, out int mode) && mode != 0
                         ? YawHeading(Random.Shared.NextDouble() * Math.PI * 2.0)
                         : new Quaternion(0, 0, 0, 1);
                 }

@@ -357,6 +357,11 @@ namespace AORebirth.Enums
         CenterScreenNotification = 53247,
 
         /// <summary>
+        /// Announcement [text, 0, 0, 0, 1]: a chat line to every player online (the world bosses' Immortal nanos).
+        /// </summary>
+        Announcement = 53244,
+
+        /// <summary>
         /// </summary>
         Mesh = 53004,
 

@@ -21,6 +21,9 @@ namespace ZoneEngine_New.Core.Playfield
     /// nano on people entering Adonis Abyss"). The item's own criteria pick who it acts on (GMs get a message instead of
     /// the nano, ICC Shuttleport only acts above level 19). Run once the client is in play after a login, a zone change
     /// or a transfer, so what the item says and casts reaches the client; a reconnect without zoning is not an entry.
+    /// What the item spawns belongs to the playfield, not to the player: those functions run once for each copy of it
+    /// (Playfield Item - Snowmaker 304352's Spawn Leet lays out the whole cave, and a teammate joining or a return after
+    /// death brought a second layout; team request #204). The rest runs on every arrival.
     /// </summary>
     public static class PlayfieldEntryItems
     {
@@ -66,7 +69,21 @@ namespace ZoneEngine_New.Core.Playfield
             bool ran;
             try
             {
-                ran = template.ExecuteOnUseSpells(player, inventory, items, source: player);
+                if (!HasSpawns(template))
+                    ran = template.ExecuteOnUseSpells(player, inventory, items, source: player);
+                else
+                {
+                    ran = OnUseOnly(template, spawns: false).ExecuteOnUseSpells(player, inventory, items, source: player);
+                    if (!playfield.EntryItemSpawned)
+                    {
+                        // Marked first: spawns that fail halfway are not laid out again by the next arrival. An arrival
+                        // the item's criteria turn away does not use the copy's spawn up.
+                        playfield.EntryItemSpawned = true;
+                        playfield.EntryItemSpawned = OnUseOnly(template, spawns: true)
+                            .ExecuteOnUseSpells(player, inventory, items, source: player);
+                        ran |= playfield.EntryItemSpawned;
+                    }
+                }
             }
             catch (Exception exception)
             {
@@ -80,6 +97,34 @@ namespace ZoneEngine_New.Core.Playfield
             player.FlushDirtyStats();
             return ran;
         }
+
+        static bool IsSpawn(ItemSpell spell)
+            => (FunctionType)spell.FunctionType is FunctionType.SpawnMonster2 or FunctionType.SpawnMonsterRot;
+
+        static bool HasSpawns(ItemTemplate template)
+            => template.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells) && spells.Exists(IsSpawn);
+
+        /// <summary><paramref name="template"/> with only the OnUse functions that spawn, or only those that do not.</summary>
+        static ItemTemplate OnUseOnly(ItemTemplate template, bool spawns) => new()
+        {
+            Id = template.Id,
+            Name = template.Name,
+            Quality = template.Quality,
+            Flags = template.Flags,
+            ItemType = template.ItemType,
+            DynelType = template.DynelType,
+            MultipleCount = template.MultipleCount,
+            Stats = template.Stats,
+            Attack = template.Attack,
+            Defend = template.Defend,
+            SpellList = new Dictionary<EventType, List<ItemSpell>>
+            {
+                [EventType.OnUse] = template.SpellList[EventType.OnUse].FindAll(spell => IsSpawn(spell) == spawns)
+            },
+            Actions = template.Actions,
+            Relations = template.Relations,
+            CanCancel = template.CanCancel
+        };
 
         /// <summary>
         /// A player arriving on a playfield (by transfer, or at login with restored NCU) leaves behind every other

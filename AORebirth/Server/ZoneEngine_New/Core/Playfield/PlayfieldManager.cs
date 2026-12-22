@@ -99,10 +99,12 @@ namespace ZoneEngine_New.Core.Playfield
             ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null,
             ZoneEngine_New.Core.LandControl.LandControlService? landControl = null,
             TeamPlayfieldCatalog? teamPlayfields = null,
-            ZoneEngine_New.Core.Cities.CityRaidShipService? raidShips = null)
+            ZoneEngine_New.Core.Cities.CityRaidShipService? raidShips = null,
+            ZoneEngine_New.Core.World.ServerAnnouncements? announcements = null)
         {
             World = world;
             TeamPlayfields = teamPlayfields;
+            Announcements = announcements;
             Cities = cities;
             RaidShips = raidShips;
             LandControl = landControl;
@@ -170,6 +172,9 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>Moves to playfields another zone instance runs; null without a World link.</summary>
         public ZoneEngine_New.Core.World.CrossInstanceTransfer? CrossInstance => _crossInstance;
+
+        /// <summary>Chat lines to everyone online, forwarded into every playfield container (an NPC's Announcement function).</summary>
+        public ZoneEngine_New.Core.World.ServerAnnouncements? Announcements { get; }
 
         /// <summary>Knubot NPC conversations, ticked on every playfield owner.</summary>
         public ZoneEngine_New.Core.Knubot.KnubotService? Knubot { get; }

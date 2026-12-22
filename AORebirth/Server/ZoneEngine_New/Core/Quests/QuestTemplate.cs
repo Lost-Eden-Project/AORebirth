@@ -127,9 +127,16 @@ namespace ZoneEngine_New.Core.Quests
         /// </summary>
         public int? ExpiresAfterHours { get; set; }
 
+        /// <summary>
+        /// The same in minutes, for a shorter timer; it wins over <see cref="ExpiresAfterHours"/> (the winter caves' entry
+        /// missions run out after 20 minutes, team request #199).
+        /// </summary>
+        public int? ExpiresAfterMinutes { get; set; }
+
         /// <summary>When a template quest assigned at <paramref name="assignedAtUtc"/> expires; null when it never does.</summary>
         public DateTime? ExpiresAt(DateTime assignedAtUtc)
-            => ExpiresAfterHours is int hours and > 0 ? assignedAtUtc.AddHours(hours) : null;
+            => ExpiresAfterMinutes is int minutes and > 0 ? assignedAtUtc.AddMinutes(minutes)
+                : ExpiresAfterHours is int hours and > 0 ? assignedAtUtc.AddHours(hours) : null;
 
         /// <summary>
         /// The items.dat SpawnQuest hash that gives this quest: an item whose OnUse SpawnQuest names it gives this step to

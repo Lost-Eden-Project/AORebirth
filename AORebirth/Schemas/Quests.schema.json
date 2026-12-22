@@ -148,6 +148,12 @@
           "null"
         ]
       },
+      "ExpiresAfterMinutes": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "SpawnQuest": {
         "type": [
           "string",

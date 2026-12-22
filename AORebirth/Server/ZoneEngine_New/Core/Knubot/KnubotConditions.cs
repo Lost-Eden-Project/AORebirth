@@ -55,7 +55,9 @@ public sealed class KnubotLoadContext(QuestCatalog quests, IGameData gameData, I
 /// else a completed journal entry), <c>HasQuest HASH</c> (in the journal now),
 /// <c>HasAnyQuest HASH,HASH,...</c> (any of them in the journal now),
 /// <c>HasCompletedQuest HASH</c> (the quest's mission bit), <c>has ITEMHASH [count]</c>, <c>met</c>,
-/// <c>InTeam</c> (the player is in a team or raid).
+/// <c>InTeam</c> (the player is in a team or raid),
+/// <c>NpcVar N op VALUE</c> (variable N, 0-7, of the NPC's own NpcScripts script: =, !=, &lt;, &lt;=, &gt; or &gt;=; 0 for an
+/// NPC without a script or a variable it never set).
 /// Stat checks are <c>Requirements</c> rows, compiled by <see cref="TryParseRequirements"/>.
 /// </summary>
 public abstract record KnubotCondition(bool Negated)
@@ -187,6 +189,21 @@ public abstract record KnubotCondition(bool Negated)
                 condition = new KnubotInTeamCondition(negated);
                 return true;
 
+            case "npcvar":
+                if (words.Length != 4
+                    || !int.TryParse(words[1], NumberStyles.None, CultureInfo.InvariantCulture, out int slot)
+                    || slot >= NpcScripts.NpcScriptProgram.MaxVars
+                    || words[2] is not ("=" or "!=" or "<" or "<=" or ">" or ">=")
+                    || !int.TryParse(words[3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int wanted))
+                {
+                    error = "expected 'NpcVar N op VALUE' (N 0-" + (NpcScripts.NpcScriptProgram.MaxVars - 1)
+                        + ", op = != < <= > >=): " + trimmed;
+                    return false;
+                }
+
+                condition = new KnubotNpcVarCondition(negated, slot, words[2], wanted);
+                return true;
+
             default:
                 error = "unknown condition '" + words[0] + "'";
                 return false;
@@ -296,6 +313,28 @@ public abstract record KnubotCondition(bool Negated)
 
     internal static bool TryPositive(string word, out int value)
         => int.TryParse(word, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value > 0;
+}
+
+/// <summary>
+/// A variable of the NPC's own script against a value, so a chat can follow the encounter it stands in (team request #157).
+/// Read on the NPC's playfield tick, where its script writes it.
+/// </summary>
+public sealed record KnubotNpcVarCondition(bool Negated, int Slot, string Comparison, int Value) : KnubotCondition(Negated)
+{
+    protected override bool Test(KnubotContext context)
+    {
+        int held = context.Npc.Scripts?.ReadVar(Slot) ?? 0;
+        return Comparison switch
+        {
+            "=" => held == Value,
+            "!=" => held != Value,
+            "<" => held < Value,
+            "<=" => held <= Value,
+            ">" => held > Value,
+            ">=" => held >= Value,
+            _ => false
+        };
+    }
 }
 
 /// <summary><see cref="State"/> null means the player never held the quest.</summary>

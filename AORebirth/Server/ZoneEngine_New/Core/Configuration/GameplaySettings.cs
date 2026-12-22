@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Core.Configuration
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Text.Json;
 
     /// <summary>
@@ -316,6 +317,10 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": inventory.maxCredits must be from 1 to " + int.MaxValue + ".");
             if (Events == null || Events.Halloween == null)
                 throw new InvalidDataException(path + ": events and events.halloween must be objects.");
+            if (Events.Seasons == null || Events.Seasons.Values.Any(season => season == null || !season.IsValid))
+                throw new InvalidDataException(path + ": events.seasons need event names and an endUtc after startUtc.");
+            if (Events.Seasons.Values.SelectMany(season => season.Events).GroupBy(name => name, StringComparer.Ordinal).Any(names => names.Count() > 1))
+                throw new InvalidDataException(path + ": events.seasons: an event name belongs to one season only.");
             if (Events.GlobalBuff == null || !Events.GlobalBuff.IsValid)
                 throw new InvalidDataException(path + ": events.globalBuff needs a nanoId of 0 (off) or more, and an endUtc after its startUtc.");
             if (Factions == null)
@@ -625,6 +630,13 @@ namespace ZoneEngine_New.Core.Configuration
     {
         public GameplayHalloween Halloween { get; init; } = new();
 
+        /// <summary>
+        /// Seasonal spawns by season ("christmas"): the Spawns.json event names each season switches. The points stay in
+        /// GameData the whole year with their events inactive; while the season runs they spawn, otherwise they do not,
+        /// whatever their own Active says. A name no season lists keeps following its own Active.
+        /// </summary>
+        public Dictionary<string, GameplaySeason> Seasons { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>A buff every player gets on entering the world while the event runs.</summary>
         public GameplayGlobalBuff GlobalBuff { get; init; } = new();
     }
@@ -655,7 +667,35 @@ namespace ZoneEngine_New.Core.Configuration
             => NanoId >= 0 && !(StartUtc is DateTime start && EndUtc is DateTime end && AsUtc(end) <= AsUtc(start));
 
         /// <summary>A time written with an offset reads as local; one with Z or no zone is taken as UTC.</summary>
-        static DateTime AsUtc(DateTime time) => time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : time;
+        internal static DateTime AsUtc(DateTime time) => time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : time;
+    }
+
+    /// <summary>
+    /// One season of events.seasons: enabled, and optionally between two UTC times ("2026-12-22T00:00:00Z"). Read as a
+    /// playfield loads or its spawns are reloaded, so a playfield already running changes over at its next load.
+    /// </summary>
+    public sealed class GameplaySeason
+    {
+        public bool Enabled { get; init; }
+
+        /// <summary>When the season starts (UTC). Null: as soon as it is enabled.</summary>
+        public DateTime? StartUtc { get; init; }
+
+        /// <summary>When it ends (UTC). Null: never.</summary>
+        public DateTime? EndUtc { get; init; }
+
+        /// <summary>The Spawns.json event names it switches ("christmas_all", "christmas_decor"), exactly as written there.</summary>
+        public IReadOnlyList<string> Events { get; init; } = [];
+
+        public bool IsActive(DateTime nowUtc)
+            => Enabled
+                && (StartUtc is not DateTime start || nowUtc >= GameplayGlobalBuff.AsUtc(start))
+                && (EndUtc is not DateTime end || nowUtc < GameplayGlobalBuff.AsUtc(end));
+
+        internal bool IsValid
+            => Events != null && Events.All(name => !string.IsNullOrWhiteSpace(name))
+                && !(StartUtc is DateTime start && EndUtc is DateTime end
+                    && GameplayGlobalBuff.AsUtc(end) <= GameplayGlobalBuff.AsUtc(start));
     }
 
     public sealed class GameplayHalloween

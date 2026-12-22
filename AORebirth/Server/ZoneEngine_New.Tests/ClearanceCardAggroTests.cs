@@ -135,6 +135,29 @@ namespace ZoneEngine_New.Tests
             Assert.IsFalse(aggressive.Brain.Hate.Contains(wearer.Identity), "an Aggressive monster attacked a clearance card wearer");
         }
 
+        /// <summary>
+        /// Team request 187: gray is the client's rule, the player's level less their Xp.json XPKillRange, not the wider
+        /// team level range: a level 60 monster pulls a level 76 player (range 16) and leaves a level 77 one alone.
+        /// </summary>
+        [TestMethod]
+        public void AMonsterStopsAttackingOnSightAtTheLevelTheClientShowsItGray()
+        {
+            using var world = new World();
+            NpcCharacter monster = world.Npc(LowerAreaHash, 1001);
+            Player last = world.Player(61, level: 76);
+            Player gray = world.Player(62, level: 77);
+            Assert.IsFalse(ZoneEngine_New.Core.Teams.TeamLevelEligibility.Current.IsTooLowForMember(77, 60),
+                "the team range already excludes it, so this test proves nothing");
+
+            monster.Brain!.TryProximityAggro(gray);
+            Assert.IsFalse(monster.Brain.Hate.Contains(gray.Identity), "a gray monster started a fight");
+            monster.Brain.TryProximityAggro(last);
+            Assert.IsTrue(monster.Brain.Hate.Contains(last.Identity), "a monster that is not gray let the player pass");
+
+            monster.Brain.AddThreatFrom(gray, 50f, fromDamage: true);
+            Assert.IsTrue(monster.Brain.Hate.Contains(gray.Identity), "it still fights back when attacked");
+        }
+
         [TestMethod]
         public void AggressiveLoadsFromMonsterCombatRulesFeatures()
         {
@@ -166,7 +189,13 @@ namespace ZoneEngine_New.Tests
                     .AddSingleton(_registry)
                     .AddSingleton(_locality)
                     .AddSingleton(new WorldSimulationAccess())
-                    .AddSingleton<IGameData>(new StubGameData(HashItemCatalog.Parse("{}"), rootPath: _root))
+                    .AddSingleton<IGameData>(new StubGameData(HashItemCatalog.Parse("{}"), rootPath: _root,
+                        xp: new()
+                        {
+                            [76] = new XpLevelEntry { Level = 76, XpKillRange = 16 },
+                            [77] = new XpLevelEntry { Level = 77, XpKillRange = 16 },
+                            [220] = new XpLevelEntry { Level = 220, XpKillRange = 25 }
+                        }))
                     .AddSingleton(new GameplaySettings
                     {
                         SocialAggro = new GameplaySocialAggro

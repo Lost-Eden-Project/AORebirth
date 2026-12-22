@@ -201,7 +201,7 @@ namespace ZoneEngine_New.Core.Nanos
             return false;
         }
 
-        static bool IsNanoLaunch(FunctionType function)
+        internal static bool IsNanoLaunch(FunctionType function)
             => function is FunctionType.CastNano or FunctionType.TeamCastNano or FunctionType.AreaCastNano
                 or FunctionType.PlayfieldNano or FunctionType.CastOnPets or FunctionType.CastNanoIfPossible
                 or FunctionType.NpcCastNanoIfPossible or FunctionType.CastNanoIfPossibleOnFightTarget

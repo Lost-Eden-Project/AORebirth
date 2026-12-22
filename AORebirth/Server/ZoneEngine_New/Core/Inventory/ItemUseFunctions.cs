@@ -82,6 +82,8 @@ namespace ZoneEngine_New.Core.Inventory
                     // The text goes to whoever the function names: a perk attack's Wearer text ("You successfully
                     // perform ...") belongs to the attacker, not the target it hit.
                     return ResolveApplyOn(target, source, spell) is not Player textPlayer || SystemText(textPlayer, spell);
+                case FunctionType.Announcement:
+                    return Announce(target, source, spell);
                 case FunctionType.SaveChar:
                     // Insurance terminal (ICC Cell Structure Scanner 300813 and the like): fee, save point, XP saved.
                     return (source as Player ?? target as Player) is Player saver && saver.InsuranceSave(new AORebirth.Modules.Events.StatChangeSource
@@ -1112,6 +1114,22 @@ namespace ZoneEngine_New.Core.Inventory
             return true;
         }
 
+
+        /// <summary>
+        /// Announcement [text, 0, 0, 0, 1] (53244): the text goes to every player online, as retail's world bosses use it
+        /// (Father Time's Immortal 306203 when it lands and when it ends; team request #194). Only an NPC may: a player or
+        /// a player's pet that gets hold of such an item or nano says nothing.
+        /// </summary>
+        static bool Announce(Character target, Character? source, ItemSpell spell)
+        {
+            if (ResolveUser(target, source) is not NpcCharacter { Pet: null } speaker || speaker.PetOwner != null
+                || !spell.TryReadString(0, out string text) || string.IsNullOrWhiteSpace(text)
+                || speaker.Playfield?.GetService<ZoneEngine_New.Core.World.ServerAnnouncements>() is not { } announcements)
+                return false;
+
+            announcements.Announce(text);
+            return true;
+        }
 
         static bool SystemText(Player player, ItemSpell spell)
         {

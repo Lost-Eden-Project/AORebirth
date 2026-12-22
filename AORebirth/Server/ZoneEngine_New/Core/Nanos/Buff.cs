@@ -38,6 +38,9 @@ namespace ZoneEngine_New.Core.Nanos
         /// <summary>Legacy duration ceiling (100 hours in centiseconds).</summary>
         public const int MaxDurationCentiseconds = 36000000;
 
+        /// <summary>The count GameData writes for "every interval, without end".</summary>
+        const int OpenEndedTickCount = 999_999;
+
         readonly List<PeriodicEffect> _periodic = new();
 
         Buff(NanoSpell spell, Identity source, int nanoInstance, DateTime expiresAtUtc)
@@ -57,6 +60,17 @@ namespace ZoneEngine_New.Core.Nanos
                 or FunctionType.TeamCastNano or FunctionType.AreaCastNano or FunctionType.PlayfieldNano
                 or FunctionType.CastNanoIfPossible or FunctionType.NpcCastNanoIfPossible
                 or FunctionType.CastNanoIfPossibleOnFightTarget or FunctionType.NpcCastNanoIfPossibleOnFightTarget;
+
+        /// <summary>
+        /// A spawn written with a TickCount over 1 brings its monster again every interval while the buff runs, like a
+        /// repeating hit (Spawn Larvae Nano 289611: 20 larvae, one each 45 s; team request #207). A single spawn stays a
+        /// one-shot of the land, so this is not one of <see cref="IsTimedFunction"/>. So does one written to go on until
+        /// something else ends it: Exploding Cocoon Starter 257095 (999999 ticks) would bring a lootable Ankari'Heru every
+        /// 20 s to the end of the nano from any cocoon left alive.
+        /// </summary>
+        internal static bool IsRepeatingSpawn(ItemSpell spell)
+            => spell.TickCount > 1 && spell.TickCount < OpenEndedTickCount && spell.TickInterval > 0
+                && (FunctionType)spell.FunctionType is FunctionType.SpawnMonster2 or FunctionType.SpawnMonsterRot;
 
         /// <summary>
         /// One tick after a delay (TickCount 1, TickInterval N): runs once, N centiseconds after landing, and not at the
@@ -79,7 +93,7 @@ namespace ZoneEngine_New.Core.Nanos
                 or FunctionType.AddOffProc or FunctionType.AddDefProc;
 
         /// <summary>
-        /// Repeated hits and child-nano casts use their data-defined count and interval (centiseconds).
+        /// Repeated hits, child-nano casts and spawns use their data-defined count and interval (centiseconds).
         /// Landing runs the first application; the rest run only while the parent buff remains active.
         /// A delayed single tick (<see cref="IsDelayedOnce"/>) is not run by the land; it falls due one interval
         /// after <paramref name="landedUtc"/>.
@@ -99,7 +113,7 @@ namespace ZoneEngine_New.Core.Nanos
                     continue;
                 }
 
-                if (!IsTimedFunction(spell) || spell.TickCount <= 1 || spell.TickInterval == 0)
+                if ((!IsTimedFunction(spell) && !IsRepeatingSpawn(spell)) || spell.TickCount <= 1 || spell.TickInterval == 0)
                     continue;
 
                 int remaining = spell.TickCount - hitsAlreadyDone;
@@ -141,6 +155,13 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary>Caster identity. Kept so buffs can be attributed and audited.</summary>
         public Identity Source { get; }
+
+        /// <summary>
+        /// A playfield nano put this entry on its owner, or a nano such an entry casts did: it is the owner's own nano, so
+        /// its later ticks run as the owner's too, as its landing did (<see cref="NanoRuntime.IsPlayfieldLandingOn"/>).
+        /// Not stored: an entry restored at login ticks as its source's again.
+        /// </summary>
+        public bool IsPlayfieldLanding { get; internal set; }
 
         /// <summary>Per-character NCU entry id the client uses to address this buff.</summary>
         public int NanoInstance { get; }

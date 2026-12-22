@@ -1,0 +1,11 @@
+- Added: Bosses that call in more creatures over time keep doing so for as long as their nano runs.
+- Added: Important world boss messages, such as Father Time becoming immortal, are now heard by everyone online.
+- Added: NPCs now say why a conversation ended when you walk too far away or they leave.
+- Changed: Creatures that show gray to you no longer attack you on sight, unless they are the kind that always attacks.
+- Changed: Some bosses, such as The Beast, now also use the attack nanos that work around themselves.
+- Fixed: Nanos that a boss puts on everyone in the area, such as those of the Xan towers, keep pulsing instead of stopping after the first time.
+- Fixed: A mark left on you by a curse stays after the curse itself has run out, as it should.
+- Fixed: Creatures that appear when a boss dies now stand where they belong instead of far off the map.
+- Fixed: Creatures of an instanced area no longer appear a second time when a teammate joins or you return.
+- Fixed: An NPC can now give you an item in conversation when your inventory is full; it goes to your overflow window.
+- Fixed: Short-lived objects, such as the Cleansing Breeze, disappear when their time is up and come back later.

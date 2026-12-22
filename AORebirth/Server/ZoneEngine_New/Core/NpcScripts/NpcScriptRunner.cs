@@ -953,6 +953,9 @@ public sealed class NpcScriptRunner
         }
     }
 
+    /// <summary>Variable <paramref name="slot"/> of this program; 0 when it was never set.</summary>
+    internal int ReadVar(int slot) => slot < 0 ? 0 : Var(slot);
+
     int Var(int slot) => _vars != null && slot < _vars.Length ? _vars[slot] : 0;
 
     /// <summary>Height within which If PlayerWithin counts a player: one storey, never the next floor of a dungeon.</summary>

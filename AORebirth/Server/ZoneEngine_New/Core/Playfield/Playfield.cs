@@ -1001,6 +1001,9 @@ namespace ZoneEngine_New.Core.Playfield
             return null;
         }
 
+        /// <summary>This playfield copy's entry item has brought its monsters (<see cref="PlayfieldEntryItems"/>); it does so once.</summary>
+        internal bool EntryItemSpawned { get; set; }
+
         private IServiceCollection BuildServices()
         {
             IServiceCollection services = new ServiceCollection();
@@ -1038,6 +1041,8 @@ namespace ZoneEngine_New.Core.Playfield
                 services.AddSingleton(_playfieldManager.PlayerShops);
             if (_playfieldManager.ModuleEvents != null)
                 services.AddSingleton(_playfieldManager.ModuleEvents);
+            if (_playfieldManager.Announcements != null)
+                services.AddSingleton(_playfieldManager.Announcements);
             services.AddSingleton(_playfieldManager.ItemTemplates);
             services.AddSingleton(_playerHydrator);
             services.AddSingleton(_gameData);

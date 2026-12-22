@@ -271,7 +271,8 @@ namespace ZoneEngine_New.Tests
                     .AddSingleton(_registry)
                     .AddSingleton(_locality)
                     .AddSingleton(new WorldSimulationAccess())
-                    .AddSingleton<IGameData>(new StubGameData(HashItemCatalog.Parse("{}"), rootPath: _root))
+                    .AddSingleton<IGameData>(new StubGameData(HashItemCatalog.Parse("{}"), rootPath: _root,
+                        xp: new() { [220] = new XpLevelEntry { Level = 220, XpKillRange = 25 } }))
                     .AddSingleton(shipped)
                     .BuildServiceProvider();
                 _playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
