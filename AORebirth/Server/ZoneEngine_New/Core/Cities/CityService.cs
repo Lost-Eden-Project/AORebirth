@@ -19,6 +19,7 @@ namespace ZoneEngine_New.Core.Cities
     using MySqlConnector;
 
     using ZoneEngine_New.Core.Characters;
+    using ZoneEngine_New.Core.Chat;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
@@ -100,6 +101,7 @@ namespace ZoneEngine_New.Core.Cities
         readonly OrganizationService _organizations;
         readonly Lazy<PlayfieldManager> _playfields;
         readonly WorldLink? _world;
+        readonly IChatEngineLink? _chat;
         readonly IZoneLogger _logger;
 
         readonly ConcurrentDictionary<(int, int), CityPlotState> _plots = new();
@@ -124,7 +126,8 @@ namespace ZoneEngine_New.Core.Cities
 
         public CityService(ICityStore store, CityCatalog catalog, IGameData gameData, IItemBuilder items, IItemTemplateCatalog templates,
             InventoryActionService inventory, InventoryFlushService flush, TradeService trades,
-            OrganizationService organizations, Lazy<PlayfieldManager> playfields, IZoneLogger logger, WorldLink? world = null)
+            OrganizationService organizations, Lazy<PlayfieldManager> playfields, IZoneLogger logger, WorldLink? world = null,
+            IChatEngineLink? chat = null)
         {
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
@@ -138,6 +141,7 @@ namespace ZoneEngine_New.Core.Cities
             _playfields = playfields ?? throw new ArgumentNullException(nameof(playfields));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _world = world;
+            _chat = chat;
         }
 
         public CityCatalog Catalog => _catalog;
@@ -1116,7 +1120,7 @@ namespace ZoneEngine_New.Core.Cities
                     if (result.Status == CityWriteStatus.Done && result.State != null)
                     {
                         Publish(result.State);
-                        NotifyMembers(organizationId, CityText.NoticeCategory, CityText.CloakToggled, name, CloakNoticeState(result.State.CloakState));
+                        TellOrganization(organizationId, CityText.NoticeCategory, CityText.CloakToggled, name, CloakNoticeState(result.State.CloakState));
                         if (result.State.CloakState == 0)
                             ScheduleRaid(controller, result.State, characterId);
                     }
@@ -1681,6 +1685,16 @@ namespace ZoneEngine_New.Core.Cities
         {
             foreach (Player member in OnlineMembers(organizationId))
                 Dispatch(member, () => ClientFeedback.SendFormattedInCategory(member, category, id, args));
+        }
+
+        /// <summary>
+        /// A client text on the organization's chat channel ("Org Msg"), which reaches its members on every zone instance.
+        /// The members here get it as a system line when chat can not be reached.
+        /// </summary>
+        void TellOrganization(int organizationId, int category, int id, params object[] args)
+        {
+            if (_chat?.SendOrganizationMessage(organizationId, OrgText.Ref(category, id, args)) != true)
+                NotifyMembers(organizationId, category, id, args);
         }
 
         void NotifyMembersFormatted(int organizationId, int category, int id, params object[] args)

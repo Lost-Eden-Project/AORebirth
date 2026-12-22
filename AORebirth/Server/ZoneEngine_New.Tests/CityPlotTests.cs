@@ -1208,14 +1208,39 @@ public sealed partial class CityPlotTests
     }
 
     /// <summary>
-    /// The members' notice is retail's "%s turned the cloaking device in your city %s." with the player's name and the
-    /// new state: the last %s is "on" or "off", not the city's name ("...in your city Athen Shire." said neither).
+    /// The notice is retail's "%s turned the cloaking device in your city %s." with the player's name and the new state:
+    /// the last %s is "on" or "off", not the city's name ("...in your city Athen Shire." said neither). It is one line on
+    /// the organization's chat channel, not a system line to each member (bug 1207).
     /// </summary>
-    static void AssertCloakNotice(List<MessageBody> sent, Player player, string state)
+    static void AssertCloakNotice(Rig rig, List<MessageBody> sent, Player player, string state)
     {
-        string expected = ClientFeedback.FormatCategoryText(CityText.NoticeCategory, CityText.CloakToggled, player.Name!, state);
-        Assert.AreEqual(1, sent.OfType<FormatFeedbackMessage>().Count(m => m.Message == expected),
-            "the toggling member is told the cloak went " + state);
+        string expected = CloakNotice(player, state);
+        CollectionAssert.AreEqual(new[] { (OrganizationId, expected) }, rig.OrgLines.ToArray(),
+            "the organization's channel is told once that the cloak went " + state);
+        Assert.AreEqual(0, sent.OfType<FormatFeedbackMessage>().Count(m => m.Message == expected), "and no system line repeats it");
+    }
+
+    static string CloakNotice(Player player, string state)
+        => ClientFeedback.FormatCategoryText(CityText.NoticeCategory, CityText.CloakToggled, player.Name!, state);
+
+    [TestMethod]
+    public void TheCloakNoticeReachesEveryMemberHereWhenChatCannotBeReached()
+    {
+        using var rig = new Rig { ChatReachable = false };
+        rig.GiveDistrict();
+        rig.Store.StoreCloak(Playfield, 0, cloak: 1, charge: 0.9f);
+        rig.Cities.SyncNow();
+        rig.OpenWindow(rig.Buyer);
+        var member = (Session)rig.Member.Session!;
+        int before = member.Sent.Count;
+
+        List<MessageBody> sent = PressCloak(rig, rig.Buyer);
+
+        Assert.AreEqual(0, rig.Store.Load(Playfield, 0).CloakState, "the cloak is down");
+        string expected = CloakNotice(rig.Buyer, "off");
+        Assert.AreEqual(1, sent.OfType<FormatFeedbackMessage>().Count(m => m.Message == expected), "the toggling member is told");
+        Assert.AreEqual(1, member.Sent.Skip(before).OfType<FormatFeedbackMessage>().Count(m => m.Message == expected),
+            "and so is the other member");
     }
 
     [TestMethod]
@@ -1230,7 +1255,7 @@ public sealed partial class CityPlotTests
         List<MessageBody> sent = PressCloak(rig, rig.Buyer);
 
         Assert.AreEqual(0, rig.Store.Load(Playfield, 0).CloakState, "the cloak is down");
-        AssertCloakNotice(sent, rig.Buyer, "off");
+        AssertCloakNotice(rig, sent, rig.Buyer, "off");
     }
 
     [TestMethod]
@@ -1292,7 +1317,7 @@ public sealed partial class CityPlotTests
         Assert.IsNotNull(plot.CloakToggledAtUtc, "and the toggle lock starts");
         Assert.AreEqual(1, rig.Store.Toggles);
         Assert.IsFalse(sent.OfType<FormatFeedbackMessage>().Any(m => m.Message.Contains("charge before the cloak", StringComparison.Ordinal)));
-        AssertCloakNotice(sent, rig.Buyer, "on");
+        AssertCloakNotice(rig, sent, rig.Buyer, "on");
 
         // The lock is one hour: the stored toggle time plus 3600 s, not two hours.
         Assert.AreEqual(TimeSpan.FromHours(1), new CityRules().CloakToggleCooldown);
@@ -1510,6 +1535,10 @@ public sealed partial class CityPlotTests
 
         /// <summary>Playfields the rig's game data calls Shadowlands (metadata's Shadowlands bit); every other one is Rubi-Ka.</summary>
         internal readonly HashSet<int> ShadowlandsPlayfields = [];
+
+        /// <summary>The lines handed to organization chat channels, and whether chat takes them.</summary>
+        internal readonly ConcurrentQueue<(int OrganizationId, string Text)> OrgLines = new();
+        internal bool ChatReachable = true;
         readonly OrganizationRules _rules;
         readonly OrgRow _leaderRow;
         List<OrgMemberRow> _members;
@@ -1616,7 +1645,14 @@ public sealed partial class CityPlotTests
             CacheOrganization();
 
             Cities = new CityService(Store, catalog, gameData, items, templates, actions, _flush, trades, _organizations,
-                new Lazy<PlayfieldManager>(() => _manager), Log);
+                new Lazy<PlayfieldManager>(() => _manager), Log, chat: Fake<IChatEngineLink>((method, args) =>
+                {
+                    if (method.Name != nameof(IChatEngineLink.SendOrganizationMessage))
+                        throw new AssertFailedException("Unexpected chat call " + method.Name);
+                    if (ChatReachable)
+                        OrgLines.Enqueue(((int)args![0]!, (string)args[1]!));
+                    return ChatReachable;
+                }));
             var locality = new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(Playfield, null);
             // The rig's house templates have no doors, so a house's fixtures spawn nothing; the service only has to be there.
             _services = new ServiceCollection().AddSingleton(registry).AddSingleton(locality).AddSingleton(Cities).AddSingleton(actions)

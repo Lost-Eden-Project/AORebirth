@@ -1,0 +1,1 @@
+- Fixed: The notice that someone turned the city cloak on or off now appears in organization chat instead of system chat.
