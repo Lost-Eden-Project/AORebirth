@@ -1623,7 +1623,7 @@ namespace ZoneEngine_New.Core.Nanos
         /// Client 1008636b: the nano's AttackRange (stat 287) raised by the caster's NanoRange percent (stat 381),
         /// truncated, at most <see cref="MaxNanoRange"/>.
         /// </summary>
-        static int NanoRange(Character caster, NanoSpell spell)
+        internal static int NanoRange(Character caster, NanoSpell spell)
         {
             int baseRange = spell.Stats.TryGetValue(CharacterStat.AttackRange, out int value)
                 ? StatCollection.Normalize(value)
@@ -1646,6 +1646,9 @@ namespace ZoneEngine_New.Core.Nanos
         {
             if (target == null || ReferenceEquals(caster, target)
                 || (target is NpcCharacter pet && ReferenceEquals(pet.PetOwner, caster)))
+                return NanoCastRefusal.None;
+            // Mind Control makes a player heal the monster that controls it (retail: Complete Healing above all).
+            if (caster is Player { IsMindControlled: true } controlled && controlled.MindControl.MayHeal(target))
                 return NanoCastRefusal.None;
             if (target is NpcCharacter && caster is Player)
                 return NanoCastRefusal.FriendlyOnNpc;
