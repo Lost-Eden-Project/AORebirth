@@ -825,7 +825,7 @@ namespace ZoneEngine_New.Core.Inventory
             public bool Execute()
             {
                 using (ModuleCooldowns.During(Kind, AbilityId))
-                    return execute();
+                    return Player.IsMindControlled ? Player.MindControl.RunOwnOrder(execute) : execute();
             }
 
             public void SetLocked(bool locked) => lockTarget?.Invoke(locked);

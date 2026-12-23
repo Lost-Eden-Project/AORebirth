@@ -613,6 +613,12 @@ namespace ZoneEngine_New.Core.Nanos
                 : FriendlyNanoTargetRefusal(caster, recipient) == NanoCastRefusal.None;
         }
 
+        /// <summary><see cref="CanStartCast"/> with the gates only a player's cast has (standing still, range, sight).</summary>
+        internal static bool CanPlayerStartCast(Player caster, NanoSpell spell, Character recipient, DateTime nowUtc)
+            => CanStartCast(caster, spell, recipient, nowUtc)
+                && PlayerCastGate(caster, spell, recipient) == NanoCastRefusal.None
+                && !TargetRunsBetterNano(spell, recipient);
+
         /// <summary>
         /// Spell removal of one nano id. Absent ids are a successful no-op.
         /// Uncancellable and hostile buffs are removed.

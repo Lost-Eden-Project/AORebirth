@@ -259,11 +259,15 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
                 case CharacterActionType.CastNano:
                     // Client cast request: Parameter2 = nano id, Target = recipient.
-                    NanoRuntime.TryStartCast(player, message.Parameter2, message.Target, DateTime.UtcNow);
+                    if (player.IsMindControlled)
+                        NanoRuntime.Refuse(player, NanoCastRefusal.InvalidTarget);
+                    else
+                        NanoRuntime.TryStartCast(player, message.Parameter2, message.Target, DateTime.UtcNow);
                     break;
 
                 case CharacterActionType.InterruptNanoCasting:
-                    NanoRuntime.InterruptCast(player);
+                    if (!player.IsMindControlled)
+                        NanoRuntime.InterruptCast(player);
                     break;
 
                 case CharacterActionType.RemoveFriendlyNano:

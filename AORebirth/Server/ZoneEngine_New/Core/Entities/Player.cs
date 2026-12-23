@@ -1514,6 +1514,8 @@ namespace ZoneEngine_New.Core.Entities
             use = null;
             if (Session == null || Playfield == null || IsDead)
                 return RefusePerkAction(hash, ActionRefusal.State, "dead or not in play");
+            if (IsMindControlled)
+                return RefusePerkAction(hash, ActionRefusal.State, "mind controlled");
 
             int index = Array.FindIndex(_perkActions, action => action.Hash == hash);
             if (index < 0)
@@ -2033,6 +2035,11 @@ namespace ZoneEngine_New.Core.Entities
 
         internal IZoneLogger Logger { get; set; }
 
+        MindControlDriver? _mindControl;
+
+        /// <summary>What this player does while mind controlled.</summary>
+        public MindControlDriver MindControl => _mindControl ??= new MindControlDriver(this);
+
         public override void OnDeath(Character? killer = null)
         {
             if (IsDead)
@@ -2078,6 +2085,7 @@ namespace ZoneEngine_New.Core.Entities
                 StopInPlace();
             }
 
+            MindControl.Tick(DateTime.UtcNow);
             TickPerkLocks();
             TickPerkPulses();
             TickSelfTermination();

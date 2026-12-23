@@ -30,6 +30,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (player == null)
                 return;
 
+            // EXPLOIT guard: a mind-controlled player cannot call off the attack; each stop would restart its swings.
+            if (player.IsMindControlled)
+                return;
+
             player.SetFightingTarget(Identity.None);
             var stopped = new StopFightMessage
             {

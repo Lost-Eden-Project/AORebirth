@@ -92,7 +92,8 @@ namespace ZoneEngine_New.Core.Helpers
             }
 
             // Every special attack, player or NPC, needs a target its attacker may engage.
-            if (!CombatRules.CanAttack(attacker, target))
+            // A mind-controlled player's own specials are refused, as retail refuses them.
+            if (attacker is Player { IsMindControlled: true } || !CombatRules.CanAttack(attacker, target))
                 return Refused(attacker, target, special, ActionRefusal.Target, "cannot attack target");
 
             // A player's special that could not go off now is refused with live's reason, and starts no fight.
@@ -193,7 +194,7 @@ namespace ZoneEngine_New.Core.Helpers
             if (attacker.FightingTarget != target.Identity)
                 return Dropped(attacker, target, special, requestTimestamp, ActionRefusal.None, "fight ended or moved",
                     outcome: PlayerActionOutcome.Cancelled);
-            if (!CombatRules.CanAttack(attacker, target))
+            if (attacker is Player { IsMindControlled: true } || !CombatRules.CanAttack(attacker, target))
                 return Dropped(attacker, target, special, requestTimestamp, ActionRefusal.Target, "cannot attack target");
 
             // A stun pauses specials as it pauses the weapon bars; they fire once it ends.

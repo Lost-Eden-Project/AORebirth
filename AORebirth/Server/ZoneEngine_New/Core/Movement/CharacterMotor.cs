@@ -687,6 +687,17 @@ namespace ZoneEngine_New.Core.Movement
             return moving;
         }
 
+        /// <summary>
+        /// Mind Control ended: the client's next move is measured from where the server's path left the body, never from
+        /// where the client last stood before the control.
+        /// </summary>
+        public void EndMindControl()
+        {
+            ClearPath();
+            _catchUpDue = false;
+            ResetMoveBudget(_character.Position, DateTime.UtcNow);
+        }
+
         public void ResetForPlayfieldTransfer(Vector3 position)
         {
             // Key releases on the old/loading connection may never reach this motor.
@@ -793,6 +804,14 @@ namespace ZoneEngine_New.Core.Movement
             RootCorrectionDue = false;
             BoundsRefusalDue = false;
             HoldPlacement(message);
+            // Mind Control moves the body on the server's path: what the client says about it is neither taken nor passed
+            // on. Its first free move afterwards is measured from where the server left it (<see cref="EndMindControl"/>).
+            if (_character is Player { IsMindControlled: true })
+            {
+                NoteHeldKeys((MovementAction)message.MoveType);
+                return false;
+            }
+
             if (_character.IsRooted)
                 return ConsumeRooted(message);
 

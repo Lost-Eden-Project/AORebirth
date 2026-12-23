@@ -50,9 +50,14 @@ namespace ZoneEngine_New.Core.Helpers
             if ((attacker.IsDead && !attacker.RunningDeathEffects) || target.IsDead || ReferenceEquals(attacker, target))
                 return false;
 
-            // Mind Control (Warped Mind) takes the fight away for as long as it runs.
-            if (attacker.IsMindControlled)
-                return false;
+            // Mind Control (Warped Mind) turns a player on the one teammate the server picked (MindControlDriver), whatever
+            // the team, gas and PvP rules below say, and on nobody else. Its pets follow through their owner. Control
+            // landing on a pet itself changes nothing: retail's keeps hitting the monster (capture 2026-12-05).
+            if (attacker is Player { IsMindControlled: true } controlled)
+                return !controlled.MindControl.OwnOrderRunning
+                    && controlled.MindControl.Target.Instance != 0 && controlled.MindControl.Target == target.Identity
+                    && !controlled.CombatRestricted
+                    && (target.ActionRestrictionFlags & ActionRestrictionFlags.CantBeAttacked) == 0;
 
             // Notum Wars towers have their own rules: the site's gas, side, organization, level range and defense shield
             // (LandControlService). A tower shoots only those who may attack it, and towers never fight towers.
@@ -131,11 +136,36 @@ namespace ZoneEngine_New.Core.Helpers
             Player? other = candidate as Player ?? (candidate as NpcCharacter)?.PetOwner as Player;
             if (caster == null || other == null || ReferenceEquals(caster, other))
                 return true;
+            // Under mind control the server picked the target; CanAttack lets it reach nobody else.
+            if (caster.IsMindControlled)
+                return true;
             // The flag a cast just gave its caster counts at once: the flags above are read from buffs at the end of the tick.
             return (IsPlayerVulnerable(other, caster)
                     || (CollectActionRestrictions(caster.Buffs, caster.Stats) & PlayerAttackable) != 0)
                 && !ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(caster, candidate);
         }
+
+        /// <summary>
+        /// The mind-controlled player behind a hit of <paramref name="attacker"/> (itself or its pet's owner) on
+        /// <paramref name="target"/>; null for any other hit. Such a hit earns no kill credit, and a death from it is the
+        /// controller's kill, never a PvP one.
+        /// </summary>
+        public static Player? MindControlledStriker(Character attacker, Character target)
+        {
+            Character side = attacker is NpcCharacter { PetOwner: Player owner } ? owner : attacker;
+            return side is Player { IsMindControlled: true } player && !ReferenceEquals(player, target)
+                && player.MindControl.Target.Instance != 0 && player.MindControl.Target == target.Identity
+                ? player : null;
+        }
+
+        /// <summary>
+        /// <paramref name="attacker"/> gives back part of a mind-controlled <paramref name="target"/>'s own hit on it (reflect,
+        /// damage shield): retail shows it (capture 2026-12-05), though a teammate may not attack them.
+        /// </summary>
+        public static bool ReturnsMindControlledHit(Character attacker, Character target)
+            => !attacker.IsDead && target is Player { IsMindControlled: true } player && player.MindControl.Target.Instance != 0
+                && (target.ActionRestrictionFlags & ActionRestrictionFlags.CantBeAttacked) == 0
+                && player.MindControl.Target == attacker.Identity;
 
         static bool CanAttackNonPlayer(Character target) => target is not NpcCharacter npc || npc.Attackable;
 

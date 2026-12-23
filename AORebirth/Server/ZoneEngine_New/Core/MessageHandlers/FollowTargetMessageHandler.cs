@@ -52,6 +52,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (message.Identity.Instance != 0 && message.Identity.Instance != player.Identity.Instance)
                 return;
 
+            // EXPLOIT guard: mind control moves the body; a /follow (or its stop) would steer it off the teammate.
+            if (player.IsMindControlled)
+                return;
+
             if (message.Target is not { } request)
                 return;
 

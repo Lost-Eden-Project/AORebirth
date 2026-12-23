@@ -142,7 +142,7 @@ namespace ZoneEngine_New.Core.Inventory
                 }
             }
 
-            if (!CombatRules.CanAttack(user, chosen))
+            if (user.IsMindControlled || !CombatRules.CanAttack(user, chosen))
             {
                 failure = Failure.NotAttackable;
                 return false;
@@ -176,7 +176,7 @@ namespace ZoneEngine_New.Core.Inventory
                 return Failure.NoHostileTarget;
             if (NeedsFightingTarget(can) && !ReferenceEquals(user.TryResolveFightingTarget(), target))
                 return Failure.NoFightingTarget;
-            if (!CombatRules.CanAttack(user, target))
+            if (user.IsMindControlled || !CombatRules.CanAttack(user, target))
                 return Failure.NotAttackable;
             return null;
         }
