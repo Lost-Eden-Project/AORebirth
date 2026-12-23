@@ -2916,14 +2916,19 @@ namespace ZoneEngine_New.Core.Entities
         /// Applies hit-point damage. A hit with a damage type goes through <see cref="TakeOffShields"/> first. Returns
         /// true when this hit killed the character.
         /// </summary>
-        public virtual bool ApplyDamage(Character attacker, int damage, HitType hitType)
+        /// <param name="returnedHit">Reflect or shield damage sent back by <paramref name="attacker"/>.</param>
+        public virtual bool ApplyDamage(Character attacker, int damage, HitType hitType, bool returnedHit = false)
         {
             if (_deathNotified || damage <= 0 || IsEvading)
                 return false;
 
             // Same-character hits are item and status effects. Cross-character damage is an attack.
-            if (!ReferenceEquals(attacker, this) && !CombatRules.CanAttack(attacker, this))
+            bool returnedToControlled = returnedHit && CombatRules.ReturnsMindControlledHit(attacker, this);
+            if (!ReferenceEquals(attacker, this) && !returnedToControlled && !CombatRules.CanAttack(attacker, this))
                 return false;
+
+            // A hit struck under mind control belongs to whoever controls the striker: no credit for the player.
+            Player? controlled = returnedToControlled ? (Player)this : CombatRules.MindControlledStriker(attacker, this);
 
             damage -= AbsorbIntoNano(damage);
             if (damage <= 0)
@@ -2936,7 +2941,7 @@ namespace ZoneEngine_New.Core.Entities
             // an NPC that hates this one) is recorded too: it earns nothing, but it is part of the total, so a player who
             // only tagged the NPC gets only the share they dealt.
             Character credited = attacker is NpcCharacter { PetOwner: Player petOwner } ? petOwner : attacker;
-            if (hpRemoved > 0 && !ReferenceEquals(credited, this) && (credited.IsPlayer || !IsPlayer))
+            if (hpRemoved > 0 && controlled == null && !ReferenceEquals(credited, this) && (credited.IsPlayer || !IsPlayer))
                 _killRewards.Record(credited.Identity, hpRemoved, credited.IsPlayer);
 
             // The kill below names the attacker; the Health hook must not die first without one.
@@ -2956,7 +2961,7 @@ namespace ZoneEngine_New.Core.Entities
             if (newHealth > 0)
                 return false;
 
-            OnDeath(attacker);
+            OnDeath(controlled == null ? attacker : controlled.FindMindController());
             return true;
         }
 
@@ -3656,7 +3661,8 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// A running buff holds Mind Control (53232: the Control Leech's Warped Mind 288048-288050): the character's fight
-        /// stops as it lands (retail sends the player StopFight, capture 2026-12-05) and it attacks nobody while it runs.
+        /// stops as it lands (retail sends the player StopFight, capture 2026-12-05), and a player then fights the teammate
+        /// <see cref="MindControlDriver"/> picks, and nobody else, while it runs.
         /// Refreshed with <see cref="IsStunned"/>.
         /// </summary>
         public bool IsMindControlled { get; private set; }
@@ -3766,6 +3772,27 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>A running buff holds Pacify (e.g. 100429 Wandering Mind): no aggression, no hate.</summary>
         public bool IsPacified => HasBuffFunction(FunctionType.Pacify);
+
+        /// <summary>
+        /// The monster that cast the running Mind Control, while still on this playfield. Never a player: a nano restored at
+        /// login names its own holder as its source, and a kill under control is no PvP kill.
+        /// </summary>
+        internal NpcCharacter? FindMindController()
+        {
+            for (int i = 0; i < _buffs.Count; i++)
+            {
+                IReadOnlyList<ItemSpell> spells = _buffs[i].ModifierSpells;
+                for (int s = 0; s < spells.Count; s++)
+                {
+                    if (spells[s].Is(FunctionType.MindControl) && Playfield != null
+                        && Playfield.GetRequiredService<DynelRegistry>().TryGet(_buffs[i].Source, out Dynel? dynel)
+                        && dynel is NpcCharacter controller)
+                        return controller;
+                }
+            }
+
+            return null;
+        }
 
         /// <summary>
         /// A running buff holds <paramref name="function"/> (matching <paramref name="match"/>) whose own criteria pass on

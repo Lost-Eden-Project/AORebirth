@@ -81,7 +81,7 @@ namespace ZoneEngine_New.Core.Helpers
         public static void Apply(Character attacker, Character target, Returned returned)
         {
             if (returned.Total > 0 && !attacker.IsDead)
-                attacker.ApplyDamage(target, returned.Total, HitType.Normal);
+                attacker.ApplyDamage(target, returned.Total, HitType.Normal, returnedHit: true);
         }
 
         static int Normalized(Character character, CharacterStat stat) => StatCollection.Normalize(character.Stats.GetOrZero(stat));

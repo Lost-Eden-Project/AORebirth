@@ -529,7 +529,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 SubjectSlot = sourceSlot,
                 UsedObject = usedObject
             };
-            bool used = template.ExecuteSpells(EventType.OnUseItemOn, player, _inventoryRepository, _items, criteria);
+            bool used = player.MindControl.RunOwnOrder(
+                () => template.ExecuteSpells(EventType.OnUseItemOn, player, _inventoryRepository, _items, criteria));
             UsedObjectRows.EndIfUsedUp(criteria);
             if (used)
                 return true;
@@ -574,7 +575,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
             // Completing a step can hand out items, so the item is looked up again before its functions run.
             if (meets && player.Inventory.TryGetUseItem(sourceSlot, out Item current) && ReferenceEquals(current, item) && !item.Locked)
             {
-                used |= template.ExecuteSpells(
+                used |= player.MindControl.RunOwnOrder(() => template.ExecuteSpells(
                     EventType.OnUseItemOn,
                     character,
                     _inventoryRepository,
@@ -585,7 +586,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         Subject = item,
                         SubjectSlot = sourceSlot
                     },
-                    source: player);
+                    source: player));
             }
 
             if (!used && hasFunctions && !meets)

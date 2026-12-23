@@ -523,6 +523,11 @@ namespace ZoneEngine_New.Core.Inventory
                 // A hostile nano hit from someone else can break crowd control before its threat lands.
                 if (!ReferenceEquals(caster, target))
                 {
+                    // ApplyDamage would refuse it (a mind-controlled teammate's damage nano still ticking once the control
+                    // is over): it must not spend shields or break buffs either.
+                    if (caster is Player && target is Player && !CombatRules.CanAttack(caster, target))
+                        return true;
+
                     // A hostile nano hit (a nuke or a damage tick) gives a sneaking target away.
                     target.BreakSneak();
                     target.RollBuffBreaks(BuffBreakCause.SpellAttack, caster);

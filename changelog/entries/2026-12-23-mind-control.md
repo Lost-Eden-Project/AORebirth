@@ -1,0 +1,3 @@
+- Changed: A mind-controlled player now turns on their own team: they run at a teammate in sight, attack them and cast on them until the effect ends, and their pets join in. With no teammate in sight they stand idle. Your own orders, and orders to your pets, are ignored meanwhile.
+- Changed: Being killed by a mind-controlled teammate counts as a death to the monster, not to a player.
+- Fixed: Pets caught by a mind control effect no longer stop fighting the monster.

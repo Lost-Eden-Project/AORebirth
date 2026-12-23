@@ -42,6 +42,23 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (playfield == null)
                 return;
 
+            // The controls are Mind Control's: the player neither starts, moves nor ends the fight.
+            if (player.IsMindControlled)
+            {
+                ModuleHooks.ActionAttempted(player, PlayerActionKind.FightStart, 0, PlayerActionOutcome.Refused, ActionRefusal.State,
+                    target: message.Target, detail: "mind controlled");
+                player.Session?.Send(
+                    new CharacterActionMessage
+                    {
+                        Identity = player.Identity,
+                        Action = CharacterActionType.StartingAttackFailed,
+                        Target = Identity.None,
+                        Parameter1 = 0,
+                        Parameter2 = StartingAttackFailedParameter
+                    });
+                return;
+            }
+
             if (message.Target.Instance == 0)
             {
                 ClearAttack(player);

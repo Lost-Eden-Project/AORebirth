@@ -23,6 +23,10 @@ namespace ZoneEngine_New.Core.Helpers
             ArgumentNullException.ThrowIfNull(attacker);
             ArgumentNullException.ThrowIfNull(target);
 
+            // Not the player's doing: a mind-controlled player's attacks on a teammate never flag it for PvP.
+            if (attacker.IsMindControlled)
+                return;
+
             attacker.EndZoneInGrace();
 
             // Attacking anyone, or aiming a hostile nano at them, ends a PvP grace (Gamecode.dll 0x10069f8e, 0x10051a78).
@@ -38,6 +42,10 @@ namespace ZoneEngine_New.Core.Helpers
         {
             ArgumentNullException.ThrowIfNull(helper);
             ArgumentNullException.ThrowIfNull(target);
+
+            // The friendly side of a forced nano is not the player's doing either; its own item use still is.
+            if (helper.IsMindControlled && !helper.MindControl.OwnOrderRunning)
+                return;
 
             if (OtherPlayerSide(helper, target) is Player helped && CombatRules.IsPvpEnabled(helped))
                 Flag(helper);

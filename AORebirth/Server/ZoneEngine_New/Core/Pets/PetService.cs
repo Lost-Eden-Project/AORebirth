@@ -574,6 +574,11 @@ namespace ZoneEngine_New.Core.Pets
             if (owner.IsDead || !ReferenceEquals(owner.Playfield, _playfield))
                 return;
 
+            // A mind-controlled owner's pets fight for the controller too; only leaving them is still the owner's call.
+            if (owner.IsMindControlled
+                && command is not (PetCommandCode.Terminate or PetCommandCode.Free or PetCommandCode.Report))
+                return;
+
             NpcCharacter[] obeying = ResolveOwned(owner, petIdentities)
                 .Where(pet => towers == null || (PetTypes.Slot(pet.Pet!.Type) == PetTypes.TowerSlot) == towers.Value)
                 .ToArray();
@@ -846,6 +851,31 @@ namespace ZoneEngine_New.Core.Pets
             }
 
             return false;
+        }
+
+        /// <summary>A mind-controlled owner's fighting pets attack who the owner attacks (retail capture 2026-12-05).</summary>
+        internal void AttackForMindControl(Player owner, Identity target)
+        {
+            foreach (NpcCharacter pet in owner.OwnedPets.All)
+            {
+                if (pet.Pet is { } controller && !controller.IsOverEquipped && !IsHealPet(controller.Type)
+                    && !IsMezzPet(controller.Hash) && !PetTypes.NeverFights(controller.Type)
+                    && PetTypes.Slot(controller.Type) != PetTypes.TowerSlot && controller.AttackTarget != target)
+                    controller.Attack(target);
+            }
+        }
+
+        /// <summary>The control or its target is gone: pets sent at <paramref name="target"/> go back to what they did.</summary>
+        internal void EndMindControlAttack(Player owner, Identity target)
+        {
+            foreach (NpcCharacter pet in owner.OwnedPets.All)
+            {
+                if (pet.Pet is { } controller && controller.AttackTarget == target)
+                {
+                    controller.EndAttack();
+                    StandDown(pet);
+                }
+            }
         }
 
         Character? ResolveAttackTarget(Player owner, NpcCharacter pet)
