@@ -1,0 +1,1 @@
+- Changed: A mind-controlled healer now heals the monster controlling them, with Complete Healing first whenever it is ready. Have it on cooldown before the mind control lands and it cannot be used.

@@ -26,7 +26,8 @@ namespace ZoneEngine_New.Core.Entities
     /// (captures 2026-12-05 Control Leech and 2026-12-20 Father Time): StopFight, then an Attack on a teammate, whom it runs
     /// after (FollowTarget), hits with its weapons and casts its own hostile nanos on, about one every 5 s; its pets attack
     /// the same teammate. With no teammate in sight it stands idle until one is. Only the nano's end stops it, with a
-    /// StopFight.
+    /// StopFight. A healer heals the monster that controls it, Complete Healing first whenever it is ready (locking that line
+    /// beforehand is how raids play around it).
     /// <para>
     /// EXPLOIT guard: the server alone picks the target. <see cref="Helpers.CombatRules.CanAttack"/> lets a controlled
     /// player attack <see cref="Target"/> and nobody else, and the player's own attack, special, perk, cast, stop and pet
@@ -57,6 +58,10 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>The player's nanos a forced cast may use, read once per control (each read builds its template).</summary>
         readonly List<NanoSpell> _nanos = new();
+
+        /// <summary>Its direct heals another character can take: those that restore a share of max health, and the rest.</summary>
+        readonly List<NanoSpell> _percentHeals = new();
+        readonly List<NanoSpell> _heals = new();
 
         bool _running;
         bool _pathing;
@@ -116,6 +121,8 @@ namespace ZoneEngine_New.Core.Entities
             if (target == null)
             {
                 Release();
+                // It heals the monster with no teammate in sight too.
+                CastWhenDue(null, nowUtc);
                 if (nowUtc < _nextLookUtc)
                     return;
                 _nextLookUtc = nowUtc + LookInterval;
@@ -137,9 +144,21 @@ namespace ZoneEngine_New.Core.Entities
             _player.Playfield?.GetService<PetService>()?.AttackForMindControl(_player, Target);
 
             Approach(target, nowUtc);
+            CastWhenDue(target, nowUtc);
+        }
+
+        void CastWhenDue(Player? target, DateTime nowUtc)
+        {
             if (nowUtc >= _nextCastUtc)
                 _nextCastUtc = nowUtc + (TryCast(target, nowUtc) ? CastInterval : CastRetryInterval);
         }
+
+        /// <summary>
+        /// The one friendly cast at a monster a player ever has: the forced heal of whoever controls it, never the player's
+        /// own order (<see cref="NanoRuntime.FriendlyNanoTargetRefusal"/>).
+        /// </summary>
+        internal bool MayHeal(Character target)
+            => !OwnOrderRunning && ReferenceEquals(_player.FindMindController(), target) && !target.IsDead;
 
         /// <summary>The chosen teammate while still here, alive and a teammate. Lost sight does not lose it: it is chased.</summary>
         Player? ResolveTarget()
@@ -236,17 +255,64 @@ namespace ZoneEngine_New.Core.Entities
             NpcFollowTarget.AnnounceStop(_player, _player.Position);
         }
 
-        /// <summary>One of the player's own hostile nanos on the target, a random one that can be cast now.</summary>
-        bool TryCast(Player target, DateTime nowUtc)
+        /// <summary>
+        /// One of the player's own nanos: a heal of a share of max health on the hurt controller when one is ready, else one
+        /// at random of its other heals (on the controller) and hostile nanos (on the target).
+        /// </summary>
+        bool TryCast(Player? target, DateTime nowUtc)
         {
-            if (_nanos.Count == 0 || _player.IsCastingNano || _player.IsStunned || _player.IsInNanoRecharge(nowUtc)
-                || !_player.HasLineOfSightTo(target))
+            if (_player.IsCastingNano || _player.IsStunned || _player.IsInNanoRecharge(nowUtc))
                 return false;
 
-            int start = Random.Shared.Next(_nanos.Count);
-            for (int i = 0; i < _nanos.Count; i++)
+            Character? hurt = HurtController();
+            if (hurt != null && TryHeal(_percentHeals, hurt, nowUtc))
+                return true;
+
+            int heals = hurt == null ? 0 : _heals.Count;
+            int hostile = target != null && _player.HasLineOfSightTo(target) ? _nanos.Count : 0;
+            if (heals > 0 && Random.Shared.Next(heals + hostile) < heals)
+                return TryHeal(_heals, hurt!, nowUtc) || TryAttack(target, hostile, nowUtc);
+            return TryAttack(target, hostile, nowUtc) || (heals > 0 && TryHeal(_heals, hurt!, nowUtc));
+        }
+
+        /// <summary>The controlling monster while it is hurt and in sight.</summary>
+        Character? HurtController()
+        {
+            if ((_percentHeals.Count == 0 && _heals.Count == 0)
+                || _player.FindMindController() is not { IsDead: false, IsEvading: false } controller
+                || controller.Stats.GetOrZero(CharacterStat.Health) >= controller.Stats.GetOrZero(CharacterStat.MaxHealth)
+                || !_player.HasLineOfSightTo(controller))
+                return null;
+            return controller;
+        }
+
+        /// <summary>Stops the run for a heal that only standing still is missing for.</summary>
+        bool TryHeal(List<NanoSpell> heals, Character hurt, DateTime nowUtc)
+        {
+            int start = heals.Count == 0 ? 0 : Random.Shared.Next(heals.Count);
+            for (int i = 0; i < heals.Count; i++)
             {
-                NanoSpell spell = _nanos[(start + i) % _nanos.Count];
+                NanoSpell spell = heals[(start + i) % heals.Count];
+                if (!NanoRuntime.CanStartCast(_player, spell, hurt, nowUtc)
+                    || Math.Floor(_player.GetEdgeDistanceTo(hurt)) > NanoRuntime.NanoRange(_player, spell))
+                    continue;
+                StopRunning();
+                if (NanoRuntime.CanPlayerStartCast(_player, spell, hurt, nowUtc))
+                    return NanoRuntime.TryStartCast(_player, spell.Id, hurt.Identity, nowUtc) == NanoCastRefusal.None;
+            }
+
+            return false;
+        }
+
+        bool TryAttack(Player? target, int count, DateTime nowUtc)
+        {
+            if (target == null || count == 0)
+                return false;
+
+            int start = Random.Shared.Next(count);
+            for (int i = 0; i < count; i++)
+            {
+                NanoSpell spell = _nanos[(start + i) % count];
                 if (NanoRuntime.CanPlayerStartCast(_player, spell, target, nowUtc))
                     return NanoRuntime.TryStartCast(_player, spell.Id, target.Identity, nowUtc) == NanoCastRefusal.None;
             }
@@ -256,13 +322,46 @@ namespace ZoneEngine_New.Core.Entities
 
         void CollectNanos()
         {
-            _nanos.Clear();
+            ClearNanos();
             foreach (int nanoId in _player.UploadedNanoIds)
             {
-                if (NanoRuntime.TryGetSpell(_player, nanoId, out NanoSpell? spell)
-                    && spell!.IsHostile && !spell.IsSelfOnly && !BringsSomething(spell, ChildDepth))
+                if (!NanoRuntime.TryGetSpell(_player, nanoId, out NanoSpell? spell)
+                    || spell!.IsSelfOnly || BringsSomething(spell, ChildDepth))
+                    continue;
+                if (spell.IsHostile)
                     _nanos.Add(spell);
+                else if (!spell.IsBuff && IsDirectHeal(spell, out bool ofMaxHealth))
+                    (ofMaxHealth ? _percentHeals : _heals).Add(spell);
             }
+        }
+
+        void ClearNanos()
+        {
+            _nanos.Clear();
+            _percentHeals.Clear();
+            _heals.Clear();
+        }
+
+        /// <summary>
+        /// An OnUse Hit that raises its target's Health. Max 0 with a positive Min is a share of max health: Complete
+        /// Healing [27,100,0,0].
+        /// </summary>
+        static bool IsDirectHeal(NanoSpell spell, out bool ofMaxHealth)
+        {
+            ofMaxHealth = false;
+            if (!spell.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? functions))
+                return false;
+            foreach (ItemSpell hit in functions)
+            {
+                if (!hit.Is(FunctionType.Hit) || hit.Target != (int)ItemTarget.Target
+                    || !hit.TryReadInt(0, out int stat) || stat != (int)CharacterStat.Health
+                    || !hit.TryReadInt(1, out int least) || least <= 0)
+                    continue;
+                ofMaxHealth = hit.TryReadInt(2, out int most) && most == 0;
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -313,9 +412,9 @@ namespace ZoneEngine_New.Core.Entities
         void End()
         {
             _running = false;
-            _nanos.Clear();
-            // A nano still being cast at the teammate would only be refused as it lands.
-            if (Target.Instance != 0 && _player.PendingCast is { } cast && cast.Target == Target)
+            ClearNanos();
+            // A nano still being cast at the teammate or the monster would only be refused as it lands.
+            if (_player.PendingCast is { } cast && cast.Target != _player.Identity)
                 NanoRuntime.InterruptCast(_player);
             Release();
             _player.Motor.EndMindControl();

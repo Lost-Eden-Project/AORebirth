@@ -49,6 +49,8 @@ namespace ZoneEngine_New.Tests
     {
         const int WarpedMindId = 288050;
         const int DebuffId = 26344;
+        const int CompleteHealingId = 28650;
+        const int CompleteHealingStrain = 777;
 
         [TestMethod]
         public void ControlledPlayerStopsItsFightAndAttacksATeammate()
@@ -241,6 +243,117 @@ namespace ZoneEngine_New.Tests
                 "the player's own nano goes at the teammate");
         }
 
+        /// <summary>Live (raid report 2026-12-23): controlled healers heal the monster, mostly with Complete Healing.</summary>
+        [TestMethod]
+        [DataRow(2f)]
+        [DataRow(25f)]
+        public void AControlledHealerFullyHealsTheHurtMonster(float mateX)
+        {
+            using var world = new World();
+            (Player player, Player mate, NpcCharacter boss) = world.Raid(mateX);
+            player.UploadedNanoIds.Add(DebuffId);
+            player.UploadedNanoIds.Add(CompleteHealingId);
+            boss.Stats.Set(CharacterStat.Health, 300);
+            DateTime now = DateTime.UtcNow;
+            world.Control(player, boss, now);
+            player.MindControl.Tick(now);
+            player.Motor.Tick(0.01);
+
+            player.MindControl.Tick(now.AddSeconds(2));
+            Assert.AreEqual(boss.Identity, player.PendingCast?.Target, "Complete Healing comes first, even in the middle of a run");
+            NanoRuntime.Tick(player, now.AddSeconds(5));
+
+            Assert.AreEqual(1000, boss.Stats.Get(CharacterStat.Health));
+            Assert.AreEqual(1000, mate.Stats.Get(CharacterStat.Health));
+        }
+
+        [TestMethod]
+        public void TheMonsterIsNotHealedWhenUnhurtOrWhenTheHealLineIsLocked()
+        {
+            using var world = new World();
+            (Player player, _, NpcCharacter boss) = world.Raid(mateX: 2);
+            player.UploadedNanoIds.Add(CompleteHealingId);
+            DateTime now = DateTime.UtcNow;
+            world.Control(player, boss, now);
+            player.MindControl.Tick(now);
+            player.Motor.Tick(0.01);
+            player.MindControl.Tick(now.AddSeconds(2));
+            Assert.IsNull(player.PendingCast, "nothing to heal");
+
+            boss.Stats.Set(CharacterStat.Health, 300);
+            player.LockNanoLine(CompleteHealingStrain, 60, now);
+            player.MindControl.Tick(now.AddSeconds(4));
+            Assert.IsNull(player.PendingCast, "a healer who locked the line beforehand spares the raid");
+        }
+
+        [TestMethod]
+        public void AHealStillBeingCastEndsWithTheControl()
+        {
+            using var world = new World();
+            (Player player, _, NpcCharacter boss) = world.Raid(mateX: 2);
+            player.UploadedNanoIds.Add(CompleteHealingId);
+            boss.Stats.Set(CharacterStat.Health, 300);
+            DateTime now = DateTime.UtcNow;
+            world.Control(player, boss, now);
+            player.MindControl.Tick(now);
+            player.Motor.Tick(0.01);
+            player.MindControl.Tick(now.AddSeconds(9));
+            Assert.IsNotNull(player.PendingCast);
+
+            Assert.IsTrue(NanoRuntime.TryStripNano(player, WarpedMindId));
+            player.MindControl.Tick(now.AddSeconds(9.5));
+            NanoRuntime.Tick(player, now.AddSeconds(12));
+            Assert.AreEqual(300, boss.Stats.Get(CharacterStat.Health));
+        }
+
+        /// <summary>The real Complete Healing 28650, its requirements met, does it as well as the synthetic one above.</summary>
+        [TestMethod]
+        public void TheRealCompleteHealingHealsTheMonster()
+        {
+            var catalog = new ItemTemplateCatalog(new GameDataStore(new StubLogger()), new StubLogger());
+            if (!catalog.TryGet(CompleteHealingId, out ItemTemplate real))
+                Assert.Inconclusive("The runtime items.dat lacks " + CompleteHealingId + ".");
+
+            using var world = new World(real);
+            (Player player, _, NpcCharacter boss) = world.Raid(mateX: 2);
+            foreach (CharacterStat stat in new[] { CharacterStat.MaxNanoEnergy, CharacterStat.CurrentNano,
+                CharacterStat.BiologicalMetamorphosis, CharacterStat.MaterialMetamorphosis, CharacterStat.MaterialCreation,
+                CharacterStat.PsychologicalModification, CharacterStat.SensoryImprovement, CharacterStat.SpaceTime })
+                player.Stats.Set(stat, 9000);
+            player.Stats.Set(CharacterStat.Profession, (int)Profession.Doctor);
+            player.Stats.Set(CharacterStat.VisualProfession, (int)Profession.Doctor);
+            player.UploadedNanoIds.Add(CompleteHealingId);
+            boss.Stats.Set(CharacterStat.Health, 300);
+            DateTime now = DateTime.UtcNow;
+            world.Control(player, boss, now);
+            player.MindControl.Tick(now);
+            player.Motor.Tick(0.01);
+            player.MindControl.Tick(now.AddSeconds(2));
+            if (player.PendingCast != null)
+                NanoRuntime.Tick(player, now.AddSeconds(9.5));
+            Assert.AreEqual(1000, boss.Stats.Get(CharacterStat.Health));
+        }
+
+        /// <summary>EXPLOIT: only the forced heal, and only of the controller: a player may never heal a monster by choice.</summary>
+        [TestMethod]
+        public void NobodyMayChooseToHealAMonster()
+        {
+            using var world = new World();
+            (Player player, Player mate, NpcCharacter boss) = world.Raid(mateX: 2);
+            NpcCharacter other = world.Monster(1002, x: 4);
+            world.Control(player, boss);
+            player.MindControl.Tick(DateTime.UtcNow);
+
+            Assert.AreEqual(NanoCastRefusal.None, NanoRuntime.FriendlyNanoTargetRefusal(player, boss));
+            Assert.AreEqual(NanoCastRefusal.FriendlyOnNpc, NanoRuntime.FriendlyNanoTargetRefusal(player, other));
+            Assert.AreEqual(NanoCastRefusal.FriendlyOnNpc, NanoRuntime.FriendlyNanoTargetRefusal(mate, boss));
+            player.MindControl.RunOwnOrder(() =>
+            {
+                Assert.AreEqual(NanoCastRefusal.FriendlyOnNpc, NanoRuntime.FriendlyNanoTargetRefusal(player, boss));
+                return true;
+            });
+        }
+
         /// <summary>EXPLOIT: /follow would let the player run its body away from the teammate it is made to attack.</summary>
         [TestMethod]
         public void AFollowNeitherSteersNorOutlivesTheControl()
@@ -338,7 +451,36 @@ namespace ZoneEngine_New.Tests
         static StubItemBuilder Catalog()
             => new StubItemBuilder()
                 .Add(Nano(WarpedMindId, "Warped Mind", FunctionType.MindControl, attackDelay: 0))
+                .Add(CompleteHealing())
                 .Add(Nano(DebuffId, "Ranged Special Attacks Incompetence", FunctionType.Modify, attackDelay: 200));
+
+        static ItemTemplate CompleteHealing()
+            => new()
+            {
+                Id = CompleteHealingId,
+                Name = "Complete Healing",
+                Quality = 1,
+                Stats = new Dictionary<CharacterStat, int>
+                {
+                    [CharacterStat.AttackRange] = 30,
+                    [CharacterStat.AttackDelay] = 200,
+                    [CharacterStat.MetaType] = CompleteHealingStrain,
+                },
+                SpellList = new Dictionary<EventType, List<ItemSpell>>
+                {
+                    [EventType.OnUse] =
+                    [
+                        new ItemSpell
+                        {
+                            FunctionType = (int)FunctionType.Hit,
+                            Target = (int)ItemTarget.Target,
+                            TickCount = 1,
+                            Arguments = new List<object> { (int)CharacterStat.Health, 100, 0, 0 },
+                            Requirements = new List<ItemRequirement>(),
+                        },
+                    ],
+                },
+            };
 
         static ItemTemplate Nano(int id, string name, FunctionType function, int attackDelay)
             => new()
@@ -385,7 +527,7 @@ namespace ZoneEngine_New.Tests
             readonly ServiceProvider _services;
             readonly Playfield _playfield;
 
-            internal World()
+            internal World(ItemTemplate? real = null)
             {
                 Directory.CreateDirectory(_root);
                 _playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
@@ -398,7 +540,7 @@ namespace ZoneEngine_New.Tests
                     .AddSingleton(Pets)
                     .AddSingleton(new WorldSimulationAccess())
                     .AddSingleton<IGameData>(gameData)
-                    .AddSingleton<IItemBuilder>(Catalog())
+                    .AddSingleton<IItemBuilder>(real == null ? Catalog() : Catalog().Add(real))
                     .AddSingleton<IItemTemplateCatalog>(new StubCatalog())
                     .AddSingleton<IInventoryRepository>(new NullInventory())
                     .AddSingleton(MoveService())
