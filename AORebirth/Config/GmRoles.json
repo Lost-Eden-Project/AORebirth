@@ -8,6 +8,9 @@
   // inherits: other roles whose permissions and gmLevel this one includes.
   // "everyone" applies to every account, with no account_gm_roles row.
   //
+  // Once roles have been edited on a running server, the edited copy is used instead of this file; the engines log which file
+  // they read (docs/architecture/ZONE_MODULE_API.md, "GM roles").
+  //
   // A role is only granted or revoked by someone holding every permission it gives and at least its gmLevel.
   // The 20261203_account_gm_roles migration seeds gamemaster (login.GM 1-99), senior_gm (100-999) and admin (1000+).
   "schemaVersion": 1,

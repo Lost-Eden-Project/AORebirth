@@ -267,7 +267,7 @@ namespace ZoneEngine_New.Core.Commands
         private readonly Dictionary<string, string> _moduleOwners = new(StringComparer.OrdinalIgnoreCase);
         private readonly object _rebindSync = new();
         private readonly ZoneEngine_New.Core.Logging.IZoneLogger? _logger;
-        private readonly StaffRoleCatalog? _roles;
+        private readonly StaffRoleSource? _roles;
 
         /// <summary>Calls waiting for their issuer's typed code (<see cref="IGmConfirmedCommand"/>).</summary>
         internal GmCommandConfirmation Confirmation { get; } = new();
@@ -276,7 +276,7 @@ namespace ZoneEngine_New.Core.Commands
             IEnumerable<IGmCommand> commands,
             ZoneEngine_New.Core.Modules.ZoneModuleHost? modules = null,
             ZoneEngine_New.Core.Logging.IZoneLogger? logger = null,
-            StaffRoleCatalog? roles = null)
+            StaffRoleSource? roles = null)
         {
             ArgumentNullException.ThrowIfNull(commands);
             _logger = logger;
@@ -307,15 +307,26 @@ namespace ZoneEngine_New.Core.Commands
         /// <summary>The permission that runs <paramref name="command"/>: <c>command.name</c>.</summary>
         public static string PermissionOf(IGmCommand command) => StaffPermission.ForCommand(command.Name);
 
+        /// <summary>Every command registered now, by name, and the id of the module that added it (null for a built-in).</summary>
+        public IReadOnlyList<(IGmCommand Command, string? ModuleId)> Registered()
+        {
+            lock (_rebindSync)
+                return Volatile.Read(ref _commands).Values
+                    .OrderBy(command => command.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(command => (command, _moduleOwners.GetValueOrDefault(command.Name)))
+                    .ToArray();
+        }
+
         /// <summary>A command no role grants cannot be run by anyone; say so at startup rather than leave it a mystery.</summary>
         void WarnUngranted(IEnumerable<string> names)
         {
             if (_roles == null || _logger == null)
                 return;
+            StaffRoleCatalog catalog = _roles.Catalog;
             foreach (string name in names)
             {
                 string permission = StaffPermission.ForCommand(name);
-                if (!_roles.Roles.Values.Any(role => role.EffectivePermissions.Any(granted => StaffPermission.Covers(granted, permission))))
+                if (!catalog.Roles.Values.Any(role => role.EffectivePermissions.Any(granted => StaffPermission.Covers(granted, permission))))
                     _logger.Warn("No role in " + StaffRoleCatalog.ConfigFileName + " grants " + permission + "; nobody can run ." + name + ".");
             }
         }

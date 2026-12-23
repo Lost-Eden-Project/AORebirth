@@ -39,6 +39,7 @@ namespace ZoneEngine_New.Core.Modules
         private readonly ModuleMessageHandlers _messageHandlers;
         private readonly ModuleReloadables _reloadables;
         private readonly string? _databaseConnection;
+        private readonly ModuleStaffRoles _staffRoles;
         private Dictionary<string, List<string>> _capabilities = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<(string ModuleId, ModuleGmCommand Command)> _gmCommands = new();
         private readonly HashSet<string> _required = new(StringComparer.OrdinalIgnoreCase);
@@ -53,8 +54,9 @@ namespace ZoneEngine_New.Core.Modules
         private ZoneModuleHost(IZoneLogger logger, IKnubotScripts knubot, IZoneGameData gameData,
             Func<Playfield.PlayfieldManager> playfields, Func<ZoneEngine_New.Core.Accounts.AccountSanctionService>? accounts,
             string? gameDataRoot, Func<ZoneEngine_New.Core.Lifecycle.ShutdownScheduler>? shutdown,
-            ModuleReloadables reloadables, string? databaseConnection)
+            ModuleReloadables reloadables, string? databaseConnection, ModuleStaffRoles staffRoles)
         {
+            _staffRoles = staffRoles;
             _logger = logger;
             _playfields = playfields;
             _knubot = knubot;
@@ -105,7 +107,9 @@ namespace ZoneEngine_New.Core.Modules
             Func<ZoneEngine_New.Core.Accounts.AccountSanctionService>? accounts = null,
             Func<ZoneEngine_New.Core.Lifecycle.ShutdownScheduler>? shutdown = null,
             ModuleReloadables? reloadables = null,
-            string? databaseConnection = null)
+            string? databaseConnection = null,
+            Func<ZoneEngine_New.Core.Accounts.AccountRoleService>? roles = null,
+            Func<ZoneEngine_New.Core.Commands.GmCommandDispatcher>? commands = null)
         {
             ArgumentNullException.ThrowIfNull(logger);
             ArgumentNullException.ThrowIfNull(knubot);
@@ -113,7 +117,8 @@ namespace ZoneEngine_New.Core.Modules
             reloadables ??= new ModuleReloadables();
             var host = new ZoneModuleHost(logger, new ModuleKnubotScripts(knubot),
                 new ModuleGameData(gameData ?? (() => new ZoneEngine_New.Core.GameData.GameDataReloadRegistry([], reloadables))),
-                playfields, accounts, gameDataRoot, shutdown, reloadables, databaseConnection);
+                playfields, accounts, gameDataRoot, shutdown, reloadables, databaseConnection,
+                new ModuleStaffRoles(roles, commands));
             string? settingsPath = ModulesSettings.ResolvePath(gameDataRoot);
             if (settingsPath == null)
             {
@@ -466,7 +471,7 @@ namespace ZoneEngine_New.Core.Modules
                 ModuleCapabilities.ReadSessions, ModuleCapabilities.ObserveActions, ModuleCapabilities.ObserveVisibility,
                 ModuleCapabilities.ObserveChat, ModuleCapabilities.ReadChatText, ModuleCapabilities.ReadSanctions,
                 ModuleCapabilities.RollMissions, ModuleCapabilities.HandleMessages, ModuleCapabilities.SendRawMessages,
-                ModuleCapabilities.Database
+                ModuleCapabilities.Database, ModuleCapabilities.ReadGmRoles, ModuleCapabilities.ManageGmRoles
             });
             known.UnionWith(operations);
             var capabilities = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -499,6 +504,12 @@ namespace ZoneEngine_New.Core.Modules
                 throw new ArgumentException("A GM command name is 1-32 letters, digits, '-' or '_', without the dot: '" + name + "'.");
             if (command.RequiredGmLevel < 0)
                 throw new ArgumentException("RequiredGmLevel cannot be negative for ." + name + ".");
+            foreach (string permission in (command.Permissions ?? throw new ArgumentException("Permissions cannot be null for ." + name + ".")).Keys)
+            {
+                if (!AORebirth.Core.Security.StaffPermission.IsValid(permission, allowPattern: false))
+                    throw new ArgumentException("." + name + " declares '" + permission + "', which is not lower-case words joined by dots.");
+            }
+
             (string ModuleId, ModuleGmCommand Command) owner = _gmCommands.FirstOrDefault(x =>
                 string.Equals(x.Command.Name, name, StringComparison.OrdinalIgnoreCase));
             if (owner.Command != null)
@@ -631,7 +642,10 @@ namespace ZoneEngine_New.Core.Modules
                 Actions = new GatedActions(host._actions, gate);
                 GameData = new GatedGameData(host._gameData, gate);
                 Database = new ModuleDatabase(moduleId, gate, host._databaseConnection);
+                StaffRoles = new GatedStaffRoles(host._staffRoles, gate);
             }
+
+            public AORebirth.Modules.Staff.IStaffRoles StaffRoles { get; }
 
             public AORebirth.Modules.Data.IModuleDatabase Database { get; }
 

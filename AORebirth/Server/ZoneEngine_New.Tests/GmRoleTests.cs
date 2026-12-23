@@ -322,6 +322,7 @@ namespace ZoneEngine_New.Tests
             var aliceSession = new AccountSession("alice");
             bob.Session = bobSession;
             alice.Session = aliceSession;
+            alice.Access = Roles.Resolve([]);
             var repository = new RoleRecorder();
             var service = new AccountRoleService(repository, Roles, new Lazy<PlayfieldManager>(() => PlayfieldManagerWith(bob, alice)),
                 new StubLogger());
@@ -377,6 +378,257 @@ namespace ZoneEngine_New.Tests
             Assert.IsNotNull(player2);
             Assert.AreEqual(0, player2.Character.GmLevel);
             Assert.IsFalse(player2.Character.Access.Has("command.probe"));
+        }
+
+        const string ProbeRoles = """{ "schemaVersion": 1, "roles": { "tester": { "description": "Tests.", "gmLevel": 1, "permissions": [ PERMISSIONS ] } } }""";
+
+        static string WithPermissions(string permissions) => ProbeRoles.Replace("PERMISSIONS", permissions);
+
+        [TestMethod]
+        public void ReplacedDefinitionsReachTheCharacterInPlayAtOnce()
+        {
+            using var files = new RoleFiles(WithPermissions("\"command.probe\""));
+            using var world = new GmWorld();
+            var probe = new Probe("probe");
+            var other = new Probe("other");
+            StaffRoleSource roles = files.Open();
+            var dispatcher = new GmCommandDispatcher([probe, other], roles: roles);
+            Player bob = world.Player(1, "Bob");
+            Player alice = world.Player(2, "Alice");
+            var bobSession = new AccountSession("bob");
+            var aliceSession = new AccountSession("alice");
+            bob.Session = bobSession;
+            alice.Session = aliceSession;
+            bob.Access = roles.Catalog.Resolve(["tester"]);
+            alice.Access = roles.Catalog.Resolve([]);
+            var repository = new RoleRecorder();
+            repository.Grant("bob", "tester", "test");
+            PlayfieldManager manager = PlayfieldManagerWith(bob, alice);
+            using var service = new AccountRoleService(repository, roles, new Lazy<PlayfieldManager>(() => manager), new StubLogger());
+
+            // Same role, same GM level, other permissions: the added one works and the one taken away stops.
+            RoleDefinitionsResult result = Replace(world, service, WithPermissions("\"command.other\""), null, manager);
+            Assert.AreEqual(StaffRoleReplaceOutcome.Replaced, result.Outcome, result.Reason);
+            Assert.AreEqual((2, 1), (result.Characters, result.Changed));
+            dispatcher.TryExecute(bobSession, bob, "probe", []);
+            dispatcher.TryExecute(bobSession, bob, "other", []);
+            Assert.AreEqual(0, probe.Runs, "EXPLOIT: a permission taken from the role still worked.");
+            Assert.AreEqual(1, other.Runs);
+            Assert.AreEqual(0, aliceSession.Texts, "A player without a role is told nothing.");
+            Assert.AreEqual(0, repository.ReadsOf);
+
+            // A role that is gone from the definitions gives nothing, and works again when it is back.
+            Replace(world, service, """{ "schemaVersion": 1, "roles": {} }""", null, manager);
+            Assert.AreEqual(0, bob.Access.Permissions.Count);
+            Assert.AreEqual(0, bob.Stats.GetOrZero(CharacterStat.GmLevel));
+            Replace(world, service, WithPermissions("\"command.probe\""), null, manager);
+            Assert.IsTrue(bob.Access.Has("command.probe"));
+        }
+
+        [TestMethod]
+        public void RefusedDefinitionsChangeNothingAndSayWhy()
+        {
+            string before = WithPermissions("\"command.probe\"");
+            using var files = new RoleFiles(before);
+            using var world = new GmWorld();
+            StaffRoleSource roles = files.Open();
+            using var service = new AccountRoleService(new RoleRecorder(), roles, new Lazy<PlayfieldManager>(EmptyPlayfieldManager), new StubLogger());
+            string version = service.Definitions.Version;
+
+            foreach (string bad in new[] { "", "{", """{ "schemaVersion": 2, "roles": {} }""", WithPermissions("\"Not Valid\""),
+                """{ "schemaVersion": 1, "roles": { "a": { "inherits": [ "missing" ] } } }""", """{ "schemaVersion": 1, "surprise": 1 }""" })
+            {
+                RoleDefinitionsResult result = Replace(world, service, bad, null);
+                Assert.AreEqual(StaffRoleReplaceOutcome.Rejected, result.Outcome, bad);
+                Assert.AreNotEqual(string.Empty, result.Reason);
+                Assert.AreEqual(version, result.Version);
+            }
+
+            Assert.IsFalse(File.Exists(files.Edited));
+
+            Assert.AreEqual(StaffRoleReplaceOutcome.Replaced, Replace(world, service, WithPermissions("\"a.b\""), version).Outcome);
+            RoleDefinitionsResult stale = Replace(world, service, WithPermissions("\"a.c\""), version);
+            Assert.AreEqual(StaffRoleReplaceOutcome.Stale, stale.Outcome, "Edited from a version that is no longer in force.");
+            Assert.AreEqual(service.Definitions.Version, stale.Version);
+            Assert.IsTrue(service.Catalog.Resolve(["tester"]).Has("a.b"));
+
+            using (new FileStream(files.Edited + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                Assert.AreEqual(StaffRoleReplaceOutcome.Busy, Replace(world, service, WithPermissions("\"a.c\""), null).Outcome);
+            Assert.AreEqual(1, Directory.GetFiles(Path.GetDirectoryName(files.Edited)!, "*.json*").Count(x => !x.EndsWith(".lock")),
+                "No half-written file is left behind.");
+        }
+
+        [TestMethod]
+        public void SavedDefinitionsOutliveARestartAndANewBuild()
+        {
+            using var files = new RoleFiles(WithPermissions("\"shipped.old\""));
+            StaffRoleSource first = files.Open();
+            Assert.AreEqual(files.Shipped, first.Current.Path, "Nothing saved yet: the build's definitions.");
+            Assert.AreEqual(StaffRoleReplaceOutcome.Replaced,
+                first.TryReplace(WithPermissions("\"saved.one\""), first.Current.Version, out string reason), reason);
+
+            // The next build ships other definitions; its engine and the login console still use the saved ones.
+            File.WriteAllText(files.Shipped, WithPermissions("\"shipped.new\""));
+            StaffRoleSource restarted = files.Open();
+            Assert.AreEqual(first.Current.Version, restarted.Current.Version);
+            Assert.IsTrue(restarted.Catalog.Resolve(["tester"]).Has("saved.one"));
+            Assert.IsFalse(restarted.Catalog.Resolve(["tester"]).Has("shipped.new"));
+
+            string? configured = Environment.GetEnvironmentVariable(StaffRoleSource.PathVariable);
+            try
+            {
+                Environment.SetEnvironmentVariable(StaffRoleSource.PathVariable, files.Edited);
+                Assert.AreEqual(files.Edited, StaffRoleCatalog.ResolvePath(Path.GetTempPath()));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(StaffRoleSource.PathVariable, configured);
+            }
+
+            // EXPLOIT guard: losing the saved file while running does not give back what staff took away.
+            File.Delete(files.Edited);
+            Assert.IsFalse(restarted.Reload(out _));
+            Assert.IsTrue(restarted.Catalog.Resolve(["tester"]).Has("saved.one"));
+        }
+
+        [TestMethod]
+        public void AnotherZoneInstanceTakesUpWhatThisOneSaved()
+        {
+            using var files = new RoleFiles(WithPermissions("\"command.probe\""));
+            using var world = new GmWorld();
+            StaffRoleSource here = files.Open();
+            StaffRoleSource there = files.Open();
+            Player bob = world.Player(1, "Bob");
+            bob.Session = new AccountSession("bob");
+            bob.Access = there.Catalog.Resolve(["tester"]);
+            using var service = new AccountRoleService(new RoleRecorder(), there,
+                new Lazy<PlayfieldManager>(() => PlayfieldManagerWith(bob)), new StubLogger());
+            StaffAccess old = bob.Access;
+
+            Assert.AreEqual(StaffRoleReplaceOutcome.Replaced, here.TryReplace(WithPermissions("\"command.other\""), null, out _));
+            using (world.EnterTick())
+                service.Sweep();
+            Assert.AreEqual(here.Current.Version, there.Current.Version);
+            Assert.IsFalse(bob.Access.Has("command.probe"));
+            Assert.IsTrue(bob.Access.Has("command.other"));
+
+            // EXPLOIT guard: a character that was zoning in with the old definitions does not keep them.
+            bob.Access = old;
+            using (world.EnterTick())
+                service.Sweep();
+            Assert.IsFalse(bob.Access.Has("command.probe"));
+
+            // A broken file, however it got there, leaves the roles as they are.
+            File.WriteAllText(files.Edited, "{ broken");
+            using (world.EnterTick())
+                service.Sweep();
+            Assert.IsTrue(bob.Access.Has("command.other"));
+        }
+
+        [TestMethod]
+        public async System.Threading.Tasks.Task AModuleReadsReplacesAndListsTheGmRoles()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "gm-roles-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string shipped = Path.Combine(root, "shipped.json");
+                File.WriteAllText(shipped, """{ "schemaVersion": 1, /* comment */ "roles": { "tester": { "description": "Tests <b>.", "gmLevel": 2, "permissions": [ "command.spawn" ] }, "lead": { "inherits": [ "tester" ] } } }""");
+                var source = StaffRoleSource.Open(shipped, Path.Combine(root, "saved", "GmRoles.json"));
+                using var service = new AccountRoleService(new RoleRecorder(), source,
+                    new Lazy<PlayfieldManager>(EmptyPlayfieldManager), new StubLogger());
+                var host = ZoneEngine_New.Core.Modules.ZoneModuleHost.Load(root, new StubLogger(),
+                    () => throw new NotSupportedException(), EmptyPlayfieldManager);
+                void Register(AORebirth.Modules.Commands.ModuleGmCommand command)
+                {
+                    // What a module's Initialize does through its context.
+                    Type type = typeof(ZoneEngine_New.Core.Modules.ZoneModuleHost);
+                    type.GetField("_initializing", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, "Example");
+                    type.GetMethod("RegisterGmCommand", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(host, ["Example", command]);
+                }
+
+                Register(new AORebirth.Modules.Commands.ModuleGmCommand
+                {
+                    Name = "hello", Summary = "Says hello.", Execute = _ => { },
+                    Permissions = new Dictionary<string, string> { ["example.reset"] = "Reset it." }
+                });
+                Assert.ThrowsExactly<TargetInvocationException>(() => Register(new AORebirth.Modules.Commands.ModuleGmCommand
+                {
+                    Name = "bad", Execute = _ => { }, Permissions = new Dictionary<string, string> { ["*"] = "Everything." }
+                }));
+                var dispatcher = new GmCommandDispatcher([new Probe("spawn")], host, new StubLogger());
+                AORebirth.Modules.Staff.IStaffRoles roles = new ZoneEngine_New.Core.Modules.ModuleStaffRoles(() => service, () => dispatcher);
+
+                AORebirth.Modules.Staff.StaffRoleDocument read = roles.Read();
+                StaffRoleCatalog parsed = StaffRoleCatalog.Parse(read.Json, "read");
+                Assert.AreEqual(2, parsed.Resolve(["lead"]).GmLevel);
+                Assert.AreEqual("Tests <b>.", parsed.Roles["tester"].Description);
+
+                AORebirth.Modules.Staff.StaffRoleReplaceResult replaced =
+                    await roles.Replace("""{ "schemaVersion": 1, "roles": { "tester": { "permissions": [ "command.hello" ] } } }""", read.Version, "staff");
+                Assert.AreEqual(AORebirth.Modules.Staff.StaffRoleOutcome.Replaced, replaced.Outcome, replaced.Reason);
+                Assert.AreNotEqual(read.Version, replaced.Version);
+                Assert.AreEqual(replaced.Version, roles.Read().Version);
+                Assert.AreEqual(AORebirth.Modules.Staff.StaffRoleOutcome.Stale, (await roles.Replace(read.Json, read.Version, "staff")).Outcome);
+                AORebirth.Modules.Staff.StaffRoleReplaceResult rejected = await roles.Replace("nonsense", null, "staff");
+                Assert.AreEqual(AORebirth.Modules.Staff.StaffRoleOutcome.Rejected, rejected.Outcome);
+                Assert.AreNotEqual(string.Empty, rejected.Reason);
+
+                CollectionAssert.AreEqual(new[] { ("hello", "Says hello.", (string?)"Example"), ("spawn", "A probe.", null) },
+                    roles.Commands().Select(x => (x.Name, x.Description, x.Module)).ToArray());
+                Assert.AreEqual("Example", roles.Actions().Single(x => x.Permission == "example.reset").Module);
+                Assert.IsNull(roles.Actions().Single(x => x.Permission == "account.ban").Module);
+                Assert.AreEqual(0, (await roles.Refresh("nobody")).Characters);
+
+                var gated = new ZoneEngine_New.Core.Modules.GatedStaffRoles(roles, new ZoneEngine_New.Core.Modules.CapabilityGate("Example", [AORebirth.Modules.World.ModuleCapabilities.ReadGmRoles], new StubLogger()));
+                Assert.AreEqual(replaced.Version, gated.Read().Version);
+                await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => gated.Replace(read.Json, null, "staff"));
+                await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => gated.Refresh(null));
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void EveryPermissionThatIsNotACommandIsListed()
+        {
+            string[] engine = typeof(StaffPermission).GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Where(field => field.IsLiteral && field.Name is not (nameof(StaffPermission.All) or nameof(StaffPermission.CommandPrefix)))
+                .Select(field => (string)field.GetRawConstantValue()!)
+                .Append(OnlineCommand.PlayfieldPermission)
+                .OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            CollectionAssert.AreEqual(engine,
+                ZoneEngine_New.Core.Modules.ModuleStaffRoles.EngineActions.Select(x => x.Permission).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        }
+
+        /// <summary>Replaces the definitions as a module does, off the tick, then runs the tick it queued work for.</summary>
+        static RoleDefinitionsResult Replace(GmWorld world, AccountRoleService service, string json, string? expected, PlayfieldManager? manager = null)
+        {
+            RoleDefinitionsResult result = service.ReplaceDefinitions(json, expected, "test").Result;
+            world.Tick(manager ?? EmptyPlayfieldManager());
+            return result;
+        }
+
+        /// <summary>A build's GmRoles.json and the place edited ones are saved, in a folder of their own.</summary>
+        sealed class RoleFiles : IDisposable
+        {
+            readonly string _root = Path.Combine(Path.GetTempPath(), "gm-roles-" + Guid.NewGuid().ToString("N"));
+
+            public RoleFiles(string shipped)
+            {
+                Directory.CreateDirectory(_root);
+                File.WriteAllText(Shipped, shipped);
+            }
+
+            public string Shipped => Path.Combine(_root, "shipped.json");
+
+            public string Edited => Path.Combine(_root, "saved", StaffRoleCatalog.ConfigFileName);
+
+            public StaffRoleSource Open() => StaffRoleSource.Open(Shipped, Edited);
+
+            public void Dispose() => Directory.Delete(_root, recursive: true);
         }
 
         static void Refused(AccountRoleService service, StaffAccess grantor, string role, string reason, bool grant = true)
@@ -499,7 +751,22 @@ namespace ZoneEngine_New.Tests
                     .AddSingleton(_registry)
                     .AddSingleton(new PlayfieldLocality(1, null))
                     .BuildServiceProvider();
-                typeof(Playfield).GetField("_serviceProvider", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_playfield, _services);
+                Set("_serviceProvider", _services);
+                Set("_inbound", new PlayfieldInboundQueue());
+                Set("_lifecycleSync", Activator.CreateInstance(FieldOf("_lifecycleSync").FieldType)!);
+                Set("_tickSync", new Lock());
+            }
+
+            static FieldInfo FieldOf(string name) => typeof(Playfield).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            void Set(string name, object value) => FieldOf(name).SetValue(_playfield, value);
+
+            /// <summary>One tick's worth of the work queued for the playfield, for the players <paramref name="manager"/> knows.</summary>
+            public void Tick(PlayfieldManager manager)
+            {
+                Set("_playfieldManager", manager);
+                using (EnterTick())
+                    ((PlayfieldInboundQueue)FieldOf("_inbound").GetValue(_playfield)!).Drain(null!, null!, _playfield);
             }
 
             public Player Player(int id, string name)
