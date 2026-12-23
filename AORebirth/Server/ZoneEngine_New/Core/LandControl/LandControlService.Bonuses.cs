@@ -167,6 +167,11 @@ namespace ZoneEngine_New.Core.LandControl
         /// </summary>
         public void ClientEntered(Player player)
         {
+            // Only a playfield with towers works these out, so what towers gave or denied where the player was ends here;
+            // the next tower tick sets them again when there are towers near.
+            player.SetLandControlVicinity([]);
+            player.SetLandControlHostile([]);
+            player.TowerPulses = TowerPulse.None;
             if (!Enabled)
                 return;
             ResetSentContracts(player);

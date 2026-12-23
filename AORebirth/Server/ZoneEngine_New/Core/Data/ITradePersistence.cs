@@ -14,7 +14,11 @@ namespace ZoneEngine_New.Core.Data
     /// (a VP shop's Victory Points) committed with the cash; 0 when none.
     /// </summary>
     public sealed record TradeCharacterWrite(int CharacterId, int Cash, IReadOnlyList<int> UploadedNanoIds,
-        int CurrencyStat = 0, int CurrencyValue = 0);
+        int CurrencyStat = 0, int CurrencyValue = 0)
+    {
+        /// <summary>Base stats changed before the trade and not stored yet; never the credits or the currency above.</summary>
+        public IReadOnlyList<StatRecord> Stats { get; init; } = [];
+    }
 
     public sealed record TradePersistenceBatch(
         IReadOnlyList<ItemInstanceRecord> Inserts,

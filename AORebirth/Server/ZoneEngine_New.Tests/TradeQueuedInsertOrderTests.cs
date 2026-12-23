@@ -1100,6 +1100,188 @@ public sealed class TradeQueuedInsertOrderTests
         Assert.IsFalse(rig.Player.IsPersistenceQuarantined);
     }
 
+    /// <summary>
+    /// EXPLOIT: an item bought through a used item ("Hit Cash -50" and "SpawnItem") was stored by the lane's own flush
+    /// moments later, its cost only by a checkpoint seconds after: a crash in between kept the item and the credits. The
+    /// writer now leaves the rows to the checkpoint, which stores both in one transaction.
+    /// </summary>
+    [TestMethod]
+    public void TheWriterNeverStoresABoughtItemAheadOfItsCost()
+    {
+        using var rig = new Rig();
+        using var writer = new InventoryFlushService(id => id == CharacterId ? rig.Player : null, () => [], rig.Store, rig.Log);
+        rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.Player.Stats.Set(CharacterStat.Cash, 950, StatDetail.Base);
+        Item bought = rig.Carried(51222701, persisted: false);
+        int writtenAlone = rig.Store.StatsWrittenAlone;
+        writer.NotifyDirty(rig.Player);
+        Thread.Sleep(1000);
+        Assert.IsFalse(rig.Store.Has(bought.InstanceId), "the item is not stored while its cost is not");
+
+        // The next tick: the checkpoint the writer asked for is due at once, not after its usual quiet period.
+        rig.Snapshots.CheckpointIfDue(rig.Player, writer);
+        Assert.IsTrue(SpinWait.SpinUntil(() => rig.Store.Has(bought.InstanceId), 5000));
+        Assert.AreEqual(950, rig.Store.Stat(CharacterId, CharacterStat.Cash));
+        Assert.AreEqual(writtenAlone, rig.Store.StatsWrittenAlone);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// EXPLOIT: every other save that takes the dirty rows (another item's delete, a trade, a chest take, a zone change)
+    /// stored the bought item without its cost as well. A crash after any single write must never leave one without the other.
+    /// </summary>
+    [TestMethod]
+    [DataRow("delete")]
+    [DataRow("chest")]
+    [DataRow("trade")]
+    [DataRow("trade the bought item")]
+    [DataRow("npc trade")]
+    [DataRow("zone")]
+    public void NoSaveStoresABoughtItemWithoutItsCost(string route)
+    {
+        using var rig = new Rig();
+        Item other = rig.Carried(51222901, persisted: true);
+        rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.Player.Stats.Set(CharacterStat.Cash, 950, StatDetail.Base);
+        Item bought = rig.Carried(51222902, persisted: false);
+        var torn = new List<string>();
+        int writes = 0;
+        rig.Store.Written = () =>
+        {
+            writes++;
+            if (rig.Store.Has(bought.InstanceId) != (rig.Store.Stat(CharacterId, CharacterStat.Cash) == 950))
+                torn.Add("write " + writes);
+        };
+        switch (route)
+        {
+            case "delete": Assert.IsTrue(rig.Delete(rig.Player, other)); break;
+            case "chest": rig.TakeFromChest(rig.Player, 51222903); break;
+            case "trade": rig.TradeWithPartner(other, null); break;
+            case "trade the bought item": rig.TradeWithPartner(bought, null); break;
+            case "npc trade": rig.OfferToKnubot(rig.OpenKnubot(), other); Assert.IsTrue(rig.Trades.TryCommitKnubot(rig.Player, rig.Npc, 0)); break;
+        }
+        rig.Flush.HardFlush(rig.Player);
+        rig.Flush.HardFlush(rig.Partner);
+
+        Assert.IsTrue(writes > 0 && rig.Store.Has(bought.InstanceId), "fixture: it was stored");
+        Assert.AreEqual(string.Empty, string.Join(", ", torn));
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// EXPLOIT: a trade raised the stored credits without the checkpoint's baseline knowing. Spending exactly that much on a
+    /// bought item then looked like no change: the item was stored, the spending never.
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void CreditsBackAtTheirOldAmountAfterATradeAreStillStored(bool throughTheAction)
+    {
+        using var rig = new Rig();
+        Item sold = rig.Carried(51222921, persisted: true);
+        rig.Player.Stats.Set(CharacterStat.Cash, 1000, StatDetail.Base);
+        rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.OfferToKnubot(rig.OpenKnubot(), sold);
+        Assert.IsTrue(rig.Trades.TryCommitKnubot(rig.Player, rig.Npc, 50));
+        rig.Flush.HardFlush(rig.Player, onOwnTick: false);
+        Assert.AreEqual(950, rig.Store.Stat(CharacterId, CharacterStat.Cash), "fixture: the trade stored its credits");
+
+        rig.Player.Stats.Set(CharacterStat.Cash, 1000, StatDetail.Base);
+        Item bought = rig.Carried(51222922, persisted: false);
+        if (throughTheAction)
+            Assert.IsTrue(rig.Delete(rig.Player, bought));
+        else
+            rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+        Assert.AreEqual(1000, rig.Store.Stat(CharacterId, CharacterStat.Cash));
+        rig.AssertHealthy();
+    }
+
+    /// <summary>
+    /// EXPLOIT: a chest settles its takers' saves from its own playfield's tick, where a taker's stats can not be read. It
+    /// stores what is queued and leaves an item bought since to the taker's own checkpoint.
+    /// </summary>
+    [TestMethod]
+    public void AFlushFromAnotherPlayfieldLeavesABoughtItemToItsCheckpoint()
+    {
+        using var rig = new Rig();
+        rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+        Item taken = rig.TakeFromChest(rig.Player, 51222931);
+        rig.Player.Stats.Set(CharacterStat.Cash, 950, StatDetail.Base);
+        Item bought = rig.Carried(51222932, persisted: false);
+
+        rig.Flush.HardFlush(rig.Player, onOwnTick: false);
+        Assert.AreEqual((int)IdentityType.Inventory, rig.Store.Rows().Single(row => row.Key == taken.InstanceId).Value.Type, "the take is stored");
+        Assert.IsFalse(rig.Store.Has(bought.InstanceId), "not without its cost");
+
+        rig.Flush.HardFlush(rig.Player);
+        Assert.IsTrue(rig.Store.Has(bought.InstanceId));
+        Assert.AreEqual(950, rig.Store.Stat(CharacterId, CharacterStat.Cash));
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// The stats a delete stores alongside are those of its own moment: a reward stored in between, ahead of it in the
+    /// lane, is not put back to the credits from before it.
+    /// </summary>
+    [TestMethod]
+    public void StatsStoredWithAnActionNeverOverwriteNewerOnes()
+    {
+        using var rig = new Rig();
+        Item other = rig.Carried(51222911, persisted: true);
+        rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+
+        rig.Player.Stats.Set(CharacterStat.Cash, 950, StatDetail.Base);
+        // As a quest reward commits: storage is paid in the lane, memory after it.
+        rig.Flush.Enqueue(rig.Player, () =>
+        {
+            var paid = new List<StatRecord> { new() { StatId = (int)CharacterStat.Cash, StatValue = 5950 } };
+            rig.Store.SaveOnlineCheckpoint(CharacterId, null, paid);
+            lock (rig.Player.PersistenceGate)
+                rig.Player.SaveState.MarkCommitted(rig.Player.SaveState.NextSequence(), paid, location: null);
+        });
+        Assert.IsTrue(rig.Delete(rig.Player, other));
+        var cash = new List<int>();
+        rig.Store.Written = () => cash.Add(rig.Store.Stat(CharacterId, CharacterStat.Cash));
+        rig.Player.Stats.Set(CharacterStat.Cash, 5950, StatDetail.Base);
+        rig.Flush.HardFlush(rig.Player);
+
+        Assert.IsTrue(cash.Count > 0 && cash.All(value => value == 5950), string.Join(",", cash));
+        rig.AssertHealthy();
+    }
+
+    /// <summary>A character whose tick takes no checkpoint still gets its items saved, and items without a stat change do not wait.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void TheWriterStoresItemsWithoutACheckpointWhenNoneComes(bool statsChanged)
+    {
+        using var rig = new Rig();
+        using var writer = new InventoryFlushService(id => id == CharacterId ? rig.Player : null, () => [], rig.Store, rig.Log)
+            { CheckpointWaitMilliseconds = 1000 };
+        rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+
+        if (statsChanged)
+            rig.Player.Stats.Set(CharacterStat.Cash, 950, StatDetail.Base);
+        Item looted = rig.Carried(51222801, persisted: false);
+        writer.NotifyDirty(rig.Player);
+        Assert.IsTrue(SpinWait.SpinUntil(() => rig.Store.Has(looted.InstanceId), statsChanged ? 8000 : 1800));
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
     [TestMethod]
     public void RandomInterleavingsOfQueuedCommitsKeepStorageInStepWithMemory()
     {
@@ -1274,7 +1456,7 @@ public sealed class TradeQueuedInsertOrderTests
             Npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = NpcId }, _items) { Name = "Quest Giver" };
 
             // No writer ever finds a player: a lane runs only when the test drives it with a hard flush.
-            Flush = new InventoryFlushService(_ => null, () => [Player, Partner], Store, Log);
+            Flush = new InventoryFlushService(_ => null, () => [Player, Partner], Store, Log) { Snapshots = Snapshots };
             IGameData data = DispatchProxy.Create<IGameData, Refuse>();
             var templates = new Templates();
             var ids = new Ids();
@@ -1933,6 +2115,7 @@ public sealed class TradeQueuedInsertOrderTests
             if (_batches == 0 && stats.Count > 0)
                 StatsWrittenAlone++;
             WriteStats(characterId, stats);
+            Written?.Invoke();
             return true;
         }
 
@@ -2009,9 +2192,21 @@ public sealed class TradeQueuedInsertOrderTests
 
         public void Persist(IReadOnlyList<ItemInstanceRecord> inserts, IReadOnlyList<ItemLocationUpdate> updates, int characterId,
             IReadOnlyList<int> uploadedNanoIds, IReadOnlyList<ActiveNanoRecord>? activeNanos, IReadOnlyList<SkillLockRecord>? skillLocks)
-            => Write(inserts, updates);
+        {
+            Write(inserts, updates);
+            Written?.Invoke();
+        }
 
-        public void Persist(TradePersistenceBatch batch) => Write(batch.Inserts, batch.Updates);
+        public void Persist(TradePersistenceBatch batch)
+        {
+            Write(batch.Inserts, batch.Updates);
+            foreach (TradeCharacterWrite character in batch.Characters)
+                WriteStats(character.CharacterId, [new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = character.Cash }, .. character.Stats]);
+            Written?.Invoke();
+        }
+
+        /// <summary>Runs after every write of rows or stats: what a crash right then would leave stored.</summary>
+        internal Action? Written;
 
         /// <summary>A batch the database refuses outright (a container retired with rows in it): a terminal failure.</summary>
         internal Func<InventoryMutationBatch, bool>? Refuse;
@@ -2039,6 +2234,7 @@ public sealed class TradeQueuedInsertOrderTests
                 Write(batch.Inserts, batch.Locations);
                 WriteStats(batch.CharacterId, batch.FinalStats);
             }
+            Written?.Invoke();
         }
 
         void Write(IReadOnlyList<ItemInstanceRecord> inserts, IReadOnlyList<ItemLocationUpdate> updates)

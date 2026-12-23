@@ -93,7 +93,7 @@ namespace ZoneEngine_New.Core.Entities
                 {
                     if (flush == null)
                         throw new InvalidOperationException("No inventory flush service is available to settle chest takes.");
-                    flush.HardFlush(taker);
+                    flush.HardFlush(taker, onOwnTick: ReferenceEquals(taker.Playfield, Playfield));
                 }
                 catch (Exception exception)
                 {

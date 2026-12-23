@@ -45,6 +45,15 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>When the head entry or <see cref="RetryWrite"/> may be attempted again; 0 when it may run now.</summary>
         internal long NextAttemptAtMs;
 
+        /// <summary>
+        /// Since when the dirty flush has left its item rows to the next checkpoint, which stores them with the stats changed
+        /// alongside; 0 when it has not. Used only by the lane's driver.
+        /// </summary>
+        internal long LeftToCheckpointSinceMs;
+
+        /// <summary>The hard flush running now is not on the owner's tick. Used only by the lane's driver.</summary>
+        internal bool OffTick;
+
         /// <summary>True while anything is queued or awaiting a retry (a checkpoint of base stats must wait for it).</summary>
         public bool HasQueuedWork => !Queue.IsEmpty || Volatile.Read(ref RetryWrite) != null;
     }

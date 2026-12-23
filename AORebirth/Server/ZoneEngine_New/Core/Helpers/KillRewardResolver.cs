@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Core.Helpers
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
 
     using LostEden.Protocol.GameData;
 
@@ -31,6 +32,8 @@ namespace ZoneEngine_New.Core.Helpers
         // Damagers that are NPCs (a guard, an NPC that hates this one): their damage counts in the total, so the
         // players' share is what they really did, but it never earns anyone anything.
         readonly HashSet<int> _npcDamagers = new();
+        // Each player's team (0: none), its members and their own level at their latest hit: who left or logged out is judged by what they were.
+        readonly Dictionary<int, (long Team, IReadOnlyList<int> Members, int Level)> _standing = new();
         int _nextOrder;
 
         /// <summary>Damage a player (or a player's pet, credited to its owner) did.</summary>
@@ -61,7 +64,27 @@ namespace ZoneEngine_New.Core.Helpers
             _identities.Clear();
             _firstCreditOrder.Clear();
             _npcDamagers.Clear();
+            _standing.Clear();
             _nextOrder = 0;
+        }
+
+        public void RecordStanding(int instance, long team, IReadOnlyList<int> members, int level)
+            => _standing[instance] = (team, members, level);
+
+        /// <summary>The player's team key, its members and their own level at their latest hit; none when never recorded.</summary>
+        public (long Team, IReadOnlyList<int> Members, int Level) StandingOf(int instance)
+            => _standing.TryGetValue(instance, out var standing) ? standing : (0, [], 0);
+
+        /// <summary>Whether these players together dealt <see cref="MinimumContributionPercent"/> or more of all damage.</summary>
+        public bool IsMajorPart(IEnumerable<int> instances)
+        {
+            long total = 0;
+            foreach (int damage in _damage.Values)
+                total += damage;
+            long part = 0;
+            foreach (int instance in instances)
+                part += _damage.GetValueOrDefault(instance);
+            return part > 0 && part * 100L >= total * MinimumContributionPercent;
         }
 
         bool IsPlayerDamager(int instance) => !_npcDamagers.Contains(instance);
@@ -215,10 +238,16 @@ namespace ZoneEngine_New.Core.Helpers
 
         /// <summary>
         /// Splits <paramref name="pool"/> between award groups: a team pools its members' damage, a player outside a team
-        /// is a group of one (<paramref name="groupOf"/> gives the key). Only <paramref name="present"/> damagers count
-        /// toward their group, but the <see cref="MinimumContributionPercent"/> test is against all damage dealt. With no
-        /// group over it, the highest group takes the pool. Each group is named by its highest damager; the caller
-        /// splits a group's amount between its members, so a teammate's own damage does not change their cut.
+        /// is a group of one (<paramref name="groupOf"/> gives the key). A group needs <see cref="MinimumContributionPercent"/>
+        /// of all damage dealt; with no group over it, the highest group takes the pool. Each group is named by its highest
+        /// present damager; the caller splits a group's amount between its members, so a teammate's own damage does not
+        /// change their cut.
+        /// <para>
+        /// EXPLOIT guard: a damager who is not in <paramref name="present"/> (left, died) still counts, and a group with
+        /// nobody present keeps its share unpaid. A strong helper outside the team who stepped away before the kill gave the
+        /// one they helped the whole pool; now it is worth what it would have been had they stayed. When that pays nobody
+        /// present, because an absent group did nearly everything, the highest present group gets the part it did itself.
+        /// </para>
         /// </summary>
         public List<GroupShare> DivideByGroup(int pool, IReadOnlyList<int> present, Func<int, long> groupOf)
         {
@@ -248,17 +277,24 @@ namespace ZoneEngine_New.Core.Helpers
 
             // Group key -> pooled damage and its highest damager (ties to the earliest).
             var groups = new Dictionary<long, (long Damage, int Lead, int LeadDamage, int LeadOrder)>();
-            for (int i = 0; i < present.Count; i++)
+            // Nobody present: no lead (0).
+            var here = new HashSet<int>(present);
+            foreach ((int instance, int damage) in _damage)
             {
-                int instance = present[i];
-                if (!_damage.TryGetValue(instance, out int damage) || damage <= 0)
+                if (damage <= 0 || !IsPlayerDamager(instance))
                     continue;
 
                 int order = _firstCreditOrder.TryGetValue(instance, out int recorded) ? recorded : int.MaxValue;
                 long key = groupOf(instance);
+                bool isHere = here.Contains(instance);
                 if (!groups.TryGetValue(key, out var group))
                 {
-                    groups[key] = (damage, instance, damage, order);
+                    groups[key] = isHere ? (damage, instance, damage, order) : (damage, 0, 0, int.MaxValue);
+                    continue;
+                }
+                if (!isHere)
+                {
+                    groups[key] = group with { Damage = group.Damage + damage };
                     continue;
                 }
 
@@ -304,12 +340,23 @@ namespace ZoneEngine_New.Core.Helpers
             {
                 var group = groups[qualifying[i]];
                 int amount = (int)(pool * group.Damage / qualifyingDamage);
+                assigned += amount;
+                if (group.Lead == 0)
+                    continue;
                 if (qualifying[i] == highestKey)
                     highestIndex = shares.Count;
                 shares.Add(new GroupShare(group.Lead, amount));
-                assigned += amount;
             }
 
+            if (shares.Count == 0)
+            {
+                var best = groups.Values.Where(group => group.Lead != 0).MaxBy(group => group.Damage);
+                if (best.Lead != 0 && (int)(pool * best.Damage / playerTotal) is > 0 and int own)
+                    shares.Add(new GroupShare(best.Lead, own));
+                return shares;
+            }
+
+            // What rounding left over.
             int leftover = pool - assigned;
             if (leftover > 0)
             {

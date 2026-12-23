@@ -15,6 +15,8 @@ using AORebirth.Core.GameData;
 using AORebirth.Enums;
 
 using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -30,6 +32,8 @@ using ZoneEngine_New.Core.Mobs;
 using ZoneEngine_New.Core.Modules;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Playfield.Locality;
+using ZoneEngine_New.Core.Teams;
+using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.Trade;
 using ZoneEngine_New.Core.WorldSimulation;
 
@@ -46,6 +50,8 @@ public sealed class KillCreditDeadQualifierTests
 {
     const string MobHash = "DRYX";
     const int MobLevel = 10;
+    /// <summary>The fixture kill's worth: its level's KillAward (200) and its XP stat (500).</summary>
+    const int KillPool = 700;
     const int Qualifier = 1;
     const int Finisher = 2;
     const int Bystander = 3;
@@ -134,6 +140,123 @@ public sealed class KillCreditDeadQualifierTests
 
         CollectionAssert.AreEqual(new[] { Finisher }, world.Credited(mob));
         Assert.AreEqual(bystanderBefore, Xp(bystander), "The smaller damager gets nothing.");
+    }
+
+    /// <summary>
+    /// EXPLOIT: a strong helper outside the team did most of the damage and stepped away before the kill, and the one they
+    /// helped was paid the whole kill. It pays what it would have with the helper there.
+    /// </summary>
+    [TestMethod]
+    [DataRow(60, 40)]
+    [DataRow(90, 10)]
+    public void AHelperWhoStepsAwayTakesTheirShareOfTheKillXpWithThem(int helped, int own)
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player finisher = world.Player(Finisher);
+        int start = Xp(finisher);
+        NpcCharacter mob = world.Spawn(MobHash);
+        Player helper = world.Player(Qualifier);
+        Assert.IsFalse(world.Hit(helper, mob, helped));
+        world.Registry.Unregister(helper.Identity);
+        Assert.IsTrue(world.Hit(finisher, mob, own));
+
+        Assert.AreEqual(KillPool * own / 100, Xp(finisher) - start);
+    }
+
+    /// <summary>A helper under the 20% bar never had a share, there or not.</summary>
+    [TestMethod]
+    public void ASmallHelperWhoStepsAwayCostsNothing()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player finisher = world.Player(Finisher);
+        int start = Xp(finisher);
+        NpcCharacter mob = world.Spawn(MobHash);
+        Player helper = world.Player(Qualifier);
+        Assert.IsFalse(world.Hit(helper, mob, 15));
+        world.Registry.Unregister(helper.Identity);
+        Assert.IsTrue(world.Hit(finisher, mob, 85));
+
+        Assert.AreEqual(KillPool, Xp(finisher) - start);
+    }
+
+    /// <summary>
+    /// A teammate's damage stays with the team when they leave: dead, on another playfield, or logged out (which takes them
+    /// out of the team). EXPLOIT: one too high to share XP with the member they helped is not worked around by stepping away.
+    /// </summary>
+    [TestMethod]
+    [DataRow("dead", MobLevel, KillPool)]
+    [DataRow("zoned", MobLevel, KillPool)]
+    [DataRow("logged out", MobLevel, KillPool)]
+    [DataRow("dead", 60, 0)]
+    [DataRow("zoned", 60, 0)]
+    [DataRow("logged out", 60, 0)]
+    public void ATeammateWhoIsGoneAtTheKillCountsAsIfThere(string how, int level, int expected)
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player finisher = world.Player(Finisher);
+        Player mate = world.Player(Qualifier);
+        world.Team(finisher, mate);
+        mate.Stats.Set(CharacterStat.Level, level, StatDetail.Base);
+        NpcCharacter mob = world.Spawn(MobHash);
+        int start = Xp(finisher);
+
+        Assert.IsFalse(world.Hit(mate, mob, 90));
+        if (how == "dead")
+            Assert.IsTrue(mate.ApplyDamage(mob, mate.Stats.GetOrZero(CharacterStat.Health), HitType.Normal));
+        else
+            world.Registry.Unregister(mate.Identity);
+        if (how == "logged out")
+            world.Teams.DetachPlayer(mate);
+        Assert.IsTrue(world.Hit(finisher, mob, 10));
+
+        Assert.AreEqual(expected, Xp(finisher) - start);
+    }
+
+    /// <summary>Helpers who each stay under the 20% bar are judged by what they did together.</summary>
+    [TestMethod]
+    public void SeveralSmallHelpersTooHighToShareCountTogether()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player finisher = world.Player(Finisher);
+        Player[] helpers = [world.Player(Qualifier), world.Player(Bystander), world.Player(4), world.Player(5)];
+        world.Team(finisher, helpers);
+        NpcCharacter mob = world.Spawn(MobHash);
+        int start = Xp(finisher);
+        foreach (Player helper in helpers)
+        {
+            helper.Stats.Set(CharacterStat.Level, 60, StatDetail.Base);
+            Assert.IsFalse(world.Hit(helper, mob, 19));
+            world.Registry.Unregister(helper.Identity);
+        }
+        Assert.IsTrue(world.Hit(finisher, mob, 24));
+
+        Assert.AreEqual(0, Xp(finisher) - start);
+    }
+
+    /// <summary>A gone teammate's damage stays with their team when another member has since joined a rival one.</summary>
+    [TestMethod]
+    public void AGoneTeammatesDamageDoesNotFollowAMemberToAnotherTeam()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player gone = world.Player(Qualifier), leaver = world.Player(Finisher), loyal = world.Player(Bystander), rival = world.Player(4);
+        world.Team(loyal, gone, leaver);
+        NpcCharacter mob = world.Spawn(MobHash);
+        int start = Xp(loyal), rivalStart = Xp(rival) + Xp(leaver);
+        Assert.IsFalse(world.Hit(leaver, mob, 1));
+        Assert.IsFalse(world.Hit(gone, mob, 70));
+        world.Registry.Unregister(gone.Identity);
+        world.Teams.DetachPlayer(leaver);
+        world.Team(rival, leaver);
+        Assert.IsFalse(world.Hit(rival, mob, 10));
+        Assert.IsTrue(world.Hit(loyal, mob, 19));
+
+        Assert.AreEqual(KillPool, Xp(loyal) - start);
+        Assert.AreEqual(rivalStart, Xp(rival) + Xp(leaver));
     }
 
     /// <summary>Every damager dead or gone at the kill: nobody is credited, and nothing throws.</summary>
@@ -231,7 +354,7 @@ public sealed class KillCreditDeadQualifierTests
                 .AddSingleton(NullProxy<IInventoryRepository>.Create())
                 .AddSingleton<IItemBuilder>(_items).AddSingleton<IItemTemplateCatalog>(catalog).AddSingleton(new WorldSimulationAccess())
                 .AddSingleton(moves).AddSingleton(activation).AddSingleton(settings).AddSingleton(events)
-                .AddSingleton(new NoKillXpFamilyCatalog(root, [0]))
+                .AddSingleton(new NoKillXpFamilyCatalog(root, [0])).AddSingleton(Teams)
                 .BuildServiceProvider();
             Field(Playfield, "_serviceProvider", _services);
             var spawns = new SpawnService(_services, Registry, new Logger(), Playfield, Blank<PlayfieldManager>(),
@@ -242,6 +365,31 @@ public sealed class KillCreditDeadQualifierTests
 
         internal Playfield Playfield { get; } = Blank<Playfield>();
         internal DynelRegistry Registry { get; } = new();
+        internal TeamService Teams { get; } = new(null, () => DateTime.UtcNow, (_, action) => action());
+
+        internal void Team(Player leader, params Player[] members)
+        {
+            foreach (Player player in members.Prepend(leader))
+            {
+                Playfield? here = player.Playfield;
+                player.Playfield = null; // the bare playfield has no metadata for the LFT location
+                player.EnterOnline(new Session());
+                Teams.AttachPlayer(player);
+                player.Playfield = here;
+            }
+            foreach (Player member in members)
+            {
+                Teams.TryHandle(leader, new CharacterActionMessage
+                {
+                    Identity = leader.Identity, Action = CharacterActionType.TeamRequestInvite, Target = member.Identity
+                });
+                Teams.TryHandle(member, new CharacterActionMessage
+                {
+                    Identity = member.Identity, Action = CharacterActionType.TeamRequestReply, Target = leader.Identity, Parameter2 = 1
+                });
+                Assert.IsTrue(Teams.AreTeammates(leader, member), "the two are a team");
+            }
+        }
         internal PlayfieldLocality Locality { get; }
         internal HashSpawnSystem System { get; }
         internal GameDataStore Data { get; }
@@ -302,6 +450,20 @@ public sealed class KillCreditDeadQualifierTests
         public void Error(string message) { }
         public void Error(Exception exception, string message) { }
         public IZoneLogger CreateForPlayfield(int playfieldId) => this;
+    }
+
+    sealed class Session : IZoneSession
+    {
+        public SessionState State { get; set; } = SessionState.InPlay;
+        public Player? Player { get; private set; }
+        public void BindPlayer(Player player) => Player = player;
+        public void UnbindPlayer() => Player = null;
+        public bool TransferToPlayfield(Playfield destination, AORebirth.Core.Vector.Vector3 landing) => false;
+        public void Send(byte[] packet) { }
+        public void Send(MessageBody body) { }
+        public void Send(MessageBody body, int sender, int receiver) { }
+        public void SendInitiateCompression() { }
+        public void Close() => State = SessionState.Closed;
     }
 
     sealed class Catalog : IItemTemplateCatalog

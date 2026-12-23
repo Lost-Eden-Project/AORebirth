@@ -27,6 +27,16 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>Quiet period after last MarkDirty before an async write runs.</summary>
         public const int CoalesceMilliseconds = 300;
 
+        /// <summary>
+        /// How long the dirty flush leaves item rows to a checkpoint. The next tick takes it; past this the character is not
+        /// being ticked, and the rows are saved on their own. Well over any tick stall: until then a crash loses the item and
+        /// its cost together.
+        /// </summary>
+        internal int CheckpointWaitMilliseconds { get; init; } = 30000;
+
+        /// <summary>Stores base stats with the rows changed alongside them; null in a test without checkpoints.</summary>
+        internal ZoneEngine_New.Core.Characters.CharacterSnapshotService? Snapshots { get; init; }
+
         /// <summary>Retry delay for lane work the writer skipped because the World lease was not held.</summary>
         const int LeaseRetryMilliseconds = 1000;
 
@@ -72,13 +82,15 @@ namespace ZoneEngine_New.Core.Inventory
             INanoLineLockRepository? nanoLineLocks = null,
             IPetNameRepository? petNames = null,
             ZoneEngine_New.Core.World.WorldLink? world = null,
-            IBagNameRepository? bagNames = null)
+            IBagNameRepository? bagNames = null,
+            ZoneEngine_New.Core.Characters.CharacterSnapshotService? snapshots = null)
             : this(
                 id => playfieldManager.Value.FindPlayer(id, out Player player) ? player : null,
                 () => playfieldManager.Value.SnapshotPlayers(),
                 persist, logger, trainedPerks, perkLocks, research, nanoLineLocks, petNames, world, bagNames)
         {
             ArgumentNullException.ThrowIfNull(playfieldManager);
+            Snapshots = snapshots;
         }
 
         /// <summary>The service over any player lookup (a scheduler test runs it without a playfield manager).</summary>
@@ -202,26 +214,33 @@ namespace ZoneEngine_New.Core.Inventory
         /// depends on it): runs everything in the character's lane, then the dirty flush, on the calling thread.
         /// Throws when this instance no longer holds the character's World lease or a write fails: callers rely on an
         /// exception to abort, so a save that cannot happen is never reported as done. Never call it under the
-        /// character's persistence gate: a writer holding the lane takes that gate to finish.
+        /// character's persistence gate: a writer holding the lane takes that gate to finish. Unless
+        /// <paramref name="onOwnTick"/> is false (another playfield's tick), stats no checkpoint has captured are stored with
+        /// the rows: EXPLOIT guard, as <see cref="LeaveToCheckpoint"/>. Off it they can not be read, so what is queued is
+        /// stored and rows changed alongside unsaved stats are left to the owner's next checkpoint.
         /// </summary>
-        public void HardFlush(Player player)
+        public void HardFlush(Player player, bool onOwnTick = true)
         {
             ArgumentNullException.ThrowIfNull(player);
             if (Monitor.IsEntered(player.PersistenceGate))
                 throw new InvalidOperationException("A hard flush must not run under the player's persistence gate (lane first, then gate).");
 
+            if (onOwnTick)
+                Snapshots?.CheckpointUncaptured(player, this);
             int characterId = player.Identity.Instance;
             lock (_scheduleGate)
                 _dueAtMs.Remove(characterId);
 
             PersistenceLane lane = player.Lane;
             lane.Driver.Wait();
+            lane.OffTick = !onOwnTick;
             try
             {
                 Drive(player, lane, hard: true, until: null, depth: 0);
             }
             finally
             {
+                lane.OffTick = false;
                 ReleaseDriver(player, lane);
             }
         }
@@ -683,8 +702,14 @@ namespace ZoneEngine_New.Core.Inventory
                 if (!lane.Queue.IsEmpty)
                     return false;
                 if (!player.Inventory.IsHydrated || !HasDirtyMemoryState(player))
+                {
+                    lane.LeftToCheckpointSinceMs = 0;
+                    return true;
+                }
+                if ((!hard || lane.OffTick) && LeaveToCheckpoint(player, lane))
                     return true;
 
+                lane.LeftToCheckpointSinceMs = 0;
                 PlayerInventory.InventoryDirtyFlush? inventory = player.Inventory.TakeDirty();
                 int[] nanos = player.DrainDirtyUploadedNanos();
                 List<ActiveNanoRecord>? activeNanos = player.TakeDirtyActiveNanos();
@@ -728,6 +753,31 @@ namespace ZoneEngine_New.Core.Inventory
 
             if (!write.IsEmpty)
                 TryExecuteWrite(player, lane, write, hard);
+            return true;
+        }
+
+        /// <summary>
+        /// EXPLOIT guard: item rows never go ahead of the stats changed with them. An item bought with "Hit Cash" and
+        /// "SpawnItem" was stored here within moments and its cost only by a later checkpoint, so a crash in between kept
+        /// both; a used item's reward was lost the same way. While stats wait for a checkpoint the flush asks for one on the
+        /// next tick, which takes rows and stats together, and comes back to see. Under the player's gate.
+        /// </summary>
+        bool LeaveToCheckpoint(Player player, PersistenceLane lane)
+        {
+            if (!player.Inventory.HasDirtyEntries && !player.HasDirtyUploadedNanos || !player.SaveState.HasUncapturedStats)
+            {
+                lane.LeftToCheckpointSinceMs = 0;
+                return false;
+            }
+
+            long now = Environment.TickCount64;
+            if (lane.LeftToCheckpointSinceMs == 0)
+                lane.LeftToCheckpointSinceMs = now;
+            if (now - lane.LeftToCheckpointSinceMs >= CheckpointWaitMilliseconds)
+                return false;
+
+            player.SaveState.RequestCheckpoint();
+            ScheduleAt(player.Identity.Instance, now + CoalesceMilliseconds);
             return true;
         }
 
@@ -841,7 +891,7 @@ namespace ZoneEngine_New.Core.Inventory
                 {
                     try
                     {
-                        HardFlush(player);
+                        HardFlush(player); // The ticks have stopped.
                     }
                     catch (Exception exception)
                     {

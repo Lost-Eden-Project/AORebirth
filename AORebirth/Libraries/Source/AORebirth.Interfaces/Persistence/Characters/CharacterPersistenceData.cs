@@ -261,6 +261,12 @@ namespace AORebirth.Interfaces.Persistence.Characters
 
         /// <summary>Other currency stats (a VP shop's Victory Points) written in the same transaction as the cash.</summary>
         public IList<CharacterStatData> Currencies { get; set; } = new List<CharacterStatData>();
+
+        /// <summary>
+        /// Other base stats the character changed before this and nothing has stored, written in the same transaction as the
+        /// item rows it takes along; may be negative (a faction standing). Never the cash.
+        /// </summary>
+        public IList<CharacterStatData> FinalStats { get; set; } = new List<CharacterStatData>();
     }
 
     public sealed class ItemCreditMutationData

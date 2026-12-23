@@ -7,6 +7,7 @@ namespace ZoneEngine_New.Core.Inventory
     using AORebirth.Modules.Events;
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
+    using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Logging;
@@ -279,11 +280,17 @@ namespace ZoneEngine_New.Core.Inventory
                 // What memory changed before this take goes with it: the slot it fills may only just have been emptied.
                 InventoryWriteSet writes = InventoryWriteSet.Capture(player);
                 writes.Relocate(location);
-                _flush.Enqueue(player, () => _persistence.Persist(
-                    new InventoryMutationBatch(characterId, [.. writes.Inserts], [.. writes.Locations], [], writes.UploadedNanos)
-                    {
-                        ExpectedSources = [expectedSource]
-                    }));
+                CharacterSnapshotService.UncapturedStats? alongside = CharacterSnapshotService.CaptureUncaptured(player);
+                _flush.Enqueue(player, () =>
+                {
+                    IReadOnlyList<StatRecord> stats = alongside?.With([]) ?? [];
+                    _persistence.Persist(
+                        new InventoryMutationBatch(characterId, [.. writes.Inserts], [.. writes.Locations], [], writes.UploadedNanos)
+                        {
+                            ExpectedSources = [expectedSource], FinalStats = stats
+                        });
+                    CharacterSnapshotService.RecordStored(player, stats);
+                });
             }
         }
 
@@ -432,11 +439,16 @@ namespace ZoneEngine_New.Core.Inventory
                         row.Item.IsPersisted = true; // Its insert is queued below, ahead of any later move or retire.
                 InventoryWriteSet writes = PlanWrites(player, rows, planSequence);
                 int characterId = player.Identity.Instance;
-                IReadOnlyList<StatRecord> stats = finalStats ?? [];
+                IReadOnlyList<StatRecord> planStats = finalStats ?? [];
+                // EXPLOIT guard: the rows taken above may be an item just bought or used up by an action whose credits only a
+                // later checkpoint would store. They go in this transaction too.
+                CharacterSnapshotService.UncapturedStats? alongside = CharacterSnapshotService.CaptureUncaptured(player);
                 IReadOnlyList<ItemInstanceRecord> sources = expectedSources ?? [];
                 _flush.Enqueue(player, () =>
                 {
+                    IReadOnlyList<StatRecord> stats = alongside?.With(planStats) ?? planStats;
                     Persist(characterId, writes, rows, stats, sources, emptyContainersBeforeRetire, playerShop, mail);
+                    CharacterSnapshotService.RecordStored(player, stats);
                     // Committed: a throw from here on must not reach the lane, which would retry a stored transaction.
                     try
                     {

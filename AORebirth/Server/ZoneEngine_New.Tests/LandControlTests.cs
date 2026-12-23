@@ -406,6 +406,27 @@ public sealed partial class CityPlotTests
         Assert.IsFalse(rig.ChannelLines.Any(l => l.Text.Contains("lost their base", StringComparison.Ordinal)), "a won base is not told as only lost");
     }
 
+    /// <summary>
+    /// EXPLOIT: only a playfield with towers works out what towers near a player give and deny, so a player who left one
+    /// kept its bonus everywhere until they came to another (and an enemy stayed denied treatment and flight).
+    /// </summary>
+    [TestMethod]
+    public void WhatTowersGiveAndDenyEndsOnLeavingTheirPlayfield()
+    {
+        using var rig = new LandRig();
+        rig.OnTick(() =>
+        {
+            rig.Member.SetLandControlVicinity([new ItemTemplate { Id = 1 }]);
+            rig.Member.SetLandControlHostile([new ItemTemplate { Id = 2 }]);
+            rig.Member.TowerPulses = TowerPulse.Treatment | TowerPulse.AntiAircraft;
+            rig.LandControl.ClientEntered(rig.Member);
+        });
+
+        Assert.AreEqual(0, rig.Member.LandControlVicinity.Count);
+        Assert.AreEqual(0, rig.Member.LandControlHostile.Count);
+        Assert.AreEqual(TowerPulse.None, rig.Member.TowerPulses);
+    }
+
     [TestMethod]
     public void ATowerSetToZeroHealthCreditsItsTopDamageDealerAndAFullyHealedTowerStartsANewFight()
     {

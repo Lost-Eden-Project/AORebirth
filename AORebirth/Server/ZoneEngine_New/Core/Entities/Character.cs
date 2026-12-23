@@ -1422,15 +1422,58 @@ namespace ZoneEngine_New.Core.Entities
             return present;
         }
 
-        /// <summary>XP award group: the player's team, or the player alone. Team keys sit above every player instance.</summary>
-        static long AwardGroupOf(int instance, Playfield playfield, DynelRegistry registry)
+        /// <summary>
+        /// XP award group: the player's team, or the player alone. Team keys sit above every player instance. One who is no
+        /// longer here (another playfield, logged out) counts to the team they last hit for, so their damage stays with it:
+        /// to a teammate who fought here when that team has broken up since.
+        /// </summary>
+        long AwardGroupOf(int instance, Playfield playfield, DynelRegistry registry)
         {
-            if (registry.TryGet(new Identity { Type = IdentityType.SimpleChar, Instance = instance }, out Dynel? dynel)
-                && dynel is Player player
-                && playfield.GetService<TeamService>()?.GetTeam(player) is TeamSnapshot team)
-                return (1L << 32) | (uint)team.TeamId;
+            if (registry.TryGet(new Identity { Type = IdentityType.SimpleChar, Instance = instance }, out Dynel? dynel) && dynel is Player player)
+                return TeamKeyOf(player, playfield) is > 0 and long own ? own : instance;
 
-            return instance;
+            (long team, IReadOnlyList<int> members, _) = _killRewards.StandingOf(instance);
+            if (team == 0)
+                return instance;
+            long group = team;
+            foreach (int other in CollectPresentDamagers(registry))
+            {
+                if (!registry.TryGet(new Identity { Type = IdentityType.SimpleChar, Instance = other }, out Dynel? here) || here is not Player member)
+                    continue;
+                long current = TeamKeyOf(member, playfield);
+                if (current == team)
+                    return team;
+                // Of a team that broke up: the first who fought here for it and has not joined another.
+                if (group == team && current == 0 && (members.Contains(other) || _killRewards.StandingOf(other).Team == team))
+                    group = other;
+            }
+            return group;
+        }
+
+        /// <summary>On every hit, so the roster is copied only when the team is another than at the last one.</summary>
+        void RecordStanding(Player fighter)
+        {
+            int id = fighter.Identity.Instance;
+            long team = TeamKeyOf(fighter, Playfield);
+            (long last, IReadOnlyList<int> members, _) = _killRewards.StandingOf(id);
+            if (team != last)
+                members = team == 0 ? [] : Playfield?.GetService<TeamService>()?.GetTeam(fighter)?.MemberIds ?? [];
+            _killRewards.RecordStanding(id, team, members, fighter.Stats.GetOrOne(CharacterStat.Level));
+        }
+
+        /// <summary>The player's team as an award group key; 0 without one.</summary>
+        static long TeamKeyOf(Player player, Playfield? playfield)
+            => playfield?.GetService<TeamService>() is { } teams && teams.TryGetTeamId(player, out int teamId, out _)
+                ? (1L << 32) | (uint)teamId
+                : 0;
+
+        /// <summary>The other players who fought in the killer's award group, wherever they are now.</summary>
+        List<int> GroupDamagers(Playfield playfield, DynelRegistry registry, Character killer)
+        {
+            long group = AwardGroupOf(killer.Identity.Instance, playfield, registry);
+            List<int> damagers = _killRewards.GetDamagerInstances();
+            damagers.RemoveAll(instance => instance == killer.Identity.Instance || AwardGroupOf(instance, playfield, registry) != group);
+            return damagers;
         }
 
         /// <summary>
@@ -1598,7 +1641,9 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// Killer and living teammates on this playfield within <see cref="TeamShareRange"/> of the victim that
         /// can share XP. LevelEligibility.json gives the lowest level that shares with the highest one here;
-        /// anyone below it goes to <paramref name="tooLow"/> instead.
+        /// anyone below it goes to <paramref name="tooLow"/> instead. EXPLOIT guard: so does anyone when group members too
+        /// high to share with them, here or not, did a good part of the kill. They could do the fighting and step away, and
+        /// the member they helped was paid the whole kill.
         /// </summary>
         List<Character> CollectNearbyTeam(
             Playfield playfield,
@@ -1607,7 +1652,8 @@ namespace ZoneEngine_New.Core.Entities
             List<Character>? tooLow = null)
         {
             List<Character> nearby = CollectNearbyTeamMembers(playfield, registry, killer);
-            if (nearby.Count < 2)
+            List<int> fought = GroupDamagers(playfield, registry, killer);
+            if (nearby.Count < 2 && fought.Count == 0)
                 return nearby;
 
             int highest = 0;
@@ -1617,7 +1663,9 @@ namespace ZoneEngine_New.Core.Entities
             var eligible = new List<Character>(nearby.Count);
             for (int i = 0; i < nearby.Count; i++)
             {
-                if (TeamLevelEligibility.Current.IsTooLowForMember(highest, nearby[i].Stats.GetOrOne(CharacterStat.Level)))
+                int level = nearby[i].Stats.GetOrOne(CharacterStat.Level);
+                if (TeamLevelEligibility.Current.IsTooLowForMember(highest, level)
+                    || _killRewards.IsMajorPart(fought.Where(other => TeamLevelEligibility.Current.IsTooLowForMember(_killRewards.StandingOf(other).Level, level))))
                     tooLow?.Add(nearby[i]);
                 else
                     eligible.Add(nearby[i]);
@@ -2949,7 +2997,11 @@ namespace ZoneEngine_New.Core.Entities
             // only tagged the NPC gets only the share they dealt.
             Character credited = attacker is NpcCharacter { PetOwner: Player petOwner } ? petOwner : attacker;
             if (hpRemoved > 0 && !ReferenceEquals(credited, this) && (credited.IsPlayer || !IsPlayer))
+            {
                 _killRewards.Record(credited.Identity, hpRemoved, credited.IsPlayer);
+                if (credited is Player fighter && !IsPlayer)
+                    RecordStanding(fighter);
+            }
 
             // The kill below names the attacker; the Health hook must not die first without one.
             _applyingDamage = true;

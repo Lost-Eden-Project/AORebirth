@@ -588,6 +588,42 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, rig.Store.Load(Playfield, 0).Houses.Count, "the pending house is given up");
     }
 
+    /// <summary>
+    /// EXPLOIT: a plan's houses are reserved beside its new headquarters. With the headquarters' item gone at its turn the
+    /// others were built all the same, a district of houses (and their advantages) without a headquarters.
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void HousesPlannedWithAHeadquartersStandOnlyWithIt(bool headquartersItemStays)
+    {
+        using var rig = new Rig();
+        rig.GiveDistrict();
+        Item hq = rig.GiveItem(rig.Buyer, HeadquartersItem, HeadquartersTemplate);
+        Item cafe = rig.GiveItem(rig.Buyer, CafeItem, CafeTemplate);
+        rig.OpenWindow(rig.Buyer);
+        rig.OnTick(() =>
+        {
+            rig.Cities.Build(rig.Buyer, rig.BuildMessage(hq, HeadquartersTemplate, 10, 0));
+            rig.Cities.Build(rig.Buyer, rig.BuildMessage(cafe, CafeTemplate, 30, 0));
+        });
+        rig.Cities.WhenIdle().Wait();
+        Assert.AreEqual(2, rig.Store.Reservations, "fixture: both are reserved before either item is taken");
+        if (!headquartersItemStays)
+            rig.OnTick(() => hq.Locked = true);
+        rig.Settle();
+
+        int built = headquartersItemStays ? 1 : 0;
+        CityPlotState plot = rig.Store.Load(Playfield, 0);
+        Assert.AreEqual(2 * built, plot.Houses.Count);
+        Assert.IsTrue(plot.Houses.All(h => h.Standing));
+        Assert.AreEqual(built, rig.Persistence.Retired(hq.InstanceId));
+        Assert.AreEqual(built, rig.Persistence.Retired(cafe.InstanceId));
+        Assert.AreEqual(!headquartersItemStays, rig.Buyer.Inventory.Inventory.Content.Values.Contains(cafe), "a house not built keeps its item");
+        Assert.AreEqual(0, rig.Cities.RequestsInFlight(rig.Buyer));
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
     [TestMethod]
     public void AMemberBelowTheManagingRanksCannotBuild()
     {

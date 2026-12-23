@@ -101,6 +101,7 @@
     <Compile Include="CityRaidShipBossCloseTests.cs" />
     <Compile Include="CityRaidShipOpenTests.cs" />
     <Compile Include="CityRaidMemberLevelTests.cs" />
+    <Compile Include="KillCreditDeadQualifierTests.cs" />
     <Compile Include="ExploitLockoutAndStallTests.cs" />
     <Compile Include="CityPlotTests.cs" />
     <Compile Include="LandControlTests*.cs" />

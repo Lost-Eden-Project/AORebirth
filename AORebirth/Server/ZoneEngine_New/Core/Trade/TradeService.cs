@@ -11,6 +11,7 @@ namespace ZoneEngine_New.Core.Trade
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
 
+    using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Helpers;
     using ZoneEngine_New.Core.Entities;
@@ -1047,11 +1048,19 @@ namespace ZoneEngine_New.Core.Trade
             }
 
             public Player First { get; }
+            public Player? Second { get; init; }
             public List<PlannedTradeRow> Rows { get; } = new();
             public List<TradeCharacterWrite> Characters { get; }
             public long Sequence { get; }
             public InventoryWriteSet FirstWrites { get; set; } = null!;
             public InventoryWriteSet? SecondWrites { get; set; }
+
+            /// <summary>
+            /// EXPLOIT guard: what else each character changed, stored with the rows. The transaction takes everything dirty
+            /// in the inventory, so an item just bought by using another could be stored, or handed over, ahead of its cost.
+            /// </summary>
+            public CharacterSnapshotService.UncapturedStats? FirstStats { get; set; }
+            public CharacterSnapshotService.UncapturedStats? SecondStats { get; set; }
 
             public InventoryWriteSet WritesFor(Player owner) => ReferenceEquals(owner, First) ? FirstWrites : SecondWrites!;
 
@@ -1076,7 +1085,7 @@ namespace ZoneEngine_New.Core.Trade
                     : new(first.Identity.Instance, firstCash, [])
             };
             if (second != null) characters.Add(new(second.Identity.Instance, secondCash, []));
-            var plan = new TradePlan(first, characters, PlayerInventory.DirtySequence);
+            var plan = new TradePlan(first, characters, PlayerInventory.DirtySequence) { Second = second };
 
             var stackTotals = new Dictionary<Item, int>(ReferenceEqualityComparer.Instance);
             foreach (Delivery delivery in deliveries)
@@ -1122,6 +1131,8 @@ namespace ZoneEngine_New.Core.Trade
                     row.Item.IsPersisted = true;
             plan.FirstWrites = InventoryWriteSet.Capture(first);
             plan.SecondWrites = second == null ? null : InventoryWriteSet.Capture(second);
+            plan.FirstStats = CharacterSnapshotService.CaptureUncaptured(first);
+            plan.SecondStats = second == null ? null : CharacterSnapshotService.CaptureUncaptured(second);
             SettleRows(plan);
             return plan;
         }
@@ -1159,15 +1170,35 @@ namespace ZoneEngine_New.Core.Trade
             var updates = new List<ItemLocationUpdate>(plan.FirstWrites.Locations);
             var characters = new List<TradeCharacterWrite>
             {
-                plan.Characters[0] with { UploadedNanoIds = plan.FirstWrites.UploadedNanos }
+                Write(plan.Characters[0], plan.FirstWrites, plan.FirstStats)
             };
             if (plan.SecondWrites != null)
             {
                 inserts.AddRange(plan.SecondWrites.Inserts);
                 updates.AddRange(plan.SecondWrites.Locations);
-                characters.Add(plan.Characters[1] with { UploadedNanoIds = plan.SecondWrites.UploadedNanos });
+                characters.Add(Write(plan.Characters[1], plan.SecondWrites, plan.SecondStats));
             }
             _persistence.Persist(new TradePersistenceBatch(inserts, updates, characters));
+            CharacterSnapshotService.RecordStored(plan.First, Final(characters[0]));
+            if (plan.Second != null)
+                CharacterSnapshotService.RecordStored(plan.Second, Final(characters[1]));
+
+            static TradeCharacterWrite Write(TradeCharacterWrite character, InventoryWriteSet writes, CharacterSnapshotService.UncapturedStats? alongside)
+            {
+                character = character with { UploadedNanoIds = writes.UploadedNanos };
+                IReadOnlyList<StatRecord> own = Final(character);
+                return alongside == null ? character : character with { Stats = [.. alongside.With(own).Skip(own.Count)] };
+            }
+
+            // The trade's credits and currency, then the rest.
+            static IReadOnlyList<StatRecord> Final(TradeCharacterWrite character)
+            {
+                List<StatRecord> stats = [new() { StatId = (int)CharacterStat.Cash, StatValue = character.Cash }];
+                if (character.CurrencyStat != 0)
+                    stats.Add(new() { StatId = character.CurrencyStat, StatValue = character.CurrencyValue });
+                stats.AddRange(character.Stats);
+                return stats;
+            }
         }
 
         /// <summary>

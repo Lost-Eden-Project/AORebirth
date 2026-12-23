@@ -22,7 +22,8 @@ namespace ZoneEngine_New.Core.Data
                 CharacterId = c.CharacterId, Cash = c.Cash, UploadedNanoIds = c.UploadedNanoIds.ToArray(),
                 Currencies = c.CurrencyStat != 0
                     ? new[] { new CharacterStatData { StatId = c.CurrencyStat, StatValue = c.CurrencyValue } }
-                    : Array.Empty<CharacterStatData>()
+                    : Array.Empty<CharacterStatData>(),
+                FinalStats = c.Stats.Select(Map).ToArray()
             }).ToArray()
         }));
     }

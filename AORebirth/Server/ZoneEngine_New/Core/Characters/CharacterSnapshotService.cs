@@ -3,6 +3,7 @@ namespace ZoneEngine_New.Core.Characters
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Linq;
     using System.Threading;
     using AORebirth.Database.Dao;
 
@@ -310,20 +311,86 @@ namespace ZoneEngine_New.Core.Characters
             ArgumentNullException.ThrowIfNull(lane);
             if (_disposed || player.IsPersistenceQuarantined || player.Identity.Instance <= 0)
                 return;
-            if (!player.SaveState.TakeDue(nowMs, player.Identity.Instance))
+            if (!player.SaveState.IsDue(nowMs, player.Identity.Instance))
                 return;
 
             // One gate section, so the lane's own inventory flush cannot take the rows between the capture and the queue.
+            // The stats stay marked unsaved until in it: a flush that sees them leaves its rows to this checkpoint.
             lock (player.PersistenceGate)
             {
-                if (player.IsPersistenceQuarantined)
-                    return;
-                var checkpoint = new PendingCheckpoint(
-                    player.SaveState.NextSequence(),
-                    CaptureResumableLocation(player),
-                    CaptureSync(player, CaptureBaseStats(player)));
-                lane.Enqueue(player, () => WriteCheckpoint(player, checkpoint));
+                player.SaveState.TakeDue(nowMs, player.Identity.Instance);
+                QueueCheckpoint(player, lane);
             }
+        }
+
+        /// <summary>
+        /// Queues what the character changed and no checkpoint has captured, ahead of a save that would store the item rows
+        /// alone (a hard flush, a trade). On the tick that owns the player.
+        /// </summary>
+        internal void CheckpointUncaptured(Player player, Inventory.InventoryFlushService lane)
+        {
+            lock (player.PersistenceGate)
+            {
+                if (_disposed || !player.Inventory.IsHydrated || player.Identity.Instance <= 0 || !player.SaveState.HasUncapturedStats)
+                    return;
+                player.SaveState.Captured(Environment.TickCount64);
+                QueueCheckpoint(player, lane);
+            }
+        }
+
+        void QueueCheckpoint(Player player, Inventory.InventoryFlushService lane)
+        {
+            if (player.IsPersistenceQuarantined)
+                return;
+            var checkpoint = new PendingCheckpoint(
+                player.SaveState.NextSequence(),
+                CaptureResumableLocation(player),
+                CaptureSync(player, CaptureBaseStats(player)));
+            lane.Enqueue(player, () => WriteCheckpoint(player, checkpoint));
+        }
+
+        /// <summary>
+        /// The base stats changed since the last checkpoint, for a transaction that takes the dirty item rows itself: rows
+        /// and stats changed by one action are stored together. Null when none changed. Under the player's gate, on the
+        /// tick, in the gate section that queues the transaction.
+        /// </summary>
+        internal static UncapturedStats? CaptureUncaptured(Player player)
+            => player.SaveState.HasUncapturedStats
+                ? new UncapturedStats(player, player.SaveState.NextSequence(), CaptureBaseStats(player))
+                : null;
+
+        internal sealed class UncapturedStats(Player player, long sequence, List<StatRecord> stats)
+        {
+            /// <summary>
+            /// In the lane: <paramref name="final"/> (the transaction's own stats, which win) and the captured ones storage
+            /// does not hold yet; without them when a reward or snapshot stored newer values since.
+            /// </summary>
+            public IReadOnlyList<StatRecord> With(IReadOnlyList<StatRecord> final)
+            {
+                List<StatRecord> changed;
+                lock (player.PersistenceGate)
+                {
+                    if (!player.SaveState.IsNewerThanCommitted(sequence))
+                        return final;
+                    changed = player.SaveState.ChangedSincePersisted(stats);
+                }
+                changed.RemoveAll(stat => final.Any(own => own.StatId == stat.StatId));
+                return [.. final, .. changed];
+            }
+
+        }
+
+        /// <summary>
+        /// Records the stats a committed transaction stored; it retires no checkpoint. EXPLOIT guard: every transaction that
+        /// writes stats does this. Credits a sale raised in storage alone, then spent back to the old amount, looked
+        /// unchanged to the next checkpoint: what they bought was stored and the spending never.
+        /// </summary>
+        internal static void RecordStored(Player player, IReadOnlyList<StatRecord> written)
+        {
+            if (written.Count == 0)
+                return;
+            lock (player.PersistenceGate)
+                player.SaveState.MarkCommitted(0, written, location: null);
         }
 
         /// <summary>
@@ -544,7 +611,7 @@ namespace ZoneEngine_New.Core.Characters
             long now = Environment.TickCount64;
             if (_dueAtMs == 0)
                 _deadlineMs = now + CharacterSnapshotService.MaxDirtyDelayMilliseconds;
-            _dueAtMs = Math.Min(now + CharacterSnapshotService.CoalesceMilliseconds, _deadlineMs);
+            Volatile.Write(ref _dueAtMs, Math.Min(now + CharacterSnapshotService.CoalesceMilliseconds, _deadlineMs));
         }
 
         /// <summary>
@@ -574,7 +641,13 @@ namespace ZoneEngine_New.Core.Characters
             _dueAtMs = 0;
         }
 
-        internal bool TakeDue(long nowMs, int characterId)
+        /// <summary>
+        /// Base stats changed on the tick that no checkpoint has captured yet. Read by the lane's writer: item rows written
+        /// now would be stored ahead of what they cost or gave.
+        /// </summary>
+        internal bool HasUncapturedStats => Volatile.Read(ref _dueAtMs) != 0;
+
+        internal bool IsDue(long nowMs, int characterId)
         {
             // Spread first checkpoints over the second half of the interval so a mass login does not
             // write in lockstep, without ever exceeding the interval.
@@ -582,14 +655,22 @@ namespace ZoneEngine_New.Core.Characters
             if (_nextCheckpointMs == 0)
                 _nextCheckpointMs = nowMs + half + characterId % half;
 
-            bool dirtyDue = (_dueAtMs != 0 && nowMs >= _dueAtMs) || _checkpointRequested;
-            if (!dirtyDue && nowMs < _nextCheckpointMs)
-                return false;
+            return (_dueAtMs != 0 && nowMs >= _dueAtMs) || _checkpointRequested || nowMs >= _nextCheckpointMs;
+        }
 
-            _checkpointRequested = false;
-            _dueAtMs = 0;
-            _nextCheckpointMs = nowMs + CharacterSnapshotService.CheckpointIntervalMilliseconds;
+        internal bool TakeDue(long nowMs, int characterId)
+        {
+            if (!IsDue(nowMs, characterId))
+                return false;
+            Captured(nowMs);
             return true;
+        }
+
+        internal void Captured(long nowMs)
+        {
+            _checkpointRequested = false;
+            Volatile.Write(ref _dueAtMs, 0);
+            _nextCheckpointMs = nowMs + CharacterSnapshotService.CheckpointIntervalMilliseconds;
         }
 
         internal long NextSequence() => Interlocked.Increment(ref _sequence);

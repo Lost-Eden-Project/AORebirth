@@ -90,6 +90,9 @@ namespace ZoneEngine_New.Core.Cities
         /// <summary>How long a step that must run on the player's tick (taking a house item) may wait before it is given up.</summary>
         static readonly TimeSpan TickStepTimeout = TimeSpan.FromMinutes(2);
 
+        /// <summary>A build waits this long at most for its headquarters, then again for the tick: well inside its reservation's own lifetime.</summary>
+        TimeSpan StepTimeout => TickStepTimeout < Rules.PendingTimeout / 4 ? TickStepTimeout : Rules.PendingTimeout / 4;
+
         readonly ICityStore _store;
         readonly CityCatalog _catalog;
         readonly IGameData _gameData;
@@ -642,6 +645,11 @@ namespace ZoneEngine_New.Core.Cities
             foreach (TickStep pending in _tickSteps.Keys)
                 if (!IsInPlay(pending.Player) || pending.DeadlineUtc is { } deadline && deadline <= now)
                     GiveUp(pending);
+            (int, int)[] awaiting;
+            lock (_publishLock)
+                awaiting = [.. _awaitingHeadquarters.Keys];
+            foreach ((int, int) key in awaiting)
+                SettleAwaitingHeadquarters(key);
         }
 
         /// <summary>The tick steps still waiting, for tests.</summary>
@@ -858,8 +866,17 @@ namespace ZoneEngine_New.Core.Cities
 
                     Publish(reserved.State);
                     long houseId = reserved.HouseId;
-                    DispatchOrElse(player, () => TakeHouseItem(player, controller, template, organizationId, houseId, slot, instanceId),
-                        () => AbandonHouse(player, controller, houseId), TickStepTimeout);
+                    void Take() => DispatchOrElse(player,
+                        () => TakeHouseItem(player, controller, template, organizationId, houseId, slot, instanceId),
+                        () => AbandonHouse(player, controller, houseId), StepTimeout);
+                    if (template.Type == HouseType.Headquarters)
+                        Take();
+                    else
+                        TakeOnceHeadquartersStand(key, Take, () =>
+                        {
+                            AbandonHouse(player, controller, houseId);
+                            Dispatch(player, () => SendText(player, "The house could not be built: the headquarters does not stand."));
+                        });
                 }
                 finally
                 {
@@ -875,6 +892,54 @@ namespace ZoneEngine_New.Core.Cities
                         }
                 }
             });
+        }
+
+        /// <summary>A reserved house whose item is taken only when the district's headquarters, still reserved itself, stands.</summary>
+        sealed record AwaitingHeadquarters(Action Take, Action GiveUp, DateTime DeadlineUtc);
+
+        /// <summary>By district, under <see cref="_publishLock"/>.</summary>
+        readonly Dictionary<(int, int), List<AwaitingHeadquarters>> _awaitingHeadquarters = new();
+
+        /// <summary>
+        /// EXPLOIT guard: a plan's houses are reserved beside its new headquarters, whose own item may be gone when its turn
+        /// comes. Building them then left a district of houses without a headquarters. Nothing is taken for them before the
+        /// headquarters stands, and they are given up with it.
+        /// </summary>
+        void TakeOnceHeadquartersStand((int, int) key, Action take, Action giveUp)
+        {
+            lock (_publishLock)
+            {
+                if (!_awaitingHeadquarters.TryGetValue(key, out List<AwaitingHeadquarters>? waiting))
+                    _awaitingHeadquarters[key] = waiting = [];
+                waiting.Add(new AwaitingHeadquarters(take, giveUp, DateTime.UtcNow + StepTimeout));
+            }
+            SettleAwaitingHeadquarters(key);
+        }
+
+        void SettleAwaitingHeadquarters((int, int) key)
+        {
+            List<AwaitingHeadquarters> settled = [];
+            bool stands;
+            lock (_publishLock)
+            {
+                if (!_awaitingHeadquarters.TryGetValue(key, out List<AwaitingHeadquarters>? waiting))
+                    return;
+                CityHouse? headquarters = Plot(key.Item1, key.Item2).Houses.FirstOrDefault(house =>
+                    house.DemolishAtUtc == null && TemplateOf(house.TemplateId)?.Type == HouseType.Headquarters);
+                stands = headquarters is { Pending: false };
+                DateTime now = DateTime.UtcNow;
+                // Past its deadline a reservation is close enough to its own expiry that taking the item could lose it.
+                foreach (AwaitingHeadquarters house in waiting)
+                    if (headquarters == null || stands || house.DeadlineUtc <= now)
+                        settled.Add(house);
+                waiting.RemoveAll(settled.Contains);
+                if (waiting.Count == 0)
+                    _awaitingHeadquarters.Remove(key);
+            }
+
+            DateTime at = DateTime.UtcNow;
+            foreach (AwaitingHeadquarters house in settled)
+                (stands && house.DeadlineUtc > at ? house.Take : house.GiveUp)();
         }
 
         /// <summary>
@@ -1188,6 +1253,7 @@ namespace ZoneEngine_New.Core.Cities
                     playfield.Dispatch(() => ApplyToPlayfield(playfield, previous, next));
                 RefreshAdvantages(previous, next);
             }
+            SettleAwaitingHeadquarters(next.Key);
         }
 
         void ApplyToPlayfield(PlayfieldInstance playfield, CityPlotState? previous, CityPlotState next)
