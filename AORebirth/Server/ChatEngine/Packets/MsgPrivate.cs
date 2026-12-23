@@ -142,6 +142,49 @@ namespace ChatEngine.Packets
     }
 
     /// <summary>
+    /// EXPLOIT guard: a button in a Lost Eden client panel runs its command, unseen, on the client of whoever presses it,
+    /// so a player's panel could have a GM run a GM command. A staff reader gets the line with its panel links broken,
+    /// unless staff of at least the reader's GM level sent it.
+    /// </summary>
+    public static class PanelLinks
+    {
+        /// <summary>
+        /// <paramref name="line"/>, already cleaned with panels kept, as <paramref name="reader"/> may see it: the same
+        /// string, or one of the same length with its panel links broken. <paramref name="sender"/> is null when offline.
+        /// </summary>
+        public static string ForReader(string line, Client sender, Client reader)
+        {
+            return line == null || line.IndexOf("lepanel:", StringComparison.OrdinalIgnoreCase) < 0 || MayRead(sender, reader)
+                ? line
+                : PlayerText.Line(line, botMenus: true);
+        }
+
+        private static bool MayRead(Client sender, Client reader)
+        {
+            if (reader?.Character == null)
+            {
+                return false;
+            }
+
+            // Nobody presses a button in a bot; what it passes on is checked again for each of its readers.
+            if (reader.IsBot || !IsStaff(reader))
+            {
+                return true;
+            }
+
+            // A staff member's bot may be passing on what a player wrote.
+            return sender?.Character != null && !sender.IsBot && IsStaff(sender)
+                && sender.Character.Access.GmLevel >= reader.Character.Access.GmLevel;
+        }
+
+        /// <summary>A role can give GM commands without a GM level, so any role counts.</summary>
+        private static bool IsStaff(Client client)
+        {
+            return client.Character.Access.GmLevel > 0 || client.Character.Access.Roles.Count > 0;
+        }
+    }
+
+    /// <summary>
     /// A tell (PrivateMessage, 30): sender, text, then the block. The block's first byte is 00 and the line-flag
     /// entries follow it (<see cref="ChatLineFlags"/>): 00 for anyone, 00 02 01 for a GM.
     /// </summary>

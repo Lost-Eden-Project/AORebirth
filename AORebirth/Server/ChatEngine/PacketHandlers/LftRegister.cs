@@ -40,7 +40,8 @@ namespace ChatEngine.PacketHandlers
                 return;
             }
 
-            comment = PlayerText.Line(comment.Length > PlayerText.MaxLineLength ? string.Empty : comment);
+            // LftSearch breaks the panel links for a staff reader.
+            comment = PlayerText.Line(comment.Length > PlayerText.MaxLineLength ? string.Empty : comment, panels: true);
             LftRegistry.ApplyResult result = LftRegistry.Apply(
                 client.Character.CharacterId,
                 comment,

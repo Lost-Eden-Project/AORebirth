@@ -126,7 +126,7 @@ namespace ChatEngine.PacketHandlers
                 }
 
                 // EXPLOIT guard: a link in the line must not be able to run a command on the reader's client.
-                string shown = PlayerText.Line(filtered.Replaced ? filtered.Text : text, client.IsBot);
+                string shown = PlayerText.Line(filtered.Replaced ? filtered.Text : text, client.IsBot, panels: true);
                 if (filtered.Replaced)
                 {
                     logSender += " [filtered by " + filtered.ReplacedBy + "]";
@@ -143,6 +143,8 @@ namespace ChatEngine.PacketHandlers
                     return;
                 }
 
+                // The line for staff who may not get its panels; made once, when the first of them is reached.
+                byte[] withoutPanels = null;
                 foreach (Client recipient in client.ChatServer().ConnectedClients.Values)
                 {
                     if (recipient.Channels.Contains(channel))
@@ -155,7 +157,20 @@ namespace ChatEngine.PacketHandlers
                             recipient.KnownClients.Add(client.Character.CharacterId);
                         }
 
-                        recipient.Send(newpacket);
+                        string line = PanelLinks.ForReader(shown, client, recipient);
+                        if (ReferenceEquals(line, shown))
+                        {
+                            recipient.Send(newpacket);
+                        }
+                        else
+                        {
+                            withoutPanels = withoutPanels
+                                ?? InsertSender(ReplaceText(packet, line), senderId, ChatLineFlags.IsGm(client));
+                            if (withoutPanels != null)
+                            {
+                                recipient.Send(withoutPanels);
+                            }
+                        }
                     }
                 }
 

@@ -106,8 +106,8 @@ namespace ChatEngine.PacketHandlers
                                 (uint)tellClient.Character.CharacterId, new byte[] { 0x00, 0x01, 0x00 })));
                 }
 
-                tellClient.Send(
-                    MsgPrivate.Create(client.Character.CharacterId, PlayerText.Line(message, client.IsBot), ChatLineFlags.IsGm(client)));
+                string shown = PanelLinks.ForReader(PlayerText.Line(message, client.IsBot, panels: true), client, tellClient);
+                tellClient.Send(MsgPrivate.Create(client.Character.CharacterId, shown, ChatLineFlags.IsGm(client)));
             }
             else
             {

@@ -1,0 +1,1 @@
+- Fixed: Map pins and panels shared in chat are links again instead of raw text.

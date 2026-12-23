@@ -579,8 +579,11 @@ namespace ChatEngine.PacketHandlers
                             (byte)(candidateProfession & 0xFF),
 
                         Comment =
-                            registration.Value
-                            ?? string.Empty
+                            PanelLinks.ForReader(
+                                registration.Value
+                                ?? string.Empty,
+                                candidateClient,
+                                client)
                     });
             }
 

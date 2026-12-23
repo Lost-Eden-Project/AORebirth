@@ -35,8 +35,9 @@ namespace ZoneEngine_New.Core.Chat
             string text = message.Text;
             if (string.IsNullOrEmpty(text) || text.Length > MaxLineLength || !speaker.SpeechLimit.TryTake())
                 return;
-            // EXPLOIT guard: a link must not be able to run a command on the listener's client.
-            text = AORebirth.Core.Text.PlayerText.Line(text);
+            // EXPLOIT guard: a link must not be able to run a command on the listener's client. The chat server
+            // breaks the panel links for each staff listener.
+            text = AORebirth.Core.Text.PlayerText.Line(text, panels: true);
 
             // The byte after the text is the chat type: say 0, whisper 1, shout 2.
             var type = (ChatMessageType)(byte)message.Range;

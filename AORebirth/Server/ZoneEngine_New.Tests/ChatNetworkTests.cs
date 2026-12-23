@@ -81,6 +81,130 @@ public sealed class ChatNetworkTests
         AssertTells(world, "<a href=\"text://(a href='chatcmd:///camp'>x</a>\">Loot</a> <a href=\"itemref://1/2/3\">Gun</a>");
     }
 
+    const string Pins = "<a href=\"lepins://v1z/YwvO-_\">Pins: Skroog</a>";
+    const string Panel = "<a href=\"text://<a href='lepanel://v1z/Ab-_9'>x</a>\">w</a> <a href=\"lepanel://v1p/id/1/2/Ab\">p</a>";
+    const string BrokenPanel = "<a href=\"text://(a href='lepanel://v1z/Ab-_9'>x</a>\">w</a> (a href=\"lepanel://v1p/id/1/2/Ab\">p</a>";
+
+    /// <summary>
+    /// Team request #212: pins and panels reach a player wherever chat is relayed. A panel's button runs a command the
+    /// reader is not shown, so a GM gets a player's or a bot's panel broken, and still gets the pins.
+    /// </summary>
+    [DataTestMethod]
+    [DataRow("tell")]
+    [DataRow("group")]
+    [DataRow("channel")]
+    [DataRow("vicinity")]
+    public void PinsAndPanelsReachPlayersAndOnlyThePanelsAreBrokenForAGm(string route)
+    {
+        const string Line = Pins + " " + Panel;
+        const string Guarded = Pins + " " + BrokenPanel;
+        foreach (bool bot in new[] { false, true })
+        {
+            using var world = new ChatWorld();
+            world.Sender.IsBot = bot;
+            Assert.AreEqual(Line, Heard(world, route, Line), "a player");
+
+            world.Recipient.Character.Access = Staff("gm");
+            Assert.AreEqual(Guarded, Heard(world, route, Line), "a GM");
+            world.Recipient.Character.Access = Staff("helper");
+            Assert.AreEqual(Guarded, Heard(world, route, Line), "a role with commands but no GM level");
+            Assert.AreEqual(Pins, Heard(world, route, Pins), "pins alone");
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow("tell")]
+    [DataRow("group")]
+    [DataRow("channel")]
+    [DataRow("vicinity")]
+    public void AGmGetsThePanelsOfStaffOfTheSameLevelButNotOfTheirBots(string route)
+    {
+        using var world = new ChatWorld();
+        world.Sender.Character.Access = Staff("gm");
+        world.Recipient.Character.Access = Staff("gm");
+        Assert.AreEqual(Panel, Heard(world, route, Panel));
+
+        world.Sender.IsBot = true;
+        Assert.AreEqual(BrokenPanel, Heard(world, route, Panel), "a bot may pass on a player's panel");
+
+        world.Sender.IsBot = false;
+        world.Sender.Character.Access = Staff("helper");
+        Assert.AreEqual(BrokenPanel, Heard(world, route, Panel), "lower staff");
+    }
+
+    [TestMethod]
+    public void AnLftCommentKeepsItsPanelForPlayersAndNotForAGm()
+    {
+        using var world = new ChatWorld();
+        // Listed already: a first registration right after the login is taken for the client's echo.
+        LftRegistry.Upsert(SenderId, "before");
+        byte[] text = Encoding.UTF8.GetBytes(Panel);
+        world.Sender.Feed(Frame(1500, Join(new[] { (byte)(text.Length >> 8), (byte)text.Length }, text)));
+
+        Assert.IsTrue(LftRegistry.TryGetComment(SenderId, out string comment));
+        Assert.AreEqual(Panel, comment);
+        // LftSearch passes each comment through this; the search itself reads the database.
+        Assert.AreEqual(Panel, ChatEngine.Packets.PanelLinks.ForReader(comment, world.Sender, world.Recipient));
+        world.Recipient.Character.Access = Staff("gm");
+        Assert.AreEqual(BrokenPanel, ChatEngine.Packets.PanelLinks.ForReader(comment, world.Sender, world.Recipient));
+    }
+
+    static AORebirth.Core.Security.StaffAccess Staff(string role) =>
+        AORebirth.Core.Security.StaffRoleCatalog.Parse(
+            "{\"schemaVersion\":1,\"roles\":{\"gm\":{\"gmLevel\":2,\"permissions\":[\"*\"]},\"helper\":{\"permissions\":[\"command.give\"]}}}",
+            "test").Resolve(new[] { role });
+
+    /// <summary>The text of the one line the recipient gets when the sender says <paramref name="line"/>.</summary>
+    static string Heard(ChatWorld world, string route, string line)
+    {
+        const int TeamId = 41969562;
+        int textOffset;
+        world.Recipient.Sent.Clear();
+        switch (route)
+        {
+            case "tell":
+                world.Sender.Feed(TellFrame(RecipientId, line));
+                textOffset = 8;
+                break;
+            case "group":
+                SetGroup(world.Sender, SenderId);
+                SetGroup(world.Recipient, SenderId);
+                world.Sender.Feed(PrivateGroupFrame(SenderId, line));
+                textOffset = 12;
+                break;
+            case "channel":
+                foreach (uint id in new[] { SenderId, RecipientId })
+                    ZoneAnswers(world.Server, id, "#aorebirth-team-join " + TeamId);
+                world.Recipient.Sent.Clear();
+                byte[] text = Encoding.UTF8.GetBytes(line);
+                byte[] body = new byte[5 + 2 + text.Length + 2];
+                body[0] = (byte)ChannelType.Team;
+                BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(1, 4), TeamId);
+                BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(5, 2), checked((ushort)text.Length));
+                text.CopyTo(body, 7);
+                world.Sender.Feed(Frame(65, body));
+                textOffset = 13;
+                break;
+            default:
+                InvokeChatServer(world.Server, "DistributeVicinityChat", new AORebirth.Communication.Messages.VicinityChatMessage
+                {
+                    SenderId = (int)SenderId,
+                    Text = line,
+                    CharacterIds = new List<int> { (int)RecipientId }
+                });
+                textOffset = -1;
+                break;
+        }
+
+        byte[] packet = world.Recipient.Sent.Single();
+        Assert.AreEqual(packet.Length - 4, (int)BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(2, 2)));
+        // A vicinity line has the sender's id and name length before its text.
+        if (textOffset < 0)
+            textOffset = Encoding.UTF8.GetString(packet).IndexOf("a href", StringComparison.Ordinal) - 3;
+        int length = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(textOffset, 2));
+        return Encoding.UTF8.GetString(packet, textOffset + 2, length);
+    }
+
     static PropertyInfo PrivateGroupProperty => typeof(ChatClient).GetProperty("PrivateGroupId", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     static uint GroupOf(ChatClient client) => (uint)PrivateGroupProperty.GetValue(client)!;

@@ -46,6 +46,11 @@ public sealed class ChatSpamLimitTests
         relay.Relay(speaker, new TextMessage { Text = "<a href='chatcmd:///camp'>x</a>" });
         Assert.AreEqual("(a href='chatcmd:///camp'>x</a>", link.Lines.Single());
 
+        // The chat server decides per listener whether a panel may be shown, so it must get there.
+        const string Shared = "<a href=\"lepanel://v1z/Ab\">p</a> <a href=\"lepins://v1z/Ab\">m</a>";
+        relay.Relay(speaker, new TextMessage { Text = Shared });
+        Assert.AreEqual(Shared, link.Lines.Last());
+
         for (int i = 0; i < 100; i++)
             relay.Relay(speaker, new TextMessage { Text = "spam" });
         Assert.IsTrue(link.Lines.Count is >= 20 and <= 22, link.Lines.Count.ToString());

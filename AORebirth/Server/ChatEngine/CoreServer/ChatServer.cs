@@ -531,9 +531,15 @@ namespace ChatEngine.CoreServer
                 return;
             }
 
-            this.SendToPrivateGroup(privateGroupId,
-                PrivateGroupMessage.Create(
-                    privateGroupId, sender.Character.CharacterId, PlayerText.Line(message, sender.IsBot), string.Empty), null);
+            string shown = PlayerText.Line(message, sender.IsBot, panels: true);
+            byte[] packet = PrivateGroupMessage.Create(privateGroupId, sender.Character.CharacterId, shown, string.Empty);
+            foreach (Client member in this.PrivateGroupMembers(privateGroupId, null))
+            {
+                string line = PanelLinks.ForReader(shown, sender, member);
+                member.Send(ReferenceEquals(line, shown)
+                    ? packet
+                    : PrivateGroupMessage.Create(privateGroupId, sender.Character.CharacterId, line, string.Empty));
+            }
         }
 
         /// <summary>The group owner removes one member.</summary>
@@ -1484,7 +1490,7 @@ namespace ChatEngine.CoreServer
             // EXPLOIT guard: a link in a player's line must not be able to run a command on the listener's client.
             if (player)
             {
-                text = PlayerText.Line(text);
+                text = PlayerText.Line(text, panels: true);
             }
 
             byte[] packet = MsgVicinity.Create(
@@ -1507,7 +1513,14 @@ namespace ChatEngine.CoreServer
                             cli.KnownClients.Add((uint)vicinityChatMessage.SenderId);
                         }
 
-                        cli.Send(packet);
+                        string line = player ? PanelLinks.ForReader(text, online ? sender : null, cli) : text;
+                        cli.Send(ReferenceEquals(line, text)
+                            ? packet
+                            : MsgVicinity.Create(
+                                (uint)vicinityChatMessage.SenderId,
+                                line,
+                                (byte)vicinityChatMessage.MessageType,
+                                gm));
                     }
                 }
             }

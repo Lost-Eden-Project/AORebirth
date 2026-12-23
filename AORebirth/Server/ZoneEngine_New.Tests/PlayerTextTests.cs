@@ -60,6 +60,45 @@ public sealed class PlayerTextTests
         }
     }
 
+    /// <summary>Team request #212: the Lost Eden client's shared pins and panels arrived as raw text.</summary>
+    [DataTestMethod]
+    [DataRow("<a href=\"lepins://v1z/YwvOLsrPT2eUDk5MLMtMzi72TSzQL4aycxML9EoqShjZIIoY2N6sY15xnwUA\">Pins: Skroog</a>")]
+    [DataRow("<a href='lepins://v2z/Ab-_9'>Pins</a>")]
+    [DataRow("<a href=\"lepanel://open/Raid timers\">Mine</a>")]
+    [DataRow("<a href=\"text://Pins: <a href='lepins://v1z/Ab-_9'>x</a> <a href='lepanel://open/raid'>y</a>\">Window</a>")]
+    public void SharedPinsAndTheReadersOwnPanelsStay(string text)
+    {
+        Assert.AreEqual(text, PlayerText.Line(text));
+        Assert.AreEqual(text, PlayerText.Line(text, botMenus: true));
+    }
+
+    [DataTestMethod]
+    [DataRow("<a href=\"lepanel://v1z/Ab-_9\">Panel</a>")]
+    [DataRow("<a href='lepanel://v1p/a1B2/2/10/Ab-_9'>Panel</a>")]
+    [DataRow("<a href=\"text://<a href='lepanel://v1z/Ab-_9'>x</a>\">Window</a>")]
+    public void ASendersPanelStaysOnlyWhereItIsAskedFor(string text)
+    {
+        Assert.AreEqual(text, PlayerText.Line(text, panels: true));
+        string without = PlayerText.Line(text, botMenus: true);
+        Assert.AreEqual(text.Length, without.Length);
+        StringAssert.Contains(without, "(a href");
+        Assert.IsFalse(Regex.IsMatch(without, "<a href=.lepanel"), without);
+    }
+
+    [DataTestMethod]
+    [DataRow("<a href='lepins://v1z/'>x</a>")]
+    [DataRow("<a href='lepins://v3z/abc'>x</a>")]
+    [DataRow("<a href='lepins://v1z/abc' href='chatcmd:///camp'>x</a>")]
+    [DataRow("<a href='lepins://v1z/abc\\chatcmd:///camp'>x</a>")]
+    [DataRow("<a href='lepanel://v1/page text'>x</a>")]
+    [DataRow("<a href='lepanel://v1z/a b'>x</a>")]
+    [DataRow("<a href='lepanel://v1p/id/1/chatcmd:///camp'>x</a>")]
+    [DataRow("<a href='lepanel://open/x\\chatcmd:///camp'>x</a>")]
+    [DataRow("<a href='lepanel://open/x' href='chatcmd:///camp'>x</a>")]
+    [DataRow("<a href='lepanel://other/x'>x</a>")]
+    public void NothingElseDressedAsAPinOrPanelSurvives(string text)
+        => Assert.IsFalse(PlayerText.Line(text, botMenus: true, panels: true).Contains("<a", StringComparison.Ordinal));
+
     [TestMethod]
     public void OnlyABotsMenusMaySendATell()
     {
@@ -73,14 +112,14 @@ public sealed class PlayerTextTests
     [TestMethod]
     public void RandomTextNeverKeepsACommandLink()
     {
-        string[] parts = ["<", "a", "A", " ", "\t", "href", "=", "'", "\"", "\\", ">", "</a>", "text://", "chatcmd:///camp", "itemref://1/2/3", "~&", "\u0001", "x"];
+        string[] parts = ["<", "a", "A", " ", "\t", "href", "=", "'", "\"", "\\", ">", "</a>", "text://", "chatcmd:///camp", "itemref://1/2/3", "lepins://v1z/a", "lepanel://v1z/a", "lepanel://open/a", "~&", "\u0001", "x"];
         var random = new Random(20261222);
         for (int i = 0; i < 200_000; i++)
         {
             var text = new StringBuilder();
             for (int j = random.Next(3, 16); j > 0; j--)
                 text.Append(parts[random.Next(parts.Length)]);
-            string clean = PlayerText.Line(text.ToString());
+            string clean = PlayerText.Line(text.ToString(), panels: true);
             Assert.IsFalse(RunsACommand(clean), text + " became " + clean);
         }
     }
