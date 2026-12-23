@@ -452,10 +452,17 @@
                         Metrics.TickStallWatch.Stage("world.crossing", id);
                         // A random run must not send the player out of the playfield; they step out and back in to use it.
                         // A mine or trap they run into still goes off.
-                        if (player.IsFeared && TakesAway(crossing))
+                        if (state.IsResting(crossing.Trigger.Id, now))
+                            _logger.Debug($"Lift ridden again too soon character={id}");
+                        else if (player.IsFeared && TakesAway(crossing))
                             _logger.Info($"Zone crossing held back while feared character={id}");
                         else if (crossing.Trigger.Kind == ZoneTriggerKind.TargetVicinity && crossing.DestPlayfieldId == 0)
+                        {
                             FireTargetVicinity(playfield, player, crossing.Trigger);
+                            // It was a lift (LandCharacter): that one rests, every other pad works at once.
+                            if (_playerTriggerState.TryGetValue(id, out PlayerTriggerState? landed) && !ReferenceEquals(landed, state))
+                                landed.Rest(crossing.Trigger.Id, now);
+                        }
                         else if (crossing.Trigger.Kind == ZoneTriggerKind.MissionEntrance)
                             EnterMissionEntrance(playfield, player, crossing.Trigger);
                         else if (crossing.Trigger.Kind == ZoneTriggerKind.ExitDoor && crossing.DestPlayfieldId == 0)
@@ -1573,6 +1580,24 @@
         }
 
         /// <summary>
+        /// A lift within the playfield put the character at <paramref name="landing"/>: its next step is measured from
+        /// there. A pad it landed in fires only once left and entered again; any other fires at once. The Fixer Grid's
+        /// next pad is 2.3 m from each landing, which a runner had crossed before <see cref="ForgetCharacterTriggers"/>'s
+        /// pause was over (bug 1223). Only for a landing whose late client moves are refused
+        /// (<see cref="Movement.CharacterMotor.HoldsLateMovesFor"/>): one of those would put the body back on the pad it left.
+        /// EXPLOIT guard: a modified client can still report the landing and then the old pad, so the lift just ridden
+        /// rests for <see cref="LiftRestSeconds"/>; without that it could be ridden every tick.
+        /// </summary>
+        public void LandCharacter(int characterId, AoVector3 landing)
+        {
+            var state = new PlayerTriggerState { PreviousX = (float)landing.x, PreviousZ = (float)landing.z, HasPrevious = true };
+            _triggers.CollectOverlapping((float)landing.x, (float)landing.y, (float)landing.z, state.Overlapping);
+            if (_playerTriggerState.TryGetValue(characterId, out PlayerTriggerState? before))
+                state.KeepResting(before);
+            _playerTriggerState[characterId] = state;
+        }
+
+        /// <summary>
         /// How long zone triggers ignore a character after a zone, per character across playfields. The first zone gets
         /// a short grace so the character can turn straight back out (the client freezes a walk-in it thinks will zone
         /// until the server answers). Only bouncing back and forth between the same two playfields builds a streak:
@@ -2323,6 +2348,9 @@
             _zoneGraceUntil.Clear();
         }
 
+        /// <summary>How long a lift ignores the character it has just moved.</summary>
+        const double LiftRestSeconds = 0.5;
+
         sealed class PlayerTriggerState
         {
             public HashSet<int> Overlapping { get; } = new();
@@ -2332,6 +2360,16 @@
             public float PreviousZ { get; set; }
 
             public bool HasPrevious { get; set; }
+
+            /// <summary>Lifts ridden a moment ago, by trigger id, and when each works again.</summary>
+            Dictionary<int, double>? _resting;
+
+            public bool IsResting(int triggerId, double now)
+                => _resting != null && _resting.TryGetValue(triggerId, out double until) && now < until;
+
+            public void Rest(int triggerId, double now) => (_resting ??= new())[triggerId] = now + LiftRestSeconds;
+
+            public void KeepResting(PlayerTriggerState before) => _resting = before._resting;
         }
 
         struct LosCacheEntry

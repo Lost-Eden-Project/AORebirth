@@ -1,0 +1,2 @@
+- Fixed: You can run up the Fixer Grid again. Its lifts work as soon as you land, so you no longer run past them and fall.
+- Fixed: Riding a lift or teleporter to another floor while running no longer snaps you back to where you landed.

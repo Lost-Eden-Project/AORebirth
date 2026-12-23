@@ -1342,9 +1342,14 @@ namespace ZoneEngine_New.Core.Inventory
 
             if (!samePlayfield)
                 ClearProxyReturn(player);
-            // Drops the pad overlap and holds triggers off briefly; afterwards the landing's
-            // overlaps are adopted, so a return beam beside the landing only fires once walked off.
-            source.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(player.Identity.Instance);
+            // Drops the pad overlap. A lift to another height has the landing's pads working at once; anything else holds
+            // triggers off briefly, and afterwards adopts the landing's overlaps, so a return beam beside the landing only
+            // fires once walked off.
+            PlayfieldWorldSimulation? world = source.GetService<WorldSimulationAccess>()?.Instance;
+            if (samePlayfield && player.Motor.HoldsLateMovesFor(landing))
+                world?.LandCharacter(player.Identity.Instance, landing);
+            else
+                world?.ForgetCharacterTriggers(player.Identity.Instance);
 
             if (destination.PlayfieldId == 0)
             {

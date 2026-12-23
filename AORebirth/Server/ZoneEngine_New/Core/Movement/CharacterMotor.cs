@@ -755,6 +755,8 @@ namespace ZoneEngine_New.Core.Movement
         public void Warp(Vector3 position, Quaternion? rotation = null, bool resetVelocity = true)
         {
             NotePlacement(position);
+            // Read before the body moves: what the way to here has left of the travel budget.
+            double carriedBudget = _placementPending ? SettleMoveBudget(DateTime.UtcNow) : double.PositiveInfinity;
             _character.Position = position;
             _sim.Position = ToVec3(position);
             _holdingOverVoid = false;
@@ -765,6 +767,9 @@ namespace ZoneEngine_New.Core.Movement
             _movingTickSeconds = 0.0;
             // The server placed the body: the client's next move is measured from here and from now, as if standing here.
             ResetMoveBudget(position, DateTime.UtcNow);
+            // EXPLOIT guard: a teleport within the playfield earns no travel. Lifts follow each other without a pause, so
+            // a fresh allowance at every landing let a client run each stretch between them far above its speed.
+            _moveBudget = Math.Min(_moveBudget, carriedBudget);
             NoteSupport(position.yf);
             if (rotation != null)
             {
@@ -930,6 +935,12 @@ namespace ZoneEngine_New.Core.Movement
         /// <summary>How long after a server placement a message sent before it may still arrive.</summary>
         const double PlacementLagSeconds = 3.0;
 
+        /// <summary>
+        /// How long after a placement such a message is simply late: the teleport is still on its way to the client, which
+        /// lands by itself. A second teleport would reach it after it ran on and pull it back to the landing.
+        /// </summary>
+        const double PlacementInFlightSeconds = 1.0;
+
         /// <summary>A placement that changes height by less than this cannot leave the client under a floor.</summary>
         const float PlacementHeightMeters = 1f;
 
@@ -937,6 +948,8 @@ namespace ZoneEngine_New.Core.Movement
         // took the body from and to, and when.
         bool _placementPending;
         Vector3 _placedFrom = new();
+        // Where the latest of several placements took it from; the same as _placedFrom after one.
+        Vector3 _placedFromLast = new();
         Vector3 _placedAt = new();
         DateTime _placedUtc;
 
@@ -957,6 +970,7 @@ namespace ZoneEngine_New.Core.Movement
             // Placed again before the client reported from the last landing: it may still report from before both.
             if (!_placementPending || (now - _placedUtc).TotalSeconds > PlacementLagSeconds)
                 _placedFrom = _character.Position;
+            _placedFromLast = _character.Position;
             _placedAt = landing;
             _placedUtc = now;
             _placementPending = true;
@@ -964,8 +978,9 @@ namespace ZoneEngine_New.Core.Movement
 
         /// <summary>
         /// A message the client sent before it heard of a placement still names the old place. Its position is replaced by
-        /// the server's and the client is put back there; its action and heading count. Taken at its word, the old height
-        /// put the player under the floor of a higher landing. The first message from the landing ends the watch, as does
+        /// the landing, where the client is about to stand; its action and heading count. Taken at its word, the old height
+        /// put the player under the floor of a higher landing. A client still reporting the old place after
+        /// <see cref="PlacementInFlightSeconds"/> is put back. The first message from the landing ends the watch, as does
         /// <see cref="PlacementLagSeconds"/>. It only ever refuses a position, never allows one.
         /// </summary>
         void HoldPlacement(CharDCMoveMessage message)
@@ -981,8 +996,11 @@ namespace ZoneEngine_New.Core.Movement
                 return;
             }
 
-            Vector3 held = _character.Position;
+            Vector3 held = _placedAt;
             message.Position = new MsgVector3(held.xf, held.yf, held.zf);
+            if ((now - _placedUtc).TotalSeconds <= PlacementInFlightSeconds)
+                return;
+
             _refusedMoves++;
             if ((now - _lastJumpCorrectionUtc).TotalSeconds < RootCorrectionSeconds)
                 return;
@@ -999,11 +1017,24 @@ namespace ZoneEngine_New.Core.Movement
                     reported.x, reported.y, reported.z));
         }
 
-        /// <summary>Nearer to where the placement took the body from than to where it put it, in height as well.</summary>
+        /// <summary>
+        /// True when a placement at <paramref name="landing"/> is one whose late messages <see cref="HoldPlacement"/> refuses,
+        /// so an honest client's cannot put the body back on the pad it came from.
+        /// </summary>
+        internal bool HoldsLateMovesFor(Vector3 landing)
+            => IsPlayer && _character.Playfield is { } playfield && ReferenceEquals(playfield, _reportedPlayfield)
+               && ChangesHeight(_character.Position, landing);
+
+        static bool ChangesHeight(Vector3 from, Vector3 to) => Math.Abs(from.y - to.y) > PlacementHeightMeters;
+
         bool IsFromBeforePlacement(Vector3 reported)
-            => Math.Abs(_placedFrom.y - _placedAt.y) > PlacementHeightMeters
-               && Math.Abs(reported.y - _placedFrom.y) < Math.Abs(reported.y - _placedAt.y)
-               && DistanceSquared(reported, _placedFrom) < DistanceSquared(reported, _placedAt);
+            => IsNearerTo(_placedFrom, reported) || IsNearerTo(_placedFromLast, reported);
+
+        /// <summary>Nearer to where a placement took the body from than to where it put it, in height as well.</summary>
+        bool IsNearerTo(Vector3 from, Vector3 reported)
+            => ChangesHeight(from, _placedAt)
+               && Math.Abs(reported.y - from.y) < Math.Abs(reported.y - _placedAt.y)
+               && DistanceSquared(reported, from) < DistanceSquared(reported, _placedAt);
 
         static double DistanceSquared(Vector3 a, Vector3 b)
         {
@@ -1559,6 +1590,14 @@ namespace ZoneEngine_New.Core.Movement
             _hasMoveBase = true;
             _moveBaseX = position.x;
             _moveBaseZ = position.z;
+        }
+
+        /// <summary>The travel budget left where the body now stands, the way there from the last report paid.</summary>
+        double SettleMoveBudget(DateTime now)
+        {
+            AccrueMoveBudget(now);
+            RebaseMove(_character.Position, charge: true);
+            return _moveBudget;
         }
 
         /// <summary>A server placement: measured from here and now, with a standing body's budget.</summary>

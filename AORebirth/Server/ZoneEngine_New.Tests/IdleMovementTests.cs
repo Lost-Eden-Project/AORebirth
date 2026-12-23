@@ -264,11 +264,10 @@ public sealed class IdleMovementTests
 
         rig.Send(MovementAction.TurnRightStop, 0);
 
+        // The client is still waiting for the teleport it was sent: another one would pull it back when it has run on.
         AssertAt(landing, rig.Player.Position);
-        Assert.AreEqual(1, rig.Session.Teleports.Count);
-        AssertAt(landing, rig.Session.Teleports[0]);
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
 
-        // Within the pull-back interval nothing more is sent, and the old place is still not taken.
         rig.Send(MovementAction.TurnLeftStart, 0);
         AssertAt(landing, rig.Player.Position);
 
@@ -279,7 +278,68 @@ public sealed class IdleMovementTests
         Assert.AreEqual(landing.y + 1.1, rig.Player.Position.y, 0.01);
         rig.Send(MovementAction.Update, x, y: landing.y - 3);
         Assert.AreEqual(landing.y - 3, rig.Player.Position.y, 0.01);
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
+    }
+
+    /// <summary>EXPLOIT: a client that ignores a lift is refused all along, and put back once its message cannot just be late.</summary>
+    [TestMethod]
+    public void AClientThatIgnoresALiftIsPutBack()
+    {
+        var rig = new Rig();
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Player.TeleportWithinPlayfield(Upstairs);
+        rig.Session.Teleports.Clear();
+
+        rig.Send(MovementAction.Update, 1);
+        AssertAt(Upstairs, rig.Player.Position);
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
+
+        rig.ElapsePlacement(1.5);
+        rig.Send(MovementAction.Update, 2);
+        AssertAt(Upstairs, rig.Player.Position);
         Assert.AreEqual(1, rig.Session.Teleports.Count);
+        AssertAt(Upstairs, rig.Session.Teleports[0]);
+    }
+
+    /// <summary>Two lifts before the client reports again: a message from between them undoes neither.</summary>
+    [TestMethod]
+    [DataRow(10.0, 0.0)]
+    [DataRow(25.0, 73.0)]
+    public void AMessageFromBeforeTwoLiftsUndoesNeither(double y, double x)
+    {
+        var rig = new Rig();
+        var top = new Vector3(180, 40, 100);
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Player.TeleportWithinPlayfield(Upstairs);
+        rig.Player.TeleportWithinPlayfield(top);
+        rig.Session.Teleports.Clear();
+
+        rig.Send(MovementAction.Update, x, y);
+
+        AssertAt(top, rig.Player.Position);
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
+    }
+
+    /// <summary>
+    /// EXPLOIT: every teleport used to hand out a fresh second of travel, so lifts in quick succession let a client run the
+    /// stretch between them in no time.
+    /// </summary>
+    [TestMethod]
+    public void RepeatedLiftsEarnNoTravel()
+    {
+        var rig = new Rig();
+        rig.Send(MovementAction.ForwardStart, 0);
+        double travelled = 0;
+        for (int i = 1; i <= 40; i++)
+        {
+            double y = 10 + (i * 15);
+            rig.Player.TeleportWithinPlayfield(new Vector3(Start.x, y, Start.z));
+            rig.Send(MovementAction.Update, 2, y);
+            travelled += rig.Player.Position.x - Start.x;
+        }
+
+        Assert.IsTrue(travelled > 0, "an ordinary step after a lift is taken");
+        Assert.IsTrue(travelled < 20, "no time passed, yet the client ran " + travelled + " m");
     }
 
     /// <summary>A runner's stop from before the lift ends the run but not at the old height, near as the landing is.</summary>
@@ -360,6 +420,13 @@ public sealed class IdleMovementTests
         internal void Elapse(double seconds)
         {
             FieldInfo at = typeof(CharacterMotor).GetField("_moveBudgetUtc", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            at.SetValue(Player.Motor, ((DateTime)at.GetValue(Player.Motor)!).AddSeconds(-seconds));
+        }
+
+        /// <summary>The last teleport was that long ago.</summary>
+        internal void ElapsePlacement(double seconds)
+        {
+            FieldInfo at = typeof(CharacterMotor).GetField("_placedUtc", BindingFlags.Instance | BindingFlags.NonPublic)!;
             at.SetValue(Player.Motor, ((DateTime)at.GetValue(Player.Motor)!).AddSeconds(-seconds));
         }
 
