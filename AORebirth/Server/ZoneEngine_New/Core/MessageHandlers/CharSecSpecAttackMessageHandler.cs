@@ -44,7 +44,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
             // No echo here: the client holds an echoed special until its SpecialAttackInfo or the fight's end, one at a
             // time, and shows the next special's hit under the held one's name. TryFire echoes it when it fires.
             if (!playfield.GetRequiredService<DynelRegistry>().TryGet(message.Target, out Dynel? dynel)
-                || dynel is not Character target || target.IsDead)
+                || dynel is not Character target || target.IsDead
+                || ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(player, target))
             {
                 Modules.ModuleHooks.ActionAttempted(player, AORebirth.Modules.Events.PlayerActionKind.SpecialAttack, (int)message.Stat,
                     AORebirth.Modules.Events.PlayerActionOutcome.Refused, AORebirth.Modules.Events.ActionRefusal.Target,
@@ -55,7 +56,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
             // Queued, then tried at once: standing in reach it fires on this tick, as before.
             if (SpecialAttacks.Queue(player, target, (CharacterStat)message.Stat, message.Unknown))
             {
-                player.EndZoneInGrace();
+                Helpers.PvpAttackerFlag.OnHostileAction(player, target);
                 player.TickQueuedSpecials();
             }
         }

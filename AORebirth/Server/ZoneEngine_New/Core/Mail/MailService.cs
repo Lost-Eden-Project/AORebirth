@@ -491,6 +491,8 @@ namespace ZoneEngine_New.Core.Mail
                 return "You can not send containers by mail.";
             if (item.ExpiresAtUtc != null)
                 return "You can not send temporary items by mail.";
+            if (TradeRules.IsMissionKey(item))
+                return "You can not send mission keys by mail.";
             if (TradeRules.IsNoDrop(item))
                 return "You can not send nodrop items by mail.";
             if (item.InstanceId <= 0 || item.StackCount <= 0 || item.Locked || player.Inventory.IsLockedForTransfer(item))
@@ -619,9 +621,14 @@ namespace ZoneEngine_New.Core.Mail
             }
             if (letter.Broken)
             {
+                // The sweep may have emptied it since: read it again.
+                lock (box.Sync)
+                    box.Stale = true;
                 RequirementFeedback.SendText(player, "The contents of this mail can not be taken right now.");
                 return;
             }
+            if (HoldsMissionKey(player, box, letter))
+                return;
             if (!CanWrite(player, box))
                 return;
 
@@ -726,6 +733,21 @@ namespace ZoneEngine_New.Core.Mail
             SetUnread(player, CountUnread(box));
         }
 
+        /// <summary>
+        /// A letter from before keys were refused still holds a mission key: it stays closed. The key's mission may end at
+        /// any moment and take the key out of the letter in storage, and a change expecting it would then be refused there
+        /// and disconnect the reader. The mailbox is read again when next opened, which shows the letter empty by then.
+        /// </summary>
+        static bool HoldsMissionKey(Player player, Mailbox box, Letter letter)
+        {
+            if (letter.Item == null || !TradeRules.IsMissionKey(letter.Item))
+                return false;
+            lock (box.Sync)
+                box.Stale = true;
+            RequirementFeedback.SendText(player, "This mail holds a mission key. The key leaves the mail when its mission ends.");
+            return true;
+        }
+
         /// <summary>Deletes a letter that holds nothing.</summary>
         void Delete(Player player, Mailbox box, ulong requested)
         {
@@ -735,6 +757,8 @@ namespace ZoneEngine_New.Core.Mail
                 SendList(player, box);
                 return;
             }
+            if (HoldsMissionKey(player, box, letter))
+                return;
             if (!letter.IsEmpty)
             {
                 RequirementFeedback.SendText(player, "Take what the mail holds, or return it, before deleting it.");
@@ -774,6 +798,8 @@ namespace ZoneEngine_New.Core.Mail
                 SendList(player, box);
                 return;
             }
+            if (HoldsMissionKey(player, box, letter))
+                return;
             bool uniqueHeld = letter.Item != null && TradeRules.IsUnique(letter.Item)
                 && TradeRules.WouldDuplicateUnique(player, letter.Item.LowId, letter.Item.HighId);
             int me = player.Identity.Instance;
@@ -971,6 +997,15 @@ namespace ZoneEngine_New.Core.Mail
             if (_disposed || Interlocked.Exchange(ref _sweeping, 1) == 1)
                 return 0;
             int deleted = 0;
+            try
+            {
+                _repository.ReleaseDeadItems(Quests.Dungeons.QuestDungeonService.KeyLowId);
+            }
+            catch (Exception exception)
+            {
+                _logger.Error(exception, "Releasing the dead items held by mail failed");
+            }
+
             try
             {
                 DateTime before = Clock() - TimeSpan.FromDays(_rules.RetentionDays);

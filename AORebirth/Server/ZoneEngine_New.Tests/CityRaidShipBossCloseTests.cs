@@ -122,6 +122,28 @@ public sealed class CityRaidShipBossCloseTests
         Assert.AreEqual(1, rig.Log.Lines.Count(l => l.StartsWith("City raid ship closed", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// EXPLOIT: a ship left empty for ten minutes was released, and boarding it again built it anew with its boss, crew and
+    /// chests back, for as long as its door stood. It stays loaded until the door closes, and goes after that.
+    /// </summary>
+    [TestMethod]
+    public void AnEmptyShipIsNotRebuiltWhileItsDoorStands()
+    {
+        using var rig = new Rig();
+        QuestDungeonPlayfield ship = rig.LoadedShip();
+        DateTime now = DateTime.UtcNow;
+
+        rig.SweepEmpty(now);
+        rig.SweepEmpty(now.AddMinutes(11));
+        rig.SweepEmpty(now.AddMinutes(22));
+        Assert.AreSame(ship, rig.Loaded(), "the ship its raid group left is the one they come back to");
+        Assert.IsFalse(rig.IsCountedEmpty(), "and its empty time does not count");
+
+        Assert.IsTrue(rig.Ships.Close(rig.DungeonId, "test"));
+        rig.SweepEmpty(now.AddMinutes(23));
+        Assert.IsTrue(rig.IsCountedEmpty(), "a closed ship is released like any empty dungeon");
+    }
+
     [TestMethod]
     public void CloseRaidShipCompilesOnlyAsTrue()
     {
@@ -206,6 +228,31 @@ public sealed class CityRaidShipBossCloseTests
 
         Dictionary<int, Playfield> Playfields
             => (Dictionary<int, Playfield>)typeof(PlayfieldManager).GetField("_playfields", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_manager)!;
+
+        /// <summary>The ship's dungeon as boarding it loads it, with nobody inside.</summary>
+        internal QuestDungeonPlayfield LoadedShip()
+        {
+            var dungeon = Blank<QuestDungeonPlayfield>();
+            ServiceProvider services = new ServiceCollection().AddSingleton(new DynelRegistry()).BuildServiceProvider();
+            _providers.Add(services);
+            Set(typeof(Playfield), dungeon, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = DungeonId });
+            Set(typeof(Playfield), dungeon, "_serviceProvider", services);
+            var ships = (System.Collections.IDictionary)typeof(CityRaidShipService)
+                .GetField("_byDungeon", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Ships)!;
+            typeof(CityRaidShipService).GetMethod("KeepWhileOpen", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [ships[DungeonId], dungeon]);
+            Playfields[DungeonId] = dungeon;
+            return dungeon;
+        }
+
+        internal Playfield? Loaded() => Playfields.GetValueOrDefault(DungeonId);
+
+        /// <summary>The manager's minute sweep at <paramref name="now"/>, with the dungeon service's ten minutes.</summary>
+        internal void SweepEmpty(DateTime now) => _manager.SweepQuestDungeons(now, TimeSpan.FromMinutes(10));
+
+        internal bool IsCountedEmpty()
+            => ((Dictionary<int, long>)typeof(PlayfieldManager).GetField("_dungeonEmptySince", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(_manager)!).ContainsKey(DungeonId);
 
         internal bool DoorStands
             => _cityRegistry.TryGet(Door, out Dynel? door) && door is ZoneEngine_New.Core.Entities.Door && ReferenceEquals(door.Playfield, City);

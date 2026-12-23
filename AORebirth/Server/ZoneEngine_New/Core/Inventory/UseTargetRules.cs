@@ -114,7 +114,8 @@ namespace ZoneEngine_New.Core.Inventory
                 // Friendly kits, stims and rechargers rarely carry ApplyOnSelf.
                 if (selected.Instance != 0 && selected != user.Identity && user.Playfield != null
                     && user.Playfield.GetRequiredService<DynelRegistry>().TryGet(selected, out Dynel? dynel)
-                    && dynel is Character chosenFriendly)
+                    && dynel is Character chosenFriendly
+                    && !ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(user, chosenFriendly))
                     target = chosenFriendly;
 
                 failure = Revalidate(user, can, target) ?? Failure.None;
@@ -323,7 +324,8 @@ namespace ZoneEngine_New.Core.Inventory
                 && !registry.TryGet(new Identity { Type = IdentityType.SimpleChar, Instance = selected.Instance }, out dynel))
                 return null;
 
-            return dynel is Character character && !character.IsDead ? character : null;
+            return dynel is Character character && !character.IsDead
+                && !ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(user, character) ? character : null;
         }
     }
 }

@@ -370,6 +370,14 @@ namespace ZoneEngine_New.Core.Playfield.Locality
         internal Player[] SnapshotObservers(Dynel source, bool includeSelf = false)
             => _visibility.SnapshotObservers(source, includeSelf);
 
+        /// <summary>
+        /// Whether <paramref name="viewer"/> may be told about <paramref name="target"/> (its health, level, organization):
+        /// itself, a teammate, or a character its client was sent.
+        /// </summary>
+        public bool MayInform(Player viewer, Character target)
+            => ReferenceEquals(viewer, target) || IsVisibleTo(target, viewer)
+                || (target is Player other && viewer.Playfield?.GetService<Teams.TeamService>()?.AreTeammates(viewer, other) == true);
+
         /// <summary>True when <paramref name="source"/> is currently spawned on <paramref name="player"/>'s client.</summary>
         public bool IsVisibleTo(Dynel source, Player player) => _visibility.IsVisibleTo(source, player);
 

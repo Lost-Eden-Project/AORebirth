@@ -365,8 +365,12 @@ namespace ZoneEngine_New.Core.Modules
                     && playfield.GetService<ZoneEngine_New.Core.Characters.CharacterSnapshotService>() is { } snapshot)
                 {
                     var record = new ZoneEngine_New.Core.Data.StatRecord { StatId = stat, StatValue = value };
-                    playfield.GetRequiredService<ZoneEngine_New.Core.Inventory.InventoryFlushService>()
-                        .Enqueue(player, () => snapshot.SyncStats(player, [record]));
+                    var flush = playfield.GetRequiredService<ZoneEngine_New.Core.Inventory.InventoryFlushService>();
+                    lock (player.PersistenceGate)
+                    {
+                        var sync = snapshot.CaptureSync(player, [record]);
+                        flush.Enqueue(player, () => snapshot.SyncStats(player, sync));
+                    }
                 }
                 _logger?.Info(string.Format(CultureInfo.InvariantCulture,
                     "Module operation player.stat-add character={0} stat={1} amount={2} value={3}",

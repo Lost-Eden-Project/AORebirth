@@ -337,9 +337,18 @@ namespace ZoneEngine_New.Core.Cities
         {
             if (!_layouts.TryGenerate(ship.Parameters, out layout))
                 throw new InvalidOperationException("The ship's layout could not be generated.");
-            return _playfields.Value.GetOrCreateQuestDungeon(ship.Parameters.DungeonPlayfield, ship.QuestId, layout, ship.Entrance,
+            QuestDungeonPlayfield dungeon = _playfields.Value.GetOrCreateQuestDungeon(ship.Parameters.DungeonPlayfield, ship.QuestId, layout, ship.Entrance,
                 quality: ship.Parameters.Quality, scriptTimePercent: TimePercent);
+            KeepWhileOpen(ship, dungeon);
+            return dungeon;
         }
+
+        /// <summary>
+        /// A ship is built once: while its door takes the raid group in, an empty ship stays loaded with its dead crew and
+        /// opened chests. Released and built again it would have both back, every ten minutes until the door closed.
+        /// </summary>
+        static void KeepWhileOpen(Ship ship, QuestDungeonPlayfield dungeon)
+            => dungeon.StaysLoadedWhileEmpty = () => ship.IsOpen(DateTime.UtcNow.Ticks);
 
         /// <summary>
         /// Every open ship's raid members on its city who walk within <see cref="StepInHorizontalRange"/> of the door go

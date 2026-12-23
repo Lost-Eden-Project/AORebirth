@@ -10,11 +10,12 @@ namespace ZoneEngine_New.Core.Helpers
     using ZoneEngine_New.Core.Playfield;
 
     /// <summary>
-    /// A player who starts a fight with a player, or aims a hostile action at one (a hostile nano cast, perk action or item
-    /// use), gets Gameplay.json pvp.attackerFlagNano (214879, the PvP flag: ChangeActionRestriction PvPEnabled for ten
+    /// A player who starts a fight with a player, or aims a hostile action at one (a special, a pet order, a hostile nano cast, perk
+    /// action or item use), gets Gameplay.json pvp.attackerFlagNano (214879, the PvP flag: ChangeActionRestriction PvPEnabled for ten
     /// minutes). So does one who helps a PvP-enabled player: a friendly nano (team buffs and auras included), perk action
     /// or item use on them. It is never refreshed while it runs: only an attack or action after it has run out lands it
-    /// again. A player's pet counts as that player.
+    /// again. A player's pet counts as that player. An area effect aims at nobody and never flags: it reaches only players who
+    /// could already attack its user (<see cref="CombatRules.IsAreaFairGame"/>).
     /// </summary>
     internal static class PvpAttackerFlag
     {

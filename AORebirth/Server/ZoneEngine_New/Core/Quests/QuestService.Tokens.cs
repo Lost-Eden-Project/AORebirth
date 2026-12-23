@@ -116,24 +116,54 @@ public sealed partial class QuestService
 
     /// <summary>
     /// Writes the ledger's checkpoint, and each player's changed kill credit under their own character, when they changed
-    /// since the last save. Runs when a dungeon unloads.
+    /// since the last save. Runs moments after a kill, when a dungeon unloads and before a zone swap moves its players.
     /// </summary>
     internal void SaveDungeonKills(DungeonKills kills)
     {
         ArgumentNullException.ThrowIfNull(kills);
         if (_completionDao == null)
             return;
+        lock (kills.SaveGate)
+            SaveChangedKills(kills, _completionDao);
+    }
+
+    /// <summary>Kills this close together share one write.</summary>
+    const int KillSaveDelayMilliseconds = 250;
+
+    /// <summary>
+    /// EXPLOIT guard: loot from a kill is stored within moments, so the kill must be too. Stored only at the unload, a
+    /// crash, a zone swap or an entry while the dungeon unloads brought the boss back for more. Off the tick; a failed
+    /// save stays to be saved with the next kill or the unload.
+    /// </summary>
+    void QueueKillSave(DungeonKills kills)
+    {
+        if (_completionDao == null || !kills.TryQueueSave())
+            return;
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            await System.Threading.Tasks.Task.Delay(KillSaveDelayMilliseconds).ConfigureAwait(false);
+            kills.SaveStarting();
+            SaveDungeonKills(kills);
+        });
+    }
+
+    /// <summary>Under the ledger's save gate.</summary>
+    void SaveChangedKills(DungeonKills kills, IMissionDao completionDao)
+    {
         long now = _now().Ticks;
         if (kills.Dirty)
         {
             try
             {
-                _completionDao.Execute(kills.OwnerId, tx =>
+                int version = kills.Version;
+                completionDao.Execute(kills.OwnerId, tx =>
                 {
-                    UpsertFlag(tx, new MissionKeyData(kills.OwnerId, kills.QuestId), KillsFlag(kills.AssignedAtTicks), kills.Checkpoint(), now);
+                    var key = new MissionKeyData(kills.OwnerId, kills.QuestId);
+                    string flag = KillsFlag(kills.AssignedAtTicks);
+                    UpsertFlag(tx, key, flag, kills.Checkpoint(tx.GetFlag(key, flag)?.Value), now);
                     return true;
                 });
-                kills.MarkSaved();
+                kills.MarkSaved(version);
             }
             catch (Exception exception)
             {
@@ -144,13 +174,15 @@ public sealed partial class QuestService
         {
             try
             {
-                _completionDao.Execute(playerId, tx =>
+                int version = kills.Version;
+                completionDao.Execute(playerId, tx =>
                 {
-                    UpsertFlag(tx, new MissionKeyData(playerId, kills.QuestId), KillCreditFlag(kills.AssignedAtTicks),
-                        kills.CreditCheckpoint(playerId), now);
+                    var key = new MissionKeyData(playerId, kills.QuestId);
+                    string flag = KillCreditFlag(kills.AssignedAtTicks);
+                    UpsertFlag(tx, key, flag, kills.CreditCheckpoint(playerId, tx.GetFlag(key, flag)?.Value), now);
                     return true;
                 });
-                kills.MarkCreditSaved(playerId);
+                kills.MarkCreditSaved(playerId, version);
             }
             catch (Exception exception)
             {
@@ -188,6 +220,7 @@ public sealed partial class QuestService
             LogRewardChance(dungeon, npc, kills, "not-population");
             return;
         }
+        QueueKillSave(kills);
         if (kills.Policy is not { } policy)
         {
             LogRewardChance(dungeon, npc, kills, "no-reward-policy");
@@ -281,12 +314,13 @@ public sealed partial class QuestService
             LoadCredit(transaction, kills, key);
             (killed, total) = kills.Chance(player.Identity.Instance);
             // Written with the roll; left dirty, so the unload writes it again if this transaction does not commit.
-            UpsertFlag(transaction, key, KillCreditFlag(stored.AssignedAtUtcTicks), kills.CreditCheckpoint(player.Identity.Instance), now);
+            string creditFlag = KillCreditFlag(stored.AssignedAtUtcTicks);
+            UpsertFlag(transaction, key, creditFlag, kills.CreditCheckpoint(player.Identity.Instance, transaction.GetFlag(key, creditFlag)?.Value), now);
             // The ledger's checkpoint lives under its owner (the dungeon reloads it from there); a teammate only reads it.
             if (kills.OwnerId == player.Identity.Instance)
             {
-                UpsertFlag(transaction, key, KillsFlag(stored.AssignedAtUtcTicks), kills.Checkpoint(), now);
-                kills.MarkSaved();
+                string population = KillsFlag(stored.AssignedAtUtcTicks);
+                UpsertFlag(transaction, key, population, kills.Checkpoint(transaction.GetFlag(key, population)?.Value), now);
             }
         }
         else if (sharedChance is { } shared)

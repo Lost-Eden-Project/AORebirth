@@ -958,7 +958,9 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             if (key == null || duplicator == null || ReferenceEquals(key, duplicator))
                 return false;
 
-            if (player.IsPersistenceQuarantined || player.IsDead || player.Session == null)
+            // The cooldown first: the flush below writes to the database on the playfield's tick.
+            if (player.IsPersistenceQuarantined || player.IsDead || player.Session == null || key.Locked || duplicator.Locked
+                || !TryBeginRequest(player))
                 return true;
             // Before the gate: a hard flush drives the player's lane, whose writer takes that gate to finish.
             try
@@ -970,13 +972,18 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
                 Quarantine(player, exception);
                 return true;
             }
+            catch (Exception exception)
+            {
+                _logger.Error(exception, "Mission key copy failed char=" + player.Identity.Instance);
+                SendText(player, KeyRefused);
+                return true;
+            }
 
             lock (player.PersistenceGate)
             {
                 if (player.IsPersistenceQuarantined || player.IsDead || player.Session == null)
                     return true;
-                if (key.Locked || duplicator.Locked || !key.IsPersisted || !duplicator.IsPersisted || key.InstanceId <= 0
-                    || !TryBeginRequest(player))
+                if (key.Locked || duplicator.Locked || !key.IsPersisted || !duplicator.IsPersisted || key.InstanceId <= 0)
                     return true;
 
                 try

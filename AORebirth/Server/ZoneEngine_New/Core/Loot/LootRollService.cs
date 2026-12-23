@@ -438,7 +438,10 @@ namespace ZoneEngine_New.Core.Loot
         bool TryAward(Roll roll, int characterId, out Player receiver)
         {
             receiver = null!;
-            if (!TryGetLocalPlayer(characterId, out Player player) || player.Session == null || player.IsPersistenceQuarantined
+            // EXPLOIT guard: a player being handed to another zone instance is still registered here, already saved. An item
+            // put in that copy is in nobody's storage once the other instance has taken over.
+            if (!TryGetLocalPlayer(characterId, out Player player) || player.Session?.State != SessionState.InPlay
+                || player.IsPersistenceQuarantined
                 || !player.Inventory.IsHydrated)
                 return false;
             if (roll.Source is Chest chest)

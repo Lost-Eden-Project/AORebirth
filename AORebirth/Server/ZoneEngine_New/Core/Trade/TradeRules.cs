@@ -21,6 +21,16 @@ namespace ZoneEngine_New.Core.Trade
         public static int ClampCash(long cash) => ZoneEngine_New.Core.Characters.CashLimit.Clamp(cash);
 
         /// <summary>
+        /// A mission key: it is retired with its mission wherever its row is, so nothing that holds items for later (a
+        /// player shop, a letter) takes one. What it held would be gone, and storage refusing it disconnects the taker.
+        /// </summary>
+        public static bool IsMissionKey(Item item)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            return item.LowId == Quests.Dungeons.QuestDungeonService.KeyLowId;
+        }
+
+        /// <summary>
         /// The NoDrop flag, or a temporary item (<see cref="Item.ExpiresAtUtc"/>): neither is traded, sold to a vendor or
         /// put in a player shop, so a summoned item cannot be turned into credits or outlive its clock somewhere its
         /// expiry is not watched.

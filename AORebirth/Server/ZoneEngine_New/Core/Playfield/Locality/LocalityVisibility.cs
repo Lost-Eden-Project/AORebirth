@@ -634,6 +634,15 @@ namespace ZoneEngine_New.Core.Playfield.Locality
         }
 
         /// <summary>
+        /// EXPLOIT guard: true when <paramref name="target"/> is a player <paramref name="actor"/>'s client was not told
+        /// about, so naming its identity in a request must work as naming nobody does. The team window shows a teammate
+        /// wherever it is, so a hidden teammate can still be named.
+        /// </summary>
+        internal static bool IsUnknownTo(Player actor, Dynel target)
+            => target is Player other && !ReferenceEquals(actor, other) && IsHiddenFrom(actor, other)
+                && actor.Playfield?.GetService<Teams.TeamService>()?.AreTeammates(actor, other) != true;
+
+        /// <summary>
         /// A playfield static from Dynels.dat under its own identity: the client loads it with the playfield, so it is
         /// never spawned or despawned. Vending machines are excluded: they get a server identity the client must be
         /// sent.

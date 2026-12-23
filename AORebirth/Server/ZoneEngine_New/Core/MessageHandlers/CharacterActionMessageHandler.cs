@@ -216,7 +216,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     // Actual posture uses movement/ChangeAnimationAndStance, not this historical enum label.
                     if (message.Target != player.Identity)
                         break;
-                    try { _dailyLogin?.Value.HandleClaim(player, session.AccountName, DateTime.UtcNow); }
+                    try { _dailyLogin?.Value.Request(player, session.AccountName); }
                     catch (Exception exception)
                     {
                         LogUtil.Debug(DebugInfoDetail.Engine, "Daily Login bridge unavailable: " + exception.Message);
@@ -368,7 +368,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         break;
 
                     if (!playfield.GetRequiredService<DynelRegistry>().TryGet(message.Target, out Dynel? dynel)
-                        || dynel is not Character target)
+                        || dynel is not Character target
+                        || !playfield.GetRequiredService<ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality>().MayInform(player, target))
                         break;
 
                     session.Send(target.BuildInfoPacketFor(player));

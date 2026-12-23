@@ -3,6 +3,9 @@ namespace ZoneEngine_New.Core.DailyLogin;
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using AORebirth.Interfaces.Persistence.Characters;
 using ZoneEngine_New.Core.Commands;
 using ZoneEngine_New.Core.Entities;
@@ -12,6 +15,105 @@ using ZoneEngine_New.Core.Logging;
 public sealed class DailyLoginClaimBridge(DailyLoginRewardService rewards, IDailyLoginClaimDao dao,
     DailyLoginClaimFiles files, IZoneLogger logger)
 {
+    sealed class Gate
+    {
+        public bool Busy;
+        public bool Again;
+        public long NextAtMs;
+    }
+
+    /// <summary>Between two looks at one player's requests.</summary>
+    const int CooldownMilliseconds = 2000;
+
+    /// <summary>For the player's playfield to run a claim; after that the next request looks again.</summary>
+    static readonly TimeSpan ClaimTimeout = TimeSpan.FromSeconds(30);
+
+    readonly ConditionalWeakTable<Player, Gate> _gates = new();
+
+    /// <summary>
+    /// The client's claim trigger. It can be sent at packet rate, and each look reads the database and the claim files: one
+    /// look at a time per player, <see cref="CooldownMilliseconds"/> apart, off the playfield's tick. Triggers in between
+    /// are one more look, so a claim made meanwhile is not missed. Only a claim that is there runs on the tick.
+    /// </summary>
+    public void Request(Player player, string authenticatedAccount)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        Gate gate = _gates.GetValue(player, static _ => new Gate());
+        lock (gate)
+        {
+            gate.Again = true;
+            if (gate.Busy)
+                return;
+            gate.Busy = true;
+        }
+        _ = Task.Run(() => RunRequestsAsync(player, authenticatedAccount, gate));
+    }
+
+    async Task RunRequestsAsync(Player player, string authenticatedAccount, Gate gate)
+    {
+        string account = (authenticatedAccount ?? string.Empty).Trim().ToLowerInvariant();
+        while (true)
+        {
+            long wait;
+            lock (gate)
+            {
+                if (!gate.Again || account.Length == 0 || player.Session is null)
+                {
+                    gate.Again = gate.Busy = false;
+                    return;
+                }
+                wait = gate.NextAtMs - Environment.TickCount64;
+            }
+            try
+            {
+                if (wait > 0)
+                    await Task.Delay((int)wait).ConfigureAwait(false);
+                lock (gate)
+                    gate.Again = false;
+                bool claims;
+                try
+                {
+                    PublishCurrentBoard(account, player.Identity.Instance, DateTime.UtcNow);
+                    claims = files.Pending(account, player.Identity.Instance).Count > 0;
+                }
+                catch (Exception exception)
+                {
+                    logger.Error(exception, "Daily Login look failed for character " + player.Identity.Instance + ".");
+                    await OnTickAsync(player, () => Unavailable(player)).ConfigureAwait(false);
+                    claims = false;
+                }
+                if (claims)
+                    await OnTickAsync(player, () => HandleClaim(player, account, DateTime.UtcNow)).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                logger.Error(exception, "Daily Login request failed for character " + player.Identity.Instance + ".");
+            }
+            lock (gate)
+                gate.NextAtMs = Environment.TickCount64 + CooldownMilliseconds;
+        }
+    }
+
+    static async Task OnTickAsync(Player player, Action action)
+    {
+        if (player.Playfield is not { } playfield)
+            return;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        playfield.DispatchPlayerProjection(player, () =>
+        {
+            try { action(); }
+            finally { done.TrySetResult(); }
+        });
+        await done.Task.WaitAsync(ClaimTimeout).ConfigureAwait(false);
+    }
+
+    static void Unavailable(Player player)
+    {
+        if (player.Session is not null && !player.IsPersistenceQuarantined)
+            GmCommandFeedback.Send(player.Session, player,
+                "Daily reward confirmation is unavailable. Your request has been retained; reopen Daily Login to retry.");
+    }
+
     public void HandleClaim(Player player, string authenticatedAccount, DateTime utcNow)
     {
         string account = (authenticatedAccount ?? string.Empty).Trim().ToLowerInvariant();
@@ -49,8 +151,7 @@ public sealed class DailyLoginClaimBridge(DailyLoginRewardService rewards, IDail
         catch (Exception exception)
         {
             logger.Error(exception, "Daily Login claim failed for character " + player.Identity.Instance + ". Pending requests were retained.");
-            if (!player.IsPersistenceQuarantined)
-                Feedback("Daily reward confirmation is unavailable. Your request has been retained; reopen Daily Login to retry.");
+            Unavailable(player);
         }
 
         void Feedback(string message)

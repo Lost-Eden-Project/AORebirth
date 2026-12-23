@@ -31,6 +31,7 @@ namespace ZoneEngine_New.Core.Inventory
         public const int OverflowCapacity = 0x40;
 
         private readonly Dictionary<int, Container> _backpackPages = new();
+        private readonly HashSet<Container> _bagsWithTemporaryItems = new();
         private readonly Dictionary<int, Identity> _handleToContainer = new();
         // Loot (corpses, chests) this player was given a handle for. Bags and loot share one handle pool per player,
         // as on live: a bag opened on handle 0x69 makes the next corpse looted 0x6A.
@@ -127,6 +128,7 @@ namespace ZoneEngine_New.Core.Inventory
 
             CreatePages(characterId);
             _backpackPages.Clear();
+            _bagsWithTemporaryItems.Clear();
             _handleToContainer.Clear();
             _handleToLoot.Clear();
             _nextClientHandle = 1;
@@ -229,10 +231,17 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
             }
 
-            if (slot.Type != IdentityType.Backpack)
-                return TryGetItem(slot.Type, slot.Instance, out item);
+            bool found = slot.Type != IdentityType.Backpack
+                ? TryGetItem(slot.Type, slot.Instance, out item)
+                : TryGetCarriedBackpackItem(slot, out _, out _, out item);
+            // A temporary item whose time is up is gone, whether or not the check that takes it away has run yet.
+            if (found && item.HasExpired(DateTime.UtcNow))
+            {
+                item = null!;
+                return false;
+            }
 
-            return TryGetCarriedBackpackItem(slot, out _, out _, out item);
+            return found;
         }
 
         /// <summary>The page, placement and item a carried bag's packed Backpack slot names.</summary>
@@ -741,10 +750,23 @@ namespace ZoneEngine_New.Core.Inventory
                         continue;
 
                     page.Add(row.ContainerPlacement, content);
+                    NoteTemporary(page, content);
                 }
             }
 
             page.IsHydrated = true;
+        }
+
+        /// <summary>
+        /// Loaded bags whose stored rows held a temporary item. None can be put into a bag any more, so only a loaded row
+        /// brings one here, and only these bags are watched for it.
+        /// </summary>
+        internal IReadOnlyCollection<Container> BagsLoadedWithTemporaryItems => _bagsWithTemporaryItems;
+
+        void NoteTemporary(Container page, Item content)
+        {
+            if (content.ExpiresAtUtc != null)
+                _bagsWithTemporaryItems.Add(page);
         }
 
         /// <summary>
@@ -777,7 +799,10 @@ namespace ZoneEngine_New.Core.Inventory
             foreach (ItemInstanceRecord row in repository.GetContainerItems(byContainer.Keys.ToList()))
             {
                 if (byContainer.TryGetValue(row.ContainerInstance, out Container? page) && items.TryFromInstanceRecord(row, out Item content))
+                {
                     page.Add(row.ContainerPlacement, content);
+                    NoteTemporary(page, content);
+                }
             }
 
             foreach (Container page in byContainer.Values)
@@ -864,7 +889,9 @@ namespace ZoneEngine_New.Core.Inventory
             if (containerIdentity.Type != IdentityType.Container || containerIdentity.Instance == 0)
                 return;
 
-            _backpackPages.Remove(containerIdentity.Instance);
+            // The new holder's tick changes the page from now on: this one must not look into it for run-out items.
+            if (_backpackPages.Remove(containerIdentity.Instance, out Container? page))
+                _bagsWithTemporaryItems.Remove(page);
             foreach (int handle in _handleToContainer.Where(pair => pair.Value == containerIdentity).Select(pair => pair.Key).ToList())
                 _handleToContainer.Remove(handle);
         }

@@ -187,6 +187,63 @@ public sealed class InspectPrivacyTests
         Assert.IsFalse(viewerSession.Sent.OfType<InspectMessage>().Any(), "no gear for a guessed identity");
     }
 
+    /// <summary>
+    /// EXPLOIT: naming a hidden player's identity in a look or an info request told its health, level and organization, and
+    /// that it was there at all.
+    /// </summary>
+    [TestMethod]
+    public void AHiddenPlayerIsNotDescribedToSomeoneWhoGuessesTheirIdentity()
+    {
+        using var rig = new Rig();
+        (Player viewer, Session session) = rig.Online(71, new Vector3(10, 0, 10));
+        (Player target, _) = rig.Online(72, new Vector3(14, 0, 10));
+        rig.Look(session, viewer, target.Identity);
+        rig.RequestInfo(session, viewer, target.Identity);
+        Assert.AreEqual(2, session.Sent.OfType<InfoPacketMessage>().Count(), "a player in sight is described");
+
+        target.HiddenFromPlayers = true;
+        try
+        {
+            rig.Locality.ReconcileVisibility(target);
+            session.Sent.Clear();
+            rig.Look(session, viewer, target.Identity);
+            rig.RequestInfo(session, viewer, target.Identity);
+            Assert.AreEqual(0, session.Sent.Count, "nothing answers for a hidden player");
+
+            rig.RequestInfo(session, viewer, viewer.Identity);
+            Assert.AreEqual(1, session.Sent.OfType<InfoPacketMessage>().Count(), "one's own info is always there");
+        }
+        finally
+        {
+            target.HiddenFromPlayers = false;
+        }
+    }
+
+    /// <summary>EXPLOIT: every repeat of the client's "in play" went to everyone near, however many it sent.</summary>
+    [TestMethod]
+    public void RepeatedInPlayMessagesAreNotPassedOn()
+    {
+        using var rig = new Rig();
+        (Player sender, Session session) = rig.Online(73, new Vector3(10, 0, 10));
+        (_, Session observer) = rig.Online(74, new Vector3(14, 0, 10));
+        observer.Sent.Clear();
+
+        var handler = new CharInPlayMessageHandler();
+        for (int i = 0; i < 500; i++)
+            handler.Handle(new CharInPlayMessage { Identity = sender.Identity }, session);
+
+        int heard = observer.Sent.OfType<CharInPlayMessage>().Count();
+        Assert.IsTrue(heard is >= 1 and <= 5, "an arrival is announced, a flood is not: " + heard);
+
+        for (int zoning = 0; zoning < 5; zoning++)
+        {
+            observer.Sent.Clear();
+            sender.MarkServerInPlay(DateTime.UtcNow);
+            handler.Handle(new CharInPlayMessage { Identity = sender.Identity }, session);
+            Assert.AreEqual(1, observer.Sent.OfType<CharInPlayMessage>().Count(), "every arrival is announced, however quick");
+        }
+    }
+
     sealed class Rig : IDisposable
     {
         internal const int ArmorLowId = 246697;
@@ -254,6 +311,13 @@ public sealed class InspectPrivacyTests
             => _actions.Handle(
                 new CharacterActionMessage { Identity = viewer.Identity, Action = CharacterActionType.Inspect, Target = target },
                 session);
+
+        internal void Look(Session session, Player viewer, Identity target)
+            => new LookAtMessageHandler().Handle(new LookAtMessage { Identity = viewer.Identity, Target = target }, session);
+
+        internal void RequestInfo(Session session, Player viewer, Identity target)
+            => _actions.Handle(
+                new CharacterActionMessage { Identity = viewer.Identity, Action = CharacterActionType.InfoRequest, Target = target }, session);
 
         /// <summary>The Lost Eden client's privacy setting: SetStat PrivacyFlags with the whole word.</summary>
         internal void SetPrivacy(Session session, Player player, int flags)

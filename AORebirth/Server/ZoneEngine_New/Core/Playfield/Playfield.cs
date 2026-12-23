@@ -485,6 +485,10 @@ namespace ZoneEngine_New.Core.Playfield
             }
         }
 
+        internal void ReportInboundFailure(Exception exception, string stage, int characterId)
+            => _logger?.Error(exception, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "Inbound {0} failed on playfield {1} character={2}; the rest of the tick goes on", stage, Identity.Instance, characterId));
+
         internal PlayfieldAdmission? TryAcquireAdmission()
         {
             lock (_lifecycleSync)

@@ -261,6 +261,9 @@ namespace ZoneEngine_New.Core.Inventory
             if (WouldNestBag(sourcePage, sourceSlot, destPage, destSlot, item, destOccupant))
                 return;
 
+            if (RefusesTemporary(player, sourcePage, destPage, item, destOccupant))
+                return;
+
             bool touchesEquipment = sourceIsWear || destIsWear;
             if (touchesEquipment)
             {
@@ -322,11 +325,8 @@ namespace ZoneEngine_New.Core.Inventory
 
             // A temporary item stays where TemporaryItems watches it: never into a bag or the bank. The client's own
             // refusal (Gamecode.dll TimeExist check at 0x1004cbd2) needs a TimeExist it is not told for these instances.
-            if (item.ExpiresAtUtc != null && !ReferenceEquals(destPage, player.Inventory.Inventory))
-            {
-                RequirementFeedback.SendText(player, "Temporary items can't be moved into a bag!");
+            if (RefusesTemporary(player, sourcePage, destPage, item, destOccupant: null))
                 return;
-            }
 
             // EXPLOIT guard: a bag that is locked (on the trade table, or held by a pending move or use) takes nothing:
             // a move completing into it after the trade would write the item's row under the other player's bag.
@@ -545,7 +545,20 @@ namespace ZoneEngine_New.Core.Inventory
                 || (destOccupant != null && IsBagPage(sourcePage) && IsBagItem(destOccupant));
         }
 
-        static bool IsBagPage(Container page) => (page.Flags & ContainerFlags.Backpack) != 0;
+        internal static bool IsBagPage(Container page) => (page.Flags & ContainerFlags.Backpack) != 0;
+
+        /// <summary>
+        /// EXPLOIT guard: true, telling the player, when the move would leave a temporary item in a bag or the bank. A swap
+        /// puts the item it displaces where the other came from: a worn seven-day bank terminal swapped into a bag never
+        /// ran out there.
+        /// </summary>
+        static bool RefusesTemporary(Player player, Container sourcePage, Container destPage, Item item, Item? destOccupant)
+        {
+            if (TemporaryItems.MayEnter(item, destPage) && TemporaryItems.MayEnter(destOccupant, sourcePage))
+                return false;
+            RequirementFeedback.SendText(player, "Temporary items can't be moved into a bag!");
+            return true;
+        }
 
         public static bool IsBagItem(Item item)
         {
@@ -1128,6 +1141,8 @@ namespace ZoneEngine_New.Core.Inventory
             if (ReferenceEquals(sourcePage, destPage) && sourceSlot == destSlot)
                 return true;
             if (WouldNestBag(sourcePage, sourceSlot, destPage, destSlot, item, existingDest))
+                return false;
+            if (!TemporaryItems.MayEnter(item, destPage) || !TemporaryItems.MayEnter(existingDest, sourcePage))
                 return false;
             player.InvalidateOwnedItemCache();
             if (sourceSlot < sourcePage.Offset || sourceSlot >= sourcePage.Offset + sourcePage.Capacity

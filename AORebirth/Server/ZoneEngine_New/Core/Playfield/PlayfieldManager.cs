@@ -1416,7 +1416,7 @@ namespace ZoneEngine_New.Core.Playfield
         /// <summary>
         /// Releases dungeons (quest dungeons and static instances) that have had nobody in them for
         /// <paramref name="emptyLifetime"/>. A player still linked to the dungeon (in it, transferring, or link-dead)
-        /// keeps it alive. Run off every playfield tick.
+        /// keeps it alive, and so does <see cref="QuestDungeonPlayfield.StaysLoadedWhileEmpty"/>. Run off every playfield tick.
         /// </summary>
         public void SweepQuestDungeons(DateTime nowUtc, TimeSpan emptyLifetime)
         {
@@ -1433,7 +1433,8 @@ namespace ZoneEngine_New.Core.Playfield
                 {
                     if (playfield is not AcgDungeonPlayfield dungeon) continue;
                     int id = dungeon.Identity.Instance;
-                    if (withPlayers.Contains(dungeon) || dungeon.GetRequiredService<DynelRegistry>().HasPlayers())
+                    if (withPlayers.Contains(dungeon) || dungeon.GetRequiredService<DynelRegistry>().HasPlayers()
+                        || dungeon is QuestDungeonPlayfield { StaysLoadedWhileEmpty: { } stays } && stays())
                     {
                         _dungeonEmptySince.Remove(id);
                         continue;

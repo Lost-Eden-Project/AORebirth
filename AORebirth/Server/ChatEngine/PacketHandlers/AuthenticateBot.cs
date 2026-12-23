@@ -73,6 +73,7 @@ namespace ChatEngine.PacketHandlers
 
             client.IsBot = true;
             client.AuthenticatedUsername = accountName;
+            client.AccountName = accountName;
 
             // The account has proven itself; it may now take its time choosing a character.
             client.MarkAdmitted();

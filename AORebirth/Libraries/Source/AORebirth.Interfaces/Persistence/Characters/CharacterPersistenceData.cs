@@ -455,5 +455,12 @@ namespace AORebirth.Interfaces.Persistence.Characters
 
         /// <summary>Deletes up to <paramref name="limit"/> letters sent before <paramref name="sentBeforeUtc"/> that hold nothing.</summary>
         int DeleteExpiredMail(DateTime sentBeforeUtc, int limit);
+
+        /// <summary>
+        /// Empties letters whose item no longer exists for anyone: retired from storage, or a mission key
+        /// (<paramref name="missionKeyLowId"/>) that opens no mission any more. Nobody could take, return or delete them.
+        /// Nothing is charged for them and their credits stay. Returns how many.
+        /// </summary>
+        int ReleaseDeadMailItems(int missionKeyLowId);
     }
 }

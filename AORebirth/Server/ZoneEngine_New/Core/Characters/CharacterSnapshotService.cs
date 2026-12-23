@@ -39,15 +39,18 @@ namespace ZoneEngine_New.Core.Characters
         private readonly IStatRepository _stats;
         private readonly IZoneLogger _logger;
         private readonly WorldLink? _world;
+        private readonly IInventoryMutationPersistence? _inventory;
         private volatile bool _disposed;
 
         public CharacterSnapshotService(
             ICharacterRepository characters,
             IStatRepository stats,
             IZoneLogger logger,
-            WorldLink? world = null)
+            WorldLink? world = null,
+            IInventoryMutationPersistence? inventory = null)
         {
             _world = world;
+            _inventory = inventory;
             ArgumentNullException.ThrowIfNull(characters);
             ArgumentNullException.ThrowIfNull(stats);
             ArgumentNullException.ThrowIfNull(logger);
@@ -139,17 +142,67 @@ namespace ZoneEngine_New.Core.Characters
         }
 
         /// <summary>
-        /// Stores <paramref name="stats"/> as the character's base values ahead of a reward transaction that expects
-        /// exactly them: the values the tick held when it decided the reward. Runs in the write-behind lane, without
-        /// the player's gate across the write. Fails unless this instance still owns the online character.
+        /// Base stats as the tick holds them now, with the inventory changes not stored yet. EXPLOIT guard: credits or
+        /// experience from a used item must never be stored ahead of the item's removal, or a crash in between gives the
+        /// item back with its reward kept. The caller holds the player's persistence gate until <see cref="SyncStats"/>
+        /// for it is queued, and queues it: the rows count as stored from here on.
         /// </summary>
-        internal void SyncStats(Player player, IReadOnlyList<StatRecord> stats)
+        internal StatSync CaptureSync(Player player, IReadOnlyList<StatRecord> stats)
         {
             ArgumentNullException.ThrowIfNull(player);
             ArgumentNullException.ThrowIfNull(stats);
+            return new StatSync(stats, CaptureInventory(player));
+        }
+
+        Inventory.InventoryWriteSet? CaptureInventory(Player player)
+        {
+            if (_inventory == null || !player.Inventory.IsHydrated)
+                return null;
+            Inventory.InventoryWriteSet writes = Inventory.InventoryWriteSet.Capture(player);
+            return writes.IsEmpty ? null : writes;
+        }
+
+        /// <summary>
+        /// The captured inventory rows and <paramref name="stats"/> in one transaction, in the player's lane. Written once:
+        /// a lane entry retried for a later failure does not insert its rows again.
+        /// </summary>
+        void StoreWithInventory(Player player, StatSync sync, IReadOnlyList<StatRecord> stats)
+        {
+            Inventory.InventoryWriteSet writes = sync.Writes!;
+            RequireLease(player);
+            _inventory!.Persist(new InventoryMutationBatch(player.Identity.Instance, [.. writes.Inserts], [.. writes.Locations], [],
+                writes.UploadedNanos) { FinalStats = stats });
+            sync.Writes = null;
+            // No sequence of its own: it records what storage now holds, and never retires a checkpoint.
+            lock (player.PersistenceGate)
+                player.SaveState.MarkCommitted(0, stats, location: null);
+        }
+
+        /// <summary>Stats to store with the inventory rows captured alongside them; the rows are gone once written.</summary>
+        internal sealed class StatSync(IReadOnlyList<StatRecord> stats, Inventory.InventoryWriteSet? writes)
+        {
+            public IReadOnlyList<StatRecord> Stats { get; } = stats;
+            public Inventory.InventoryWriteSet? Writes { get; set; } = writes;
+        }
+
+        /// <summary>
+        /// Stores the captured stats as the character's base values ahead of a reward transaction that expects
+        /// exactly them: the values the tick held when it decided the reward. Runs in the write-behind lane, without
+        /// the player's gate across the write. Fails unless this instance still owns the online character.
+        /// </summary>
+        internal void SyncStats(Player player, StatSync sync)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            ArgumentNullException.ThrowIfNull(sync);
             if (player.IsPersistenceQuarantined)
                 throw new InvalidOperationException("A quarantined player must be reloaded before persistence.");
             RequireLease(player);
+            IReadOnlyList<StatRecord> stats = sync.Stats;
+            if (sync.Writes != null)
+            {
+                StoreWithInventory(player, sync, stats);
+                return;
+            }
             if (stats.Count == 0)
                 return;
             if (!_characters.SaveOnlineCheckpoint(player.Identity.Instance, null, stats))
@@ -260,11 +313,17 @@ namespace ZoneEngine_New.Core.Characters
             if (!player.SaveState.TakeDue(nowMs, player.Identity.Instance))
                 return;
 
-            var checkpoint = new PendingCheckpoint(
-                player.SaveState.NextSequence(),
-                CaptureResumableLocation(player),
-                CaptureBaseStats(player));
-            lane.Enqueue(player, () => WriteCheckpoint(player, checkpoint));
+            // One gate section, so the lane's own inventory flush cannot take the rows between the capture and the queue.
+            lock (player.PersistenceGate)
+            {
+                if (player.IsPersistenceQuarantined)
+                    return;
+                var checkpoint = new PendingCheckpoint(
+                    player.SaveState.NextSequence(),
+                    CaptureResumableLocation(player),
+                    CaptureSync(player, CaptureBaseStats(player)));
+                lane.Enqueue(player, () => WriteCheckpoint(player, checkpoint));
+            }
         }
 
         /// <summary>
@@ -331,6 +390,17 @@ namespace ZoneEngine_New.Core.Characters
         private void WriteCheckpoint(Player player, PendingCheckpoint checkpoint)
         {
             CharacterSaveState state = player.SaveState;
+            // The captured inventory rows are written whatever becomes of the stats: nothing else holds them any more.
+            if (checkpoint.Sync.Writes != null && !player.IsPersistenceQuarantined)
+            {
+                List<StatRecord> together;
+                lock (player.PersistenceGate)
+                    together = state.IsNewerThanCommitted(checkpoint.Sequence)
+                        ? state.ChangedSincePersisted(checkpoint.Sync.Stats)
+                        : [];
+                StoreWithInventory(player, checkpoint.Sync, together);
+            }
+
             List<StatRecord> changed;
             CharacterRecord? location;
             lock (player.PersistenceGate)
@@ -338,7 +408,7 @@ namespace ZoneEngine_New.Core.Characters
                 // A logout snapshot or newer checkpoint already made this capture obsolete.
                 if (player.IsPersistenceQuarantined || !state.IsNewerThanCommitted(checkpoint.Sequence))
                     return;
-                changed = state.ChangedSincePersisted(checkpoint.Stats);
+                changed = state.ChangedSincePersisted(checkpoint.Sync.Stats);
                 location = checkpoint.Location != null && state.LocationChanged(checkpoint.Location)
                     ? checkpoint.Location
                     : null;
@@ -392,7 +462,7 @@ namespace ZoneEngine_New.Core.Characters
             _disposed = true;
         }
 
-        private sealed record PendingCheckpoint(long Sequence, CharacterRecord? Location, IReadOnlyList<StatRecord> Stats);
+        private sealed record PendingCheckpoint(long Sequence, CharacterRecord? Location, StatSync Sync);
 
         /// <summary>
         /// Online ownership for a spawned player: a reference on the World lease claimed at admission, and the Online

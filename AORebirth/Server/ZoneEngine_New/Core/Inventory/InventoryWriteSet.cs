@@ -30,6 +30,8 @@ namespace ZoneEngine_New.Core.Inventory
 
         public int[] UploadedNanos => [.. _nanos];
 
+        public bool IsEmpty => _inserts.Count == 0 && _locations.Count == 0 && _nanos.Count == 0;
+
         /// <summary>
         /// Takes everything the character has dirty now, for a transaction queued in the same gate section. The rows it
         /// inserts count as persisted from here on. The caller holds the player's persistence gate until it has queued

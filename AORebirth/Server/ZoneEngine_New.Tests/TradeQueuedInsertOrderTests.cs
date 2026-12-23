@@ -1038,6 +1038,68 @@ public sealed class TradeQueuedInsertOrderTests
         rig.AssertStorageMatchesMemory();
     }
 
+    /// <summary>
+    /// EXPLOIT: a used item's credits or experience reached storage in a stat checkpoint while its removal still waited for
+    /// the inventory flush: a crash in between gave the item back and kept the reward. Both are one transaction now.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ACheckpointStoresCashOnlyTogetherWithTheItemItCameFrom(bool rewardSync)
+    {
+        using var rig = new Rig();
+        Item used = rig.Carried(51222501, persisted: true);
+        int slot = rig.Player.Inventory.Inventory.Content.Single(pair => ReferenceEquals(pair.Value, used)).Key;
+        rig.Player.Stats.Set(CharacterStat.Cash, 6000, StatDetail.Base);
+        rig.InventoryToBag(rig.Player, used);
+        Item looted = rig.Carried(51222502, persisted: false);
+
+        if (rewardSync)
+            rig.SyncStat(rig.Player, CharacterStat.Cash, 6000);
+        else
+            rig.Checkpoint(rig.Player);
+        rig.Flush.HardFlush(rig.Player);
+
+        Assert.AreEqual(6000, rig.Store.Stat(CharacterId, CharacterStat.Cash));
+        Assert.AreEqual(0, rig.Store.StatsWrittenAlone, "no write stored the cash without the inventory change made before it");
+        Assert.AreNotEqual((int)IdentityType.Inventory, rig.Store.Rows().Single(row => row.Key == used.InstanceId).Value.Type, "slot " + slot);
+        Assert.IsTrue(rig.Store.Has(looted.InstanceId));
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// The combined write's stats land, then a later step of the same lane entry fails and is tried again: the rows it
+    /// already stored are not inserted twice, and nothing is lost when the write itself is what failed.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ACheckpointTriedAgainStoresItsRowsOnce(bool rowsLandedFirst)
+    {
+        using var rig = new Rig();
+        Item looted = rig.Carried(51222601, persisted: false);
+        rig.Player.Stats.Set(CharacterStat.Cash, 7000, StatDetail.Base);
+        if (rowsLandedFirst)
+            rig.Store.FailCheckpoints = 1;
+        else
+            rig.Store.FailBatches = 1;
+
+        // Somewhere to resume: the location is stored after the rows and stats, so it can be the step that fails.
+        using var none = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(new Microsoft.Extensions.DependencyInjection.ServiceCollection());
+        rig.Player.Playfield = BarePlayfield.Create(4582, none);
+
+        rig.Checkpoint(rig.Player);
+        Assert.ThrowsException<TimeoutException>(() => rig.Flush.HardFlush(rig.Player));
+        Assert.AreEqual(rowsLandedFirst, rig.Store.Has(looted.InstanceId), "fixture: which step failed");
+        rig.Flush.HardFlush(rig.Player);
+
+        Assert.AreEqual(0, rig.Store.FailBatches + rig.Store.FailCheckpoints, "fixture: the write failed once");
+        Assert.AreEqual(7000, rig.Store.Stat(CharacterId, CharacterStat.Cash));
+        rig.AssertStorageMatchesMemory();
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined);
+    }
+
     [TestMethod]
     public void RandomInterleavingsOfQueuedCommitsKeepStorageInStepWithMemory()
     {
@@ -1123,7 +1185,9 @@ public sealed class TradeQueuedInsertOrderTests
                                                                            // PublishBeforeCommit); mission transactions and
                                                                            // stat mutations write no item rows.
             ["Core/Quests/QuestService.cs"] = (1, false),                  // Quest state row.
-            ["Core/Organizations/OrganizationService.Bank.cs"] = (2, false), // Cash and the org bank.
+            ["Core/Organizations/OrganizationService.Bank.cs"] = (2, false), // Cash and the org bank; the inventory rows
+                                                                             // stored with it are CaptureSync's.
+            ["Core/Modules/ZoneModuleActions.Operations.cs"] = (1, false), // A module's stat; rows are CaptureSync's.
             ["Core/Cities/CityService.cs"] = (1, false),                   // A house's confirmation behind the house item's
                                                                            // retire (TryCommit, already queued). A district is
                                                                            // paid from the org bank in its claim transaction.
@@ -1225,6 +1289,29 @@ public sealed class TradeQueuedInsertOrderTests
             player.Stats.Set(CharacterStat.Cash, 1000);
             player.EnterOnline(session);
             return player;
+        }
+
+        CharacterSnapshotService? _snapshots;
+        long _checkpointAt = Environment.TickCount64;
+
+        internal CharacterSnapshotService Snapshots
+            => _snapshots ??= new CharacterSnapshotService(Store, Store, Log, world: null, inventory: Store);
+
+        /// <summary>The tick's checkpoint, due now: base stats queued in the lane.</summary>
+        internal void Checkpoint(Player player)
+        {
+            _checkpointAt += CharacterSnapshotService.CheckpointIntervalMilliseconds * 2;
+            Snapshots.CheckpointIfDue(player, Flush, _checkpointAt);
+        }
+
+        /// <summary>A stat stored ahead of a reward or an org bank payment, queued as those queue it.</summary>
+        internal void SyncStat(Player player, CharacterStat stat, int value)
+        {
+            lock (player.PersistenceGate)
+            {
+                CharacterSnapshotService.StatSync sync = Snapshots.CaptureSync(player, [new StatRecord { StatId = (int)stat, StatValue = value }]);
+                Flush.Enqueue(player, () => Snapshots.SyncStats(player, sync));
+            }
         }
 
         internal Item Carried(int instanceId, bool persisted) => Carried(Player, instanceId, persisted);
@@ -1436,6 +1523,18 @@ public sealed class TradeQueuedInsertOrderTests
                     Assert.AreSame(Player, Holder(bagged), "the item came back into the main inventory, where the client puts it");
                     Invoke("Unregister", Player);
                     return "P bag take-back " + bagged.InstanceId;
+                }
+                case 11:
+                case 15:
+                {
+                    // Credits earned, then the periodic save or a reward's: the inventory changes so far go with them.
+                    int cash = who.Stats.GetOrZero(CharacterStat.Cash) + random.Next(1, 50);
+                    who.Stats.Set(CharacterStat.Cash, cash, StatDetail.Base);
+                    if (random.Next(2) == 0)
+                        Checkpoint(who);
+                    else
+                        SyncStat(who, CharacterStat.Cash, cash);
+                    return side + " stats";
                 }
                 case 12 when held != null && HoldsBag(who) && Bag.FindFreeSlot() >= 0:
                     InventoryToBag(who, held);
@@ -1804,8 +1903,47 @@ public sealed class TradeQueuedInsertOrderTests
     }
 
     /// <summary>item_instances as the MySQL DAO writes it: location updates are staged first, on rows that must exist.</summary>
-    sealed class Store : ICharacterCoalesceCommit, ITradePersistence, IInventoryMutationPersistence
+    sealed class Store : ICharacterCoalesceCommit, ITradePersistence, IInventoryMutationPersistence, ICharacterRepository, IStatRepository
     {
+        readonly Dictionary<(int Character, int Stat), int> _stats = new();
+
+        /// <summary>Stat writes that carried no inventory rows while rows were still waiting (nothing written before them).</summary>
+        internal int StatsWrittenAlone;
+
+        internal int Stat(int character, CharacterStat stat)
+        {
+            lock (_sync)
+                return _stats.GetValueOrDefault((character, (int)stat));
+        }
+
+        void WriteStats(int character, IReadOnlyList<StatRecord> stats)
+        {
+            lock (_sync)
+                foreach (StatRecord stat in stats)
+                    _stats[(character, stat.StatId)] = stat.StatValue;
+        }
+
+        public bool SaveOnlineCheckpoint(int characterId, CharacterRecord? location, IReadOnlyList<StatRecord> stats)
+        {
+            if (FailCheckpoints > 0)
+            {
+                FailCheckpoints--;
+                throw new TimeoutException("The database did not answer.");
+            }
+            if (_batches == 0 && stats.Count > 0)
+                StatsWrittenAlone++;
+            WriteStats(characterId, stats);
+            return true;
+        }
+
+        public CharacterRecord? GetById(int characterId) => throw new NotSupportedException();
+        public void SetOnline(int characterId) => throw new NotSupportedException();
+        public void SetOffline(int characterId) => throw new NotSupportedException();
+        public void SaveLocation(CharacterRecord character, int online) => throw new NotSupportedException();
+        public void SaveSnapshot(CharacterRecord character, int online, IReadOnlyList<StatRecord> stats) => throw new NotSupportedException();
+        public IReadOnlyList<StatRecord> GetForCharacter(int characterId) => throw new NotSupportedException();
+        public void UpsertForCharacter(int characterId, IReadOnlyList<StatRecord> stats) => throw new NotSupportedException();
+
         readonly object _sync = new();
         readonly Dictionary<int, (int Type, int Owner, int Slot)> _rows = new();
         readonly Dictionary<int, List<string>> _history = new();
@@ -1878,11 +2016,19 @@ public sealed class TradeQueuedInsertOrderTests
         /// <summary>A batch the database refuses outright (a container retired with rows in it): a terminal failure.</summary>
         internal Func<InventoryMutationBatch, bool>? Refuse;
 
+        /// <summary>So many writes fail in a way worth trying again.</summary>
+        internal int FailBatches, FailCheckpoints;
+
         /// <summary>As the DAO: a shared source row must still be exactly where this server last saw it, or the take fails.</summary>
         public void Persist(InventoryMutationBatch batch)
         {
             if (Refuse?.Invoke(batch) == true)
                 throw new InvalidOperationException("Cannot retire a nonempty item container.");
+            if (FailBatches > 0)
+            {
+                FailBatches--;
+                throw new TimeoutException("The database did not answer.");
+            }
             lock (_sync)
             {
                 foreach (ItemInstanceRecord expected in batch.ExpectedSources)
@@ -1891,6 +2037,7 @@ public sealed class TradeQueuedInsertOrderTests
                         throw new InvalidOperationException("Shared source row changed for InstanceId=" + expected.InstanceId
                             + ": " + History(expected.InstanceId));
                 Write(batch.Inserts, batch.Locations);
+                WriteStats(batch.CharacterId, batch.FinalStats);
             }
         }
 

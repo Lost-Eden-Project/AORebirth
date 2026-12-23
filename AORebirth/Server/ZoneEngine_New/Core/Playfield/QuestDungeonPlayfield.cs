@@ -86,6 +86,12 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
     /// <summary>Writes the kill ledger's checkpoint; the dungeon service sets it, and the dungeon calls it when it unloads.</summary>
     public Action<DungeonKills>? KillsCheckpoint { get; set; }
 
+    /// <summary>
+    /// While this says so, the dungeon stays loaded with nobody in it. For one nothing stores the kills and opened chests
+    /// of (a city raid ship): released, it would be rebuilt from its seed with everything alive and full again.
+    /// </summary>
+    public Func<bool>? StaysLoadedWhileEmpty { get; set; }
+
     public MissionChestPopulation? ChestPopulation { get; }
 
     /// <summary>The NPC hash a kill-target quest wants killed here; null when the quest has no kill target.</summary>
@@ -595,11 +601,25 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
             npc.Position.xf, npc.Position.yf, npc.Position.zf, npc.Stats.GetOrZero(CharacterStat.Scale)));
     }
 
+    /// <summary>
+    /// The mission still needs its NPC, killed before or not. Killed but not earned (by someone without the mission, with
+    /// nobody near, or a crash before the earn was stored) it stands again, or the mission could never be finished.
+    /// </summary>
+    internal bool ObjectiveNpcStands => _objectiveNpc != null && _spawnNpcObjective;
+
+    /// <summary>EXPLOIT guard: one that stands again is worth only the mission (<see cref="NpcCharacter.IsReturnedObjective"/>).</summary>
+    internal void BindObjectiveNpc(NpcCharacter npc)
+    {
+        if (Kills?.IsKilled(DungeonKills.ObjectiveSlot) == true)
+            npc.MarkReturnedObjective();
+        Kills?.Bind(npc, DungeonKills.ObjectiveSlot);
+    }
+
     void SpawnObjectiveNpc(AORebirth.World.Collision.DungeonWorldLayout dungeon)
     {
-        if (_objectiveNpc == null || !_spawnNpcObjective || Kills?.IsKilled(DungeonKills.ObjectiveSlot) == true)
+        if (!ObjectiveNpcStands)
             return;
-        if (_objectiveNpc.RoomIndex >= dungeon.Placements.Count
+        if (_objectiveNpc!.RoomIndex >= dungeon.Placements.Count
             || DungeonObjectivePlacement.RoomDistances(dungeon, Layout)[_objectiveNpc.RoomIndex] <= 0)
             throw new InvalidDataException("Accepted NPC objective room is unavailable.");
         if (!GameData.TryResolveMobTemplate(_objectiveNpc.NpcHash, _objectiveNpc.Quality, out MobTemplate template)
@@ -634,7 +654,7 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
                 }
             },
             fixedIdentity: _objectiveNpc.Identity);
-        Kills?.Bind(npc, DungeonKills.ObjectiveSlot);
+        BindObjectiveNpc(npc);
         Logger.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
             "Quest dungeon {0} objective NPC {1}:{2} hash={3} in room {4} at ({5:0.#}, {6:0.#}, {7:0.#}) scale={8}",
             QuestId, (int)npc.Identity.Type, npc.Identity.Instance, _objectiveNpc.NpcHash,

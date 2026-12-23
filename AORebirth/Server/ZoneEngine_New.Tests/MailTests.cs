@@ -246,6 +246,67 @@ public sealed class MailTests
         rig.AssertStorageMatchesMemory();
     }
 
+    const int MissionKey = ZoneEngine_New.Core.Quests.Dungeons.QuestDungeonService.KeyLowId;
+
+    [TestMethod]
+    public void AMissionKeyIsNotSentByMail()
+    {
+        using var rig = new Rig();
+        Item key = rig.Give(rig.Alice, 0x41, MissionKey);
+
+        rig.Send(rig.Alice, "Bob", item: key);
+
+        StringAssert.Contains(rig.Text(rig.Alice), "You can not send mission keys by mail.");
+        Assert.AreSame(key, rig.Alice.Inventory.Inventory.Content[0x41]);
+        Assert.AreEqual(0, rig.Db.Mail.Count);
+        rig.Store();
+        rig.AssertStorageMatchesMemory();
+        rig.AssertNothingLostOrMade(1);
+    }
+
+    /// <summary>
+    /// EXPLOIT: a key already in a letter goes with its mission. Whatever the reader then does with the letter they have
+    /// open must not name the retired key, or storage refuses the change and the reader is disconnected.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ALetterWithAMissionKeyNeverDisconnectsItsReader(bool missionEnds)
+    {
+        using var rig = new Rig();
+        // Sent before keys were refused: an ordinary item's letter, its item then read back as a key.
+        Item key = rig.Give(rig.Alice, 0x41, 1000);
+        rig.Send(rig.Alice, "Bob", item: key);
+        rig.Store();
+        rig.Db.TurnInto(key.InstanceId, MissionKey);
+        MailEntry mail = rig.Open(rig.Bob).Single();
+
+        if (missionEnds)
+            rig.Db.RetireKey(key.InstanceId);
+        rig.Take(rig.Bob, mail.MailId);
+        rig.Store();
+        rig.Return(rig.Bob, mail.MailId);
+        rig.Store();
+        rig.Delete(rig.Bob, mail.MailId);
+        rig.Store();
+
+        Assert.IsFalse(rig.Bob.IsPersistenceQuarantined, rig.Log.Problems);
+        Assert.AreNotEqual(SessionState.Closed, rig.Bob.Session!.State, "the reader stays connected");
+        Assert.AreEqual(0, rig.Bob.Inventory.Inventory.Content.Count);
+        if (missionEnds)
+        {
+            // Read again, the letter is empty and can be thrown away.
+            MailEntry empty = rig.Open(rig.Bob).SingleOrDefault()!;
+            if (empty != null)
+                rig.Delete(rig.Bob, empty.MailId);
+            rig.Store();
+            Assert.AreEqual(0, rig.Db.Mail.Count, "the emptied letter is deleted");
+        }
+        else
+            Assert.AreEqual(1, rig.Db.Mail.Count, "the letter waits for the mission to end");
+        rig.AssertStorageMatchesMemory();
+    }
+
     [TestMethod]
     public void AFullMailboxTakesNoMoreLettersAndSendsWaitForTheCooldown()
     {
@@ -787,6 +848,35 @@ public sealed class MailTests
         internal Func<InventoryMutationBatch, bool>? Refuse;
         readonly object _sync = new();
 
+        internal void TurnInto(int instanceId, int lowId)
+        {
+            lock (_sync)
+            {
+                Row row = Items[instanceId];
+                ItemInstanceRecord r = row.Record;
+                Items[instanceId] = row with
+                {
+                    Record = new ItemInstanceRecord
+                    {
+                        InstanceId = r.InstanceId, ContainerType = r.ContainerType, ContainerInstance = r.ContainerInstance,
+                        ContainerPlacement = r.ContainerPlacement, ItemType = r.ItemType, LowId = lowId, HighId = lowId, Quality = r.Quality,
+                        StackCount = r.StackCount, Source = r.Source, ExpiresAtUtcTicks = r.ExpiresAtUtcTicks
+                    }
+                };
+            }
+        }
+
+        /// <summary>MySqlCharacterQuestDao.EndQuestKeys: the key's row is retired and its letter keeps nothing of it.</summary>
+        internal void RetireKey(int instanceId)
+        {
+            lock (_sync)
+            {
+                Items.Remove(instanceId);
+                foreach ((int id, Letter letter) in Mail.Where(pair => pair.Value.Item == instanceId).ToArray())
+                    Mail[id] = letter with { Item = 0, Cod = 0 };
+            }
+        }
+
         internal void Seed(ItemInstanceRecord record)
         {
             lock (_sync)
@@ -995,6 +1085,8 @@ public sealed class MailTests
             lock (_sync)
                 return Mail.Values.Count(l => l.Recipient == characterId && !l.Read);
         }
+
+        public int ReleaseDeadItems(int missionKeyLowId) => 0;
 
         public int DeleteExpired(DateTime sentBeforeUtc, int limit)
         {

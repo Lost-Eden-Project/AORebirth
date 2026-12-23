@@ -1155,6 +1155,8 @@ public sealed class NpcScriptRunner
 
     void DoSpawnWorldItem(ScriptOp op)
     {
+        if (_npc.IsReturnedObjective)
+            return;
         // A Death handler runs on the corpse-to-be, so it may still drop an item where the NPC fell; any other
         // handler stops littering once the NPC is dead.
         Playfield? playfield = _npc.Playfield;

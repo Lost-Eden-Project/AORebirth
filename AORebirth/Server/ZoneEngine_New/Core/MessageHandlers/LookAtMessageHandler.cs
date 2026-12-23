@@ -77,6 +77,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (message.Unknown1 == 1)
                 return;
 
+            // EXPLOIT guard: a guessed identity tells nothing about a sneaker or a hidden GM, not even that it is here.
+            if (!playfield.GetRequiredService<PlayfieldLocality>().MayInform(player, target))
+                return;
+
             session.Send(target.BuildInfoPacketFor(player));
         }
     }

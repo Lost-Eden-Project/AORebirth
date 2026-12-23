@@ -29,6 +29,9 @@ namespace WorldEngine.State
 
         public LeaseToken Token { get; set; }
 
+        /// <summary>The token a delete asked the owner to let go of; a claim since then has another.</summary>
+        public LeaseToken? DeleteAsked { get; set; }
+
         public string Account { get; set; }
 
         public LeaseState State { get; set; } = LeaseState.InPlay;

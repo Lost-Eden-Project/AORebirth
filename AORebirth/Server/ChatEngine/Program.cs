@@ -647,6 +647,7 @@ namespace ChatEngine
             }
 
             chatServer.Start(TcpEnable, UdpEnable);
+            chatServer.StartSanctionSweep();
             // World admits logins only once every required engine reports ready.
             if (ChatServer.World != null) ChatServer.World.Ready = chatServer.IsRunning && chatServer.TCPEnabled;
         }

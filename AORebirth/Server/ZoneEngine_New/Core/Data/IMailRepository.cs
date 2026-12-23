@@ -27,5 +27,8 @@ namespace ZoneEngine_New.Core.Data
 
         /// <summary>Deletes up to <paramref name="limit"/> letters sent before then that hold nothing. Returns how many.</summary>
         int DeleteExpired(DateTime sentBeforeUtc, int limit);
+
+        /// <summary>Empties letters whose item was retired or is a mission key that opens nothing any more. Returns how many.</summary>
+        int ReleaseDeadItems(int missionKeyLowId);
     }
 }

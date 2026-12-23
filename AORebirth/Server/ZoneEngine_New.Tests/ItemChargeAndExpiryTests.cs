@@ -291,6 +291,102 @@ public sealed class ItemChargeAndExpiryTests
         Assert.AreEqual(Placement, insert.ContainerPlacement);
     }
 
+    /// <summary>
+    /// EXPLOIT: equipping armor out of a bag over a worn temporary item swapped the temporary one into the bag, where its
+    /// time never ran out. A bag takes no temporary item, whichever way it would get there.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ASwapDoesNotPutAWornTemporaryItemIntoABag(bool temporary)
+    {
+        using var rig = new Rig();
+        Container bag = rig.Bag();
+        int slot = rig.Player.Inventory.Armor.Offset;
+        Item worn = rig.Armor(rig.Player.Inventory.Armor, slot, 650301);
+        Item bagged = rig.Armor(bag, 0, 650302);
+        if (temporary)
+            worn.ExpiresAtUtc = DateTime.UtcNow.AddDays(7);
+
+        rig.Move(rig.InBag(0), slot);
+        rig.Moves.Tick(rig.Player.Playfield!, 5);
+        rig.Flush.HardFlush(rig.Player);
+
+        Assert.AreSame(temporary ? worn : bagged, rig.Player.Inventory.Armor.Content[slot]);
+        Assert.AreSame(temporary ? bagged : worn, bag.Content[0], "an ordinary worn item still swaps into the bag");
+        Assert.IsFalse(worn.Locked || bagged.Locked);
+        Assert.AreEqual((int)(temporary ? IdentityType.ArmorPage : IdentityType.Container), rig.Persistence.Rows[worn.InstanceId].ContainerType);
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined, rig.Log.Problems);
+    }
+
+    /// <summary>One swapped into a bag before that was refused runs out where it is, and cannot be used past its time.</summary>
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    public void ATemporaryItemAlreadyInABagRunsOutThere(bool opened, bool banked)
+    {
+        using var rig = new Rig();
+        Container bag = rig.Bag(hydrated: false);
+        rig.StoredInBag = [new ItemInstanceRecord
+        {
+            InstanceId = 650401, ContainerType = (int)IdentityType.Container, ContainerInstance = bag.Identity.Instance, ContainerPlacement = 3,
+            LowId = PassId, HighId = PassId, Quality = 1, StackCount = 1, ExpiresAtUtcTicks = DateTime.UtcNow.AddMinutes(-1).Ticks
+        }];
+        rig.Persistence.Rows[650401] = rig.StoredInBag[0];
+        rig.Player.Inventory.HydrateBackpack(bag, rig.Repository, new ItemBuilder(new Templates([(PassId, 1)]), new Logger()));
+        Assert.IsTrue(bag.Content.ContainsKey(3), "fixture: the row loaded");
+
+        Assert.IsFalse(rig.Player.Inventory.TryGetUseItem(rig.InBag(3), out _), "it cannot be used past its time");
+        if (!opened)
+        {
+            // Zoned since: the client has not opened it here.
+            bag.InventoryHandle = 0;
+            bag.IsOpen = false;
+        }
+        if (banked)
+        {
+            Item stored = rig.Player.Inventory.Inventory.Content[Placement];
+            rig.Player.Inventory.Inventory.Content.Remove(Placement);
+            rig.Player.Inventory.Bank.IsHydrated = true;
+            Assert.IsTrue(rig.Player.Inventory.Bank.Add(0, stored));
+            rig.Persistence.Rows[stored.InstanceId] = stored.ToRecord(rig.Player.Inventory.Bank.Identity, 0, 1);
+        }
+        Assert.AreEqual(1, TemporaryItems.ExpireDue(rig.Player, rig.Actions, DateTime.UtcNow));
+
+        Assert.IsFalse(bag.Content.ContainsKey(3));
+        rig.Flush.HardFlush(rig.Player);
+        Assert.AreEqual((int)IdentityType.None, rig.Persistence.Rows[650401].ContainerType, "and a relog does not bring it back");
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined, rig.Log.Problems);
+    }
+
+    /// <summary>
+    /// A bag that had held a temporary item changes hands: the giver stops watching it. Its page is the receiver's now, and
+    /// looking into it from the giver's tick or logout while the receiver's changes it would throw and lose the giver's save.
+    /// </summary>
+    [TestMethod]
+    public void ABagGivenAwayIsNoLongerWatchedForTemporaryItems()
+    {
+        using var rig = new Rig();
+        Container bag = rig.Bag(hydrated: false);
+        rig.StoredInBag = [new ItemInstanceRecord
+        {
+            InstanceId = 650402, ContainerType = (int)IdentityType.Container, ContainerInstance = bag.Identity.Instance, ContainerPlacement = 3,
+            LowId = PassId, HighId = PassId, Quality = 1, StackCount = 1, ExpiresAtUtcTicks = DateTime.UtcNow.AddMinutes(-1).Ticks
+        }];
+        rig.Persistence.Rows[650402] = rig.StoredInBag[0];
+        rig.Player.Inventory.HydrateBackpack(bag, rig.Repository, new ItemBuilder(new Templates([(PassId, 1)]), new Logger()));
+        Assert.AreEqual(1, TemporaryItems.ExpireDue(rig.Player, rig.Actions, DateTime.UtcNow));
+        Assert.AreEqual(1, rig.Player.Inventory.BagsLoadedWithTemporaryItems.Count, "fixture: the bag is watched");
+
+        using var receiver = new Rig();
+        rig.Player.Inventory.HandOverBackpackPage(bag.Identity, receiver.Player.Inventory, bag.LinkedItem!, Slot);
+
+        Assert.AreEqual(0, rig.Player.Inventory.BagsLoadedWithTemporaryItems.Count);
+        Assert.IsTrue(receiver.Player.Inventory.TryGetBackpackPage(bag.Identity, out Container held));
+        Assert.AreSame(bag, held);
+    }
+
     static Identity Slot => new() { Type = IdentityType.Inventory, Instance = Placement };
 
     sealed class Rig : IDisposable
@@ -302,6 +398,56 @@ public sealed class ItemChargeAndExpiryTests
         internal readonly ItemUseService Uses;
         internal readonly InventoryFlushService Flush;
         internal readonly InventoryActionService Actions;
+        internal readonly InventoryMoveService Moves;
+        internal ItemInstanceRecord[] StoredInBag = [];
+        internal readonly IInventoryRepository Repository;
+        const int BagHandle = 5;
+
+        /// <summary>A carried bag the client knows by <see cref="BagHandle"/>.</summary>
+        internal Container Bag(bool hydrated = true)
+        {
+            var identity = new Identity { Type = IdentityType.Container, Instance = 650300 };
+            var bag = new Item
+            {
+                LowId = 99228, HighId = 99228, Quality = 1, StackCount = 1, InstanceId = 650300, Identity = identity, IsPersisted = true,
+                Definition = new ItemTemplate { Id = 99228 }
+            };
+            Assert.IsTrue(Player.Inventory.Inventory.Add(Placement, bag));
+            Persistence.Rows[650300] = bag.ToRecord(Player.Inventory.Inventory.Identity, Placement, 1);
+            Container page = Player.Inventory.GetOrCreateBackpackPage(bag, identity, Slot);
+            page.IsHydrated = hydrated;
+            page.IsOpen = true;
+            page.InventoryHandle = BagHandle;
+            Player.Inventory.RegisterBackpackHandle(BagHandle, identity);
+            return page;
+        }
+
+        internal Identity InBag(int slot) => new() { Type = IdentityType.Backpack, Instance = BagHandle << 16 | slot };
+
+        internal Item Armor(Container page, int slot, int instanceId)
+        {
+            var item = new Item
+            {
+                LowId = instanceId, HighId = instanceId, Quality = 1, StackCount = 1,
+                Definition = new ItemTemplate
+                {
+                    Id = instanceId, Quality = 1,
+                    Stats = new Dictionary<CharacterStat, int>
+                    {
+                        [CharacterStat.ItemClass] = (int)ItemClass.Armor, [CharacterStat.Slot] = 1 << 1, [CharacterStat.EquipDelay] = 50
+                    }
+                }
+            };
+            item.AssignInstanceId(instanceId);
+            item.IsPersisted = true;
+            Assert.IsTrue(page.Add(slot, item));
+            Persistence.Rows[instanceId] = item.ToRecord(page.Identity, slot, 1);
+            return item;
+        }
+
+        internal void Move(Identity source, int slot)
+            => Moves.Handle(Player, new ClientMoveItemToInventory { Identity = Player.Identity, SourceContainer = source, Slot = slot });
+
         readonly Playfield _world = Blank<Playfield>();
         readonly ServiceProvider _services;
 
@@ -330,7 +476,9 @@ public sealed class ItemChargeAndExpiryTests
 
             Flush = new InventoryFlushService(id => id == CharacterId ? Player : null, () => [Player], Persistence, Log);
             Actions = new InventoryActionService(Persistence, Flush, new Ids(), Log);
-            var moves = new InventoryMoveService(Log, Flush, Actions);
+            var moves = Moves = new InventoryMoveService(Log, Flush, Actions);
+            Repository = Fake<IInventoryRepository>((method, _) => method.Name == nameof(IInventoryRepository.GetContainerItems)
+                ? (IReadOnlyList<ItemInstanceRecord>)StoredInBag : throw new AssertFailedException("Unexpected call " + method.Name));
             Uses = new ItemUseService(_world, Log, moves, Fake<IInventoryRepository>(), items);
             _services = new ServiceCollection()
                 .AddSingleton(registry)
@@ -430,6 +578,7 @@ public sealed class ItemChargeAndExpiryTests
         switch (method.Name)
         {
             case nameof(IGameData.IsSpawnAllItemHash):
+            case nameof(IGameData.TryGetXpLevel):
                 return false;
             case nameof(IGameData.CanResolveItemHash):
                 return catalog.CanResolveItem((string)args![0]!);

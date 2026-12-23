@@ -33,6 +33,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
         private readonly Quests.Dungeons.QuestDungeonService? _dungeons;
         private readonly Quests.Dungeons.Static.StaticDungeonService? _staticDungeons;
 
+        private readonly Configuration.GameplaySettings? _settings;
+
         public ZoneLoginHandler(
             ICharacterHydrationService hydration,
             PlayfieldManager playfieldManager,
@@ -43,8 +45,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
             ZoneEngine_New.Core.World.WorldLink? world = null,
             ICharacterRepository? characters = null,
             ZoneLoginThrottle? throttle = null,
-            Quests.Dungeons.Static.StaticDungeonService? staticDungeons = null)
+            Quests.Dungeons.Static.StaticDungeonService? staticDungeons = null,
+            Configuration.GameplaySettings? settings = null)
         {
+            _settings = settings;
             _staticDungeons = staticDungeons;
             _throttle = throttle ?? new ZoneLoginThrottle();
             _world = world;
@@ -180,16 +184,12 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 {
                     if (ZoneEngine_New.Core.Cities.CityInsides.IsCityInside(storedPlayfield))
                     {
-                        if (ZoneEngine_New.Core.Cities.CityInsides.TryDescribe(storedPlayfield, out ZoneEngine_New.Core.Cities.CityInsides.Target inside))
-                        {
-                            storedPlayfield = inside.CityPlayfieldId;
-                            hydration = WithLoginPosition(hydration, storedPlayfield, inside.Outside);
-                        }
-                        else
-                        {
+                        hydration = OutOfCityInside(hydration, _settings?.StuckLocation, out bool houseGone);
+                        if (houseGone)
                             _logger.Warn(string.Format(CultureInfo.InvariantCulture,
-                                "Character {0} saved in city inside {1} whose house is gone", characterId, storedPlayfield));
-                        }
+                                "Character {0} saved in city inside {1} whose house is gone; logging in on playfield {2}",
+                                characterId, storedPlayfield, hydration.Character.Playfield));
+                        storedPlayfield = hydration.Character.Playfield;
                     }
 
                     // Saved inside a proxy instance whose door no longer leads to an interior: come back out in front of
@@ -302,6 +302,27 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     return record.StatValue;
             }
             return 0;
+        }
+
+        /// <summary>
+        /// Saved inside a city house: in front of its door, or at the /stuck point when the house is gone (the login failed
+        /// every time). From there, as after /stuck, no way back to the door that let them in.
+        /// </summary>
+        internal static CharacterHydrationResult OutOfCityInside(CharacterHydrationResult hydration,
+            Configuration.GameplayLocation? stuck, out bool houseGone)
+        {
+            houseGone = !ZoneEngine_New.Core.Cities.CityInsides.TryDescribe(hydration.Character.Playfield,
+                out ZoneEngine_New.Core.Cities.CityInsides.Target inside);
+            if (!houseGone)
+                return WithLoginPosition(hydration, inside.CityPlayfieldId, inside.Outside);
+            if (stuck is not { IsValid: true })
+                return hydration;
+            return WithLoginPosition(hydration, stuck.Playfield, new AORebirth.Core.Vector.Vector3(stuck.X, stuck.Y, stuck.Z)) with
+            {
+                Stats = hydration.Stats.Select(stat =>
+                    stat.StatId is (int)CharacterStat.ExternalPlayfieldInstance or (int)CharacterStat.ExternalDoorInstance
+                        ? new StatRecord { StatId = stat.StatId, StatValue = 0 } : stat).ToList()
+            };
         }
 
         internal static CharacterHydrationResult WithLoginPosition(CharacterHydrationResult hydration, int playfieldId, AORebirth.Core.Vector.Vector3 position)

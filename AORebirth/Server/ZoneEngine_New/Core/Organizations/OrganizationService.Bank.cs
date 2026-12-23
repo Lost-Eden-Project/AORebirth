@@ -74,34 +74,39 @@ namespace ZoneEngine_New.Core.Organizations
             var record = new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = after };
             try
             {
-                // The player's write-behind lane: the lower cash is stored first, then the bank grows.
-                flush.Enqueue(player, () =>
+                // The player's write-behind lane: the lower cash is stored first (with the inventory changes it may come
+                // from), then the bank grows.
+                lock (player.PersistenceGate)
                 {
-                    Outcome? outcome = null;
-                    try
+                    CharacterSnapshotService.StatSync sync = snapshot.CaptureSync(player, [record]);
+                    flush.Enqueue(player, () =>
                     {
-                        snapshot.SyncStats(player, [record]);
-                        outcome = Deposit(player, organizationId, amount);
-                    }
-                    finally
-                    {
-                        _busy.TryRemove(characterId, out _);
-                    }
+                        Outcome? outcome = null;
+                        try
+                        {
+                            snapshot.SyncStats(player, sync);
+                            outcome = Deposit(player, organizationId, amount);
+                        }
+                        finally
+                        {
+                            _busy.TryRemove(characterId, out _);
+                        }
 
-                    Outcome done = outcome!;
-                    if (done.State != null)
-                        Deliver(player, done);
-                    else if (!done.Uncertain)
-                        PayOrElse(player, () => Refund(player, organizationId, amount, done),
-                            () => _logger.Error(string.Format(CultureInfo.InvariantCulture,
-                                "Organization bank deposit was refused after the player left; owed to character={0} org={1} amount={2}",
-                                characterId, organizationId, amount)));
-                    else
-                    {
-                        Deliver(player, done);
-                        BankChangedElsewhere(organizationId);
-                    }
-                });
+                        Outcome done = outcome!;
+                        if (done.State != null)
+                            Deliver(player, done);
+                        else if (!done.Uncertain)
+                            PayOrElse(player, () => Refund(player, organizationId, amount, done),
+                                () => _logger.Error(string.Format(CultureInfo.InvariantCulture,
+                                    "Organization bank deposit was refused after the player left; owed to character={0} org={1} amount={2}",
+                                    characterId, organizationId, amount)));
+                        else
+                        {
+                            Deliver(player, done);
+                            BankChangedElsewhere(organizationId);
+                        }
+                    });
+                }
             }
             catch
             {
@@ -286,7 +291,11 @@ namespace ZoneEngine_New.Core.Organizations
             }
 
             var record = new StatRecord { StatId = (int)CharacterStat.Cash, StatValue = value };
-            flush.Enqueue(player, () => snapshot.SyncStats(player, [record]));
+            lock (player.PersistenceGate)
+            {
+                CharacterSnapshotService.StatSync sync = snapshot.CaptureSync(player, [record]);
+                flush.Enqueue(player, () => snapshot.SyncStats(player, sync));
+            }
         }
     }
 }

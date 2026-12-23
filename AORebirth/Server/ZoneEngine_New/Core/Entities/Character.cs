@@ -1316,7 +1316,10 @@ namespace ZoneEngine_New.Core.Entities
 
             List<int> present = CollectPresentQualifiers(playfield);
             if (present.Count == 0)
+            {
+                DieUncredited(playfield);
                 return null;
+            }
 
             AwardRegularXp(playfield, present);
             AwardAlienXp(playfield, present);
@@ -1353,6 +1356,15 @@ namespace ZoneEngine_New.Core.Entities
 
             if (players.Count > 0)
                 quests.OnNpcKilled(npc, players);
+            else
+                DieUncredited(playfield);
+        }
+
+        /// <summary>A mission dungeon remembers the death of an NPC nobody gets credit for (<see cref="Quests.QuestService.OnNpcDiedUncredited"/>).</summary>
+        void DieUncredited(Playfield playfield)
+        {
+            if (this is NpcCharacter npc)
+                playfield.GetService<Quests.QuestService>()?.OnNpcDiedUncredited(npc);
         }
 
         /// <summary>
@@ -1448,10 +1460,10 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// No regular or alien kill XP: an NPC whose template has the NoXp feature (MonsterCombatRules.json), or any pet
-        /// (an NPC's summoned add, a player's summoned pet, a charmed NPC) while it is one.
+        /// (an NPC's summoned add, a player's summoned pet, a charmed NPC) while it is one, or a mission target that stands again.
         /// </summary>
         bool HasNoXpFeature => this is NpcCharacter npc
-            && (npc.PetOwner != null || (npc.MobTemplate is { } template && template.Has(Mobs.NpcFeature.NoXp)));
+            && (npc.PetOwner != null || npc.IsReturnedObjective || (npc.MobTemplate is { } template && template.Has(Mobs.NpcFeature.NoXp)));
 
         /// <summary>
         /// A guard (the Guard feature, MonsterCombatRules.json): its kill gives no regular or alien XP, not even the grey

@@ -50,7 +50,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
             Character? target = null;
             if (playfield.GetRequiredService<DynelRegistry>().TryGet(message.Target, out Dynel? dynel)
-                && dynel is Character character)
+                && dynel is Character character && !ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(player, character))
                 target = character;
 
             if (target != null && CombatRules.CanAttack(player, target))

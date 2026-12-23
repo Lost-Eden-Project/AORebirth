@@ -137,6 +137,9 @@ namespace ChatEngine.CoreClient
         /// </summary>
         internal string AuthenticatedUsername { get; set; }
 
+        /// <summary>The account this connection logged in with, game client or bot; null before the login.</summary>
+        internal string AccountName { get; set; }
+
         /// <summary>
         /// The known clients.
         /// </summary>

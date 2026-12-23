@@ -35,6 +35,8 @@ namespace ZoneEngine_New.Core.Data
 
         public int CountUnread(int characterId) => Run(() => _persistence.CountUnreadMail(characterId), _logger);
 
+        public int ReleaseDeadItems(int missionKeyLowId) => Run(() => _persistence.ReleaseDeadMailItems(missionKeyLowId), _logger);
+
         public int DeleteExpired(DateTime sentBeforeUtc, int limit) => Run(() => _persistence.DeleteExpiredMail(sentBeforeUtc, limit), _logger);
     }
 }

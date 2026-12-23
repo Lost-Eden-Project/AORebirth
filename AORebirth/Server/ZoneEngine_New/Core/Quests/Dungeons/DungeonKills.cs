@@ -9,8 +9,8 @@ using ZoneEngine_New.Core.Entities;
 /// <summary>
 /// The kills a mission dungeon's population has taken. The dungeon owns this in memory: every spawn slot the build
 /// registers gets an ordinal, a kill marks its ordinal, and a killed slot does not spawn again while the dungeon is
-/// loaded or after it is rebuilt from its seed. It is written as one mission flag (<see cref="Checkpoint"/>) when the
-/// dungeon unloads and when the quest completes, never per kill. The token chance at completion is killed over total,
+/// loaded or after it is rebuilt from its seed. It is written as one mission flag (<see cref="Checkpoint"/>) moments after
+/// a kill (kills close together share the write), when the dungeon unloads and when the quest completes. The token chance at completion is killed over total,
 /// leaving out a Find Person objective, which is not an enemy.
 /// <para>
 /// The reward chance is each player's own: a kill credits the players who get kill credit for it (the killer and the
@@ -46,6 +46,27 @@ public sealed class DungeonKills
     readonly Dictionary<int, HashSet<int>> _credited = new();
     readonly HashSet<int> _creditDirty = new();
     bool _dirty;
+    int _version;
+    int _saveQueued;
+
+    /// <summary>Held across a save, so an older one never lands after a newer one.</summary>
+    internal object SaveGate { get; } = new();
+
+    /// <summary>True for the caller that should save soon: one save at a time is waiting for its moment.</summary>
+    internal bool TryQueueSave() => System.Threading.Interlocked.Exchange(ref _saveQueued, 1) == 0;
+
+    /// <summary>The waiting save starts: a kill from now on queues the next one.</summary>
+    internal void SaveStarting() => System.Threading.Volatile.Write(ref _saveQueued, 0);
+
+    /// <summary>Counts every change of a kill or a credit; read it before writing a checkpoint, and pass it to <see cref="MarkSaved"/>.</summary>
+    internal int Version
+    {
+        get
+        {
+            lock (_sync)
+                return _version;
+        }
+    }
 
     public DungeonKills(int ownerId, string questId, long assignedAtTicks, MissionTokenRewardPolicy? policy,
         bool hasObjective, bool objectiveCounts, string? checkpoint)
@@ -190,6 +211,7 @@ public sealed class DungeonKills
         {
             if (!_slots.Remove(npc, out string? slot) || !_ordinals.TryGetValue(slot, out int ordinal))
                 return false;
+            _version++;
             if (_killed.Add(ordinal))
                 _dirty = true;
             foreach (int playerId in credited)
@@ -259,17 +281,36 @@ public sealed class DungeonKills
     /// "total|hex bitset of killed ordinals|c"; fits the mission flag value for any dungeon the generator makes. The
     /// trailing marker says credit is per player (<see cref="CreditMarker"/>).
     /// </summary>
-    public string Checkpoint()
+    public string Checkpoint() => Checkpoint(stored: null);
+
+    /// <summary>
+    /// <see cref="Checkpoint()"/> with the kills of the checkpoint already <paramref name="stored"/>: after a move to
+    /// another zone instance two copies of the ledger may be written, in either order, and neither may forget a kill of
+    /// the other.
+    /// </summary>
+    internal string Checkpoint(string? stored)
     {
         lock (_sync)
-            return Encode(_killed) + CreditMarker;
+            return Encode(Union(_killed, stored)) + CreditMarker;
     }
 
     /// <summary><paramref name="playerId"/>'s credited kills, "total|hex bitset" (read back by <see cref="ChanceOf"/>).</summary>
-    public string CreditCheckpoint(int playerId)
+    public string CreditCheckpoint(int playerId) => CreditCheckpoint(playerId, stored: null);
+
+    /// <summary><see cref="CreditCheckpoint(int)"/> with the credit already <paramref name="stored"/>.</summary>
+    internal string CreditCheckpoint(int playerId, string? stored)
     {
         lock (_sync)
-            return Encode(_credited.TryGetValue(playerId, out HashSet<int>? credit) ? credit : EmptyCredit);
+            return Encode(Union(_credited.TryGetValue(playerId, out HashSet<int>? credit) ? credit : EmptyCredit, stored));
+    }
+
+    static HashSet<int> Union(HashSet<int> held, string? stored)
+    {
+        if (string.IsNullOrEmpty(stored))
+            return held;
+        var union = new HashSet<int>(held);
+        union.UnionWith(ParseKilled(stored));
+        return union;
     }
 
     /// <summary>Under <see cref="_sync"/>.</summary>
@@ -284,16 +325,19 @@ public sealed class DungeonKills
         return _ordinals.Count.ToString(CultureInfo.InvariantCulture) + "|" + Convert.ToHexString(bits);
     }
 
-    internal void MarkSaved()
+    /// <summary>The checkpoint written at <paramref name="version"/> is stored; a kill since then stays to be saved.</summary>
+    internal void MarkSaved(int version)
     {
         lock (_sync)
-            _dirty = false;
+            if (_version == version)
+                _dirty = false;
     }
 
-    internal void MarkCreditSaved(int playerId)
+    internal void MarkCreditSaved(int playerId, int version)
     {
         lock (_sync)
-            _creditDirty.Remove(playerId);
+            if (_version == version)
+                _creditDirty.Remove(playerId);
     }
 
     static IEnumerable<int> ParseKilled(string? checkpoint)

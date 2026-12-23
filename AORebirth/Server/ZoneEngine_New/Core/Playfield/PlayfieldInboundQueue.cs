@@ -40,9 +40,52 @@ namespace ZoneEngine_New.Core.Playfield
             _ => "in.other"
         };
 
+        // How often one connection's messages may fail before it is closed: a burst, then one every few seconds.
+        readonly System.Runtime.CompilerServices.ConditionalWeakTable<IZoneSession, Helpers.RateLimit> _failures = new();
+
+        static Helpers.RateLimit NewFailureLimit(IZoneSession _) => new(20, 0.2);
+
+        /// <summary>
+        /// Runs everything queued. An item that fails is logged and ends there: letting it out dropped the rest of the
+        /// playfield's tick (loot rolls, trades, saves, movement) for everybody on it. A connection that keeps failing is
+        /// closed. A move that fails puts its own state right before it throws (<see cref="PlayfieldTransfer"/>).
+        /// </summary>
         public void Drain(IMessageRouter router, SpawnService spawn, Playfield owner)
         {
             while (_channel.Reader.TryRead(out PlayfieldInboundItem? item))
+            {
+                try
+                {
+                    Run(item, router, spawn, owner);
+                }
+                catch (System.Exception exception)
+                {
+                    var gameplay = item as GameplayInboundItem;
+                    owner.ReportInboundFailure(exception, gameplay != null ? InboundStageName(gameplay.Body) : InboundItemStage(item),
+                        gameplay?.Session.Player?.Identity.Instance ?? 0);
+                    IZoneSession? failing = gameplay?.Session ?? (item as PendingReconnectInboundItem)?.Session
+                        ?? (item as PendingSpawnInboundItem)?.Session;
+                    // A login that failed before it was in play has nothing to go on with.
+                    if (failing != null && (gameplay == null ? failing.State != SessionState.InPlay : !_failures.GetValue(failing, NewFailureLimit).TryTake()))
+                        Close(failing, owner);
+                }
+            }
+        }
+
+        static void Close(IZoneSession session, Playfield owner)
+        {
+            try
+            {
+                session.Close();
+            }
+            catch (System.Exception exception)
+            {
+                owner.ReportInboundFailure(exception, "in.close", 0);
+            }
+        }
+
+        static void Run(PlayfieldInboundItem item, IMessageRouter router, SpawnService spawn, Playfield owner)
+        {
             {
                 if (item is not GameplayInboundItem)
                     Metrics.TickStallWatch.Stage(InboundItemStage(item));

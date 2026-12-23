@@ -182,6 +182,39 @@ public sealed partial class ChestNeedGreedTests
         rig.AssertStorageMatchesMemory(sword);
     }
 
+    /// <summary>
+    /// A winner being handed to another zone server is still registered here with its character already saved: an item put
+    /// in that copy would be in nobody's inventory. The next roller gets it.
+    /// </summary>
+    [TestMethod]
+    public void AWinnerOnTheWayToAnotherZoneServerLosesTheItemToTheNextRoller()
+    {
+        using var rig = new Rig();
+        rig.FormTeam(TeamLootMode.NeedOrGreed);
+        Corpse corpse = rig.AddCorpse();
+        corpse.LootWinner = rig.Leader.Identity;
+        corpse.ReservedUntilUtc = DateTime.UtcNow.AddMinutes(5);
+        Item shotgun = new()
+        {
+            LowId = 288289, HighId = 288289, Quality = 150, Source = ItemSource.Loot, InstanceId = 51500302,
+            Definition = new ItemTemplate { Id = 288289, Quality = 150, Name = Shotgun }
+        };
+        Assert.IsTrue(corpse.Loot.Add(0, shotgun));
+        rig.Service<LootRollService>().OnCorpseSpawned(corpse);
+        Assert.IsTrue(shotgun.Locked, "the shotgun is up for a roll");
+
+        rig.Loot(rig.Member, "need");
+        rig.MemberSession.State = SessionState.Loading;
+        rig.Loot(rig.Leader, "greed");
+
+        Assert.AreEqual(0, rig.Member.Inventory.Inventory.Content.Count, "nothing goes into the copy left behind");
+        Assert.AreSame(shotgun, rig.Leader.Inventory.Inventory.Content.Values.Single(), "the leader got the shotgun");
+        Assert.AreEqual(0, corpse.Loot.Content.Count);
+        rig.Flush.HardFlush(rig.Leader);
+        rig.AssertStorageMatchesMemory(shotgun);
+        rig.AssertNoFailure();
+    }
+
     [TestMethod]
     public void AWinnerWithAFullInventoryPassesTheItemOnAndNothingIsLost()
     {

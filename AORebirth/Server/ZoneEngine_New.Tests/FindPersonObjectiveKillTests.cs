@@ -136,8 +136,220 @@ public sealed class FindPersonObjectiveKillTests
         Assert.IsFalse(rig.Quest.IsRewardPending);
     }
 
+    /// <summary>
+    /// EXPLOIT: a mission boss whose killers all died or left before it fell was not remembered as dead, though its corpse
+    /// could be looted, so the rebuilt dungeon brought it back for more. And a kill was stored only when the dungeon
+    /// unloaded: a crash before that brought the boss back while its loot was already saved.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void ABossThatDiesWithNobodyPresentStaysDeadAndIsStoredWithinMoments()
+    {
+        using var rig = Rig.ForKills();
+        DungeonKills kills = rig.TrackKills();
+        NpcCharacter boss = rig.AddNpc(90000010);
+        kills.Bind(boss, DungeonKills.TeamBossSlot);
+
+        rig.KillWithNobodyPresent(boss);
+
+        Assert.IsTrue(kills.IsKilled(DungeonKills.TeamBossSlot), "the ledger has the kill");
+        string stored = rig.AwaitStoredKills(kills);
+        DungeonKills rebuilt = rig.NewKills(stored);
+        Assert.IsTrue(rebuilt.IsKilled(DungeonKills.TeamBossSlot), "a dungeon rebuilt after a crash has no boss");
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    /// <summary>
+    /// The mission's own target, dead without the holder's credit: recorded too, so that the one a rebuilt dungeon puts back
+    /// (the mission could never be finished without it) knows its loot was already given.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void AnObjectiveThatDiesWithNobodyPresentIsRecorded()
+    {
+        using var rig = Rig.ForKills();
+        DungeonKills kills = rig.TrackKills();
+        kills.Bind(rig.Target, DungeonKills.ObjectiveSlot);
+
+        rig.KillWithNobodyPresent(rig.Target);
+
+        Assert.IsTrue(kills.IsKilled(DungeonKills.ObjectiveSlot));
+        Assert.IsFalse((bool)Get(rig.Target, "_spoilsForfeited"), "its loot is given this once");
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    /// <summary>
+    /// A guest with a copied key kills the target while the mission's holder is away: nobody earns it, and the mission could
+    /// never be finished. The rebuilt dungeon puts the target back for the holder, without its loot.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void ATargetKilledByAGuestStandsAgainWithoutLoot()
+    {
+        using var rig = Rig.ForKills();
+        DungeonKills kills = rig.TrackKills();
+        rig.World.BindObjectiveNpc(rig.Target);
+        Assert.IsFalse((bool)Get(rig.Target, "_spoilsForfeited"), "the first one has its loot");
+        Assert.IsTrue(kills.TryRecordKill(rig.Target, []));
+
+        rig.NeedObjective();
+        Assert.IsTrue(rig.World.ObjectiveNpcStands, "the mission can still be finished");
+        NpcCharacter again = rig.AddNpc(90000040);
+        rig.World.BindObjectiveNpc(again);
+        Assert.IsTrue((bool)Get(again, "_spoilsForfeited"), "and its loot is not given twice");
+        System.Reflection.PropertyInfo noXp = typeof(Character).GetProperty("HasNoXpFeature",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.IsFalse((bool)noXp.GetValue(rig.Target)!);
+        Assert.IsTrue((bool)noXp.GetValue(again)!, "nor its XP and faction");
+        Assert.IsTrue(kills.TryRecordKill(again, [CharacterId]), "the holder's own kill counts for them");
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    /// <summary>
+    /// A dungeon handed to another zone server leaves two copies of the ledger for a moment. Whichever writes last, both
+    /// copies' kills are stored.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TwoCopiesOfTheLedgerNeverForgetEachOthersKills(bool newestFirst)
+    {
+        using var rig = Rig.ForKills();
+        DungeonKills first = rig.TrackKills(), second = rig.NewKills(null);
+        foreach ((DungeonKills kills, string slot, int id) in new[] { (first, DungeonKills.TeamBossSlot, 90000020), (second, "a:0", 90000021) })
+        {
+            NpcCharacter npc = rig.AddNpc(id);
+            kills.Bind(npc, slot);
+            Assert.IsTrue(kills.TryRecordKill(npc, [CharacterId]));
+        }
+
+        foreach (DungeonKills kills in newestFirst ? new[] { second, first } : [first, second])
+            rig.Quests.SaveDungeonKills(kills);
+
+        DungeonKills rebuilt = rig.NewKills(rig.StoredKills(first));
+        Assert.IsTrue(rebuilt.IsKilled(DungeonKills.TeamBossSlot));
+        Assert.IsTrue(rebuilt.IsKilled("a:0"));
+        rebuilt.LoadCredit(CharacterId, rig.StoredCredit(first));
+        Assert.AreEqual(2, rebuilt.Chance(CharacterId).Killed, "and the player's credit for both");
+    }
+
+    /// <summary>A kill made while an older checkpoint is being written is still unsaved afterwards.</summary>
+    [TestMethod]
+    public void AKillDuringASaveIsSavedNext()
+    {
+        using var rig = Rig.ForKills();
+        DungeonKills kills = rig.TrackKills();
+        NpcCharacter one = rig.AddNpc(90000030), two = rig.AddNpc(90000031);
+        kills.Bind(one, DungeonKills.TeamBossSlot);
+        kills.Bind(two, "a:0");
+        Assert.IsTrue(kills.TryRecordKill(one, []));
+        rig.WhileSaving = () => Assert.IsTrue(kills.TryRecordKill(two, []));
+
+        rig.Quests.SaveDungeonKills(kills);
+
+        Assert.IsTrue(kills.Dirty, "the second kill waits for the next save");
+        rig.Quests.SaveDungeonKills(kills);
+        Assert.IsFalse(kills.Dirty);
+        Assert.IsTrue(rig.NewKills(rig.StoredKills(kills)).IsKilled("a:0"));
+    }
+
     sealed class Rig : IDisposable
     {
+        internal Action? WhileSaving;
+        internal QuestDungeonPlayfield World => _world;
+
+        /// <summary>As a rebuild finds it: the owner's mission is not done.</summary>
+        internal void NeedObjective()
+        {
+            Set(_world, "_objectiveNpc", new MissionNpcObjectiveBinding());
+            Set(_world, "_spawnNpcObjective", true);
+        }
+
+        readonly Dictionary<(int, string), string> _flags = new();
+        ServiceProvider? _killServices;
+        const long AssignedTicks = 638000000000000000;
+
+        /// <summary>The dungeon's ledger, as its build registers it: the objective, a team boss and one spawn.</summary>
+        internal DungeonKills NewKills(string? checkpoint)
+        {
+            var kills = new DungeonKills(CharacterId, QuestId, AssignedTicks, null, hasObjective: true, objectiveCounts: false, checkpoint);
+            kills.RegisterSlot(DungeonKills.TeamBossSlot);
+            kills.RegisterSlot("a:0");
+            return kills;
+        }
+
+        internal DungeonKills TrackKills()
+        {
+            DungeonKills kills = NewKills(null);
+            Set(_world, "<Kills>k__BackingField", kills);
+            _killServices = new ServiceCollection().AddSingleton(_registry).AddSingleton(new WorldSimulationAccess()).AddSingleton(Quests)
+                .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(4582, null))
+                .AddSingleton<IItemBuilder>(_items).AddSingleton<IInventoryRepository>(new StubInventoryRepository())
+                .AddSingleton(new InventoryMoveService(Log, _flush, new InventoryActionService(new Persistence(), _flush, new KillIds(), Log)))
+                .BuildServiceProvider();
+            Set(_world, "_serviceProvider", _killServices);
+            Set(_world, "_pendingStatRebases", new System.Collections.Concurrent.ConcurrentDictionary<Character, byte>());
+            return kills;
+        }
+
+        /// <summary>The player hurts it and is gone from the dungeon; what is left of it dies to something else.</summary>
+        internal void KillWithNobodyPresent(NpcCharacter npc) => OnTick(() =>
+        {
+            npc.Stats.Set(CharacterStat.Level, 20);
+            npc.Stats.Set(CharacterStat.MaxHealth, 1000);
+            npc.Stats.Set(CharacterStat.Health, 1000);
+            npc.ApplyDamage(Player, 100, default);
+            _registry.UnregisterExact(Player);
+            npc.ApplyDamage(AddNpc(90000099), 5000, default);
+            Assert.IsTrue(npc.IsDead, "fixture: it died");
+        });
+
+        internal string? StoredKills(DungeonKills kills) => Flag(CharacterId, "KillsFlag", kills);
+
+        internal string? StoredCredit(DungeonKills kills) => Flag(CharacterId, "KillCreditFlag", kills);
+
+        string? Flag(int character, string name, DungeonKills kills)
+        {
+            string key = (string)typeof(QuestService).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!
+                .Invoke(null, [kills.AssignedAtTicks])!;
+            lock (_flags)
+                return _flags.GetValueOrDefault((character, key));
+        }
+
+        internal string AwaitStoredKills(DungeonKills kills)
+        {
+            for (int wait = 0; wait < 100; wait++, Thread.Sleep(50))
+                if (StoredKills(kills) is { } stored)
+                    return stored;
+            throw new AssertFailedException("The kill was never stored while the dungeon stayed loaded.");
+        }
+
+        MissionFlagData? ReadFlag(object?[] args)
+        {
+            var key = (MissionKeyData)args[0]!;
+            lock (_flags)
+                return _flags.TryGetValue((key.CharacterId, (string)args[1]!), out string? value)
+                    ? new MissionFlagData { CharacterId = key.CharacterId, QuestId = key.QuestId, FlagKey = (string)args[1]!, Value = value } : null;
+        }
+
+        object? WriteFlag(object?[] args)
+        {
+            var key = (MissionKeyData)args[0]!;
+            var flag = (MissionFlagData)args[1]!;
+            lock (_flags)
+                _flags[(key.CharacterId, flag.FlagKey)] = flag.Value;
+            Action? during = WhileSaving;
+            WhileSaving = null;
+            during?.Invoke();
+            return null;
+        }
+
+        sealed class KillIds : IItemInstanceIdAllocator
+        {
+            int _next = 990000;
+            public int Allocate() => Interlocked.Increment(ref _next);
+        }
+
         internal readonly Player Player;
         internal readonly NpcCharacter Target;
         internal PlayerQuest Quest = null!;
@@ -153,6 +365,38 @@ public sealed class FindPersonObjectiveKillTests
         readonly Items _items = new();
         readonly string _parametersJson;
 
+        /// <summary>A dungeon with its kill ledger and no mission of its own: needs no game data.</summary>
+        internal static Rig ForKills() => new(System.IO.Path.GetTempPath());
+
+        Rig(string emptyRoot)
+        {
+            _parametersJson = string.Empty;
+            BuildWorld(QuestDungeonIds.FirstPlayfield + 100);
+            Player = AddPlayer(CharacterId);
+            Target = AddNpc(TargetInstance);
+            _flush = new InventoryFlushService(id => _players.GetValueOrDefault(id), () => _players.Values.ToArray(), new Persistence(), Log);
+            _services = new ServiceCollection().BuildServiceProvider();
+            Quests = new QuestService(new QuestCatalog(Fake<IGameData>((_, _) => emptyRoot), Log), new Store(), _items, _flush, Log, () => DateTime.UtcNow, MissionDao(),
+                new CharacterSnapshotService(Fake<ICharacterRepository>(), Fake<IStatRepository>(), Log));
+            Log.Reset();
+        }
+
+        void BuildWorld(int playfield)
+        {
+            Set(_manager, "_sync", new Lock());
+            Set(_manager, "_playersByCharacterId", _players);
+            Set(_manager, "_playfields", new Dictionary<int, Playfield> { [playfield] = _world });
+            Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = playfield });
+            Set(_world, "<QuestId>k__BackingField", QuestId);
+            Set(_world, "_tickSync", new Lock());
+            Set(_world, "_lifecycleSync", new Lock());
+            Set(_world, "_inbound", new PlayfieldInboundQueue());
+            Set(_world, "_dynelRegistry", _registry);
+            Set(_world, "_logger", Log);
+            Set(_world, "_playfieldManager", _manager);
+            Set(_world, "<FightModes>k__BackingField", DistrictFightModes.None);
+        }
+
         internal Rig()
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
@@ -161,7 +405,7 @@ public sealed class FindPersonObjectiveKillTests
             ResolvedDungeon? resolved = layouts.IsAvailable ? layouts.Resolve(null, 18, out _) : null;
             if (resolved == null)
             {
-                Assert.Inconclusive("The runtime GameData at " + root + " cannot generate mission dungeons.");
+                Assert.Inconclusive("The runtime GameData at " + root + " cannot generate mission dungeons. " + Log.Problems);
                 return;
             }
 
@@ -180,17 +424,7 @@ public sealed class FindPersonObjectiveKillTests
             _parametersJson = parameters.ToJson();
             Assert.IsTrue(QuestDungeonParameters.TryParse(_parametersJson, out _), "The fixture's mission parameters must parse.");
 
-            Set(_manager, "_sync", new Lock());
-            Set(_manager, "_playersByCharacterId", _players);
-            Set(_manager, "_playfields", new Dictionary<int, Playfield> { [parameters.DungeonPlayfield] = _world });
-            Set(_world, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = parameters.DungeonPlayfield });
-            Set(_world, "<QuestId>k__BackingField", QuestId);
-            Set(_world, "_tickSync", new Lock());
-            Set(_world, "_lifecycleSync", new Lock());
-            Set(_world, "_inbound", new PlayfieldInboundQueue());
-            Set(_world, "_dynelRegistry", _registry);
-            Set(_world, "_logger", Log);
-            Set(_world, "_playfieldManager", _manager);
+            BuildWorld(parameters.DungeonPlayfield);
             _services = new ServiceCollection().AddSingleton(_registry).AddSingleton(new WorldSimulationAccess()).BuildServiceProvider();
             Set(_world, "_serviceProvider", _services);
 
@@ -268,6 +502,8 @@ public sealed class FindPersonObjectiveKillTests
                 "get_CharacterId" => CharacterId,
                 nameof(ICharacterQuestCompletionTransaction.ReadCharacterQuest) => Stored(),
                 nameof(ICharacterQuestCompletionTransaction.TryEarnCharacterQuest) => Earn(),
+                nameof(IMissionDaoTransaction.GetFlag) => ReadFlag(args!),
+                nameof(IMissionDaoTransaction.SaveFlag) => WriteFlag(args!),
                 _ => throw new AssertFailedException("Unexpected mission transaction call " + method.Name)
             });
             CharacterQuestCompletionResult Earn()
@@ -294,6 +530,7 @@ public sealed class FindPersonObjectiveKillTests
         public void Dispose()
         {
             _flush.Dispose();
+            _killServices?.Dispose();
             _services.Dispose();
         }
     }

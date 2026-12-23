@@ -703,7 +703,8 @@ namespace ZoneEngine_New.Core.Organizations
             if (characterId <= 0 || characterId == actor.Identity.Instance
                 || !_playfields.Value.FindPlayer(characterId, out Player found)
                 || found.Session == null || !ReferenceEquals(found.Playfield, actor.Playfield)
-                || actor.GetEdgeDistanceTo(found) > Rules.InteractionRange)
+                || actor.GetEdgeDistanceTo(found) > Rules.InteractionRange
+                || ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(actor, found))
                 return false;
             target = found;
             return true;

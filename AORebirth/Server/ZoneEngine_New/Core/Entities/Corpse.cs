@@ -74,7 +74,7 @@ namespace ZoneEngine_New.Core.Entities
             if (dead is NpcCharacter npc)
             {
                 ItemTable = WithPlayfieldLoot(npc.MobTemplate?.ItemTable, dead.Playfield);
-                CarriedItems = npc.TakeCarriedLoot();
+                CarriedItems = npc.IsReturnedObjective ? null : npc.TakeCarriedLoot();
                 LootEquipment = new List<Inventory.Item>(npc.Equipment.Content.Values);
                 CorpseFullUpdateTemplate = CopyCorpseFullUpdateTemplate(npc.MobTemplate?.CorpseFullUpdateTemplate);
             }

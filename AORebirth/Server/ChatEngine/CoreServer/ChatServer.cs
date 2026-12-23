@@ -147,6 +147,72 @@ namespace ChatEngine.CoreServer
 
         #region Public Methods and Operators
 
+        /// <summary>How long a banned or suspended account may keep its open chat connections.</summary>
+        private static readonly TimeSpan SanctionSweepInterval = TimeSpan.FromSeconds(15);
+
+        private System.Threading.Timer sanctionSweep;
+
+        private int sanctionSweeping;
+
+        /// <summary>Which of these accounts may not log in now (account_sanctions, or the older account flag).</summary>
+        internal Func<IReadOnlyCollection<string>, IReadOnlyCollection<string>> FindBlockedAccounts =
+            accounts => AORebirth.Database.Dao.LoginDataDao.Instance.GetBlocked(accounts);
+
+        /// <summary>
+        /// Starts closing the connections of accounts banned or suspended since they logged in. The login checks this once;
+        /// the zone takes the character out of the game, but its chat connection is separate and stayed open.
+        /// </summary>
+        internal void StartSanctionSweep()
+        {
+            if (this.sanctionSweep == null)
+            {
+                this.sanctionSweep = new System.Threading.Timer(
+                    _ => this.RemoveSanctionedClients(), null, SanctionSweepInterval, SanctionSweepInterval);
+            }
+        }
+
+        /// <summary>Closes every chat connection of a blocked account. Returns how many.</summary>
+        internal int RemoveSanctionedClients()
+        {
+            if (System.Threading.Interlocked.Exchange(ref this.sanctionSweeping, 1) == 1)
+            {
+                return 0;
+            }
+
+            try
+            {
+                Client[] clients = this.ConnectedClients.Values
+                    .Where(client => !string.IsNullOrEmpty(client.AccountName)).ToArray();
+                if (clients.Length == 0)
+                {
+                    return 0;
+                }
+
+                var blocked = new HashSet<string>(
+                    this.FindBlockedAccounts(
+                        clients.Select(client => client.AccountName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()),
+                    StringComparer.OrdinalIgnoreCase);
+                int removed = 0;
+                foreach (Client client in clients.Where(client => blocked.Contains(client.AccountName)))
+                {
+                    this.Info(client, "Chat connection closed: its account may no longer log in");
+                    this.DisconnectClient(client);
+                    removed++;
+                }
+
+                return removed;
+            }
+            catch (Exception exception)
+            {
+                LogUtil.Debug(DebugInfoDetail.Error, "Chat sanction sweep failed: " + exception);
+                return 0;
+            }
+            finally
+            {
+                System.Threading.Volatile.Write(ref this.sanctionSweeping, 0);
+            }
+        }
+
         /// <summary>Number of GameData ChatChannels.json channels.</summary>
         internal int StaticChannelCount => this.staticChannels.Length;
 

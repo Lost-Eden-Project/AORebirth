@@ -1488,7 +1488,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// what is gone, and storage refusing that sale disconnects the buyer.
         /// </summary>
         static bool IsShortLived(Item item)
-            => item.ExpiresAtUtc != null || item.LowId == Quests.Dungeons.QuestDungeonService.KeyLowId;
+            => item.ExpiresAtUtc != null || TradeRules.IsMissionKey(item);
 
         static bool IsPrice(int price) => price > 0 && price <= TradeRules.MaxCash;
 

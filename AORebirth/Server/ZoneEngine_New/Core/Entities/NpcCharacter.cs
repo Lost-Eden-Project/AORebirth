@@ -332,7 +332,8 @@ namespace ZoneEngine_New.Core.Entities
             }
 
             // Stock monster spawns on its equipment (DelayedSpawnNpc OnTerminate: a cocoon's hatchling), from where it fell.
-            Playfield?.GetService<SpawnService>()?.ScheduleEquipmentSpawns(this, EventType.OnTerminate, killer);
+            if (!IsReturnedObjective)
+                Playfield?.GetService<SpawnService>()?.ScheduleEquipmentSpawns(this, EventType.OnTerminate, killer);
 
             // Its equipment's death casts (The Great Ice Golem's Chill of the Ice Golem on the players around it) go off
             // while it still stands; a pet's death, like its rewards, gives nobody anything.
@@ -342,6 +343,18 @@ namespace ZoneEngine_New.Core.Entities
                 WearCastNano.ApplyDeath(this, deathItems, deathInventory);
 
             base.OnDeath(killer);
+        }
+
+        /// <summary>
+        /// EXPLOIT guard: a mission's target put back after a death that finished no mission. Its kill finishes the mission
+        /// and is worth nothing else: XP, faction, loot and kill quests were given the first time.
+        /// </summary>
+        public bool IsReturnedObjective { get; private set; }
+
+        internal void MarkReturnedObjective()
+        {
+            IsReturnedObjective = true;
+            ForfeitSpoils();
         }
 
         /// <summary>

@@ -97,6 +97,13 @@ namespace ZoneEngine_New.Core.LandControl
         /// </summary>
         IReadOnlyList<LandControlSiteState> RemoveTowersOf(int characterId);
 
+        /// <summary>
+        /// What an organization left standing while nobody was there to see it go: a site whose organization no longer
+        /// exists is given up whole, and towers whose planter is no member of the organization holding the site come down as
+        /// in <see cref="RemoveTowersOf"/>. Returns every site changed.
+        /// </summary>
+        IReadOnlyList<LandControlSiteState> RemoveOrphaned();
+
         /// <summary>The site is given up whole (GM, or its organization disbanded). Null when nobody held it.</summary>
         LandControlSiteState? Release(int playfieldId, int site);
 
@@ -437,6 +444,48 @@ namespace ZoneEngine_New.Core.LandControl
                         new { Pf = playfieldId, Site = site, Character = characterId }, transaction);
                     Bump(connection, transaction, playfieldId, site);
                 }
+
+                changed.Add(Read(connection, transaction, playfieldId, site));
+                transaction.Commit();
+            }
+
+            return changed;
+        }
+
+        public IReadOnlyList<LandControlSiteState> RemoveOrphaned()
+        {
+            using MySqlConnection connection = _open();
+            List<(int, int, int)> sites = connection.Query<(int, int, int)>(
+                "SELECT s.PlayfieldId, s.Site, s.OrganizationId FROM lc_sites s WHERE s.OrganizationId IS NOT NULL AND ("
+                + "NOT EXISTS (SELECT 1 FROM org_organizations o WHERE o.OrganizationId=s.OrganizationId) "
+                + "OR EXISTS (SELECT 1 FROM lc_towers t WHERE t.PlayfieldId=s.PlayfieldId AND t.Site=s.Site AND t.Pending=0 AND NOT EXISTS "
+                + "(SELECT 1 FROM org_members m WHERE m.OrganizationId=s.OrganizationId AND m.CharacterId=t.PlantedBy))) LIMIT 200").AsList();
+            var changed = new List<LandControlSiteState>();
+            foreach ((int playfieldId, int site, int organizationId) in sites)
+            {
+                using MySqlTransaction transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
+                // The organization's lock before the site's, as planting takes them: members cannot come or go meanwhile. A
+                // pending tower is left to its planting, or to StalePending.
+                bool exists = connection.QuerySingleOrDefault<int?>(
+                    "SELECT OrganizationId FROM org_organizations WHERE OrganizationId=@Org FOR UPDATE",
+                    new { Org = organizationId }, transaction) != null;
+                LandControlSiteState state = LockSite(connection, transaction, playfieldId, site);
+                if (state.OrganizationId != organizationId)
+                    continue;
+                HashSet<int> members = exists
+                    ? connection.Query<int>("SELECT CharacterId FROM org_members WHERE OrganizationId=@Org",
+                        new { Org = organizationId }, transaction).ToHashSet()
+                    : [];
+                List<LandControlTower> orphans = state.Towers.Where(t => !t.Pending && !members.Contains(t.PlantedBy)).ToList();
+                if (!exists || orphans.Any(t => t.IsController))
+                    ReleaseSite(connection, transaction, playfieldId, site, state.OrganizationId, Now(connection, transaction));
+                else if (orphans.Count > 0)
+                {
+                    connection.Execute("DELETE FROM lc_towers WHERE TowerId IN @Towers", new { Towers = orphans.Select(t => t.TowerId) }, transaction);
+                    Bump(connection, transaction, playfieldId, site);
+                }
+                else
+                    continue;
 
                 changed.Add(Read(connection, transaction, playfieldId, site));
                 transaction.Commit();

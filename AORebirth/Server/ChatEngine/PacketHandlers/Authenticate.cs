@@ -90,6 +90,7 @@ namespace ChatEngine.PacketHandlers
                 return;
             }
 
+            client.AccountName = accountName;
             client.Character = new Character(characterId, client);
             if (!client.ChatServer().RegisterClient(client))
             {
@@ -141,9 +142,11 @@ namespace ChatEngine.PacketHandlers
             bool requireKey = true)
         {
             accountName = null;
-            if (FailedLogins.IsBlocked(client.AcceptedAddress))
+            System.Net.IPAddress address = GuessingAddress(client);
+            // Local bots can never become a known address, so a stranger failing at their account must not lock them out.
+            if (!IsThisMachine(client.AcceptedAddress) && !FailedLogins.Allow(address, userName))
             {
-                refusal = "too many failed logins from this address";
+                refusal = "too many failed logins";
                 return false;
             }
 
@@ -154,11 +157,11 @@ namespace ChatEngine.PacketHandlers
                 return false;
             }
 
-            DBLoginData loginData = LoginDataDao.Instance.GetByUsername(userName);
+            DBLoginData loginData = FindAccount(userName);
             if (loginData == null || string.IsNullOrWhiteSpace(loginData.Username)
                 || string.IsNullOrWhiteSpace(loginData.Password))
             {
-                FailedLogins.Record(client.AcceptedAddress);
+                FailedLogins.RecordFailure(address, userName);
                 refusal = "unknown account '" + ToLogValue(userName) + "'";
                 return false;
             }
@@ -178,12 +181,35 @@ namespace ChatEngine.PacketHandlers
                     return IsAllowed(loginData, userName, out accountName, out refusal);
                 }
 
-                FailedLogins.Record(client.AcceptedAddress);
+                FailedLogins.RecordFailure(address, userName);
                 refusal = "login key rejected for account '" + ToLogValue(userName) + "'";
                 return false;
             }
 
+            FailedLogins.RecordSuccess(address, userName);
             return IsAllowed(loginData, userName, out accountName, out refusal);
+        }
+
+        /// <summary>
+        /// Slows password guessing by LoginEngine's rules, counted here on its own: against the address, and against the
+        /// account over every address, so spreading the guesses does not help.
+        /// </summary>
+        internal static LoginEngine.CoreServer.LoginAttemptThrottle FailedLogins =
+            LoginEngine.CoreServer.LoginAttemptThrottle.Shared;
+
+        /// <summary>The stored account by name; a test names its own.</summary>
+        internal static Func<string, DBLoginData> FindAccount = name => LoginDataDao.Instance.GetByUsername(name);
+
+        /// <summary>Null for this machine, which local bots share: only the account counts then.</summary>
+        private static System.Net.IPAddress GuessingAddress(Client client)
+        {
+            System.Net.IPAddress address = client.AcceptedAddress;
+            return IsThisMachine(address) ? null : address;
+        }
+
+        private static bool IsThisMachine(System.Net.IPAddress address)
+        {
+            return address != null && System.Net.IPAddress.IsLoopback(address);
         }
 
         private static bool IsAllowed(DBLoginData loginData, string userName, out string accountName, out string refusal)
@@ -248,77 +274,5 @@ namespace ChatEngine.PacketHandlers
         }
 
         #endregion
-
-        /// <summary>Slows password guessing: an address with too many recent failures is refused for a while.</summary>
-        private static class FailedLogins
-        {
-            private const int MaxFailures = 10;
-
-            private const int MaxTrackedAddresses = 50000;
-
-            private static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
-
-            private static readonly System.Collections.Generic.Dictionary<System.Net.IPAddress, Entry> Entries =
-                new System.Collections.Generic.Dictionary<System.Net.IPAddress, Entry>();
-
-            internal static bool IsBlocked(System.Net.IPAddress address)
-            {
-                if (address == null || System.Net.IPAddress.IsLoopback(address))
-                {
-                    return false;
-                }
-
-                lock (Entries)
-                {
-                    Entry entry;
-                    if (!Entries.TryGetValue(address, out entry))
-                    {
-                        return false;
-                    }
-
-                    if (DateTime.UtcNow - entry.WindowStartUtc >= Window)
-                    {
-                        Entries.Remove(address);
-                        return false;
-                    }
-
-                    return entry.Failures >= MaxFailures;
-                }
-            }
-
-            internal static void Record(System.Net.IPAddress address)
-            {
-                if (address == null || System.Net.IPAddress.IsLoopback(address))
-                {
-                    return;
-                }
-
-                DateTime now = DateTime.UtcNow;
-                lock (Entries)
-                {
-                    Entry entry;
-                    if (Entries.TryGetValue(address, out entry) && now - entry.WindowStartUtc < Window)
-                    {
-                        entry.Failures++;
-                        return;
-                    }
-
-                    if (Entries.Count >= MaxTrackedAddresses)
-                    {
-                        // Bounded memory beats a perfect record; live offenders are re-counted within one window.
-                        Entries.Clear();
-                    }
-
-                    Entries[address] = new Entry { WindowStartUtc = now, Failures = 1 };
-                }
-            }
-
-            private sealed class Entry
-            {
-                internal DateTime WindowStartUtc;
-
-                internal int Failures;
-            }
-        }
     }
 }

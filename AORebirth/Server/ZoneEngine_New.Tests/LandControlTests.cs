@@ -330,6 +330,41 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, rig.Persistence.Retired(again.InstanceId));
     }
 
+    /// <summary>
+    /// EXPLOIT: a planter kicked (or a whole organization disbanded) while the planter was offline kept its towers, their
+    /// bonuses and the site, because only the planter's own session ever took them down.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TowersOfAPlanterGoneWhileOfflineComeDown(bool disbanded)
+    {
+        using var rig = new LandRig();
+        const int gone = 62999;
+        DateTime planted = DateTime.UtcNow.AddDays(-1);
+        LandControlTower Tower(long id, int type, int by) => new(id, type, ControllerItem, ControllerItem, 150, 100 + id, 10, 100, by, false, planted);
+        rig.Store.Put(Planted(LcSite, 150, planted, [Tower(1, TowerTypes.Controller, LcLeaderId), Tower(2, TowerTypes.Turret, gone),
+            Tower(3, TowerTypes.Turret, LcMemberId)], version: 1));
+        if (disbanded)
+            rig.Store.Organizations.Clear();
+
+        rig.LandControl.SyncNow();
+        rig.Settle();
+
+        LandControlSiteState held = rig.LandControl.CachedSite(LcPlayfield, LcSite);
+        Assert.AreEqual(rig.Store.Load(LcPlayfield, LcSite).Version, held.Version, "every zone's copy follows the stored site");
+        if (disbanded)
+        {
+            Assert.IsFalse(held.IsOwned, "nobody holds a disbanded organization's site");
+            Assert.AreEqual(0, held.Towers.Count);
+        }
+        else
+        {
+            Assert.IsTrue(held.IsOwned);
+            CollectionAssert.AreEquivalent(new[] { LcLeaderId, LcMemberId }, held.Towers.Select(t => t.PlantedBy).ToArray(), "members' towers stand");
+        }
+    }
+
     /// <summary>A controller in its 5% hour with the shield down, and two attacking organizations on other sides in range.</summary>
     static (TowerNpc Controller, Player Heavy, Player Light) UnderAttack(LandRig rig)
     {
@@ -2091,6 +2126,33 @@ public sealed partial class CityPlotTests
                         ControllerQuality = copy.ControllerQuality, PlantedAtUtc = copy.PlantedAtUtc, PlantedBy = copy.PlantedBy, Version = copy.Version,
                         Towers = copy.Towers.Where(t => t.PlantedBy != characterId).ToArray(),
                     }));
+                }
+
+                return changed;
+            }
+        }
+
+        /// <summary>The organizations that still exist (a disbanded one is removed here).</summary>
+        internal readonly HashSet<int> Organizations = [LcOrganization, 777];
+
+        public IReadOnlyList<LandControlSiteState> RemoveOrphaned()
+        {
+            lock (_lock)
+            {
+                var changed = new List<LandControlSiteState>();
+                foreach (LandControlSiteState state in _sites.Values.Where(s => s.IsOwned).ToArray())
+                {
+                    int organization = state.OrganizationId!.Value;
+                    if (!Organizations.Contains(organization))
+                    {
+                        if (Release(state.PlayfieldId, state.Site) is { } released)
+                            changed.Add(released);
+                        continue;
+                    }
+
+                    foreach (int planter in state.Towers.Select(t => t.PlantedBy).Distinct()
+                        .Where(id => organization == LcOrganization && membership(organization, id) == null).ToArray())
+                        changed.AddRange(RemoveTowersOf(planter));
                 }
 
                 return changed;

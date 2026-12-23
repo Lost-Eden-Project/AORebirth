@@ -595,13 +595,24 @@ namespace ZoneEngine_New.Core.Quests
                         TryEarnNpcObjective(player, quest, npc, targeted: false);
                         continue;
                     }
-                    if (quest.IsActive && quest.Template.IsKill && Matches(npc, quest.Template.Objective.Npc))
+                    if (!npc.IsReturnedObjective && quest.IsActive && quest.Template.IsKill && Matches(npc, quest.Template.Objective.Npc))
                         (advanced ??= new List<PlayerQuest>()).Add(quest);
                 }
 
                 for (int i = 0; advanced != null && i < advanced.Count; i++)
                     Advance(player, advanced[i], npc);
             }
+        }
+
+        /// <summary>
+        /// <paramref name="npc"/> died with nobody present who gets kill credit (whoever hurt it died or left). In a mission
+        /// dungeon it is dead all the same: its corpse can be looted, so a rebuild must not bring it back.
+        /// </summary>
+        internal void OnNpcDiedUncredited(NpcCharacter npc)
+        {
+            ArgumentNullException.ThrowIfNull(npc);
+            if (npc.Playfield is ZoneEngine_New.Core.Playfield.QuestDungeonPlayfield dungeon)
+                RecordDungeonKill(dungeon, npc, Array.Empty<Player>());
         }
 
         /// <summary>

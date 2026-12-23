@@ -32,8 +32,10 @@ namespace ZoneEngine_New.Core.World
         /// <summary>Lazy: World connects before the playfield manager (and the modules it loads) exists.</summary>
         public WorldZoneBridge(Lazy<PlayfieldManager> playfields, ICharacterRepository characters, IZoneLogger logger,
             Lazy<ZoneEngine_New.Core.Teams.TeamService>? teams = null,
-            Lazy<ZoneEngine_New.Core.Lifecycle.ShutdownScheduler>? shutdown = null)
+            Lazy<ZoneEngine_New.Core.Lifecycle.ShutdownScheduler>? shutdown = null,
+            WorldLink? world = null)
         {
+            HoldsLease = world == null ? static _ => false : id => world.TokenOf(id) != null;
             _teams = teams;
             _shutdown = shutdown;
             _manager = playfields ?? throw new ArgumentNullException(nameof(playfields));
@@ -42,6 +44,16 @@ namespace ZoneEngine_New.Core.World
         }
 
         PlayfieldManager _playfields => _manager.Value;
+
+        /// <summary>This instance was given the character by World, in the world here or still loading.</summary>
+        internal Func<int, bool> HoldsLease { get; init; }
+
+        /// <summary>
+        /// Link-dead with nobody coming back: every playfield change is link-dead too while its client reconnects, and is in
+        /// play all the same.
+        /// </summary>
+        static bool IsAway(Player player)
+            => (player.ConnectionPhase == PlayerConnectionPhase.LinkDead || player.Session == null) && !player.ZoneReconnectPending;
 
         public IReadOnlyList<PlayfieldLoad> Load()
         {
@@ -101,9 +113,11 @@ namespace ZoneEngine_New.Core.World
 
         public Task<ReleaseOutcome> ReleaseCharacterAsync(int characterId)
         {
-            if (!_playfields.FindPlayer(characterId, out Player player) || player.Playfield is not PlayfieldInstance playfield)
-                return Task.FromResult(ReleaseOutcome.ReleaseNotHere);
-            if (player.ConnectionPhase != PlayerConnectionPhase.LinkDead && player.Session != null)
+            // Held but not in the world: its login is still loading (a login that fails gives the lease back).
+            if (!_playfields.FindPlayer(characterId, out Player player))
+                return Task.FromResult(HoldsLease(characterId) ? ReleaseOutcome.ReleaseInPlay : ReleaseOutcome.ReleaseNotHere);
+            // Between two playfields it is in neither.
+            if (player.Playfield is not PlayfieldInstance playfield || !IsAway(player))
                 return Task.FromResult(ReleaseOutcome.ReleaseInPlay);
 
             var done = new TaskCompletionSource<ReleaseOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -118,7 +132,7 @@ namespace ZoneEngine_New.Core.World
                         return;
                     }
 
-                    if (player.ConnectionPhase != PlayerConnectionPhase.LinkDead && player.Session != null)
+                    if (!IsAway(player))
                     {
                         done.TrySetResult(ReleaseOutcome.ReleaseInPlay);
                         return;

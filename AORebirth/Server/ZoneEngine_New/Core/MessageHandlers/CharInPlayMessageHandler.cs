@@ -30,8 +30,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return;
 
             // From here on the client's positions are its own in this zone (CharDCMoveMessageHandler).
+            bool repeated = player.ClientInPlay;
             player.MarkClientInPlay(DateTime.UtcNow);
-            if (player.Cell == null)
+            // Repeats go to everyone near: one client could make the server send thousands of packets a second.
+            if (player.Cell == null || (repeated && !player.InPlayLimit.TryTake()))
                 return;
 
             player.Cell.Announce(

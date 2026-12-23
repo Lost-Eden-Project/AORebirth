@@ -156,6 +156,10 @@ namespace ZoneEngine_New.Core.World
                                 _logger.Error(exception, "Zone swap: spawn state of playfield " + id.ToString(CultureInfo.InvariantCulture) + " not captured");
                             }
 
+                            // Read by the new instance as soon as the first player arrives there.
+                            if (playfield is ZoneEngine_New.Core.Playfield.QuestDungeonPlayfield { Kills: { } kills } mission)
+                                mission.KillsCheckpoint?.Invoke(kills);
+
                             foreach (Player player in players)
                             {
                                 if (ReferenceEquals(player.Playfield, playfield))

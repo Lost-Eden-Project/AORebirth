@@ -466,14 +466,16 @@ namespace ZoneEngine_New.Core.Nanos
         /// the source, its team or raid, players it may not fight by PvP flags, gas or level range). Pets owned by the
         /// source or its team/raid, NPCs that cannot be attacked, and the NPCs an NPC source leaves alone
         /// (<see cref="IsSparedByNpcArea"/>) are spared too. Each candidate is judged against the source, not the
-        /// area's centre, so a target-centred area never reaches the caster's allies around that target.
+        /// area's centre, so a target-centred area never reaches the caster's allies around that target. A player's reaches
+        /// only players who could attack them back (<see cref="CombatRules.IsAreaFairGame"/>).
         /// </summary>
         internal static bool IsCaughtByHostileArea(Character source, Character candidate)
             => !ReferenceEquals(source, candidate)
                 && candidate is not NpcCharacter { Attackable: false }
                 && !IsFriendlyPet(source, candidate)
                 && !IsSparedByNpcArea(source, candidate)
-                && CombatRules.CanAttack(source, candidate);
+                && CombatRules.CanAttack(source, candidate)
+                && CombatRules.IsAreaFairGame(source, candidate);
 
         /// <summary>
         /// A friendly area effect (Bio Rejuvenation 215578's area heals) reaches only the source's side, a pet counting as

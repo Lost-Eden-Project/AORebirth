@@ -281,6 +281,8 @@ namespace ZoneEngine_New.Core.Nanos
                 target = caster.Identity;
 
             Character? recipient = ResolveTarget(caster, target);
+            if (caster is Player aiming && recipient != null && ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(aiming, recipient))
+                recipient = null;
             int nanoCost = noNanoCost ? 0 : ResolveNanoCost(caster, spell);
             NanoCastAttempt attempt = BuildAttempt(caster, spell, recipient, nanoCost, nowUtc);
             NanoCastRefusal refusal = NanoCastRules.Evaluate(attempt);

@@ -738,6 +738,7 @@ namespace ZoneEngine_New.Core.LandControl
                     foreach ((int playfieldId, int site, long towerId) in _store.StalePending(StalePendingAge))
                         Queue((playfieldId, site), () => Publish(_store.AbandonTower(playfieldId, site, towerId)));
                     _store.AbandonStaleContracts(StalePendingAge);
+                    RemoveOrphaned();
                 }
 
                 ReloadContracts();
@@ -750,6 +751,23 @@ namespace ZoneEngine_New.Core.LandControl
             finally
             {
                 Volatile.Write(ref _syncing, 0);
+            }
+        }
+
+        /// <summary>
+        /// EXPLOIT guard: a planter kicked, or an organization disbanded, while the planter was offline: no login brings the
+        /// towers down, and they kept their bonuses and the site. Its failure leaves the rest of the sync alone.
+        /// </summary>
+        void RemoveOrphaned()
+        {
+            try
+            {
+                foreach (LandControlSiteState state in _store.RemoveOrphaned())
+                    Publish(state);
+            }
+            catch (Exception exception)
+            {
+                _logger.Error(exception, "Towers without a planter or organization could not be removed");
             }
         }
 

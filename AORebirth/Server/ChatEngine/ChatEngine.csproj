@@ -98,6 +98,9 @@
     <Compile Include="CoreClient\Client.cs" />
     <Compile Include="CoreServer\ChatServer.cs" />
     <Compile Include="CoreServer\ChatSessionOwnership.cs" />
+    <Compile Include="..\LoginEngine\CoreServer\LoginAttemptThrottle.cs">
+      <Link>CoreServer\LoginAttemptThrottle.cs</Link>
+    </Compile>
     <Compile Include="Lists\BuddyList.cs" />
     <Compile Include="Lists\BuddyListEntry.cs" />
     <Compile Include="Lists\LftRegistry.cs" />

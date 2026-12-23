@@ -573,7 +573,11 @@ public sealed partial class QuestService
 
                 quest.State = QuestState.Completed;
                 // The reward commit earns first itself (an earn already stored is accepted as it is).
-                _flush.Enqueue(player, () => CommitTemplateReward(player, quest, grant, grants, before, paid));
+                lock (player.PersistenceGate)
+                {
+                    Characters.CharacterSnapshotService.StatSync held = _snapshot.CaptureSync(player, before);
+                    _flush.Enqueue(player, () => CommitTemplateReward(player, quest, grant, grants, held, paid));
+                }
                 quest.EarnQueued = true;
                 queued = true;
                 try
@@ -661,17 +665,17 @@ public sealed partial class QuestService
     /// the tick held when it decided the reward, which are stored first so the transaction's fail-closed check holds.
     /// </summary>
     void CommitTemplateReward(Player player, PlayerQuest quest, InventoryGrantPlan grant, MissionItemInstanceData[] grants,
-        StatRecord[] before, StatRecord[] paid)
+        Characters.CharacterSnapshotService.StatSync held, StatRecord[] paid)
     {
         var earned = EarnTemplate(player, quest);
-        _snapshot!.SyncStats(player, before);
+        _snapshot!.SyncStats(player, held);
         var result = _completionDao!.Execute(player.Identity.Instance, null!, tx => RequireCompletion(tx).TryCompleteCharacterQuest(new()
         {
             QuestId = quest.QuestId, AssignedAtUtcTicks = earned.Quest.AssignedAtUtcTicks,
             ExpectedDefinitionJson = earned.Quest.DefinitionJson,
             ExpectedAcgBuildingGeneratorJson = earned.Quest.AcgBuildingGeneratorJson, NowUtcTicks = _now().Ticks,
             Grants = grants,
-            ExpectedStatValues = before.Select(stat => new MissionStatValueData
+            ExpectedStatValues = held.Stats.Select(stat => new MissionStatValueData
             {
                 StatIdentityType = (int)player.Identity.Type, StatId = stat.StatId, Value = stat.StatValue
             }).ToArray(),
@@ -838,7 +842,11 @@ public sealed partial class QuestService
             CharacterQuestCompletionSnapshotData stored = earned.Quest;
 
             quest.State = QuestState.Completed;
-            _flush.Enqueue(player, () => CommitMissionReward(player, quest, grant, stored, grants, before, paid, expected, mutations));
+            lock (player.PersistenceGate)
+            {
+                Characters.CharacterSnapshotService.StatSync held = _snapshot.CaptureSync(player, before);
+                _flush.Enqueue(player, () => CommitMissionReward(player, quest, grant, stored, grants, held, paid, expected, mutations));
+            }
             queued = true;
             // Local playtest: AddTemplate fills the first free client slot, so publish before key deletion opens a hole.
             try
@@ -887,10 +895,10 @@ public sealed partial class QuestService
     /// the tick held when it decided the reward, which are stored first so the transaction's fail-closed check holds.
     /// </summary>
     void CommitMissionReward(Player player, PlayerQuest quest, InventoryGrantPlan grant, CharacterQuestCompletionSnapshotData stored,
-        MissionItemInstanceData[] grants, StatRecord[] before, StatRecord[] paid, MissionStatValueData[] expected,
+        MissionItemInstanceData[] grants, Characters.CharacterSnapshotService.StatSync held, StatRecord[] paid, MissionStatValueData[] expected,
         MissionStatMutationData[] mutations)
     {
-        _snapshot!.SyncStats(player, before);
+        _snapshot!.SyncStats(player, held);
         var result = _completionDao!.Execute(player.Identity.Instance, null!, tx => RequireCompletion(tx).TryCompleteCharacterQuest(new()
         {
             QuestId = quest.QuestId, AssignedAtUtcTicks = stored.AssignedAtUtcTicks,

@@ -12,7 +12,7 @@ namespace ZoneEngine_New.Core.Inventory
     /// The playfield tick checks each player at most once a second, over the pages a temporary item can be in: the
     /// inventory, overflow, the wear pages and a loaded bank. A temporary item cannot be put in a bag
     /// (InventoryMoveService), traded, sold, put in a player shop or dropped (TradeRules.IsNoDrop, WorldItemTransfers), so
-    /// it cannot leave those pages. The clock runs only while its owner is online: the row holds the deadline while the
+    /// it cannot leave those pages; one found in a loaded bag from before swaps were refused expires there. The clock runs only while its owner is online: the row holds the deadline while the
     /// owner plays (a crash never gives time back), and a logout stores the time left instead
     /// (<see cref="PauseForLogout"/>), which the next login counts from then (<see cref="ResolveStored"/>), as buffs do.
     /// </summary>
@@ -66,6 +66,18 @@ namespace ZoneEngine_New.Core.Inventory
             }
         }
 
+        /// <summary>
+        /// Whether <paramref name="item"/> may be put on <paramref name="page"/>: a temporary item only where its time is
+        /// watched, so never into a bag or the bank, whichever way it gets there (a move, or a swap with what is there).
+        /// </summary>
+        public static bool MayEnter(Item? item, Container page)
+        {
+            ArgumentNullException.ThrowIfNull(page);
+            return item?.ExpiresAtUtc == null || page.Identity.Type.IsWearPage()
+                || page.Identity.Type is IdentityType.Inventory or IdentityType.OverflowWindow;
+        }
+
+        /// <summary>The pages a temporary item is found on, with the loaded bags one was swapped into before that was refused.</summary>
         static IEnumerable<Container?> Pages(PlayerInventory inventory)
         {
             yield return inventory.Inventory;
@@ -76,6 +88,8 @@ namespace ZoneEngine_New.Core.Inventory
             yield return inventory.Social;
             if (inventory.Bank.IsHydrated)
                 yield return inventory.Bank;
+            foreach (Container bag in inventory.BagsLoadedWithTemporaryItems)
+                yield return bag;
         }
 
         /// <summary>Removes every temporary item of <paramref name="player"/> whose time is up. Returns how many went.</summary>
@@ -142,13 +156,18 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         static bool Expire(Player player, InventoryActionService actions, Container page, int slot, Item item)
         {
-            var slotIdentity = new Identity { Type = page.Identity.Type, Instance = slot };
+            Identity slotIdentity = InventoryMoveService.IsBagPage(page)
+                ? new Identity { Type = IdentityType.Backpack, Instance = unchecked((page.InventoryHandle << 16) | slot) }
+                : new Identity { Type = page.Identity.Type, Instance = slot };
             bool worn = page.Identity.Type.IsWearPage();
-            if (!actions.TryDelete(player, slotIdentity, item.InstanceId))
+            if (!actions.TryRetire(player, page, slot, item))
                 return false;
 
             if (worn)
                 InventoryMoveService.AnnounceWornRemoval(player, item, page, slot);
+            // A bag the client has not opened in this zone has no handle, and nothing to drop on the client.
+            if (InventoryMoveService.IsBagPage(page) && page.InventoryHandle == 0)
+                return true;
             player.Session?.Send(new CharacterActionMessage
             {
                 Identity = player.Identity, Action = CharacterActionType.DeleteItem, Target = slotIdentity

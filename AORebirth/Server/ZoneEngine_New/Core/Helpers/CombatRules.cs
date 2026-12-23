@@ -116,6 +116,27 @@ namespace ZoneEngine_New.Core.Helpers
             return target is not NpcCharacter npc || npc.Attackable;
         }
 
+        /// <summary>
+        /// EXPLOIT guard: whether an area effect of <paramref name="source"/>'s, which is aimed at nobody, may reach
+        /// <paramref name="candidate"/>. Between players only one who could attack the source back: an area hurt a flagged
+        /// player while its caster could not be attacked. Flagging the caster instead would let anyone flagged (or
+        /// sneaking) step into an area meant for monsters and make its caster attackable. A pet counts as its owner. Nobody
+        /// hidden from the caster either; a sneaking player's pet is not hidden with its owner.
+        /// </summary>
+        public static bool IsAreaFairGame(Character source, Character candidate)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(candidate);
+            Player? caster = source as Player ?? (source as NpcCharacter)?.PetOwner as Player;
+            Player? other = candidate as Player ?? (candidate as NpcCharacter)?.PetOwner as Player;
+            if (caster == null || other == null || ReferenceEquals(caster, other))
+                return true;
+            // The flag a cast just gave its caster counts at once: the flags above are read from buffs at the end of the tick.
+            return (IsPlayerVulnerable(other, caster)
+                    || (CollectActionRestrictions(caster.Buffs, caster.Stats) & PlayerAttackable) != 0)
+                && !ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(caster, candidate);
+        }
+
         static bool CanAttackNonPlayer(Character target) => target is not NpcCharacter npc || npc.Attackable;
 
         /// <summary>Same team or raid (<see cref="Teams.TeamService.AreTeammates"/>); false off a playfield.</summary>

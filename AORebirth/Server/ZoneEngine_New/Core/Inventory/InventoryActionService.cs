@@ -152,6 +152,21 @@ namespace ZoneEngine_New.Core.Inventory
         {
             if (!TryResolveDeleteSlot(player, slot, out Container page, out int placement, out Item item, out LootableDynel? loot)
                 || item.InstanceId != expectedInstanceId) return false;
+            return RetireAt(player, page, placement, item, loot, destination, stored);
+        }
+
+        /// <summary>
+        /// Retires an item of the player's own where it lies, for the server's own reasons (its time is up): a page the
+        /// client has not opened, or a bag in the bank, has no slot a client request could name.
+        /// </summary>
+        internal bool TryRetire(Player player, Container page, int placement, Item item)
+            => player.Inventory.IsHydrated && page.IsHydrated && !item.Locked && item.InstanceId > 0
+                && page.LinkedItem is not { Locked: true }
+                && RetireAt(player, page, placement, item, loot: null, ItemPlaceKind.Destroyed, stored: null);
+
+        bool RetireAt(Player player, Container page, int placement, Item item, LootableDynel? loot, ItemPlaceKind destination, Action? stored)
+        {
+            int expectedInstanceId = item.InstanceId;
             if (InventoryMoveService.IsBagItem(item) && !IsBagKnownEmpty(player, item, page, placement)) return false;
             if (!BeltDeckSlots.AllowsRemoval(player, page, placement)) return false;
             var graveyard = new Identity { Type = IdentityType.None, Instance = player.Identity.Instance };
@@ -174,7 +189,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (result && page.Identity.Type.IsWearPage())
             {
                 player.Rebase();
-                player.OnEquipmentChanged(new EquipSlot(page.Identity.Type, slot.Instance));
+                player.OnEquipmentChanged(new EquipSlot(page.Identity.Type, placement));
             }
             return result;
         }
@@ -466,7 +481,8 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 if (row.Retired)
                     continue;
-                if (row.PreviousQuality > 0 && row.PreviousQuality != row.Quality)
+                // An item without a row yet is inserted at its new QL by this same transaction: there is no old QL to expect.
+                if (row.HadRow && row.PreviousQuality > 0 && row.PreviousQuality != row.Quality)
                     qualities.Add(new ItemQualityUpdate(row.Item.InstanceId, row.PreviousQuality, row.Quality));
             }
 

@@ -175,6 +175,9 @@ namespace ZoneEngine_New.Core.Entities
 
         internal RateLimit GestureLimit { get; } = new(20, 4);
 
+        /// <summary>CharInPlay goes to everyone near once per zoning, and a client in place has no reason to repeat it.</summary>
+        internal RateLimit InPlayLimit { get; } = new(3, 0.2);
+
         /// <summary>
         /// Still zoning in: awaiting the zone reconnect, the client's CharInPlay (up to the fallback), or within
         /// Gameplay.json zoneInGraceSeconds of it. NPCs neither aggro on nor attack the player meanwhile. A player who
@@ -892,6 +895,9 @@ namespace ZoneEngine_New.Core.Entities
 
         public void SetXpGainOptions(int flags)
         {
+            // The client's word is stored whole; the unset sentinel would make the character unable to zone or reconnect.
+            if (StatCollection.IsUnset(flags))
+                return;
             // The client preserves other AutoAttackFlags bits and updates the same stat locally.
             Stats.Set(CharacterStat.AutoAttackFlags, flags, StatDetail.Base, dirty: true);
             FlushDirtyStats();
@@ -1783,7 +1789,8 @@ namespace ZoneEngine_New.Core.Entities
 
             if (Target.Instance == 0 || Target == Identity || Playfield == null
                 || !Playfield.GetRequiredService<DynelRegistry>().TryGet(Target, out Dynel? dynel)
-                || dynel is not Character selected || selected.IsDead)
+                || dynel is not Character selected || selected.IsDead
+                || ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(this, selected))
                 return preferSelected ? null : fighting;
 
             return selected;

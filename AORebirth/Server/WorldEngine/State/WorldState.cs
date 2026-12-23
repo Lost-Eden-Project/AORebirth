@@ -415,6 +415,26 @@ namespace WorldEngine.State
         ServiceInstance? Instance(string name)
             => _instances.TryGetValue(name, out ServiceInstance? instance) && !instance.Removed ? instance : null;
 
+        /// <summary>
+        /// A ticket nobody will claim any more. A transfer's lease goes with it: nothing else ends a Transferring lease, so
+        /// the character could never log in again.
+        /// </summary>
+        void DropTicket(HandoffTicket ticket)
+        {
+            _tickets.Remove(ticket.CharacterId);
+            if (ticket.Kind != TicketKind.Transfer || !_leases.TryGetValue(ticket.CharacterId, out CharacterLease? lease)
+                || lease.State != LeaseState.Transferring)
+                return;
+
+            // The client never reached the destination. The source saved before letting go, so the character is simply
+            // offline at its last save.
+            _leases.Remove(ticket.CharacterId);
+            _pendingClearOnline.Add(ticket.CharacterId);
+            _gone.Enqueue(ticket.CharacterId);
+            _log.LogWarning("Transfer of character {Character} to {Target} was never claimed; lease released",
+                ticket.CharacterId, ticket.Target);
+        }
+
         /// <summary>Expires silent instances, stale tickets and abandoned deletes. Called about twice a second.</summary>
         public void Sweep()
         {
@@ -446,7 +466,7 @@ namespace WorldEngine.State
                         _playfields.Remove(assignment.PlayfieldId);
                     foreach (HandoffTicket ticket in _tickets.Values.Where(t => string.Equals(t.Target, instance.Name,
                         StringComparison.OrdinalIgnoreCase)).ToList())
-                        _tickets.Remove(ticket.CharacterId);
+                        DropTicket(ticket);
                     _instances.Remove(instance.Name);
                     Retire(instance);
                     _log.LogWarning("{Role} {Instance} expired; released {Leases} leases", instance.Role, instance.Name, leases);
@@ -454,20 +474,7 @@ namespace WorldEngine.State
                 }
 
                 foreach (HandoffTicket ticket in _tickets.Values.Where(t => now >= t.ExpiresMs).ToList())
-                {
-                    _tickets.Remove(ticket.CharacterId);
-                    if (ticket.Kind == TicketKind.Transfer && _leases.TryGetValue(ticket.CharacterId, out CharacterLease? lease)
-                        && lease.State == LeaseState.Transferring)
-                    {
-                        // The client never reached the destination. The source saved before letting go, so the
-                        // character is simply offline at its last save.
-                        _leases.Remove(ticket.CharacterId);
-                        _pendingClearOnline.Add(ticket.CharacterId);
-                        _gone.Enqueue(ticket.CharacterId);
-                        _log.LogWarning("Transfer of character {Character} to {Target} was never claimed; lease released",
-                            ticket.CharacterId, ticket.Target);
-                    }
-                }
+                    DropTicket(ticket);
 
                 foreach (KeyValuePair<int, long> delete in _deleting.Where(d => now >= d.Value).ToList())
                     _deleting.Remove(delete.Key);
@@ -683,18 +690,21 @@ namespace WorldEngine.State
             lock (_sync)
             {
                 if (Recovering(now) || _deleting.ContainsKey(characterId)) return DeleteStep.Busy;
+                bool leased = _leases.TryGetValue(characterId, out CharacterLease? lease);
+                // On its way between zones: in play. Its ticket stays, or nothing would ever end that lease.
+                if (leased && lease!.State != LeaseState.InPlay) return DeleteStep.Busy;
                 // An unclaimed ticket must not let the character in while it is deleted.
                 _tickets.Remove(characterId);
-                if (!_leases.TryGetValue(characterId, out CharacterLease? lease))
+                if (!leased)
                 {
                     _deleting[characterId] = now + 60_000;
                     return DeleteStep.Released;
                 }
 
-                if (lease.State != LeaseState.InPlay) return DeleteStep.Busy;
-                owner = Instance(lease.Owner);
+                owner = Instance(lease!.Owner);
                 // The owner knows whether a client is attached; it answers in play or saves and lets go.
                 if (owner == null || owner.Role != ServiceRole.RoleZone) return DeleteStep.Busy;
+                lease.DeleteAsked = lease.Token;
                 return DeleteStep.AskOwner;
             }
         }
@@ -709,7 +719,9 @@ namespace WorldEngine.State
                 if (outcome is not (ReleaseOutcome.ReleaseDone or ReleaseOutcome.ReleaseNotHere)) return DeleteStep.Busy;
                 if (_leases.TryGetValue(characterId, out CharacterLease? lease))
                 {
-                    if (!string.Equals(lease.Owner, owner.Name, StringComparison.OrdinalIgnoreCase)) return DeleteStep.Busy;
+                    if (!string.Equals(lease.Owner, owner.Name, StringComparison.OrdinalIgnoreCase)
+                        || lease.State != LeaseState.InPlay // moved on, or claimed again, while the owner was asked
+                        || lease.DeleteAsked == null || !LeaseTokens.SameAs(lease.Token, lease.DeleteAsked)) return DeleteStep.Busy;
                     _leases.Remove(characterId);
                     _gone.Enqueue(characterId);
                 }

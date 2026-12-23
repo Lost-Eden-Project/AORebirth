@@ -550,6 +550,27 @@ namespace AORebirth.Database.Domain.Characters
                 "@Before", DateTime.SpecifyKind(sentBeforeUtc, DateTimeKind.Utc)));
         }
 
+        public int ReleaseDeadMailItems(int missionKeyLowId)
+        {
+            const string Dead = "(i.ContainerType=0 OR (i.LowId=@Low AND NOT EXISTS "
+                + "(SELECT 1 FROM questdungeonkeys k WHERE k.KeyInstanceId=i.InstanceId)))";
+            int released = 0;
+            // Read without locks, then judged again under them, item before letter as taking a letter locks them.
+            foreach (int item in Query("SELECT i.InstanceId FROM mail m JOIN item_instances i ON i.InstanceId=m.ItemInstanceId WHERE " + Dead + " LIMIT 500",
+                r => r.GetInt32(0), "@Low", missionKeyLowId))
+            {
+                released += Transaction((c, t) =>
+                {
+                    if (Execute(c, t, "UPDATE item_instances i SET i.ContainerType=0,i.ContainerInstance=0,i.ContainerPlacement=i.InstanceId "
+                        + "WHERE i.InstanceId=@Item AND " + Dead, "@Item", item, "@Low", missionKeyLowId) == 0
+                        && Count(c, t, "SELECT COUNT(*) FROM item_instances WHERE InstanceId=@Item AND ContainerType=0", "@Item", item) == 0)
+                        return 0;
+                    return Execute(c, t, "UPDATE mail SET Cod=0,ItemInstanceId=NULL WHERE ItemInstanceId=@Item", "@Item", item);
+                });
+            }
+            return released;
+        }
+
         private static PersistedMailData ReadMail(IDataRecord r)
         {
             return new PersistedMailData

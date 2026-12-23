@@ -641,7 +641,7 @@ namespace ZoneEngine_New.Core.Pets
                             break;
                         if (ResolveAttackTarget(owner, pet) is Character target)
                         {
-                            owner.EndZoneInGrace();
+                            Helpers.PvpAttackerFlag.OnHostileAction(owner, target);
                             controller.Attack(target.Identity);
                             Answer(owner, pet, command.ToString());
                         }
@@ -854,7 +854,8 @@ namespace ZoneEngine_New.Core.Pets
             if (target.Instance == 0)
                 return null;
             if (!_playfield.GetRequiredService<DynelRegistry>().TryGet(target, out Dynel? dynel)
-                || dynel is not Character character || character.IsDead)
+                || dynel is not Character character || character.IsDead
+                || ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(owner, character))
                 return null;
 
             return Helpers.CombatRules.CanAttack(pet, character) ? character : null;
@@ -879,6 +880,7 @@ namespace ZoneEngine_New.Core.Pets
 
             if (_playfield.GetRequiredService<DynelRegistry>().TryGet(owner.Target, out Dynel? dynel)
                 && dynel is Character character && !character.IsDead
+                && !ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(owner, character)
                 && (character is Player || character is NpcCharacter { PetOwner: Player }))
             {
                 target = character;

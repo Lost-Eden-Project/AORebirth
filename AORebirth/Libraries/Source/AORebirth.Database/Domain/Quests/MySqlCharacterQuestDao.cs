@@ -496,6 +496,8 @@ namespace AORebirth.Database.Domain.Quests
                     + "WHERE InstanceId IN (" + list + ") AND ContainerType<>0", parameters.ToArray());
                 // One a player shop had for sale is for sale no more.
                 Execute(c, t, "DELETE FROM player_shop_items WHERE ItemInstanceId IN (" + list + ")", parameters.ToArray());
+                // One a letter held leaves the letter, and nothing is charged for it.
+                Execute(c, t, "UPDATE mail SET Cod=0,ItemInstanceId=NULL WHERE ItemInstanceId IN (" + list + ")", parameters.ToArray());
                 return keys;
             });
         }

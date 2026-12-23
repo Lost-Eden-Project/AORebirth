@@ -225,7 +225,12 @@ public sealed class DailyLoginClaimFiles
         Directory.CreateDirectory(root);
         RejectLink(root);
         string destination = Path.Combine(root, name);
-        if (File.Exists(destination)) RejectLink(destination);
+        if (File.Exists(destination))
+        {
+            RejectLink(destination);
+            // Every opening of the calendar publishes the board again, nearly always as it is: no forced disk write for that.
+            if (File.ReadAllText(destination) == json) return;
+        }
         string temporary = Path.Combine(root, ".daily-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {

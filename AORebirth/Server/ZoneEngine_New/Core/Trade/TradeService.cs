@@ -198,7 +198,8 @@ namespace ZoneEngine_New.Core.Trade
 
             if (!playfield.GetRequiredService<DynelRegistry>().TryGet(targetIdentity, out Dynel? dynel)
                 || dynel is not Player partner
-                || ReferenceEquals(partner, initiator))
+                || ReferenceEquals(partner, initiator)
+                || ZoneEngine_New.Core.Playfield.Locality.LocalityVisibility.IsUnknownTo(initiator, partner))
                 return false;
 
             if (partner.Session == null || partner.IsDead || initiator.IsDead)

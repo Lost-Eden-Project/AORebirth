@@ -583,9 +583,101 @@ public sealed class ChatNetworkTests
         }
     }
 
+    /// <summary>
+    /// EXPLOIT: a banned account was taken out of the game but kept its chat connection, and went on talking for as long as
+    /// it stayed open.
+    /// </summary>
+    [TestMethod]
+    public void ABannedAccountsOpenChatConnectionIsClosed()
+    {
+        using var world = new ChatWorld();
+        SetInternal(world.Sender, "AccountName", "Banned");
+        SetInternal(world.Recipient, "AccountName", "Fine");
+        string[] blocked = [];
+        SetInternal(world.Server, "FindBlockedAccounts",
+            (Func<IReadOnlyCollection<string>, IReadOnlyCollection<string>>)(asked => asked.Where(blocked.Contains).ToArray()));
+
+        Assert.AreEqual(0, Sweep(world), "nobody is banned yet");
+        Assert.IsTrue(world.Server.ConnectedClients.ContainsKey(SenderId));
+
+        blocked = ["Banned"];
+        Assert.AreEqual(1, Sweep(world));
+
+        Assert.IsFalse(world.Server.ConnectedClients.ContainsKey(SenderId), "the banned account is off the chat");
+        Assert.IsTrue(world.Server.ConnectedClients.ContainsKey(RecipientId), "nobody else is");
+    }
+
+    static int Sweep(ChatWorld world)
+        => (int)typeof(ChatServer).GetMethod("RemoveSanctionedClients", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(world.Server, null)!;
+
+    static void SetInternal(object target, string name, object? value)
+    {
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+        for (Type? type = target as Type ?? target.GetType(); type != null; type = type.BaseType)
+        {
+            if (type.GetField(name, Any) is { } field) { field.SetValue(target is Type ? null : target, value); return; }
+            if (type.GetProperty(name, Any) is { CanWrite: true } property) { property.SetValue(target is Type ? null : target, value); return; }
+        }
+        throw new MissingMemberException(name);
+    }
+
+    /// <summary>
+    /// EXPLOIT: wrong chat passwords were counted per address only, so guesses at one account from many addresses were never
+    /// slowed. The account counts too, over every address.
+    /// </summary>
+    [TestMethod]
+    public void WrongChatPasswordsFromManyAddressesLockTheAccount()
+    {
+        using var world = new ChatWorld();
+        Type authenticate = typeof(ChatServer).Assembly.GetType("ChatEngine.PacketHandlers.Authenticate")!;
+        FieldInfo find = authenticate.GetField("FindAccount", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object real = find.GetValue(null)!;
+        int lookups = 0;
+        // Every account exists here, with a password nothing matches. The stored account's type is the engine's own.
+        Type stored = find.FieldType.GetGenericArguments()[1];
+        Func<string, object> account = name =>
+        {
+            lookups++;
+            object found = Activator.CreateInstance(stored)!;
+            SetInternal(found, "Username", name);
+            SetInternal(found, "Password", "not-a-hash");
+            return found;
+        };
+        var asked = System.Linq.Expressions.Expression.Parameter(typeof(string));
+        find.SetValue(null, System.Linq.Expressions.Expression.Lambda(find.FieldType, System.Linq.Expressions.Expression.Convert(
+            System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(account), asked), stored), asked).Compile());
+        try
+        {
+            string guessed = "guessed" + Guid.NewGuid().ToString("N");
+            string refusal = string.Empty;
+            for (int guess = 0; guess < 200 && refusal != "too many failed logins"; guess++)
+                refusal = Guess(authenticate, world.Sender, guessed, "10.0." + guess / 250 + "." + (guess % 250 + 1));
+            Assert.AreEqual("too many failed logins", refusal, "each guess came from a new address");
+            int before = lookups;
+            Assert.AreEqual("too many failed logins", Guess(authenticate, world.Sender, guessed, "10.9.9.9"));
+            Assert.AreEqual(before, lookups, "a locked account is refused before its password is looked at");
+            Assert.AreNotEqual("too many failed logins", Guess(authenticate, world.Sender, guessed + "x", "10.9.9.9"), "other accounts are not");
+            Assert.AreNotEqual("too many failed logins", Guess(authenticate, world.Sender, guessed, "127.0.0.1"), "a bot on this machine is not locked out by strangers");
+        }
+        finally
+        {
+            find.SetValue(null, real);
+        }
+    }
+
+    static string Guess(Type authenticate, ChatClient client, string account, string address)
+    {
+        SetInternal(client, "AcceptedAddress", System.Net.IPAddress.Parse(address));
+        client.ServerSalt = "00112233445566778899aabbccddeeff";
+        object?[] args = [client, account, "wrong-key", null, null, true];
+        Assert.IsFalse((bool)authenticate.GetMethod("TryVerifyAccount", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, args)!);
+        return (string)args[4]!;
+    }
+
     sealed class ChatWorld : IDisposable
     {
         readonly ChatServer server = new();
+        public ChatServer Server => server;
         public readonly CapturingClient Sender;
         public readonly CapturingClient Recipient;
 

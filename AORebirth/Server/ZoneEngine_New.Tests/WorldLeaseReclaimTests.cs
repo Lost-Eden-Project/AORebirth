@@ -84,6 +84,99 @@ public sealed class WorldLeaseReclaimTests
         Assert.AreEqual(1, accepted.Leases.Count);
     }
 
+    /// <summary>
+    /// A character on its way to another zone was deleted from a second client: refused, but its ticket was dropped, and
+    /// with it the only thing that ends such a move. It could never log in again.
+    /// </summary>
+    [TestMethod]
+    public void ADeleteDuringAMoveBetweenZonesLeavesTheMoveAlone()
+    {
+        WorldState world = World();
+        ServiceInstance b = Moving(world, out _);
+        Assert.AreEqual(WorldState.DeleteStep.Busy, world.BeginDelete(Character, out _));
+        ClaimReply claim = world.Claim(b, new ClaimRequest { CharacterId = Character, Cookie1 = 1, Cookie2 = 2 });
+        Assert.IsTrue(claim.Accepted, claim.Reason);
+        Assert.AreEqual(ClaimKind.ClaimTransfer, claim.Kind);
+    }
+
+    /// <summary>The owner was asked to let the character go for a delete and it moved on meanwhile: it is in play.</summary>
+    [TestMethod]
+    public void ACharacterThatMovesOnWhileItsOwnerIsAskedIsNotDeleted()
+    {
+        WorldState world = World();
+        ServiceInstance a = Zone(world, "zone-a", 7501, out _);
+        LeaseToken token = Acquire(world, a);
+        Assert.AreEqual(WorldState.DeleteStep.AskOwner, world.BeginDelete(Character, out _));
+        ServiceInstance b = Zone(world, "zone-b", 7502, out _);
+        Move(world, a, token);
+        Assert.AreEqual(WorldState.DeleteStep.Busy, world.FinishDeleteRelease(Character, a, ReleaseOutcome.ReleaseNotHere));
+        Assert.IsTrue(world.Claim(b, new ClaimRequest { CharacterId = Character, Cookie1 = 1, Cookie2 = 2 }).Accepted);
+    }
+
+    /// <summary>The link-dead character is logged in again from another client while its owner is asked: it is in play.</summary>
+    [TestMethod]
+    public void ACharacterClaimedAgainWhileItsOwnerIsAskedIsNotDeleted()
+    {
+        WorldState world = World();
+        ServiceInstance a = Zone(world, "zone-a", 7501, out _);
+        Acquire(world, a);
+        Assert.AreEqual(WorldState.DeleteStep.AskOwner, world.BeginDelete(Character, out _));
+        var chat = new ServiceInstance("chat", ServiceRole.RoleChat, Guid.NewGuid().ToString("N"), _now);
+        world.Register(chat, new Register { Role = ServiceRole.RoleChat, Instance = "chat", Build = "build", GameData = "gamedata", Ready = true });
+        string login = world.BeginLogin("account", out string? refused);
+        Assert.IsNull(refused);
+        SelectCharacterReply selected = world.SelectCharacter(new SelectCharacterRequest { CharacterId = Character, Account = "account", Generation = login });
+        Assert.IsTrue(selected.Accepted, selected.Reason);
+        ClaimReply claim = world.Claim(a, new ClaimRequest { CharacterId = Character, Cookie1 = selected.Cookie1, Cookie2 = selected.Cookie2 });
+        Assert.AreEqual(ClaimKind.ClaimReconnect, claim.Kind, claim.Reason);
+        Assert.AreEqual(WorldState.DeleteStep.Busy, world.FinishDeleteRelease(Character, a, ReleaseOutcome.ReleaseDone));
+
+        Assert.AreEqual(WorldState.DeleteStep.AskOwner, world.BeginDelete(Character, out _));
+        Assert.AreEqual(WorldState.DeleteStep.Released, world.FinishDeleteRelease(Character, a, ReleaseOutcome.ReleaseDone), "an ordinary delete goes on");
+    }
+
+    /// <summary>The zone a character was moving to dies: the character is offline at its last save, not busy for ever.</summary>
+    [TestMethod]
+    public void AMoveToAZoneThatDiesReleasesTheCharacter()
+    {
+        WorldState world = World();
+        ServiceInstance b = Moving(world, out ServiceInstance a);
+        _now += 20_000;
+        world.Heartbeat(a, new Heartbeat());
+        _now += (long)InstanceExpiry(world).TotalMilliseconds - 10_000;
+        world.Sweep();
+        Assert.IsTrue(b.Removed, "fixture: the destination is gone");
+        Assert.IsFalse(a.Removed, "fixture: the source is not");
+        ServiceLeaseReply again = world.AcquireService(Zone(world, "zone-c", 7503, out _), new ServiceLeaseRequest { CharacterId = Character });
+        Assert.IsTrue(again.Accepted, again.Reason);
+    }
+
+    static TimeSpan InstanceExpiry(WorldState world)
+        => ((WorldOptions)typeof(WorldState).GetField("_options", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(world)!).InstanceExpiry;
+
+    ServiceInstance Moving(WorldState world, out ServiceInstance source)
+    {
+        source = Zone(world, "zone-a", 7501, out _);
+        LeaseToken token = Acquire(world, source);
+        ServiceInstance target = Zone(world, "zone-b", 7502, out _);
+        Move(world, source, token);
+        return target;
+    }
+
+    /// <summary>To a playfield World gives to zone-b: zone-a has players on it.</summary>
+    static void Move(WorldState world, ServiceInstance source, LeaseToken token)
+    {
+        source.Players = 50;
+        TransferReply reply = world.BeginTransfer(source, new TransferRequest
+        {
+            CharacterId = Character, Token = token, Cookie1 = 1, Cookie2 = 2,
+            Envelope = new TransferEnvelope { DestinationPlayfield = 4605 }
+        });
+        Assert.IsTrue(reply.Accepted, reply.Reason);
+        Assert.AreEqual("zone-b", reply.TargetInstance);
+    }
+
     WorldState World(bool recovered = true)
     {
         var world = new WorldState(new WorldOptions

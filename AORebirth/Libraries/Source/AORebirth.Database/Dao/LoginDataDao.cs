@@ -319,6 +319,23 @@ namespace AORebirth.Database.Dao
             }
         }
 
+        /// <summary>
+        /// Which of <paramref name="usernames"/> may not log in now: an active sanction as <see cref="IsSanctioned"/> reads
+        /// it, or a set account flag.
+        /// </summary>
+        public string[] GetBlocked(System.Collections.Generic.IReadOnlyCollection<string> usernames)
+        {
+            if (usernames == null || usernames.Count == 0) return new string[0];
+            using (IDbConnection conn = Connector.GetConnection())
+            {
+                return conn.Query<string>(
+                    "SELECT l.Username FROM login l WHERE l.Username IN @usernames AND (l.Flags<>0 OR EXISTS("
+                    + "SELECT 1 FROM account_sanctions s WHERE s.AccountId=l.Id AND s.LiftedAtUtc IS NULL "
+                    + "AND (s.EndsAtUtc IS NULL OR s.EndsAtUtc > UTC_TIMESTAMP(6))))",
+                    new { usernames }).ToArray();
+            }
+        }
+
         // Existing engine callers still receive the complete legacy account representation.
         // Authentication, hashing and authorization remain in those callers.
         private static DBLoginData ToLegacy(GameAccountData account)
