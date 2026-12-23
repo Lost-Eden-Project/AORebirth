@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AORebirth.Core.GameData;
-using AORebirth.Interfaces.Persistence.Shops;
 using LostEden.Protocol.GameData;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
@@ -21,8 +20,7 @@ internal sealed record ShopContentBinding(string PlacementIdentity, string Sourc
 
 /// <summary>One owner per playfield. Runtime identity reuse cannot inherit a placement's capabilities.</summary>
 internal sealed class NpcContentActivationService(Playfield playfield, DynelRegistry registry,
-    PlayfieldLocality locality, IItemBuilder items, IItemTemplateCatalog catalog, IGameData? gameData = null,
-    IShopDao? shopDao = null)
+    PlayfieldLocality locality, IItemBuilder items, IItemTemplateCatalog catalog, IGameData? gameData = null)
 {
     readonly Dictionary<NpcCharacter, NpcContentBinding> _bindings = new();
     readonly Dictionary<VendingMachine, ShopContentBinding> _standaloneShops = new();
@@ -41,7 +39,6 @@ internal sealed class NpcContentActivationService(Playfield playfield, DynelRegi
         // NPCs come from the playfield's hash spawns (Spawns.json); the Npcs.json list is not placed, or every
         // vendor it shares with a spawn point stands there twice. Only its standalone shops are activated.
         ActivateStandaloneShops(playfieldContent);
-        ActivateDatabaseShops();
     }
 
     void ActivateStandaloneShops(PlayfieldNpcContentCatalog playfieldContent)
@@ -103,196 +100,6 @@ internal sealed class NpcContentActivationService(Playfield playfield, DynelRegi
     static ShopStockSlot[] ToStockSlots(IEnumerable<WorldVendorStock> stock)
         => stock.Select(row => new ShopStockSlot(row.LowId, row.HighId, row.Quality)).ToArray();
 
-    void ActivateDatabaseShops()
-    {
-        if (shopDao == null || gameData == null) return;
-
-        int playfieldId = playfield.ResourceId;
-        bool preferDatabaseStock = playfield.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.Shops.PreferDatabaseStock ?? true;
-        Dictionary<int, VendingMachine[]> machinesByVendorId = registry.Dynels()
-            .OfType<VendingMachine>()
-            .Where(machine => machine.SpawnSource == SpawnSource.StaticDynel && machine.OwnerNpc == null)
-            .GroupBy(machine => DatabaseVendorId(playfieldId, machine.PlacementIdentity.Instance))
-            .ToDictionary(group => group.Key, group => group.ToArray());
-
-        foreach (ShopVendorData vendor in shopDao.ListForPlayfield(playfieldId))
-        {
-            string key = "database:" + vendor.VendorId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (!machinesByVendorId.TryGetValue(vendor.VendorId, out VendingMachine[]? candidates)
-                || candidates.Length != 1)
-            {
-                _unavailableVendorEndpoints[key] = candidates == null
-                    ? "No exact static vending-machine identity matched database vendor " + vendor.VendorId + "."
-                    : "Multiple static vending machines matched database vendor " + vendor.VendorId + ".";
-                continue;
-            }
-
-            VendingMachine machine = candidates[0];
-            if (machine.Stock.IsConfiguredSnapshot)
-            {
-                // An exact accepted content binding already owns this runtime endpoint.
-                continue;
-            }
-
-            // The shop's own record carries its stock list; the database row stands in only while
-            // Gameplay.json shops.preferDatabaseStock holds (the vetted set until the record lists are checked).
-            if (machine.Template.ShopInventory.Count > 0 && !preferDatabaseStock)
-            {
-                _unavailableVendorEndpoints[key] = "Database vendor " + vendor.VendorId
-                    + " not applied: shops.preferDatabaseStock is off and template " + machine.Template.Id
-                    + " carries its own ShopInventory.";
-                continue;
-            }
-
-            machine.BindDatabaseDefinition(
-                vendor.VendorId,
-                vendor.VendorTemplateHash,
-                vendor.StockGroupHash,
-                vendor.PricingSkill);
-
-            if (machine.Template.Id != vendor.PlacedTemplateId)
-            {
-                string failure = "Static template " + machine.Template.Id + " does not match database template "
-                    + vendor.PlacedTemplateId + ".";
-                machine.Stock.SetConfigurationUnavailable(failure);
-                _unavailableVendorEndpoints[key] = failure;
-                continue;
-            }
-
-            if (!TryBuildDatabaseStock(vendor, gameData, catalog, out ShopStockRange[] ranges, out string failureReason))
-            {
-                machine.Stock.SetConfigurationUnavailable(failureReason);
-                _unavailableVendorEndpoints[key] = failureReason;
-                continue;
-            }
-
-            // The shop's own record prices it: Clan Specialist Commerce 99538 buys at 7 where an ordinary Clan shop
-            // (Clan Advanced Cars 99541) buys at 4, the Trader's 75% better sell price. Every database vendor row carries
-            // 0.05 / 1.00, which flattened that bonus away (bug #644); a row's modifiers stand in only for a shop whose
-            // record names none.
-            ApplyVendorModifier(machine, CharacterStat.BuyModifier, vendor.BuyModifier);
-            ApplyVendorModifier(machine, CharacterStat.SellModifier, vendor.SellModifier);
-            machine.Stock.SetConfiguredRanges(ranges, Random.Shared);
-            _standaloneShops.Add(machine, new ShopContentBinding(
-                key,
-                "database:vendor=" + vendor.VendorId + ";template=" + vendor.VendorTemplateHash
-                    + ";shopInvHash=" + vendor.StockGroupHash,
-                playfieldId));
-        }
-    }
-
-    /// <summary>A database vendor row's price modifier (a fraction: 0.05) for a shop whose own record has none.</summary>
-    internal static void ApplyVendorModifier(VendingMachine machine, CharacterStat stat, float rowModifier)
-    {
-        if (machine.Template.Stats.TryGetValue(stat, out int own) && own > 0)
-            return;
-
-        machine.Stats.Set(stat, (int)(rowModifier * 100.0f));
-    }
-
-    /// <summary>
-    /// TEMP (remove with <c>Commands/ClearShopStockCommand</c> once shops are fixed): releases a database-bound
-    /// standalone shop so it falls back to its template's ShopInventory without a playfield reload.
-    /// </summary>
-    internal bool TryReleaseDatabaseShop(VendingMachine machine, out string failure)
-    {
-        ArgumentNullException.ThrowIfNull(machine);
-        failure = string.Empty;
-        if (_stopped || !ReferenceEquals(machine.Playfield, playfield) || machine.DatabaseVendorId == 0)
-        {
-            failure = "Shop is not bound to a database vendor on this playfield.";
-            return false;
-        }
-
-        if (!machine.Stock.TryClearConfiguredStock())
-        {
-            failure = "Someone is trading with this shop; try again once it is closed.";
-            return false;
-        }
-
-        _standaloneShops.Remove(machine);
-        _unavailableVendorEndpoints.Remove(
-            "database:" + machine.DatabaseVendorId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        machine.ClearDatabaseDefinition();
-        return true;
-    }
-
-    internal static int DatabaseVendorId(int playfieldId, int vendingMachineInstance)
-        => checked((playfieldId << 16) | ((vendingMachineInstance >> 16) & 0xff));
-
-    internal static bool TryBuildDatabaseStock(
-        ShopVendorData vendor,
-        IGameData gameData,
-        IItemTemplateCatalog catalog,
-        out ShopStockRange[] ranges,
-        out string failure)
-    {
-        ArgumentNullException.ThrowIfNull(vendor);
-        ArgumentNullException.ThrowIfNull(gameData);
-        ArgumentNullException.ThrowIfNull(catalog);
-
-        var built = new List<ShopStockRange>(vendor.Stock.Count);
-        foreach (ShopStockData row in vendor.Stock)
-        {
-            if (!string.Equals(row.StockGroupHash, vendor.StockGroupHash, StringComparison.Ordinal))
-            {
-                ranges = [];
-                failure = "Stock row " + row.StockRowId + " does not retain ShopInvHash " + vendor.StockGroupHash + ".";
-                return false;
-            }
-            string assignedHash = string.Empty;
-            if (gameData.TryGetAssignedItemHash(row.LowId, row.HighId, out string correlatedHash)
-                && gameData.TryGetHashInstance(correlatedHash, out HashInstance assigned)
-                && ExactPair(assigned, row.LowId, row.HighId))
-                assignedHash = correlatedHash;
-            if (!catalog.TryGet(row.LowId, out ItemTemplate low) || !catalog.TryGet(row.HighId, out ItemTemplate high))
-            {
-                ranges = [];
-                failure = "Stock row " + row.StockRowId + " references unavailable item templates "
-                    + row.LowId + "/" + row.HighId + ".";
-                return false;
-            }
-            if (row.EffectiveMinimumQuality <= 0 || row.EffectiveMaximumQuality < row.EffectiveMinimumQuality)
-            {
-                ranges = [];
-                failure = "Stock row " + row.StockRowId + " has an invalid effective QL range.";
-                return false;
-            }
-
-            // A row's QL range can run past its template pair (Newcomer's Boots 248269/248270, a QL 1-15 pair, is stocked
-            // at QL 1-109). Live only offers QLs the pair covers (capture 2026-10-27T14:40:22Z: that pair at QL 8 and 10,
-            // 248270/297651 at 29-107); outside it the client extrapolates the price and the bought item is clamped to
-            // another QL. A row whose range misses the pair altogether is left out.
-            int minimumQuality = Math.Max(row.EffectiveMinimumQuality, Math.Min(low.Quality, high.Quality));
-            int maximumQuality = Math.Min(row.EffectiveMaximumQuality, Math.Max(low.Quality, high.Quality));
-            if (minimumQuality > maximumQuality)
-                continue;
-
-            built.Add(new ShopStockRange(
-                assignedHash,
-                row.LowId,
-                row.HighId,
-                minimumQuality,
-                maximumQuality));
-        }
-
-        if (built.Count == 0)
-        {
-            ranges = [];
-            failure = "ShopInvHash " + vendor.StockGroupHash + " has no active stock rows in the vendor QL range.";
-            return false;
-        }
-
-        ranges = built.ToArray();
-        failure = string.Empty;
-        return true;
-    }
-
-    static bool ExactPair(HashInstance instance, int lowId, int highId)
-        => instance.TemplateIds.Length == 1
-            ? instance.TemplateIds[0] == lowId && lowId == highId
-            : instance.TemplateIds.Length == 2
-                && instance.TemplateIds[0] == lowId && instance.TemplateIds[1] == highId;
     // Only loaded content placement construction calls this in production. Packet handlers only query.
     internal void Bind(NpcCharacter npc, NpcContentBinding binding)
     {

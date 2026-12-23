@@ -499,7 +499,6 @@ public sealed partial class ChestNeedGreedTests
             SetField("_inventoryFlush", Flush);
             SetField("_trades", RuntimeHelpers.GetUninitializedObject(typeof(Core.Trade.TradeService)));
             SetField("_characterSnapshot", RuntimeHelpers.GetUninitializedObject(typeof(CharacterSnapshotService)));
-            SetField("_shopDao", new Shops());
             var build = (IServiceCollection)typeof(Playfield).GetMethod("BuildServices", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(Playfield, null)!;
             _services = build.BuildServiceProvider();
@@ -837,11 +836,6 @@ public sealed partial class ChestNeedGreedTests
         }
         public bool SendOrganizationMessage(int organizationId, string text) => true;
         public void Dispose() { }
-    }
-
-    sealed class Shops : AORebirth.Interfaces.Persistence.Shops.IShopDao
-    {
-        public IList<AORebirth.Interfaces.Persistence.Shops.ShopVendorData> ListForPlayfield(int playfieldId) => [];
     }
 
     sealed class Ids : IItemInstanceIdAllocator

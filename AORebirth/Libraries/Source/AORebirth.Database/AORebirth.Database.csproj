@@ -123,7 +123,6 @@
     <Compile Include="Domain\Missions\MySqlMissionDao.Chests.cs" />
     <Compile Include="Domain\Missions\MySqlMissionDao.CharacterQuests.cs" />
     <Compile Include="Domain\Missions\MySqlMissionDao.Legacy.cs" />
-    <Compile Include="Domain\Shops\MySqlShopDao.cs" />
     <Compile Include="Domain\CharacterCreation\JsonCharacterStartPackageDao.cs" />
     <Compile Include="Dao\CharacterOnlineOwnershipGuard.cs" />
     <Compile Include="Dao\ZoneHandoffStore.cs" />

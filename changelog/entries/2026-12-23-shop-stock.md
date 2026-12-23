@@ -1,0 +1,2 @@
+- Changed: Every shop terminal now rolls its stock and prices from its own shop list.
+- Fixed: No shop pays more for an item than it charges for it, and terminals without prices no longer open.

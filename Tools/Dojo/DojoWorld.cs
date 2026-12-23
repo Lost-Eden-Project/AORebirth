@@ -85,7 +85,7 @@ sealed class DojoWorld : IDisposable
             new NoInventory(), ids, new InventoryMoveService(logger, flush, actions), flush,
             new TradeService(logger, data, templates, minter, ids, flush, persistence),
             new CharacterSnapshotService(NoOpRepository.Create<ICharacterRepository>(), NoOpRepository.Create<IStatRepository>(), logger),
-            new PlayfieldMetricsRegistry(), teams, templates, new NoShops(), gameplay: gameplay);
+            new PlayfieldMetricsRegistry(), teams, templates, gameplay: gameplay);
         Playfield playfield = manager.GetOrCreate(playfieldId);
         return new DojoWorld(manager, playfield, data, templates, items, gameplay, path, logger);
     }

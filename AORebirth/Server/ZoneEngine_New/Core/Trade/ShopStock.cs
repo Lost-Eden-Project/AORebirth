@@ -36,24 +36,6 @@ namespace ZoneEngine_New.Core.Trade
         public string ItemHash { get; }
     }
 
-    internal readonly struct ShopStockRange
-    {
-        public ShopStockRange(string itemHash, int lowId, int highId, int minimumQuality, int maximumQuality)
-        {
-            ItemHash = itemHash;
-            LowId = lowId;
-            HighId = highId;
-            MinimumQuality = minimumQuality;
-            MaximumQuality = maximumQuality;
-        }
-
-        public string ItemHash { get; }
-        public int LowId { get; }
-        public int HighId { get; }
-        public int MinimumQuality { get; }
-        public int MaximumQuality { get; }
-    }
-
     /// <summary>
     /// A vending machine's rolled inventory. Stock is shared by every concurrent shopper, so the
     /// pane they all see stays consistent, and it is only re-rolled after the machine has been idle
@@ -73,7 +55,6 @@ namespace ZoneEngine_New.Core.Trade
 
         readonly List<ShopStockSlot> _slots = new();
         bool _sorted;
-        ShopStockRange[]? _configuredRanges;
         int _openTrades;
         long _idleSinceMs = Environment.TickCount64;
 
@@ -81,7 +62,6 @@ namespace ZoneEngine_New.Core.Trade
 
         public bool IsGenerated { get; private set; }
         internal bool IsConfiguredSnapshot { get; private set; }
-        internal string? ConfigurationUnavailableReason { get; private set; }
 
         /// <summary>An exact accepted vendor adapter installs its entire frozen stock once.</summary>
         internal void SetConfiguredSnapshot(IReadOnlyList<ShopStockSlot> slots)
@@ -98,69 +78,7 @@ namespace ZoneEngine_New.Core.Trade
             }
             _slots.Clear(); _slots.AddRange(copy);
             _sorted = false;
-            IsGenerated = true; IsConfiguredSnapshot = true; ConfigurationUnavailableReason = null;
-        }
-
-        /// <summary>Installs the complete DAO row set and rolls one slot per row.</summary>
-        internal void SetConfiguredRanges(IReadOnlyList<ShopStockRange> ranges, Random random)
-        {
-            ArgumentNullException.ThrowIfNull(ranges);
-            ArgumentNullException.ThrowIfNull(random);
-            if (IsGenerated || _openTrades != 0 || ranges.Count == 0)
-                throw new InvalidOperationException("An accepted shop definition must be nonempty and installed before opening.");
-
-            var copy = new ShopStockRange[ranges.Count];
-            for (int i = 0; i < ranges.Count; i++)
-            {
-                ShopStockRange range = ranges[i];
-                if (range.LowId <= 0
-                    || range.HighId <= 0
-                    || range.MinimumQuality <= 0
-                    || range.MaximumQuality < range.MinimumQuality)
-                    throw new InvalidOperationException("An accepted shop definition contains an incomplete stock row.");
-                copy[i] = range;
-            }
-
-            _configuredRanges = copy;
-            IsConfiguredSnapshot = true;
-            ConfigurationUnavailableReason = null;
-            GenerateConfigured(random);
-        }
-
-        /// <summary>
-        /// TEMP (remove with <c>Commands/ClearShopStockCommand</c> once shops are fixed): drops a database-configured
-        /// stock so the next open rolls from the shop template's own ShopInventory. Refused while a shopper is trading.
-        /// </summary>
-        internal bool TryClearConfiguredStock()
-        {
-            if (_openTrades != 0)
-                return false;
-
-            _slots.Clear();
-            _sorted = false;
-            _configuredRanges = null;
-            IsGenerated = false;
-            IsConfiguredSnapshot = false;
-            ConfigurationUnavailableReason = null;
-            return true;
-        }
-
-        internal void SetConfigurationUnavailable(string reason)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-            if (IsGenerated || _openTrades != 0)
-                throw new InvalidOperationException("Shop stock availability must be set before opening or generating stock.");
-            _slots.Clear();
-            ConfigurationUnavailableReason = reason;
-        }
-
-        internal void EnsureConfiguredFresh(Random random)
-        {
-            ArgumentNullException.ThrowIfNull(random);
-            if (_configuredRanges == null || (IsGenerated && !IsIdleExpired()))
-                return;
-
-            GenerateConfigured(random);
+            IsGenerated = true; IsConfiguredSnapshot = true;
         }
 
         /// <summary>Shoppers currently holding this machine's trade window open.</summary>
@@ -469,21 +387,6 @@ namespace ZoneEngine_New.Core.Trade
                 }
             }
 
-            IsGenerated = true;
-            _idleSinceMs = Environment.TickCount64;
-        }
-
-        void GenerateConfigured(Random random)
-        {
-            ShopStockRange[] ranges = _configuredRanges
-                ?? throw new InvalidOperationException("Configured shop ranges are unavailable.");
-            _slots.Clear();
-            _sorted = false;
-            foreach (ShopStockRange range in ranges)
-            {
-                int quality = random.Next(range.MinimumQuality, range.MaximumQuality + 1);
-                _slots.Add(new ShopStockSlot(range.LowId, range.HighId, quality, range.ItemHash));
-            }
             IsGenerated = true;
             _idleSinceMs = Environment.TickCount64;
         }

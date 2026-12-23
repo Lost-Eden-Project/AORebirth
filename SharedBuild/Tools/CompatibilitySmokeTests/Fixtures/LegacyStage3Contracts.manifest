@@ -814,15 +814,6 @@ api|type.method|public instance virtual final System.Int32 ReserveIdentities(Sys
 api|type.method|public instance virtual final System.String GetStartAreaSelectionState(System.Int32 characterId)
 api|type.method|public instance virtual final System.String ResolveCharacterAccountKey(System.Int32 characterId)
 api|type.end|AORebirth.Database.Domain.Missions.MySqlMissionDao
-api|type.begin|AORebirth.Database.Domain.Shops.MySqlShopDao
-api|type.kind|class
-api|type.modifiers|sealed
-api|type.serializable-attribute|false
-api|type.base|System.Object
-api|type.interface|AORebirth.Interfaces.Persistence.Shops.IShopDao
-api|type.constructor|public instance .ctor(System.Func<System.Data.IDbConnection> connectionFactory)
-api|type.method|public instance virtual final System.Collections.Generic.IList<AORebirth.Interfaces.Persistence.Shops.ShopVendorData> ListForPlayfield(System.Int32 playfieldId)
-api|type.end|AORebirth.Database.Domain.Shops.MySqlShopDao
 api|type.begin|AORebirth.Database.Entities.DBCharacter
 api|type.kind|class
 api|type.modifiers|

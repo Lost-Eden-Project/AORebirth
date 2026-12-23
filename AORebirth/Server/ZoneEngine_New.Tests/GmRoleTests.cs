@@ -37,7 +37,7 @@ namespace ZoneEngine_New.Tests
         static readonly Dictionary<string, int> OldCommandLevels = new(StringComparer.OrdinalIgnoreCase)
         {
             ["online"] = 0, ["bug"] = 0,
-            ["announce"] = 1, ["chest"] = 1, ["city"] = 1, ["clearshopstock"] = 1, ["debug"] = 1, ["despawn"] = 1,
+            ["announce"] = 1, ["chest"] = 1, ["city"] = 1, ["debug"] = 1, ["despawn"] = 1,
             ["diag"] = 1, ["features"] = 1, ["gametime"] = 1, ["get"] = 1, ["give"] = 1, ["npc"] = 1, ["playfield"] = 1,
             ["quests"] = 1, ["serverstats"] = 1, ["set"] = 1, ["spawn"] = 1, ["staticdungeon"] = 1, ["tower"] = 1, ["tp"] = 1,
             ["weather"] = 1,

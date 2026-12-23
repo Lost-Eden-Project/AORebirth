@@ -42,41 +42,6 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>Shared stock for every concurrent shopper. Rolled lazily on first open.</summary>
         public ShopStock Stock { get; } = new();
 
-        /// <summary>Database vendor identity retained independently from the runtime dynel identity.</summary>
-        public int DatabaseVendorId { get; private set; }
-
-        public string DatabaseVendorTemplateHash { get; private set; } = string.Empty;
-
-        public string DatabaseStockGroupHash { get; private set; } = string.Empty;
-
-        public int PricingSkill { get; private set; } = (int)CharacterStat.ComputerLiteracy;
-
-        internal void BindDatabaseDefinition(int vendorId, string vendorTemplateHash, string stockGroupHash, int pricingSkill)
-        {
-            if (vendorId <= 0 || string.IsNullOrWhiteSpace(vendorTemplateHash) || string.IsNullOrWhiteSpace(stockGroupHash))
-                throw new ArgumentException("Database shop binding is incomplete.");
-            if (DatabaseVendorId != 0)
-                throw new InvalidOperationException("Vending machine already has a database vendor binding.");
-            DatabaseVendorId = vendorId;
-            DatabaseVendorTemplateHash = vendorTemplateHash;
-            DatabaseStockGroupHash = stockGroupHash;
-            PricingSkill = pricingSkill;
-        }
-
-        /// <summary>
-        /// TEMP (remove with <c>Commands/ClearShopStockCommand</c> once shops are fixed): undoes
-        /// <see cref="BindDatabaseDefinition"/> and the vendor row's buy/sell modifiers, restoring the template's own.
-        /// </summary>
-        internal void ClearDatabaseDefinition()
-        {
-            DatabaseVendorId = 0;
-            DatabaseVendorTemplateHash = string.Empty;
-            DatabaseStockGroupHash = string.Empty;
-            PricingSkill = (int)CharacterStat.ComputerLiteracy;
-            foreach (CharacterStat stat in new[] { CharacterStat.BuyModifier, CharacterStat.SellModifier })
-                Stats.Set(stat, Template.Stats.TryGetValue(stat, out int value) ? value : (int)CharacterStat.Unset);
-        }
-
         /// <summary>
         /// Set when this machine is the shop behind an NPC vendor. The NPC owns the transform and is
         /// the identity the player interacts with; the machine itself is never directly usable.
@@ -85,8 +50,15 @@ namespace ZoneEngine_New.Core.Entities
 
         public Identity PlacementIdentity { get; set; }
 
-        /// <summary>Credits the machine pays per unit of item value when buying from a player.</summary>
-        public int BuyModifier => Stats.GetOrZero(CharacterStat.BuyModifier);
+        /// <summary>
+        /// Credits the machine pays per unit of item value when buying from a player, held to what never pays more than
+        /// this machine charges (<see cref="TradeRules.MaxBuyModifier"/>): the Organization registration shop's record
+        /// (81799) charges 2 and pays 100.
+        /// </summary>
+        public int BuyModifier => Math.Min(Stats.GetOrZero(CharacterStat.BuyModifier), TradeRules.MaxBuyModifier(SellModifier));
+
+        /// <summary>Whether the machine has a price to sell at. Without one its whole stock would be free (41325 Dependency Item).</summary>
+        public bool HasPrices => SellModifier > 0 && !StatCollection.IsUnset(SellModifier);
 
         /// <summary>Credits the machine charges per unit of item value when selling to a player.</summary>
         public int SellModifier => Stats.GetOrZero(CharacterStat.SellModifier);
@@ -109,9 +81,10 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// Whether the shop buys items. Only a credit shop does: the client refuses every item dropped on a shop priced
-        /// in any other currency (Gamecode.dll 0x1006701d: not a Cash shop, no sale).
+        /// in any other currency (Gamecode.dll 0x1006701d: not a Cash shop, no sale). One that pays nothing
+        /// (<see cref="BuyModifier"/> held to 0) buys nothing either, or it would take items for no credits.
         /// </summary>
-        public bool BuysItems => CurrencyStat == CharacterStat.Cash;
+        public bool BuysItems => CurrencyStat == CharacterStat.Cash && BuyModifier > 0;
 
         public CharacterStat CurrencyStat
         {

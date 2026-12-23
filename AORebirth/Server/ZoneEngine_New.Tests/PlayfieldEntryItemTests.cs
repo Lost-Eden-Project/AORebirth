@@ -10,7 +10,6 @@ using System.Threading;
 
 using AORebirth.Core.GameData;
 using AORebirth.Enums;
-using AORebirth.Interfaces.Persistence.Shops;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages;
@@ -342,7 +341,7 @@ public sealed class PlayfieldEntryItemTests
             manager = new PlayfieldManager(logger, new MessageRouter([], logger), new PlayerHydrator(_items, data), data, _items, minter,
                 new Inventory(), ids, new InventoryMoveService(logger, flush, actions), flush,
                 new TradeService(logger, data, templates, minter, ids, flush, persistence), Blank<CharacterSnapshotService>(),
-                new PlayfieldMetricsRegistry(), teams, templates, new Shops(), gameplay: gameplay, summons: new SummonService(lazy));
+                new PlayfieldMetricsRegistry(), teams, templates, gameplay: gameplay, summons: new SummonService(lazy));
             Manager = manager;
         }
 
@@ -484,11 +483,6 @@ public sealed class PlayfieldEntryItemTests
         }
         public void Persist(InventoryMutationBatch batch) => throw new AssertFailedException("A playfield item moves no items.");
         public void Persist(TradePersistenceBatch batch) => throw new AssertFailedException("A playfield item trades nothing.");
-    }
-
-    sealed class Shops : IShopDao
-    {
-        public IList<ShopVendorData> ListForPlayfield(int playfieldId) => [];
     }
 
     sealed class StubLogger : IZoneLogger

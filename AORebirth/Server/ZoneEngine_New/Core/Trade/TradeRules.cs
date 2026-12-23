@@ -134,6 +134,16 @@ namespace ZoneEngine_New.Core.Trade
             return Math.Max(0, (int)Math.Round(itemValue * (double)sellModifier * discountSteps / 10000.0d));
         }
 
+        /// <summary>
+        /// The highest buy modifier at which a shop charging <paramref name="sellModifier"/> cannot be sold its own stock at
+        /// a profit, at any pricing skill: the skill lowers what it charges and raises what it pays.
+        /// </summary>
+        public static int MaxBuyModifier(int sellModifier)
+        {
+            int steps = PricingSkillSteps(MaxPricingComputerLiteracy);
+            return (int)Math.Max(0, (long)sellModifier * (100 - steps) / (100 + steps));
+        }
+
         /// <summary>What the machine pays the shopper for one offered item.</summary>
         public static int SellPrice(int itemValue, int buyModifier, int skillSteps)
             => Math.Max(0, (int)Math.Floor(itemValue * (double)buyModifier * (100 + skillSteps) / 10000.0d));

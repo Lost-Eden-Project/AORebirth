@@ -368,15 +368,6 @@
       },
       "additionalProperties": false
     },
-    "shops": {
-      "type": "object",
-      "properties": {
-        "preferDatabaseStock": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false
-    },
     "playerShops": {
       "type": "object",
       "properties": {

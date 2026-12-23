@@ -11,7 +11,6 @@ using System.Threading;
 
 using AORebirth.Core.GameData;
 using AORebirth.Database.Domain.Dungeons;
-using AORebirth.Interfaces.Persistence.Shops;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages;
@@ -716,7 +715,7 @@ public sealed class StaticDungeonTests
             manager = new PlayfieldManager(logger, new MessageRouter([], logger), new PlayerHydrator(builder, data), data, builder, minter,
                 new StubInventoryRepository(), ids, new InventoryMoveService(logger, flush, actions), flush,
                 new TradeService(logger, data, templates, minter, ids, flush, persistence), Blank<CharacterSnapshotService>(),
-                new PlayfieldMetricsRegistry(), new TeamService(), templates, new Shops(), staticDungeons: service);
+                new PlayfieldMetricsRegistry(), new TeamService(), templates, staticDungeons: service);
             Manager = manager;
             Service = service;
         }
@@ -781,11 +780,6 @@ public sealed class StaticDungeonTests
             => throw new AssertFailedException("Static dungeons write no character rows.");
         public void Persist(InventoryMutationBatch batch) => throw new AssertFailedException("Static dungeons write no inventory rows.");
         public void Persist(TradePersistenceBatch batch) => throw new AssertFailedException("Static dungeons trade nothing.");
-    }
-
-    sealed class Shops : IShopDao
-    {
-        public IList<ShopVendorData> ListForPlayfield(int playfieldId) => [];
     }
 
     static Player CreatePlayer(int instance, string firstName)

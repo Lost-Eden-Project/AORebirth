@@ -419,8 +419,8 @@ namespace ZoneEngine_New.Core.Modules
         };
 
         /// <summary>
-        /// A shop as a source: the NPC that runs it, or the vending terminal itself; with the terminal's item template id
-        /// and its vendor id.
+        /// A shop as a source: the NPC that runs it, or the vending terminal itself; with the terminal's item template
+        /// id.
         /// </summary>
         public static StatChangeSource ShopSource(VendingMachine machine)
         {
@@ -429,10 +429,9 @@ namespace ZoneEngine_New.Core.Modules
                 : new StatChangeSource
                 {
                     Entity = Entity(machine.Identity),
-                    Hash = machine.DatabaseVendorTemplateHash,
                     Name = machine.RuntimeName ?? machine.Template.Name ?? string.Empty
                 };
-            return vendor with { TemplateId = machine.ItemTemplateLowId, DetailId = machine.DatabaseVendorId };
+            return vendor with { TemplateId = machine.ItemTemplateLowId };
         }
 
         // ---- 1.16: GM commands ----

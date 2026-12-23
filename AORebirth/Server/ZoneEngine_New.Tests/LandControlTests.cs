@@ -1780,7 +1780,6 @@ public sealed partial class CityPlotTests
                 Set(_world, "_inventoryFlush", _flush);
                 Set(_world, "_trades", trades);
                 Set(_world, "_characterSnapshot", Blank<CharacterSnapshotService>());
-                Set(_world, "_shopDao", Fake<AORebirth.Interfaces.Persistence.Shops.IShopDao>());
                 var build = (IServiceCollection)typeof(ZoneEngine_New.Core.Playfield.Playfield)
                     .GetMethod("BuildServices", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .Invoke(_world, null)!;

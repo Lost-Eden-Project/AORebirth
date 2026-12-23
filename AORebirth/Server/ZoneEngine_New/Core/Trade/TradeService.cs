@@ -128,27 +128,22 @@ namespace ZoneEngine_New.Core.Trade
             }
 
             int templateId = machine.Template.Id;
-            if (!string.IsNullOrEmpty(machine.Stock.ConfigurationUnavailableReason))
+            if (!machine.HasPrices)
             {
-                Tell(player, "This shop has unresolved stock data.");
-                _logger.Warn(string.Format(CultureInfo.InvariantCulture,
-                    "Vending machine {0} stock unavailable: {1}",
-                    machine.ShopIdentity.Instance,
-                    machine.Stock.ConfigurationUnavailableReason));
+                Tell(player, "This shop is closed.");
                 return false;
             }
+
             if (machine.Stock.IsConfiguredSnapshot)
             {
                 // Configured stock belongs only to its exact live accepted vendor, never to
                 // a matching template, nearby actor, or stale replacement identity.
                 if (!IsCurrentAcceptedShop(player, machine))
                     return false;
-                machine.Stock.EnsureConfiguredFresh(Random.Shared);
             }
             else if (machine.Template.ShopInventory.Count > 0)
             {
-                // The shop's own stock list (items.dat ShopInventory): the primary source. A database vendor row
-                // overrides it only while Gameplay.json shops.preferDatabaseStock holds (NpcContentActivationService).
+                // The shop's own stock list (items.dat ShopInventory): the primary source.
                 machine.Stock.EnsureFreshFromShopInventory(machine.Template.ShopInventory, _minter, Random.Shared, HasTemplate);
             }
             else
@@ -1244,7 +1239,7 @@ namespace ZoneEngine_New.Core.Trade
             }
 
             TradeOffer offer = session.InitiatorOffer;
-            int skillSteps = TradeRules.PricingSkillSteps(player, machine.PricingSkill);
+            int skillSteps = TradeRules.PricingSkillSteps(player);
 
             // Purchases are paid in the shop's currency (a VP shop: Victory Points); what the shop buys from the player
             // is paid in credits either way. The pricing skill (Computer Literacy) only discounts credit prices.

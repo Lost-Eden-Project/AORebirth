@@ -8,7 +8,6 @@ using System.Text.Json;
 
 using AORebirth.Core.GameData;
 
-using AORebirth.Interfaces.Persistence.Shops;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages.N3Messages;
@@ -45,9 +44,9 @@ public abstract class AcgDungeonPlayfield : Playfield
         IZoneLogger logger, IMessageRouter router, PlayfieldManager manager, PlayerHydrator hydrator, IGameData data,
         IItemBuilder items, HashItemMinter hashItems, IInventoryRepository inventory, IItemInstanceIdAllocator ids,
         InventoryMoveService moves, InventoryFlushService flush, TradeService trades, CharacterSnapshotService snapshot,
-        IPlayfieldMetricsRegistry metrics, IShopDao shopDao)
+        IPlayfieldMetricsRegistry metrics)
         : base(new Identity { Type = IdentityType.Playfield, Instance = playfieldId }, logger, router,
-            manager, hydrator, data, items, hashItems, inventory, ids, moves, flush, trades, snapshot, metrics, shopDao)
+            manager, hydrator, data, items, hashItems, inventory, ids, moves, flush, trades, snapshot, metrics)
     {
         Layout = layout ?? throw new ArgumentNullException(nameof(layout));
         Entrance = entrance ?? throw new ArgumentNullException(nameof(entrance));

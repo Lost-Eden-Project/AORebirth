@@ -50,7 +50,8 @@ public static class SchemaContract
         "20261215_player_market_rent.sql",
         "20261215_mail.sql",
         "20261218_player_shop_sales.sql",
-        "20261218_player_shops_account.sql"
+        "20261218_player_shops_account.sql",
+        "20261223_clear_sql_shop_inventories.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.

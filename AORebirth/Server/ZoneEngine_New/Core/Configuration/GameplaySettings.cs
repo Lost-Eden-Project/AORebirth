@@ -101,9 +101,6 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>How often NPCs cast their uploaded nanos, and what they cast in a fight.</summary>
         public GameplayNpcNanos NpcNanos { get; init; } = new();
 
-        /// <summary>Where a shop's stock list comes from.</summary>
-        public GameplayShops Shops { get; init; } = new();
-
         /// <summary>Player shops: the "Shop for Rent" terminals a player rents and stocks.</summary>
         public GameplayPlayerShops PlayerShops { get; init; } = new();
 
@@ -1372,16 +1369,6 @@ namespace ZoneEngine_New.Core.Configuration
         /// for a chest, how close when a teammate opens it.
         /// </summary>
         public float NeedGreedRange { get; init; } = 100f;
-    }
-
-    public sealed class GameplayShops
-    {
-        /// <summary>
-        /// A static vending machine with a database vendor row (IShopDao) takes that row's stock instead of its own
-        /// record's list (items.dat ShopInventory). On while the database vendors are the vetted set; off makes every
-        /// shop's own list the source and the database rows are ignored.
-        /// </summary>
-        public bool PreferDatabaseStock { get; init; } = true;
     }
 
     /// <summary>The playerShops section of Gameplay.json.</summary>

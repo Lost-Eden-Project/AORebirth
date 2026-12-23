@@ -31,7 +31,6 @@ namespace ZoneEngine_New.Core.Playfield
     using ZoneEngine_New.Core.Playfield.Locality;
     using ZoneEngine_New.Core.Trade;
     using ZoneEngine_New.Core.WorldSimulation;
-    using AORebirth.Interfaces.Persistence.Shops;
 
     /// <summary>
     /// Playfield instance: GameData metadata, child DI (DynelRegistry, SpawnService), heartbeat.
@@ -52,7 +51,6 @@ namespace ZoneEngine_New.Core.Playfield
         private readonly TradeService _trades;
         private readonly CharacterSnapshotService _characterSnapshot;
         private readonly PlayfieldMetrics _metrics;
-        private readonly IShopDao _shopDao;
         private ServiceProvider _serviceProvider;
         private readonly DynelRegistry _dynelRegistry;
 
@@ -99,7 +97,6 @@ namespace ZoneEngine_New.Core.Playfield
             TradeService trades,
             CharacterSnapshotService characterSnapshot,
             IPlayfieldMetricsRegistry metricsRegistry,
-            IShopDao shopDao,
             int resourcePlayfieldId = 0,
             int proxySourceDoorInstance = 0)
         {
@@ -122,7 +119,6 @@ namespace ZoneEngine_New.Core.Playfield
             ArgumentNullException.ThrowIfNull(trades);
             ArgumentNullException.ThrowIfNull(characterSnapshot);
             ArgumentNullException.ThrowIfNull(metricsRegistry);
-            ArgumentNullException.ThrowIfNull(shopDao);
 
             Identity = playfieldIdentity;
             _logger = playfieldLogger;
@@ -138,7 +134,6 @@ namespace ZoneEngine_New.Core.Playfield
             _inventoryFlush = inventoryFlush;
             _trades = trades;
             _characterSnapshot = characterSnapshot;
-            _shopDao = shopDao;
             _metrics = metricsRegistry.GetOrCreate(playfieldIdentity.Instance);
             int id = playfieldIdentity.Instance;
             // Data comes from the resource playfield: for a proxy instance that is the interior it copies.
@@ -1096,7 +1091,6 @@ namespace ZoneEngine_New.Core.Playfield
             services.AddSingleton<AreaTriggerService>();
             services.AddSingleton<ZoneEngine_New.Core.Ai.ReachMaps>();
             services.AddSingleton(provider => new Pets.PetService(this, _gameData, _logger));
-            services.AddSingleton(_shopDao);
             services.AddSingleton<NpcContentActivationService>();
             services.AddSingleton<HashSpawnSystem>();
             services.AddSingleton<ItemUseService>();

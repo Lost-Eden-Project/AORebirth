@@ -11,7 +11,6 @@ using AORebirth.Core.GameData;
 using AORebirth.Database.Domain.Quests;
 using AORebirth.Enums;
 using AORebirth.Interfaces.Persistence.Missions;
-using AORebirth.Interfaces.Persistence.Shops;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SmokeLounge.AOtomation.Messaging.GameData;
 using SmokeLounge.AOtomation.Messaging.Messages;
@@ -800,7 +799,7 @@ public sealed class QuestDungeonDestinationTests
                 RuntimeData.Value, _items, minter, inventory ?? new StubInventoryRepository(), _ids,
                 new InventoryMoveService(_logger, _flush, _actions), _flush,
                 new TradeService(_logger, RuntimeData.Value, _templates, minter, _ids, _flush, Persistence),
-                Blank<CharacterSnapshotService>(), new PlayfieldMetricsRegistry(), new TeamService(), _templates, new Shops(), _quests);
+                Blank<CharacterSnapshotService>(), new PlayfieldMetricsRegistry(), new TeamService(), _templates, _quests);
             SetExteriorIdentity(Entrance.PlayfieldId);
             Player.Playfield = _exterior;
             Player.Position = new Vector3(Entrance.LocalX, Entrance.LocalY, Entrance.LocalZ);
@@ -958,11 +957,6 @@ public sealed class QuestDungeonDestinationTests
             BeforeMutation(batch);
         }
         public void Persist(TradePersistenceBatch batch) => throw new AssertFailedException("Unexpected trade commit.");
-    }
-
-    sealed class Shops : IShopDao
-    {
-        public IList<ShopVendorData> ListForPlayfield(int playfieldId) => [];
     }
 
     internal sealed class QuestStore : ICharacterQuestStore

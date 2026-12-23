@@ -9,7 +9,6 @@ using System.Text.Json;
 
 using AORebirth.Core.GameData;
 
-using AORebirth.Interfaces.Persistence.Shops;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages.N3Messages;
@@ -54,11 +53,11 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         string? targetHash, int quality, IZoneLogger logger, IMessageRouter router, PlayfieldManager manager, PlayerHydrator hydrator, IGameData data,
         IItemBuilder items, HashItemMinter hashItems, IInventoryRepository inventory, IItemInstanceIdAllocator ids,
         InventoryMoveService moves, InventoryFlushService flush, TradeService trades, CharacterSnapshotService snapshot,
-        IPlayfieldMetricsRegistry metrics, IShopDao shopDao, MissionItemObjectiveBinding? objectiveItem = null,
+        IPlayfieldMetricsRegistry metrics, MissionItemObjectiveBinding? objectiveItem = null,
         Func<Player, MissionObjectiveItem, bool>? collectObjective = null, MissionNpcObjectiveBinding? npcObjective = null,
         DungeonKills? kills = null, bool spawnNpcObjective = true, MissionChestPopulation? chestPopulation = null)
         : base(playfieldId, layout, entrance, quality, logger, router,
-            manager, hydrator, data, items, hashItems, inventory, ids, moves, flush, trades, snapshot, metrics, shopDao)
+            manager, hydrator, data, items, hashItems, inventory, ids, moves, flush, trades, snapshot, metrics)
     {
         QuestId = questId ?? throw new ArgumentNullException(nameof(questId));
         TargetHash = string.IsNullOrWhiteSpace(targetHash) ? null : targetHash;

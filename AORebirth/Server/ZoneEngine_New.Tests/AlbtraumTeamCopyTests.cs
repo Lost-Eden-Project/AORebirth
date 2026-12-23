@@ -203,7 +203,7 @@ public sealed class AlbtraumTeamCopyTests
         SetField(playfield, "<Geometry>k__BackingField", new PlayfieldGeometryData());
         SetField(playfield, "_playfieldManager", manager);
         foreach (string name in new[] { "_logger", "_playerHydrator", "_gameData", "_items", "_hashItems", "_inventoryRepository",
-                     "_instanceIds", "_inventoryFlush", "_trades", "_characterSnapshot", "_shopDao" })
+                     "_instanceIds", "_inventoryFlush", "_trades", "_characterSnapshot" })
             SetField(playfield, name, StandIn(typeof(Playfield).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType));
         var moves = (InventoryMoveService)RuntimeHelpers.GetUninitializedObject(typeof(InventoryMoveService));
         SetField(moves, "_actions", RuntimeHelpers.GetUninitializedObject(typeof(InventoryActionService)));

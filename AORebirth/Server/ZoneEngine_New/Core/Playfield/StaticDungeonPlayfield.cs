@@ -7,7 +7,6 @@ using System.Linq;
 
 using AORebirth.Core.GameData;
 using AORebirth.Enums;
-using AORebirth.Interfaces.Persistence.Shops;
 
 using LostEden.Protocol.GameData;
 
@@ -52,9 +51,9 @@ public sealed class StaticDungeonPlayfield : AcgDungeonPlayfield
     public StaticDungeonPlayfield(int playfieldId, StaticDungeonBlueprint blueprint, int chestSeed, IZoneLogger logger, IMessageRouter router,
         PlayfieldManager manager, PlayerHydrator hydrator, IGameData data, IItemBuilder items, HashItemMinter hashItems,
         IInventoryRepository inventory, IItemInstanceIdAllocator ids, InventoryMoveService moves, InventoryFlushService flush,
-        TradeService trades, CharacterSnapshotService snapshot, IPlayfieldMetricsRegistry metrics, IShopDao shopDao)
+        TradeService trades, CharacterSnapshotService snapshot, IPlayfieldMetricsRegistry metrics)
         : base(playfieldId, (blueprint ?? throw new ArgumentNullException(nameof(blueprint))).Layout, blueprint.Entrance, blueprint.Quality,
-            logger, router, manager, hydrator, data, items, hashItems, inventory, ids, moves, flush, trades, snapshot, metrics, shopDao)
+            logger, router, manager, hydrator, data, items, hashItems, inventory, ids, moves, flush, trades, snapshot, metrics)
     {
         Blueprint = blueprint;
         _chestSeed = chestSeed;

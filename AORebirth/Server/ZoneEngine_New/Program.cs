@@ -297,9 +297,6 @@ namespace ZoneEngine_New
             services.AddSingleton<AORebirth.Interfaces.Persistence.Characters.ICharacterDao>(_ =>
                 new AORebirth.Database.Domain.Characters.MySqlCharacterDao(() =>
                     new MySqlConnection(MySqlConnectionSettings.GetRequiredConnectionString())));
-            services.AddSingleton<AORebirth.Interfaces.Persistence.Shops.IShopDao>(_ =>
-                new AORebirth.Database.Domain.Shops.MySqlShopDao(() =>
-                    new MySqlConnection(MySqlConnectionSettings.GetRequiredConnectionString())));
             services.AddSingleton<ICharacterRepository, MySqlCharacterRepository>();
             services.AddSingleton<IStatRepository, MySqlStatRepository>();
             services.AddSingleton<MySqlInventoryRepository>();
@@ -538,7 +535,6 @@ namespace ZoneEngine_New
             services.AddSingleton<IGmCommand, DespawnCommand>();
             services.AddSingleton<IGmCommand, PlayfieldCommand>();
             services.AddSingleton<IGmCommand, StaticDungeonCommand>();
-            services.AddSingleton<IGmCommand, ClearShopStockCommand>(); // TEMP: remove once shops are fixed.
             services.AddSingleton<IGmCommand, VisibilityCommand>();
             services.AddSingleton<IGmCommand, ModuleCommand>();
             services.AddSingleton<ZoneEngine_New.Core.Lifecycle.IEngineShutdown, ProgramShutdown>();

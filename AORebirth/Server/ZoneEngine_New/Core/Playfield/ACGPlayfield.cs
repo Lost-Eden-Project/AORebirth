@@ -4,7 +4,6 @@ namespace ZoneEngine_New.Core.Playfield
     using System.Diagnostics;
     using System.Globalization;
 
-    using AORebirth.Interfaces.Persistence.Shops;
 
     using LostEden.Protocol.GameData;
 
@@ -42,7 +41,6 @@ namespace ZoneEngine_New.Core.Playfield
             TradeService trades,
             CharacterSnapshotService characterSnapshot,
             IPlayfieldMetricsRegistry metricsRegistry,
-            IShopDao shopDao,
             int resourcePlayfieldId = 0,
             int proxySourceDoorInstance = 0)
             : base(
@@ -61,7 +59,6 @@ namespace ZoneEngine_New.Core.Playfield
                 trades,
                 characterSnapshot,
                 metricsRegistry,
-                shopDao,
                 resourcePlayfieldId,
                 proxySourceDoorInstance)
         {

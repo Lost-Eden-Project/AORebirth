@@ -1,6 +1,5 @@
 namespace Dojo;
 
-using AORebirth.Interfaces.Persistence.Shops;
 
 using LostEden.Protocol.Messages;
 
@@ -74,11 +73,6 @@ sealed class NoPersistence : ICharacterCoalesceCommit, IInventoryMutationPersist
         IReadOnlyList<int> uploadedNanoIds, IReadOnlyList<ActiveNanoRecord>? activeNanos, IReadOnlyList<SkillLockRecord>? skillLocks) { }
     public void Persist(InventoryMutationBatch batch) { }
     public void Persist(TradePersistenceBatch batch) { }
-}
-
-sealed class NoShops : IShopDao
-{
-    public IList<ShopVendorData> ListForPlayfield(int playfieldId) => [];
 }
 
 /// <summary>No character carries stored items in the dojo.</summary>

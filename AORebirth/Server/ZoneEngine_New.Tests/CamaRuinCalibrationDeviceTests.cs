@@ -14,7 +14,6 @@ using AORebirth.Database.Domain.Dungeons;
 using AORebirth.Database.Domain.Quests;
 using AORebirth.Enums;
 using AORebirth.Interfaces.Persistence.Missions;
-using AORebirth.Interfaces.Persistence.Shops;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages;
@@ -423,7 +422,7 @@ public sealed class CamaRuinCalibrationDeviceTests
             manager = new PlayfieldManager(logger, new MessageRouter([], logger), new PlayerHydrator(builder, data), data, builder, minter,
                 new StubInventoryRepository(), ids, new InventoryMoveService(logger, flush, actions), flush,
                 new TradeService(logger, data, templates, minter, ids, flush, persistence), Blank<CharacterSnapshotService>(),
-                new PlayfieldMetricsRegistry(), new TeamService(), templates, new Shops(), quests: _quests, staticDungeons: service);
+                new PlayfieldMetricsRegistry(), new TeamService(), templates, quests: _quests, staticDungeons: service);
             Manager = manager;
             Service = service;
 
@@ -496,11 +495,6 @@ public sealed class CamaRuinCalibrationDeviceTests
             lock (_rows)
                 _rows.Remove(playfieldId);
         }
-    }
-
-    sealed class Shops : IShopDao
-    {
-        public IList<ShopVendorData> ListForPlayfield(int playfieldId) => [];
     }
 
     /// <summary>Every call throws: entering and building a ruin reaches no item rows.</summary>

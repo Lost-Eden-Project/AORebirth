@@ -26,7 +26,6 @@ namespace ZoneEngine_New.Core.Playfield
     using ZoneEngine_New.Core.WorldSimulation;
     using AORebirth.Core.GameData;
     using AORebirth.Interfaces.Persistence.Missions;
-    using AORebirth.Interfaces.Persistence.Shops;
 
     public sealed class PlayfieldManager : IDisposable
     {
@@ -63,7 +62,6 @@ namespace ZoneEngine_New.Core.Playfield
         private readonly TradeService _trades;
         private readonly CharacterSnapshotService _characterSnapshot;
         private readonly IPlayfieldMetricsRegistry _metricsRegistry;
-        private readonly IShopDao _shopDao;
         private readonly ZoneEngine_New.Core.World.CrossInstanceTransfer? _crossInstance;
         private bool _disposed;
 
@@ -83,7 +81,6 @@ namespace ZoneEngine_New.Core.Playfield
             IPlayfieldMetricsRegistry metricsRegistry,
             TeamService teams,
             IItemTemplateCatalog itemTemplates,
-            IShopDao shopDao,
             Quests.QuestService? quests = null,
             ZoneEngine_New.Core.Quests.Dungeons.QuestDungeonService? questDungeons = null,
             ZoneEngine_New.Core.Knubot.KnubotService? knubot = null,
@@ -132,7 +129,6 @@ namespace ZoneEngine_New.Core.Playfield
             ArgumentNullException.ThrowIfNull(trades);
             ArgumentNullException.ThrowIfNull(characterSnapshot);
             ArgumentNullException.ThrowIfNull(metricsRegistry);
-            ArgumentNullException.ThrowIfNull(shopDao);
 
             _logger = logger;
             _router = router;
@@ -147,7 +143,6 @@ namespace ZoneEngine_New.Core.Playfield
             _trades = trades;
             _characterSnapshot = characterSnapshot;
             _metricsRegistry = metricsRegistry;
-            _shopDao = shopDao;
             Teams = teams ?? throw new ArgumentNullException(nameof(teams));
             ItemTemplates = itemTemplates ?? throw new ArgumentNullException(nameof(itemTemplates));
             DungeonNavMeshes = new ZoneEngine_New.Core.Quests.Dungeons.DungeonNavMeshCache(gameData.RootPath, logger);
@@ -576,7 +571,6 @@ namespace ZoneEngine_New.Core.Playfield
                     _trades,
                     _characterSnapshot,
                     _metricsRegistry,
-                    _shopDao,
                     resourceId,
                     sourceDoor);
             }
@@ -598,7 +592,6 @@ namespace ZoneEngine_New.Core.Playfield
                     _trades,
                     _characterSnapshot,
                     _metricsRegistry,
-                    _shopDao,
                     resourceId,
                     sourceDoor);
             }
@@ -1229,7 +1222,7 @@ namespace ZoneEngine_New.Core.Playfield
             RequireHostedHere(playfieldId);
             QuestDungeonPlayfield created = new(playfieldId, questId, layout, entrance, targetHash, quality, _logger.CreateForPlayfield(playfieldId),
                 _router, this, _playerHydrator, _gameData, _items, _hashItems, _inventoryRepository, _instanceIds,
-                _inventoryMoves, _inventoryFlush, _trades, _characterSnapshot, _metricsRegistry, _shopDao, objectiveItem, collectObjective, npcObjective,
+                _inventoryMoves, _inventoryFlush, _trades, _characterSnapshot, _metricsRegistry, objectiveItem, collectObjective, npcObjective,
                 kills, spawnNpcObjective, chestPopulation)
             {
                 ScriptTimePercent = scriptTimePercent
@@ -1290,7 +1283,7 @@ namespace ZoneEngine_New.Core.Playfield
             RequireHostedHere(playfieldId);
             StaticDungeonPlayfield created = new(playfieldId, blueprint, chestSeed, _logger.CreateForPlayfield(playfieldId),
                 _router, this, _playerHydrator, _gameData, _items, _hashItems, _inventoryRepository, _instanceIds,
-                _inventoryMoves, _inventoryFlush, _trades, _characterSnapshot, _metricsRegistry, _shopDao)
+                _inventoryMoves, _inventoryFlush, _trades, _characterSnapshot, _metricsRegistry)
             {
                 Released = released
             };

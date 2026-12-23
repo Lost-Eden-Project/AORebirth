@@ -13,13 +13,12 @@ using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
-using ZoneEngine_New.Core.Mobs;
 using ZoneEngine_New.Core.Trade;
 
 /// <summary>
 /// Bug #644: a Trader selling to the Clan Specialist Commerce shop got the same price as at any other shop. The shop's
-/// own record buys at 7 where an ordinary Clan shop buys at 4; binding its database vendor row (0.05 / 1.00 on every
-/// row) overwrote both modifiers. Driven with the real shop records and the binding's own modifier step.
+/// own record buys at 7 where an ordinary Clan shop buys at 4; database vendor rows (0.05 / 1.00 on every row,
+/// since removed) overwrote both modifiers. Driven with the real shop records.
 /// </summary>
 [TestClass]
 public sealed class ShopOwnPriceModifierTests
@@ -27,12 +26,8 @@ public sealed class ShopOwnPriceModifierTests
     const int ClanSpecialistCommerce = 99538;
     const int ClanAdvancedCars = 99541;
 
-    /// <summary>What every database vendor row carries.</summary>
-    const float RowBuy = 0.05f;
-    const float RowSell = 1.00f;
-
     [TestMethod]
-    public void TheTraderShopKeepsItsOwnBetterBuyPriceWhenItsDatabaseRowIsBound()
+    public void TheTraderShopKeepsItsOwnBetterBuyPrice()
     {
         VendingMachine trader = Bind(ClanSpecialistCommerce);
         VendingMachine ordinary = Bind(ClanAdvancedCars);
@@ -66,19 +61,6 @@ public sealed class ShopOwnPriceModifierTests
         }
     }
 
-    [TestMethod]
-    public void ARowModifierStandsInForAShopWhoseRecordNamesNone()
-    {
-        var machine = new VendingMachine(new Identity { Type = IdentityType.VendingMachine, Instance = 9 },
-            new ItemTemplate { Id = 1, Quality = 1 });
-
-        NpcContentActivationService.ApplyVendorModifier(machine, CharacterStat.BuyModifier, RowBuy);
-        NpcContentActivationService.ApplyVendorModifier(machine, CharacterStat.SellModifier, RowSell);
-
-        Assert.AreEqual(5, machine.BuyModifier);
-        Assert.AreEqual(100, machine.SellModifier);
-    }
-
     static VendingMachine Bind(int templateId)
     {
         var catalog = new ItemTemplateCatalog(new GameDataStore(new Logger()), new Logger());
@@ -86,8 +68,6 @@ public sealed class ShopOwnPriceModifierTests
             Assert.Inconclusive("The runtime items.dat lacks shop " + templateId + ".");
 
         var machine = new VendingMachine(new Identity { Type = IdentityType.VendingMachine, Instance = templateId }, template);
-        NpcContentActivationService.ApplyVendorModifier(machine, CharacterStat.BuyModifier, RowBuy);
-        NpcContentActivationService.ApplyVendorModifier(machine, CharacterStat.SellModifier, RowSell);
         return machine;
     }
 
