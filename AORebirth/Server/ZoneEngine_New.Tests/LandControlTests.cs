@@ -300,6 +300,54 @@ public sealed partial class CityPlotTests
     }
 
     [TestMethod]
+    public void AFourthConductorOfAnyKindIsRefusedWhereThreeOverlapAndKeepsItsItem()
+    {
+        // Bug #1225: retail lets three towers of one type overlap ("overlaps with 3 other effects"), whatever their names;
+        // conductors of five different kinds stood in one cluster.
+        const int Conductor = 203018;
+        using var rig = new LandRig();
+        rig.Templates.Known[Conductor] = new ItemTemplate
+        {
+            Id = Conductor, Name = "Guardian Conductor of Transfer", Stats = { [CharacterStat.NpcHash] = 1196770127 },
+        };
+        DateTime planted = DateTime.UtcNow.AddDays(-1);
+        LandControlTower Standing(long id, int type, int item, float x, bool pending = false)
+            => new(id, type, item, item, 150, x, 10, 100, LcLeaderId, pending, planted);
+        LandControlTower controller = new(100, TowerTypes.Controller, ControllerItem, ControllerItem, 150, 100, 10, 100, LcLeaderId, false, planted);
+        rig.Store.Put(Planted(LcSite, 150, planted,
+        [
+            controller,
+            Standing(101, TowerTypes.Conductor, 999001, 120),
+            Standing(102, TowerTypes.Conductor, 999002, 140),
+            Standing(103, TowerTypes.Conductor, 999003, 160, pending: true),
+        ], version: 50));
+        rig.LandControl.SyncNow();
+        rig.Settle();
+
+        Item conductor = rig.GiveTower(rig.Member, Conductor, TowerTypes.Conductor, 150);
+        rig.Member.Position = new Vector3(180, 10, 100);
+        rig.OnTick(() => Assert.IsFalse(rig.LandControl.Plant(rig.Member, conductor, rig.SlotOf(rig.Member, conductor)),
+            "three conductors overlap here already, one still being planted"));
+        rig.Settle();
+        Assert.AreEqual(4, rig.Store.Load(LcPlayfield, LcSite).Towers.Count, "nothing was planted");
+        Assert.AreEqual(0, rig.Persistence.Retired(conductor.InstanceId), "and the item is kept");
+        Assert.IsTrue(rig.Member.Inventory.Inventory.Content.Values.Contains(conductor));
+
+        // Another type counts on its own: a turret goes up in the same spot.
+        Item turret = rig.GiveTower(rig.Member, TurretItem, TowerTypes.Turret, 150);
+        rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, turret, rig.SlotOf(rig.Member, turret))));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Persistence.Retired(turret.InstanceId));
+
+        // Out of reach of one of the three (80 m, two 40 m effects), the conductor goes up.
+        rig.Member.Position = new Vector3(201, 10, 100);
+        rig.OnTick(() => Assert.IsTrue(rig.LandControl.Plant(rig.Member, conductor, rig.SlotOf(rig.Member, conductor))));
+        rig.Settle();
+        Assert.AreEqual(1, rig.Persistence.Retired(conductor.InstanceId), "taken once");
+        Assert.AreEqual(6, rig.Store.Load(LcPlayfield, LcSite).Towers.Count);
+    }
+
+    [TestMethod]
     public void LosingTheControllerTakesEveryTowerAndTimesTheLoserOut()
     {
         using var rig = new LandRig();

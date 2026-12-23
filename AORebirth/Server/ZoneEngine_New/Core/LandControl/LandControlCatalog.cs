@@ -158,7 +158,7 @@ namespace ZoneEngine_New.Core.LandControl
         /// <summary>Radius of a tower's vicinity effect (the client's nearest-tower query uses 40 m).</summary>
         public float VicinityRadius { get; init; } = 40f;
 
-        /// <summary>Most same-kind towers whose vicinity may overlap a new one's (retail text: "overlaps with 3 other effects").</summary>
+        /// <summary>Most towers of one type (all conductors together) whose vicinity may overlap a new one's (retail text: "overlaps with 3 other effects").</summary>
         public int MaxOverlappingEffects { get; init; } = 3;
 
         /// <summary>How far from the site's controller a tower may be built.</summary>

@@ -1,0 +1,1 @@
+- Fixed: Guardian conductors of different kinds now count together toward the limit on overlapping towers, so a fourth conductor can no longer be planted where three already overlap. The same goes for turrets. Towers already standing are not affected.

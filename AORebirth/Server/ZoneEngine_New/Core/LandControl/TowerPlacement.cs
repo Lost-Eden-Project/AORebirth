@@ -104,7 +104,7 @@ namespace ZoneEngine_New.Core.LandControl
         /// <param name="site">The site as cached or as locked.</param>
         /// <param name="organizationSites">The planter's organization's other sites (for the controller limits).</param>
         /// <param name="planterTowers">Every tower the planter owns on any site.</param>
-        /// <param name="familyOf">The family (item name) of a tower item, for the "unique to me" and overlap rules.</param>
+        /// <param name="familyOf">The family (item name) of a tower item, for the "unique to me" rule.</param>
         public static TowerBuildRefusal Check(
             TowerPlacementRequest request,
             LandControlSite definition,
@@ -170,8 +170,8 @@ namespace ZoneEngine_New.Core.LandControl
                 refusals |= TowerBuildRefusal.BadPosition;
             if (site.Towers.Any(t => t.DistanceXZ(request.X, request.Z) < rules.MinTowerDistance))
                 refusals |= TowerBuildRefusal.TooClose;
-            int overlapping = site.Towers.Count(t => !t.IsController
-                && string.Equals(familyOf(t.ItemLowId), request.Family, StringComparison.Ordinal)
+            // Retail counts the tower type, not the item: three conductors overlap whatever skill each gives (bug #1225).
+            int overlapping = site.Towers.Count(t => t.TowerType == request.TowerType
                 && t.DistanceXZ(request.X, request.Z) < 2 * rules.VicinityRadius);
             if (overlapping >= rules.MaxOverlappingEffects)
                 refusals |= TowerBuildRefusal.TooManyEffects;
