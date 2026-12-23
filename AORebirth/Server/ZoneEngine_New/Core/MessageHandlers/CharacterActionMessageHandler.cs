@@ -302,11 +302,14 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     break;
 
                 case CharacterActionType.TradeskillBuildPressed:
-                    _tradeskills?.BuildPressed(player, message.Target.Instance);
+                    if (!player.IsFeared)
+                        _tradeskills?.BuildPressed(player, message.Target.Instance);
                     break;
 
                 case CharacterActionType.UseItemOnItem:
                 {
+                    if (player.IsFeared)
+                        break;
                     // An inventory item dropped on another (CellAO's handler): Target = the dragged item,
                     // Parameter1/Parameter2 = the container type and slot it was dropped on.
                     var droppedOn = new Identity { Type = (IdentityType)message.Parameter1, Instance = message.Parameter2 };
@@ -336,7 +339,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 case CharacterActionType.Reload:
                     // Reload button / hotkey (Gamecode.dll special action 0x6E → 100697c0): names no ammo or weapon, so
                     // every worn gun tops up from the first stack of its ammo.
-                    WeaponAmmo.ReloadAll(player);
+                    if (!player.IsFeared)
+                        WeaponAmmo.ReloadAll(player);
                     break;
 
                 case CharacterActionType.UsePerk:

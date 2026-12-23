@@ -1516,6 +1516,8 @@ namespace ZoneEngine_New.Core.Entities
                 return RefusePerkAction(hash, ActionRefusal.State, "dead or not in play");
             if (IsMindControlled)
                 return RefusePerkAction(hash, ActionRefusal.State, "mind controlled");
+            if (IsFeared)
+                return RefusePerkAction(hash, ActionRefusal.State, "feared");
 
             int index = Array.FindIndex(_perkActions, action => action.Hash == hash);
             if (index < 0)

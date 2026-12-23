@@ -535,6 +535,7 @@ namespace ZoneEngine_New.Core.Entities
                 Scripts.Tick(Environment.TickCount64);
             }
 
+            TickFear();
             if (!IsDead)
                 Brain?.Tick(deltaTime);
 

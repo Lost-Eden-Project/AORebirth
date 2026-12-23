@@ -651,6 +651,8 @@ namespace ZoneEngine_New.Core.Inventory
                 return "session not InPlay";
             if (player.IsDead || player.IsPersistenceQuarantined)
                 return "player dead or quarantined";
+            if (player.IsFeared)
+                return "feared";
             if (!ReferenceEquals(player.Playfield, _playfield))
                 return "playfield changed";
             return null;

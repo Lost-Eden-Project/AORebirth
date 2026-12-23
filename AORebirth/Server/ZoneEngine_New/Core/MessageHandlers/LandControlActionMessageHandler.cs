@@ -24,7 +24,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
             ArgumentNullException.ThrowIfNull(message);
             ArgumentNullException.ThrowIfNull(session);
             if (session.State != SessionState.InPlay || session.Player is not Player player || !ReferenceEquals(player.Session, session)
-                || message.Identity != player.Identity || player.IsPersistenceQuarantined)
+                || message.Identity != player.Identity || player.IsPersistenceQuarantined || player.IsFeared)
                 return;
             landControl.HandleAction(player, message);
         }

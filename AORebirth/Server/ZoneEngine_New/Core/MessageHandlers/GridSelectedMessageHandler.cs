@@ -24,7 +24,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
             ArgumentNullException.ThrowIfNull(message);
             ArgumentNullException.ThrowIfNull(session);
             if (session.State != SessionState.InPlay || session.Player is not Player player || !ReferenceEquals(player.Session, session)
-                || message.Identity != player.Identity)
+                || message.Identity != player.Identity || player.IsFeared)
                 return;
             cities.SelectGridDestination(player, message);
         }

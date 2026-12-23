@@ -2514,6 +2514,7 @@ namespace ZoneEngine_New.Core.Entities
 
             int instance = Identity.Instance;
             TickStallWatch.Stage("char.motor", instance);
+            TickFear();
             Motor.Tick(deltaTime);
             TickStallWatch.Stage("char.combat", instance);
             Character? fightTarget = FightingTarget.Instance != 0 ? TryResolveFightingTarget() : null;
@@ -2753,7 +2754,7 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         void TickIdleRecharge(double deltaTime)
         {
-            if (IsCastingNano || IsStunned || IsPacified)
+            if (IsCastingNano || IsStunned || IsFeared || IsPacified)
                 return;
 
             foreach (CharacterWeapon weapon in Weapons.Values)
@@ -2772,9 +2773,9 @@ namespace ZoneEngine_New.Core.Entities
 
         void TickWeapons(double deltaTime)
         {
-            // A nano cast or a stun pauses both the swing and the recharge; they resume where they were. So does a calm
+            // A nano cast, a stun or fear pauses both the swing and the recharge; they resume where they were. So does a calm
             // that left the fighting target in place until the next think (a calm without NpcWipeHateList, bug #512).
-            if (IsCastingNano || IsStunned || IsPacified)
+            if (IsCastingNano || IsStunned || IsFeared || IsPacified)
                 return;
 
             // Full bars waiting on range or LOS still Tick so they swing the moment they can.
@@ -3720,8 +3721,24 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         public bool IsStunned { get; private set; }
 
+        /// <summary>
+        /// A running buff holds Fear (53121: Terrified 280868, the Alien Mine's Fear 287854): the character runs about at
+        /// random (<see cref="FearDriver"/>) and neither attacks, casts nor uses anything until it ends. Refreshed with
+        /// <see cref="IsStunned"/>.
+        /// </summary>
+        public bool IsFeared { get; private set; }
+
+        FearDriver? _fear;
+
+        /// <summary>An NPC's runs before its brain too: a fear just over must not wipe the path the brain then sets.</summary>
+        private protected void TickFear()
+        {
+            if (IsFeared || _fear is { Running: true })
+                (_fear ??= new FearDriver(this)).Tick(DateTime.UtcNow);
+        }
+
         /// <summary>A running Fear (53121) or Mind Control (53232) has taken the character's controls.</summary>
-        public bool IsAiControlled => HasBuffFunction(FunctionType.Fear) || HasBuffFunction(FunctionType.MindControl);
+        public bool IsAiControlled => IsFeared || IsMindControlled;
 
         /// <summary>
         /// A running buff holds Mind Control (53232: the Control Leech's Warped Mind 288048-288050): the character's fight
@@ -4187,10 +4204,16 @@ namespace ZoneEngine_New.Core.Entities
             SyncUsedNcu();
             bool wasStunned = IsStunned;
             IsStunned = HasBuffFunction(FunctionType.Stun);
-            // A stun landing ends a cast in flight there and then. Left to run out, the bar's InterruptNanoCasting came
+            // A stun or fear landing ends a cast in flight there and then. Left to run out, the bar's InterruptNanoCasting came
             // during the stun, and the client could stay in the cast animation after it.
-            if (IsStunned && !wasStunned)
+            bool wasFeared = IsFeared;
+            IsFeared = HasBuffFunction(FunctionType.Fear);
+            if ((IsStunned && !wasStunned) || (IsFeared && !wasFeared))
                 NanoRuntime.InterruptCast(this);
+            // EXPLOIT guard: a use still counting its delay is lost, item unspent. Its reach was checked where the character
+            // stood; left to run out after a short fear it would fire from wherever the fear carried it.
+            if (IsFeared && !wasFeared)
+                Playfield?.GetService<ItemUseService>()?.CancelPending(Identity.Instance);
             // Mind Control landing ends the fight there and then, as retail's StopFight does.
             bool wasMindControlled = IsMindControlled;
             IsMindControlled = HasBuffFunction(FunctionType.MindControl);
@@ -4357,6 +4380,7 @@ namespace ZoneEngine_New.Core.Entities
 
             CombatRestricted = HasCombatRestriction;
             IsStunned = HasBuffFunction(FunctionType.Stun);
+            IsFeared = HasBuffFunction(FunctionType.Fear);
             IsMindControlled = HasBuffFunction(FunctionType.MindControl);
             ActionRestrictionFlags = CombatRules.CollectActionRestrictions(_buffs, Stats);
 

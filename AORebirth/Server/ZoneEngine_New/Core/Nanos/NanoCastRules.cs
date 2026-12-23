@@ -25,6 +25,7 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary>The caster is stunned: no casting, at the start or when a running bar finishes.</summary>
         CasterStunned,
+        CasterFeared,
 
         /// <summary>A player's friendly nano at an NPC that is not the player's own pet (client 1004f9c4).</summary>
         FriendlyOnNpc,
@@ -75,6 +76,8 @@ namespace ZoneEngine_New.Core.Nanos
                 return NanoCastRefusal.CasterDead;
             if (attempt.CasterIsStunned)
                 return NanoCastRefusal.CasterStunned;
+            if (attempt.CasterIsFeared)
+                return NanoCastRefusal.CasterFeared;
             if (attempt.CasterIsCasting)
                 return NanoCastRefusal.AlreadyCasting;
             if (attempt.CasterIsRecharging)
@@ -100,6 +103,7 @@ namespace ZoneEngine_New.Core.Nanos
         {
             NanoCastRefusal.CasterDead => "You cannot cast nano programs while dead.",
             NanoCastRefusal.CasterStunned => "You cannot cast nano programs while stunned.",
+            NanoCastRefusal.CasterFeared => "You cannot cast nano programs while feared.",
             NanoCastRefusal.AlreadyCasting => "You are already casting a nano program.",
             NanoCastRefusal.Recharging => "Your nano programs are still recharging.",
             NanoCastRefusal.NotUploaded => "You do not have that nano program uploaded.",
@@ -120,6 +124,8 @@ namespace ZoneEngine_New.Core.Nanos
         public bool CasterIsDead { get; init; }
 
         public bool CasterIsStunned { get; init; }
+
+        public bool CasterIsFeared { get; init; }
 
         public bool CasterIsCasting { get; init; }
 

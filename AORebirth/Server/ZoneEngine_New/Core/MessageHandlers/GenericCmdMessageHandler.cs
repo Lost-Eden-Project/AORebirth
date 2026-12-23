@@ -114,6 +114,13 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     FormatTargets(message),
                     player.Identity.Instance));
 
+            // Before anything is used, dropped on something or opened: fear leaves the player nothing to do.
+            if (player.IsFeared)
+            {
+                Deny(session, message, player, "feared");
+                return;
+            }
+
             switch (message.Action)
             {
                 case GenericCmdAction.Use:
