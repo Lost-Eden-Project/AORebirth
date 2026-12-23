@@ -60,6 +60,13 @@ namespace ZoneEngine_New.Core.Ai
                 _lastSeenUtc[key] = now;
         }
 
+        /// <summary>Starts everyone's out-of-sight count again at <paramref name="now"/>.</summary>
+        public void MarkAllSeen(DateTime now)
+        {
+            foreach (ulong key in _entries.Keys)
+                _lastSeenUtc[key] = now;
+        }
+
         /// <summary>When the NPC last saw <paramref name="identity"/>; default when it is not on the list.</summary>
         public DateTime LastSeenUtc(Identity identity)
             => identity.Instance != 0 && _lastSeenUtc.TryGetValue(identity.Long(), out DateTime seen) ? seen : default;

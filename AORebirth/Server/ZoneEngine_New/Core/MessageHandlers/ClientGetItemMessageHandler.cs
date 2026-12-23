@@ -31,7 +31,7 @@ public sealed class ClientGetItemMessageHandler : IMessageHandler<PickUpMessage>
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(session);
         Player? player = session.Player;
-        if (session.State != SessionState.InPlay || player == null || player.IsDead || player.IsPersistenceQuarantined
+        if (session.State != SessionState.InPlay || player == null || player.IsDead || player.IsFeared || player.IsPersistenceQuarantined
             || !ReferenceEquals(player.Session, session) || message.Identity != player.Identity
             || player.Playfield is not Playfield playfield)
             return;

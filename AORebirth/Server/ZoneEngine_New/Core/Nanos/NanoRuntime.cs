@@ -1346,7 +1346,8 @@ namespace ZoneEngine_New.Core.Nanos
                 or NanoCastRefusal.TargetInVehicle => ActionRefusal.Target,
             NanoCastRefusal.OutOfRange => ActionRefusal.Range,
             NanoCastRefusal.NoLineOfSight => ActionRefusal.LineOfSight,
-            NanoCastRefusal.CasterDead or NanoCastRefusal.CasterStunned or NanoCastRefusal.CasterInVehicle
+            NanoCastRefusal.CasterDead or NanoCastRefusal.CasterStunned or NanoCastRefusal.CasterFeared
+                or NanoCastRefusal.CasterInVehicle
                 or NanoCastRefusal.MustStandStill or NanoCastRefusal.Swimming or NanoCastRefusal.Crawling
                 or NanoCastRefusal.Falling or NanoCastRefusal.MustStandUp => ActionRefusal.State,
             _ => ActionRefusal.Other
@@ -1376,6 +1377,7 @@ namespace ZoneEngine_New.Core.Nanos
             {
                 CasterIsDead = caster.IsDead,
                 CasterIsStunned = caster.IsStunned,
+                CasterIsFeared = caster.IsFeared,
                 CasterIsCasting = caster.IsCastingNano,
                 CasterIsRecharging = caster.IsInNanoRecharge(nowUtc),
                 NanoLineLocked = spell.NanoStrain > 0 && caster.NanoLineLocks.IsLocked(spell.NanoStrain, nowUtc),

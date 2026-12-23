@@ -450,7 +450,11 @@
                         // A crossing can transfer the player synchronously (destination already loaded): the watchdog
                         // names it rather than the whole soft-trigger pass.
                         Metrics.TickStallWatch.Stage("world.crossing", id);
-                        if (crossing.Trigger.Kind == ZoneTriggerKind.TargetVicinity && crossing.DestPlayfieldId == 0)
+                        // A random run must not send the player out of the playfield; they step out and back in to use it.
+                        // A mine or trap they run into still goes off.
+                        if (player.IsFeared && TakesAway(crossing))
+                            _logger.Info($"Zone crossing held back while feared character={id}");
+                        else if (crossing.Trigger.Kind == ZoneTriggerKind.TargetVicinity && crossing.DestPlayfieldId == 0)
                             FireTargetVicinity(playfield, player, crossing.Trigger);
                         else if (crossing.Trigger.Kind == ZoneTriggerKind.MissionEntrance)
                             EnterMissionEntrance(playfield, player, crossing.Trigger);
@@ -1110,6 +1114,13 @@
             _logger.Info($"Portal refused character={player.Identity.Instance} door={trigger.DynelInstance}");
             return false;
         }
+
+        /// <summary>Whether the crossing moves whoever makes it: anything but a pad whose event has no teleport.</summary>
+        static bool TakesAway(ZoneCrossing crossing)
+            => crossing.Trigger.Kind != ZoneTriggerKind.TargetVicinity || crossing.DestPlayfieldId != 0
+                || crossing.Trigger.Entered != null
+                || (crossing.Trigger.VicinityEvents?.SpellList.TryGetValue(crossing.Trigger.StaticEvent, out List<Inventory.ItemSpell>? rows) == true
+                    && rows.Exists(IsTeleport));
 
         static bool IsTeleport(Inventory.ItemSpell spell)
             => spell.Is(AORebirth.Enums.FunctionType.TeleportProxy) || spell.Is(AORebirth.Enums.FunctionType.TeleportProxy2)

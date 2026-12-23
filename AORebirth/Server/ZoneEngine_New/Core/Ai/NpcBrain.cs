@@ -337,8 +337,8 @@ namespace ZoneEngine_New.Core.Ai
         /// </summary>
         public bool ScriptWalksInFight => _scriptedInFight && _scriptedDestination is not null;
 
-        /// <summary>An InFight walk may hold the movement lease now: nothing but a leash, an evade or a calm stops one.</summary>
-        public bool CanScriptWalkInFight => !_leashing && !_evading && !Npc.IsPacified;
+        /// <summary>An InFight walk may hold the movement lease now: nothing but a leash, an evade, a calm or fear stops one.</summary>
+        public bool CanScriptWalkInFight => !_leashing && !_evading && !Npc.IsPacified && !Npc.IsFeared;
 
         /// <summary>
         /// Running straight at a lower, otherwise unreachable target to drop off this ledge
@@ -524,6 +524,17 @@ namespace ZoneEngine_New.Core.Ai
                 Npc.Motor.ApplyAction(Movement.MovementAction.SwitchToRun);
         }
 
+        /// <summary>Fear landed: whatever the NPC was walking to ends here, so the brain plans afresh once it is over.</summary>
+        internal void YieldToFear()
+        {
+            _wanderedThisThink = false;
+            StopWandering();
+            InterruptScriptedMovement();
+            LeavePatrolPace();
+            ClearDropAttempt();
+            StopPathing();
+        }
+
         public HateList Hate { get; }
 
         public bool PatrolEnabled { get; set; }
@@ -682,7 +693,7 @@ namespace ZoneEngine_New.Core.Ai
         /// <summary>When the pathing NPC last made <see cref="NpcFollowTarget.PathStuckProgressMeters"/> of progress.</summary>
         internal DateTime ProgressSinceUtc { get; set; }
 
-        public bool IsBusy => !Hate.IsEmpty || _leashing || Npc.FightingTarget.Instance != 0;
+        public bool IsBusy => !Hate.IsEmpty || _leashing || Npc.IsFeared || Npc.FightingTarget.Instance != 0;
 
         /// <summary>
         /// Leashing home. Latched from the moment the leash starts until the reset at home: hate is
@@ -734,6 +745,15 @@ namespace ZoneEngine_New.Core.Ai
                 PatrolIndex = 0;
                 PatrolAnchor = null;
                 _patrolStandRemaining = 0;
+            }
+
+            // Feared: FearDriver runs the body. The hate list waits, so the fight goes on where it left off. EXPLOIT guard:
+            // it cannot go looking, so nobody counts as lost from sight meanwhile; else it evaded after the fear, healed.
+            if (Npc.IsFeared)
+            {
+                if (!Hate.IsEmpty)
+                    Hate.MarkAllSeen(LastThinkUtc);
+                return;
             }
 
             // Pacified: no aggression. Drop whatever hate or fight got in and stand down.

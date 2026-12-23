@@ -97,6 +97,23 @@ public sealed class ArrivalInsideDoorTriggerTests
         Assert.AreEqual(1, door.Session.Transfers.Count, "a character who did not arrive in the door walks straight through");
     }
 
+    /// <summary>Fear runs a player about at random: that must not carry them out of the playfield (team request 76).</summary>
+    [TestMethod]
+    public void AFearedPlayerIsNotZonedByTheDoorAndUsesItAfterwards()
+    {
+        using var door = new DoorScene(1005);
+
+        door.Tick(door.InFront(3f));
+        door.Feared = true;
+        door.Tick(door.AtDoor);
+        Assert.AreEqual(0, door.Session.Transfers.Count);
+
+        door.Feared = false;
+        door.Tick(door.InFront(3f));
+        door.Tick(door.AtDoor);
+        Assert.AreEqual(1, door.Session.Transfers.Count);
+    }
+
     /// <summary>One character on Jobe Platform beside one of its exit doors, with the door's destination loaded.</summary>
     sealed class DoorScene : IDisposable
     {
@@ -144,6 +161,11 @@ public sealed class ArrivalInsideDoorTriggerTests
         }
 
         public Session Session { get; }
+
+        public bool Feared
+        {
+            set => typeof(Character).GetProperty(nameof(Character.IsFeared))!.SetValue(_player, value);
+        }
 
         public Playfield Destination { get; }
 

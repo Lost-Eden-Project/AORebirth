@@ -688,10 +688,10 @@ namespace ZoneEngine_New.Core.Movement
         }
 
         /// <summary>
-        /// Mind Control ended: the client's next move is measured from where the server's path left the body, never from
-        /// where the client last stood before the control.
+        /// Fear or Mind Control ended: the client's next move is measured from where the server's path left the body, never
+        /// from where the client last stood before it.
         /// </summary>
-        public void EndMindControl()
+        public void ReturnControls()
         {
             ClearPath();
             _catchUpDue = false;
@@ -804,9 +804,9 @@ namespace ZoneEngine_New.Core.Movement
             RootCorrectionDue = false;
             BoundsRefusalDue = false;
             HoldPlacement(message);
-            // Mind Control moves the body on the server's path: what the client says about it is neither taken nor passed
-            // on. Its first free move afterwards is measured from where the server left it (<see cref="EndMindControl"/>).
-            if (_character is Player { IsMindControlled: true })
+            // Fear and Mind Control move the body on the server's path: what the client says about it is neither taken nor passed
+            // on. Its first free move afterwards is measured from where the server left it (<see cref="ReturnControls"/>).
+            if (_character is Player { IsAiControlled: true })
             {
                 NoteHeldKeys((MovementAction)message.MoveType);
                 return false;
@@ -2440,13 +2440,20 @@ namespace ZoneEngine_New.Core.Movement
         /// Leaves Sit for the last walk/run mode. Attacking stands a seated character up on the client without a movement
         /// change, so the attack does it here; otherwise the server would keep the character seated while it fights.
         /// </summary>
-        public void StandUp()
+        /// <param name="fromAnyPose">Sleeping and lounging end too (fear).</param>
+        public void StandUp(bool fromAnyPose = false)
         {
-            if (_move.State != (int)MovementState.Sit)
-                return;
+            MovementAction leave;
+            switch ((MovementState)_move.State)
+            {
+                case MovementState.Sit: leave = MovementAction.LeaveSit; break;
+                case MovementState.Sleep when fromAnyPose: leave = MovementAction.LeaveSleep; break;
+                case MovementState.Lounge when fromAnyPose: leave = MovementAction.LeaveLounge; break;
+                default: return;
+            }
 
             if (IsPlayer)
-                _move.Apply((int)MovementAction.LeaveSit);
+                _move.Apply((int)leave);
             else
                 _move.LeaveState();
             SyncModeStats();

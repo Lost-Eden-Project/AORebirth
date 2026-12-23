@@ -117,6 +117,14 @@ namespace ZoneEngine_New.Core.Entities
                     NpcFollowTarget.AnnounceStop(_player, _player.Position);
             }
 
+            // Fear runs the body meanwhile, and nothing is attacked or cast under it.
+            if (_player.IsFeared)
+            {
+                _pathing = false;
+                _pathedTo = null;
+                return;
+            }
+
             Player? target = ResolveTarget();
             if (target == null)
             {
@@ -417,7 +425,8 @@ namespace ZoneEngine_New.Core.Entities
             if (_player.PendingCast is { } cast && cast.Target != _player.Identity)
                 NanoRuntime.InterruptCast(_player);
             Release();
-            _player.Motor.EndMindControl();
+            if (!_player.IsFeared)
+                _player.Motor.ReturnControls();
         }
 
         static double Flat(Vector3 from, Vector3 to)
