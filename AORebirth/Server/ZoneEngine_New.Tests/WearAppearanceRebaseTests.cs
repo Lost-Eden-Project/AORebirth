@@ -285,6 +285,73 @@ namespace ZoneEngine_New.Tests
             Assert.IsFalse(player.ConsumeAppearanceDirty());
         }
 
+        const int SocialBack = 0x33;
+
+        /// <summary>Request 211: a back slot suit is textures only, and the clothes in later slots replaced it.</summary>
+        [TestMethod]
+        public void A_back_suit_covers_the_clothing_on_its_page_until_it_is_taken_off()
+        {
+            Player player = TestWorld.CreatePlayer(40);
+            player.Inventory.Armor.Add(ArmorChest, TextureItem(place: 2, textureId: 1111));
+            player.Inventory.Armor.Add(ArmorLegs, TextureItem(place: 3, textureId: 1112));
+            player.Inventory.Armor.Add(ArmorFeet, TextureItem(place: 4, textureId: 1113));
+            player.Inventory.Armor.Add(ArmorBack, SuitItem((2, 2221), (3, 2222)));
+            player.Rebase();
+
+            (int, int)[] suited = [(2, 2221), (3, 2222), (4, 1113)];
+            CollectionAssert.AreEquivalent(suited, Places(player));
+            Assert.AreEqual(2222, player.BuildSpawnMessage().Textures[3].Id, "other players see the suit too");
+            Assert.IsFalse(player.WearsRobeShape, "a suit does not change the body shape");
+
+            player.Inventory.Armor.Remove(ArmorBack);
+            player.Rebase();
+            CollectionAssert.AreEquivalent(new[] { (2, 1111), (3, 1112), (4, 1113) }, Places(player));
+        }
+
+        [TestMethod]
+        public void A_back_suit_never_covers_a_later_page()
+        {
+            Player player = TestWorld.CreatePlayer(41);
+            player.Inventory.Armor.Add(ArmorLegs, TextureItem(place: 3, textureId: 1112));
+            player.Inventory.Armor.Add(ArmorBack, SuitItem((2, 2221), (3, 2222)));
+            player.Inventory.Social.Add(SocialLegs, TextureItem(place: 3, textureId: 3333));
+            player.TryApplyVisualFlags(ShowSocial);
+            CollectionAssert.AreEquivalent(new[] { (2, 2221), (3, 3333) }, Places(player));
+
+            player.Inventory.Social.Add(SocialBack, SuitItem((2, 4441), (3, 4442)));
+            player.Rebase();
+            CollectionAssert.AreEquivalent(new[] { (2, 4441), (3, 4442) }, Places(player));
+        }
+
+        [TestMethod]
+        public void A_robe_still_covers_clothing_and_gives_the_robe_shape()
+        {
+            Player player = TestWorld.CreatePlayer(42);
+            Item robe = SuitItem((2, 2221));
+            robe.Definition.SpellList[EventType.OnWear].Add(
+                new ItemSpell { FunctionType = (int)FunctionType.ChangeBodyMesh, Arguments = ["robe"] });
+            player.Inventory.Armor.Add(ArmorLegs, TextureItem(place: 2, textureId: 1111));
+            player.Inventory.Armor.Add(ArmorBack, robe);
+            player.Rebase();
+
+            CollectionAssert.AreEqual(new[] { (2, 2221) }, Places(player));
+            Assert.IsTrue(player.WearsRobeShape);
+        }
+
+        const int ArmorChest = (int)ArmorSlots.Chest + 16;
+        const int ArmorLegs = (int)ArmorSlots.Legs + 16;
+        const int ArmorFeet = (int)ArmorSlots.Feet + 16;
+        const int SocialLegs = ArmorLegs + 32;
+
+        static Item SuitItem(params (int Place, int TextureId)[] textures)
+        {
+            Item item = TextureItem(textures[0].Place, textures[0].TextureId);
+            foreach ((int place, int textureId) in textures.Skip(1))
+                item.Definition.SpellList[EventType.OnWear].Add(
+                    new ItemSpell { FunctionType = (int)FunctionType.Texture, Arguments = [textureId, place] });
+            return item;
+        }
+
         const int RightShoulderSlot = 20;
         const int LeftShoulderSlot = 22;
         const int ShowRightPad = 0x01;

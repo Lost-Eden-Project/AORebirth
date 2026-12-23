@@ -193,7 +193,7 @@ namespace ChatEngine.Channels
                 sourceClient.Character.CharacterId,
                 text,
                 blob);
-            foreach (IClient client in this.clients)
+            foreach (IClient client in this.SnapshotConnectedClients())
             {
                 client.Send(channelMessageBytes);
             }
@@ -265,10 +265,14 @@ namespace ChatEngine.Channels
         /// </returns>
         public bool RemoveClient(IClient client)
         {
-            if (this.clients.Contains(client))
+            bool removed;
+            lock (this.clients)
             {
-                this.clients.Remove(client);
+                removed = this.clients.Remove(client);
+            }
 
+            if (removed)
+            {
                 if (this.OnClientLeaveChannel != null)
                 {
                     this.OnClientLeaveChannel(

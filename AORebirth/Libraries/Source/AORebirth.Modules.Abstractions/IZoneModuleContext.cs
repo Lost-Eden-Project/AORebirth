@@ -41,6 +41,12 @@ namespace AORebirth.Modules
         Data.IModuleDatabase Database => throw new System.NotSupportedException("The module database needs a module API 1.14 host.");
 
         /// <summary>
+        /// The GM role definitions, the commands and the permissions they can grant (module API 1.25). A host older than 1.25
+        /// throws <see cref="System.NotSupportedException"/>.
+        /// </summary>
+        Staff.IStaffRoles StaffRoles => throw new System.NotSupportedException("The GM roles need a module API 1.25 host.");
+
+        /// <summary>
         /// Whether this zone instance is the primary one (module API 1.19): the one World gives the world-wide jobs. While
         /// a zone swap runs two instances side by side, only the primary should hold anything there is one of: fixed
         /// listener ports, files only one process may write, timers that act on the whole world. It turns true shortly

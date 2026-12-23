@@ -17,19 +17,26 @@ namespace ChatEngine.Channels
 
         private readonly Dictionary<int, int> stats = new Dictionary<int, int>();
 
-        public ChannelJoinContext(Client client)
+        private readonly AORebirth.Core.Security.StaffAccess access;
+
+        /// <param name="client">The character.</param>
+        /// <param name="access">The GM roles to test instead of the ones it has now.</param>
+        public ChannelJoinContext(Client client, AORebirth.Core.Security.StaffAccess access = null)
         {
             this.Client = client;
+            this.access = access;
         }
+
+        private AORebirth.Core.Security.StaffAccess Access => this.access ?? this.Client.Character.Access;
 
         public Client Client { get; }
 
         public int Side => this.Client.Character.CharacterSide;
 
-        public int GmLevel => this.Client.Character.CharacterGMLevel;
+        public int GmLevel => this.Access.GmLevel;
 
         /// <summary>Whether the account's GM roles give <paramref name="permission"/>.</summary>
-        public bool Has(string permission) => this.Client.Character.Access.Has(permission);
+        public bool Has(string permission) => this.Access.Has(permission);
 
         public int Stat(int statId)
         {

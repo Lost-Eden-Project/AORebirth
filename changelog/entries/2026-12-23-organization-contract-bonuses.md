@@ -1,0 +1,1 @@
+- Fixed: Organization contract bonuses now raise the skills your client shows while they are active, instead of lowering them.

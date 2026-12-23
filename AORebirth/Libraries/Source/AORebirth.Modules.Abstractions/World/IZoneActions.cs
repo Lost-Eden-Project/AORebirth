@@ -135,5 +135,11 @@ namespace AORebirth.Modules.World
 
         /// <summary><see cref="Data.IModuleDatabase.OpenAsync"/> and shipping migrations (module API 1.14).</summary>
         public const string Database = "database";
+
+        /// <summary><see cref="Staff.IStaffRoles.Read"/>, Commands and Actions (module API 1.25).</summary>
+        public const string ReadGmRoles = "read-gm-roles";
+
+        /// <summary><see cref="Staff.IStaffRoles.Replace"/> and Refresh (module API 1.25).</summary>
+        public const string ManageGmRoles = "manage-gm-roles";
     }
 }

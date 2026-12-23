@@ -134,13 +134,13 @@ The target is an account or character name; use `account:NAME` or `char:NAME` wh
 
 ## Permissions
 
-- GM commands are authorized by **roles**, not GM levels. Roles are defined in `Config/GmRoles.json` (beside the GameData tree, else beside the process); which account holds which role is the `account_gm_roles` table.
+- GM commands are authorized by **roles**, not GM levels. Roles are defined in `Config/GmRoles.json` (beside the GameData tree, else beside the process); which account holds which role is the `account_gm_roles` table. Definitions saved while the server runs (module API `StaffRoles`) are kept in a file of their own and replace the shipped ones; see "GM roles" in docs/architecture/ZONE_MODULE_API.md.
 - `.name` needs the permission `command.name`. Actions inside commands have their own: `set.other` (`.set` on another character), `account.info`, `account.suspend`, `account.history`, `account.ban`, `account.unban`, `role.grant`.
 - Chat: `chat.channel.gm` joins the GM channel, `chat.channel.any` joins any raid or organization channel.
 - The `everyone` role applies to every account (`.online`, `.bug`).
 - A character's GmLevel (the client's GM flag) is the highest GM level among its account's roles. `.set` cannot change it.
 - Shipped roles: `gamemaster` (old GM level 1), `senior_gm` (old 100), `admin` (old 1000, every permission), plus `support`, `moderator`, `event_host` and `developer`.
-- A role change applies at once to the account's characters in play on every zone, and to chat at the next login.
+- A role change applies at once to the account's characters in play on every zone, and to chat at the next login. Changed role definitions apply at once everywhere, chat included.
 
 Source-verified against the command groups registered in
 [ZoneEngine_New/Program.cs](AORebirth/Server/ZoneEngine_New/Program.cs)

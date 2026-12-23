@@ -128,6 +128,8 @@ namespace ZoneEngine_New
                 _ = rootServices.GetRequiredService<ZoneEngine_New.Core.Cities.CityRaidShipService>();
                 // Starts the sweep that removes characters of accounts suspended or banned since they logged in.
                 _ = rootServices.GetRequiredService<ZoneEngine_New.Core.Accounts.AccountSanctionService>();
+                // Starts the check for GM role definitions saved by another engine.
+                rootServices.GetRequiredService<ZoneEngine_New.Core.Accounts.AccountRoleService>().Start();
                 // Hooks player registration and other instances' organization changes before any client connects.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.Organizations.OrganizationService>().Start();
                 // Loads every city district and starts their sync and due timers, before any client connects.
@@ -350,14 +352,17 @@ namespace ZoneEngine_New
             });
             services.AddSingleton(provider =>
             {
-                string path = AORebirth.Core.Security.StaffRoleCatalog.ResolvePath(provider.GetRequiredService<IGameData>().RootPath);
-                var roles = AORebirth.Core.Security.StaffRoleCatalog.Load(path);
+                var source = AORebirth.Core.Security.StaffRoleSource.Open(
+                    AORebirth.Core.Security.StaffRoleCatalog.ShippedPath(provider.GetRequiredService<IGameData>().RootPath),
+                    AORebirth.Core.Security.StaffRoleSource.EditedPath());
+                AORebirth.Core.Security.StaffRoleCatalog roles = source.Catalog;
+                string path = source.Current.Path;
                 IZoneLogger log = provider.GetRequiredService<IZoneLogger>();
                 if (roles.Roles.Count == 0)
                     log.Warn($"No GM roles: {path} is missing or empty, so no account can run GM commands.");
                 else
                     log.Info($"GM roles {string.Join(",", System.Linq.Enumerable.OrderBy(roles.Roles.Keys, x => x, StringComparer.Ordinal))} from {path}");
-                return roles;
+                return source;
             });
             services.AddSingleton(provider => ZoneEngine_New.Core.Modules.ZoneModuleHost.Load(
                 provider.GetRequiredService<IGameData>().RootPath, provider.GetRequiredService<IZoneLogger>(),
@@ -367,7 +372,9 @@ namespace ZoneEngine_New
                 () => provider.GetRequiredService<ZoneEngine_New.Core.Accounts.AccountSanctionService>(),
                 () => provider.GetRequiredService<ZoneEngine_New.Core.Lifecycle.ShutdownScheduler>(),
                 provider.GetRequiredService<ZoneEngine_New.Core.Modules.ModuleReloadables>(),
-                MySqlConnectionSettings.GetRequiredConnectionString()));
+                MySqlConnectionSettings.GetRequiredConnectionString(),
+                () => provider.GetRequiredService<ZoneEngine_New.Core.Accounts.AccountRoleService>(),
+                () => provider.GetRequiredService<GmCommandDispatcher>()));
             services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountSanctionRepository, ZoneEngine_New.Core.Accounts.MySqlAccountSanctionRepository>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.AccountSanctionService>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountRoleRepository, ZoneEngine_New.Core.Accounts.MySqlAccountRoleRepository>();

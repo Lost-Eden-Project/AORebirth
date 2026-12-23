@@ -1,0 +1,2 @@
+- Fixed: Suits worn in the back slot, such as the Santa Suit and the Standard Bureaucrat Suit, now show over the clothes worn with them.
+- Fixed: Using a teleporter while turning no longer drops you under the floor you arrive on.

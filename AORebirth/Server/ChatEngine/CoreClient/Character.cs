@@ -86,13 +86,15 @@ namespace ChatEngine.CoreClient
         #region Public Properties
 
         /// <summary>
-        /// The GM roles ChatServer loaded from Config/GmRoles.json, which every character's account roles resolve against.
+        /// The GM role definitions in force (ChatServer keeps them current), which every character's account roles resolve
+        /// against.
         /// </summary>
         public static AORebirth.Core.Security.StaffRoleCatalog RoleCatalog { get; set; } = AORebirth.Core.Security.StaffRoleCatalog.Empty;
 
         /// <summary>
         /// The account's GM roles (account_gm_roles) resolved against <see cref="RoleCatalog"/>: read once per chat login,
-        /// so a role granted or revoked meanwhile applies to chat at the next login.
+        /// so a role granted or revoked meanwhile applies to chat at the next login. Changed role definitions apply at once:
+        /// ChatServer replaces this.
         /// </summary>
         public AORebirth.Core.Security.StaffAccess Access
         {
@@ -113,6 +115,9 @@ namespace ChatEngine.CoreClient
                 System.Threading.Volatile.Write(ref this.access, value);
             }
         }
+
+        /// <summary><see cref="Access"/> when something has already asked for it, else null; never reads the database.</summary>
+        internal AORebirth.Core.Security.StaffAccess ResolvedAccess => System.Threading.Volatile.Read(ref this.access);
 
         /// <summary>The highest GM level among the account's roles; above 0 marks the character a GM in chat.</summary>
         public int CharacterGMLevel => this.Access.GmLevel;

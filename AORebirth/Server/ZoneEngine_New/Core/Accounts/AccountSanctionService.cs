@@ -43,12 +43,12 @@ namespace ZoneEngine_New.Core.Accounts
         readonly Lazy<PlayfieldManager> _playfields;
         readonly IZoneLogger _logger;
         readonly ZoneEngine_New.Core.World.WorldCommands? _commands;
-        readonly StaffRoleCatalog? _roles;
+        readonly StaffRoleSource? _roles;
         readonly Timer _sweep;
         int _sweeping;
 
         public AccountSanctionService(IAccountSanctionRepository repository, Lazy<PlayfieldManager> playfields, IZoneLogger logger,
-            ZoneEngine_New.Core.World.WorldCommands? commands = null, StaffRoleCatalog? roles = null)
+            ZoneEngine_New.Core.World.WorldCommands? commands = null, StaffRoleSource? roles = null)
         {
             ArgumentNullException.ThrowIfNull(repository);
             ArgumentNullException.ThrowIfNull(playfields);
@@ -124,7 +124,7 @@ namespace ZoneEngine_New.Core.Accounts
         /// <summary>Why <paramref name="issuer"/> may not touch the account, or null. Reads its roles: a worker thread.</summary>
         string? OutranksRefusal(string account, StaffAccess? issuer)
             => issuer != null && _roles != null && _repository.Details(account) is { } details
-                && _roles.Resolve(details.Roles).GmLevel > issuer.GmLevel
+                && _roles.Catalog.Resolve(details.Roles).GmLevel > issuer.GmLevel
                     ? "'" + details.Account + "' has a higher GM level than you."
                     : null;
 

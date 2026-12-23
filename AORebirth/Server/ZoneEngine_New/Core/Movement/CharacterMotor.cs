@@ -743,6 +743,7 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         public void Warp(Vector3 position, Quaternion? rotation = null, bool resetVelocity = true)
         {
+            NotePlacement(position);
             _character.Position = position;
             _sim.Position = ToVec3(position);
             _holdingOverVoid = false;
@@ -791,6 +792,7 @@ namespace ZoneEngine_New.Core.Movement
             CorrectionRefusal = ClientMoveRefusal.None;
             RootCorrectionDue = false;
             BoundsRefusalDue = false;
+            HoldPlacement(message);
             if (_character.IsRooted)
                 return ConsumeRooted(message);
 
@@ -856,7 +858,8 @@ namespace ZoneEngine_New.Core.Movement
         /// client's body, and it reports the key; a modified one sent bare position updates instead, which walked it along
         /// while everything here saw it standing still, so it could cast and shoot on the move. While nothing moves the
         /// body, the reported XZ is ignored: the message keeps the last accepted spot, and a client that claims to be elsewhere
-        /// is put back. Its height still counts (a standing jump, a drop), and so do its action and heading.
+        /// is put back, height included: the height it reports belongs to that other place. On the spot its height still
+        /// counts (a standing jump, a drop), and so do its action and heading.
         /// </summary>
         void HoldIdlePosition(CharDCMoveMessage message)
         {
@@ -900,7 +903,95 @@ namespace ZoneEngine_New.Core.Movement
             MsgVector3 held = message.Position;
             held.X = (float)x;
             held.Z = (float)z;
+            if (drift > IdleDriftMeters)
+                held.Y = _character.Position.yf;
             message.Position = held;
+        }
+
+        /// <summary>How long after a server placement a message sent before it may still arrive.</summary>
+        const double PlacementLagSeconds = 3.0;
+
+        /// <summary>A placement that changes height by less than this cannot leave the client under a floor.</summary>
+        const float PlacementHeightMeters = 1f;
+
+        // A server placement within the playfield (a teleporter, a lift) the client has not reported from yet: where it
+        // took the body from and to, and when.
+        bool _placementPending;
+        Vector3 _placedFrom = new();
+        Vector3 _placedAt = new();
+        DateTime _placedUtc;
+
+        /// <summary>The playfield the client's last accepted position was in.</summary>
+        Playfield? _reportedPlayfield;
+
+        /// <summary>Called before the body is put at <paramref name="landing"/>.</summary>
+        void NotePlacement(Vector3 landing)
+        {
+            // Nothing the client sent from another playfield is taken in this one.
+            if (!IsPlayer || _character.Playfield is not { } playfield || !ReferenceEquals(playfield, _reportedPlayfield))
+            {
+                _placementPending = false;
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            // Placed again before the client reported from the last landing: it may still report from before both.
+            if (!_placementPending || (now - _placedUtc).TotalSeconds > PlacementLagSeconds)
+                _placedFrom = _character.Position;
+            _placedAt = landing;
+            _placedUtc = now;
+            _placementPending = true;
+        }
+
+        /// <summary>
+        /// A message the client sent before it heard of a placement still names the old place. Its position is replaced by
+        /// the server's and the client is put back there; its action and heading count. Taken at its word, the old height
+        /// put the player under the floor of a higher landing. The first message from the landing ends the watch, as does
+        /// <see cref="PlacementLagSeconds"/>. It only ever refuses a position, never allows one.
+        /// </summary>
+        void HoldPlacement(CharDCMoveMessage message)
+        {
+            if (!_placementPending)
+                return;
+
+            DateTime now = DateTime.UtcNow;
+            var reported = new Vector3(message.Position.X, message.Position.Y, message.Position.Z);
+            if ((now - _placedUtc).TotalSeconds > PlacementLagSeconds || !IsFromBeforePlacement(reported))
+            {
+                _placementPending = false;
+                return;
+            }
+
+            Vector3 held = _character.Position;
+            message.Position = new MsgVector3(held.xf, held.yf, held.zf);
+            _refusedMoves++;
+            if ((now - _lastJumpCorrectionUtc).TotalSeconds < RootCorrectionSeconds)
+                return;
+
+            LastMoveCheck = new ClientMoveCheck((float)Math.Sqrt(DistanceSquared(reported, held)), 0f, MoveCheckTopSpeed(),
+                (float)Math.Max(0.0, (now - _lastAcceptedMoveUtc).TotalSeconds));
+            JumpCorrectionDue = true;
+            CorrectionRefusal = ClientMoveRefusal.Idle;
+            _lastJumpCorrectionUtc = now;
+            if (_character is Player player)
+                player.Logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Held CharDCMove from before a teleport character={0} action={1} at=({2:F1},{3:F1},{4:F1}) reported=({5:F1},{6:F1},{7:F1})",
+                    player.Identity.Instance, (MovementAction)message.MoveType, held.x, held.y, held.z,
+                    reported.x, reported.y, reported.z));
+        }
+
+        /// <summary>Nearer to where the placement took the body from than to where it put it, in height as well.</summary>
+        bool IsFromBeforePlacement(Vector3 reported)
+            => Math.Abs(_placedFrom.y - _placedAt.y) > PlacementHeightMeters
+               && Math.Abs(reported.y - _placedFrom.y) < Math.Abs(reported.y - _placedAt.y)
+               && DistanceSquared(reported, _placedFrom) < DistanceSquared(reported, _placedAt);
+
+        static double DistanceSquared(Vector3 a, Vector3 b)
+        {
+            double dx = a.x - b.x;
+            double dy = a.y - b.y;
+            double dz = a.z - b.z;
+            return (dx * dx) + (dy * dy) + (dz * dz);
         }
 
         bool RestartHeldKeys()
@@ -1610,6 +1701,7 @@ namespace ZoneEngine_New.Core.Movement
             _character.Position = new Vector3(x, y, z);
             _sim.Position = new Vec3(x, y, z);
             _lastAcceptedMoveUtc = now;
+            _reportedPlayfield = playfield;
             _hasMoveBase = true;
             _moveBaseX = x;
             _moveBaseZ = z;

@@ -117,13 +117,13 @@ namespace ZoneEngine_New.Core.LandControl
             var wanted = active.Select(c => (c.ItemLowId, c.ItemHighId, c.Quality)).ToHashSet();
             foreach ((int low, int high, int quality) in sent.Except(wanted).ToArray())
             {
-                session.Send(Advantage(player, playfield, low, high, quality, remove: true));
+                session.Send(Advantage(player, playfield, low, high, quality, active: false));
                 sent.Remove((low, high, quality));
             }
 
             foreach ((int low, int high, int quality) in wanted.Except(sent).ToArray())
             {
-                session.Send(Advantage(player, playfield, low, high, quality, remove: false));
+                session.Send(Advantage(player, playfield, low, high, quality, active: true));
                 sent.Add((low, high, quality));
             }
         }
@@ -489,10 +489,10 @@ namespace ZoneEngine_New.Core.LandControl
         }
 
         /// <summary>
-        /// OrgServer 6: one advantage on or off for the recipient's own character (int QL, int low, int high, byte remove;
-        /// Gamecode.dll applies or removes the item's effects locally).
+        /// OrgServer 6: one advantage on or off for the recipient's own character (int QL, int low, int high, byte on;
+        /// Gamecode.dll 10126f5a applies the item's effects locally when the byte is set and removes them when it is clear).
         /// </summary>
-        static byte[] Advantage(Player recipient, PlayfieldInstance playfield, int low, int high, int quality, bool remove)
+        static byte[] Advantage(Player recipient, PlayfieldInstance playfield, int low, int high, int quality, bool active)
         {
             var body = new byte[1 + 8 + 8 + 12 + 1];
             Span<byte> span = body;
@@ -500,7 +500,7 @@ namespace ZoneEngine_New.Core.LandControl
             BinaryPrimitives.WriteInt32BigEndian(span[at..], quality);
             BinaryPrimitives.WriteInt32BigEndian(span[(at + 4)..], low);
             BinaryPrimitives.WriteInt32BigEndian(span[(at + 8)..], high);
-            span[at + 12] = remove ? (byte)1 : (byte)0;
+            span[at + 12] = active ? (byte)1 : (byte)0;
             return Encode(recipient, playfield, body);
         }
 

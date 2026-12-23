@@ -243,6 +243,64 @@ public sealed class ChatLineFilterTests
         Assert.AreEqual(1000, world.Speaker.Character.CharacterGMLevel, "The chat GM flag is the roles' GM level.");
     }
 
+    [TestMethod]
+    public void ChangedRoleDefinitionsReachACharacterAlreadyInChat()
+    {
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gm-roles-" + Guid.NewGuid().ToString("N"));
+        string saved = System.IO.Path.Combine(root, "GmRoles.json");
+        string? configured = Environment.GetEnvironmentVariable(AORebirth.Core.Security.StaffRoleSource.PathVariable);
+        AORebirth.Core.Security.StaffRoleCatalog previous = ChatEngine.CoreClient.Character.RoleCatalog;
+        System.IO.Directory.CreateDirectory(root);
+        void Save(string permission) => System.IO.File.WriteAllText(saved,
+            "{ \"schemaVersion\": 1, \"roles\": { \"support\": { \"permissions\": [ \"" + permission + "\" ] } } }");
+        try
+        {
+            Save("chat.channel.gm");
+            Environment.SetEnvironmentVariable(AORebirth.Core.Security.StaffRoleSource.PathVariable, saved);
+            using var world = new FilterWorld();
+            ConfiguredChannel gm = world.OnlyTheGmChannel();
+            world.Speaker.Character.Access = ChatEngine.CoreClient.Character.RoleCatalog.Resolve(["support"]);
+            Assert.IsTrue(gm.AddClient(world.Speaker));
+            world.Speaker.Sent.Clear();
+
+            // EXPLOIT guard: the permission is taken from the role, so the holder is out of the channel at once.
+            Save("command.spawn");
+            world.SweepRoles();
+            Assert.IsFalse(world.Speaker.Character.Access.Has("chat.channel.gm"));
+            Assert.IsFalse(world.Speaker.Channels.Contains(gm));
+            Assert.IsFalse(gm.RemoveClient(world.Speaker), "The channel still delivered to it.");
+            Assert.AreEqual(1, world.Speaker.OfType(61).Count(), "The client's tab was not closed.");
+
+            // And given back: it joins without a relog. Somebody without the role is left alone.
+            Save("chat.*");
+            world.SweepRoles();
+            Assert.IsTrue(world.Speaker.Channels.Contains(gm));
+            Assert.AreEqual(1, world.Speaker.OfType(60).Count());
+            Assert.AreEqual(0, world.Listener.Sent.Count);
+            Assert.IsFalse(world.Listener.Channels.Contains(gm));
+
+            // Definitions that cannot be read change nothing.
+            System.IO.File.WriteAllText(saved, "{ broken");
+            world.SweepRoles();
+            Assert.IsTrue(world.Speaker.Character.Access.Has("chat.channel.gm"));
+
+            // A bot is in a raid's chat only through chat.channel.any, so it goes with that permission.
+            world.Speaker.IsBot = true;
+            var raid = new RaidChannel(77);
+            raid.AddClient(world.Speaker);
+            Save("chat.channel.gm");
+            world.SweepRoles();
+            Assert.IsFalse(world.Speaker.Channels.Contains(raid));
+            Assert.IsTrue(world.Speaker.Channels.Contains(gm));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AORebirth.Core.Security.StaffRoleSource.PathVariable, configured);
+            ChatEngine.CoreClient.Character.RoleCatalog = previous;
+            System.IO.Directory.Delete(root, recursive: true);
+        }
+    }
+
     static string Hex(byte[] bytes) => Convert.ToHexString(bytes);
 
     /// <summary>The client's channel line: type, channel id, text, block.</summary>
@@ -331,6 +389,21 @@ public sealed class ChatLineFilterTests
 
             typeof(ChatServer).GetField("Modules", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(server, host);
         }
+
+        /// <summary>
+        /// Leaves the shipped GM channel as the only static one, so that no other channel's conditions ask a database for the
+        /// character's side or level.
+        /// </summary>
+        public ConfiguredChannel OnlyTheGmChannel()
+        {
+            FieldInfo field = typeof(ChatServer).GetField("staticChannels", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            ConfiguredChannel gm = ((ConfiguredChannel[])field.GetValue(server)!).Single(x => x.channelType == ChannelType.GM);
+            field.SetValue(server, new[] { gm });
+            return gm;
+        }
+
+        public void SweepRoles() =>
+            typeof(ChatServer).GetMethod("SweepRoles", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(server, null);
 
         /// <summary>A vicinity line from the zone, through World, as the chat server receives it.</summary>
         public void Vicinity(uint senderId, string? npcName, byte type, string text)

@@ -248,6 +248,75 @@ public sealed class IdleMovementTests
         Assert.AreEqual(0, rig.Session.Teleports.Count);
     }
 
+    static readonly Vector3 Upstairs = new(173, 25, 100);
+
+    /// <summary>Request 210: the turn's stop was on its way when the teleporter moved the player to a higher floor.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ATurnStopFromBeforeATeleportKeepsTheLandingHeight(bool straightUp)
+    {
+        var rig = new Rig();
+        Vector3 landing = straightUp ? new Vector3(Start.x, Upstairs.y, Start.z) : Upstairs;
+        rig.Send(MovementAction.TurnRightStart, 0);
+        rig.Player.TeleportWithinPlayfield(landing);
+        rig.Session.Teleports.Clear();
+
+        rig.Send(MovementAction.TurnRightStop, 0);
+
+        AssertAt(landing, rig.Player.Position);
+        Assert.AreEqual(1, rig.Session.Teleports.Count);
+        AssertAt(landing, rig.Session.Teleports[0]);
+
+        // Within the pull-back interval nothing more is sent, and the old place is still not taken.
+        rig.Send(MovementAction.TurnLeftStart, 0);
+        AssertAt(landing, rig.Player.Position);
+
+        // Reporting from the landing, it jumps and drops there as ever.
+        double x = landing.x - Start.x;
+        rig.Send(MovementAction.TurnLeftStop, x, y: landing.y);
+        rig.Send(MovementAction.Update, x, y: landing.y + 1.1);
+        Assert.AreEqual(landing.y + 1.1, rig.Player.Position.y, 0.01);
+        rig.Send(MovementAction.Update, x, y: landing.y - 3);
+        Assert.AreEqual(landing.y - 3, rig.Player.Position.y, 0.01);
+        Assert.AreEqual(1, rig.Session.Teleports.Count);
+    }
+
+    /// <summary>A runner's stop from before the lift ends the run but not at the old height, near as the landing is.</summary>
+    [TestMethod]
+    public void ARunnersStopFromBeforeALiftStopsItAtTheLanding()
+    {
+        var rig = new Rig();
+        var landing = new Vector3(Start.x + 1, 14, Start.z);
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Player.TeleportWithinPlayfield(landing);
+
+        rig.Send(MovementAction.ForwardStop, 0.3);
+
+        AssertAt(landing, rig.Player.Position);
+        Assert.IsFalse(rig.Player.Motor.IsMoving);
+    }
+
+    /// <summary>A false position from a standing client brings no height with it, long after any teleport.</summary>
+    [TestMethod]
+    public void AStandingClientThatClaimsToBeElsewhereKeepsItsHeight()
+    {
+        var rig = new Rig();
+        rig.Send(MovementAction.FullStop, 0);
+
+        rig.Send(MovementAction.Update, 20, y: 3);
+
+        AssertAt(Start, rig.Player.Position);
+        AssertAt(Start, rig.Session.Teleports[^1]);
+    }
+
+    static void AssertAt(Vector3 expected, Vector3 actual)
+    {
+        Assert.AreEqual(expected.x, actual.x, 0.01);
+        Assert.AreEqual(expected.y, actual.y, 0.01);
+        Assert.AreEqual(expected.z, actual.z, 0.01);
+    }
+
     sealed class Rig
     {
         internal readonly Session Session = new();

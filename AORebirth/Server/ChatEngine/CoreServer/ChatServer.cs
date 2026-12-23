@@ -105,6 +105,13 @@ namespace ChatEngine.CoreServer
         /// <summary>The GameData ChatChannels.json channels, fixed for the process; also in <see cref="Channels"/>.</summary>
         private readonly ConfiguredChannel[] staticChannels;
 
+        /// <summary>The GM role definitions, shared with the zone and replaced while running.</summary>
+        private readonly AORebirth.Core.Security.StaffRoleSource roles;
+
+        private System.Threading.Timer roleSweep;
+
+        private int sweepingRoles;
+
         #endregion
 
         #region Constructors and Destructors
@@ -115,8 +122,11 @@ namespace ChatEngine.CoreServer
         {
             // GM roles (Config/GmRoles.json) decide the GM channel, joining any raid or organization channel and what
             // chat module commands may check; every character's account roles resolve against them.
-            string rolesPath = AORebirth.Core.Security.StaffRoleCatalog.ResolvePath(AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot());
-            Character.RoleCatalog = AORebirth.Core.Security.StaffRoleCatalog.Load(rolesPath);
+            this.roles = AORebirth.Core.Security.StaffRoleSource.Open(
+                AORebirth.Core.Security.StaffRoleCatalog.ShippedPath(AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot()),
+                AORebirth.Core.Security.StaffRoleSource.EditedPath());
+            string rolesPath = this.roles.Current.Path;
+            Character.RoleCatalog = this.roles.Catalog;
             Console.WriteLine(Character.RoleCatalog.Roles.Count == 0
                 ? "No GM roles: " + rolesPath + " is missing or empty, so no account has GM chat permissions."
                 : "GM roles " + string.Join(",", Character.RoleCatalog.Roles.Keys.OrderBy(x => x, StringComparer.Ordinal)) + " from " + rolesPath);
@@ -730,10 +740,14 @@ namespace ChatEngine.CoreServer
         internal void AddClientToChannels(Client client)
         {
             // Every static channel whose conditions the character passes; one context reads each stat once.
-            var joinContext = new ChannelJoinContext(client);
-            foreach (ConfiguredChannel channel in this.staticChannels)
+            // Under the lock RefreshAccess takes, so roles changing meanwhile cannot leave it in a channel it lost.
+            lock (client.Channels)
             {
-                channel.AddClient(client, joinContext);
+                var joinContext = new ChannelJoinContext(client);
+                foreach (ConfiguredChannel channel in this.staticChannels)
+                {
+                    channel.AddClient(client, joinContext);
+                }
             }
 
             // Team and raid channels are joined only on the zone's #aorebirth-team-join / raid-convert for that
@@ -751,6 +765,133 @@ namespace ChatEngine.CoreServer
             if (orgId > 0)
             {
                 this.JoinOrganization(client, orgId, orgName);
+            }
+        }
+
+        /// <summary>Starts taking up GM role definitions the zone saved, for the characters already logged in.</summary>
+        internal void StartRoleSweep()
+        {
+            if (this.roleSweep != null)
+            {
+                return;
+            }
+
+            TimeSpan interval = TimeSpan.FromSeconds(2);
+            this.roleSweep = new System.Threading.Timer(_ => this.SweepRoles(), null, interval, interval);
+        }
+
+        /// <summary>
+        /// Takes up GM role definitions the zone saved, and resolves again every character still on older ones, also one
+        /// that was logging in while they changed.
+        /// </summary>
+        internal void SweepRoles()
+        {
+            if (System.Threading.Interlocked.Exchange(ref this.sweepingRoles, 1) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                if (this.roles.Reload(out string error))
+                {
+                    Character.RoleCatalog = this.roles.Catalog;
+                    LogUtil.Debug(DebugInfoDetail.Engine, "GM role definitions reloaded version=" + this.roles.Current.Version);
+                }
+                else if (error != null)
+                {
+                    LogUtil.Debug(DebugInfoDetail.Error,
+                        "The saved GM role definitions were not taken up; the previous ones stay in force: " + error);
+                }
+
+                AORebirth.Core.Security.StaffRoleCatalog catalog = Character.RoleCatalog;
+                foreach (Client client in this.ConnectedClients.Values)
+                {
+                    AORebirth.Core.Security.StaffAccess access = client.Character?.ResolvedAccess;
+                    if (access == null || ReferenceEquals(access.Catalog, catalog))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        this.RefreshAccess(client, catalog);
+                    }
+                    catch (Exception exception)
+                    {
+                        // One character must not keep the others on their old roles.
+                        LogUtil.ErrorException(exception);
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                LogUtil.ErrorException(exception);
+            }
+            finally
+            {
+                System.Threading.Volatile.Write(ref this.sweepingRoles, 0);
+            }
+        }
+
+        /// <summary>
+        /// Resolves the roles <paramref name="client"/> holds against <paramref name="catalog"/>, and has it leave the
+        /// channels it was only in through a permission it lost and join those a new permission opens.
+        /// </summary>
+        private void RefreshAccess(Client client, AORebirth.Core.Security.StaffRoleCatalog catalog)
+        {
+            lock (client.Channels)
+            {
+                AORebirth.Core.Security.StaffAccess before = client.Character.Access;
+                AORebirth.Core.Security.StaffAccess now = catalog.Resolve(before.Held);
+
+                // First, so that a failure below leaves no permission standing.
+                client.Character.Access = now;
+                if (before.Gives(now))
+                {
+                    return;
+                }
+
+                // Only what the roles decide: a character that levelled past a channel's limit stays until its next login.
+                var beforeContext = new ChannelJoinContext(client, before);
+                var nowContext = new ChannelJoinContext(client, now);
+                foreach (ConfiguredChannel channel in this.staticChannels)
+                {
+                    bool could = channel.CanJoin(beforeContext);
+                    bool can = channel.CanJoin(nowContext);
+                    if (could && !can)
+                    {
+                        LeaveChannel(client, channel);
+                    }
+                    else if (!could && can)
+                    {
+                        channel.AddClient(client, nowContext);
+                    }
+                }
+
+                // Only a bot joins raids and organizations through chat.channel.any (ChannelDataSet).
+                const string any = AORebirth.Core.Security.StaffPermission.ChatChannelAny;
+                if (client.IsBot && before.Has(any) && !now.Has(any))
+                {
+                    int organization = client.Channels.Any(x => x is OrganizationChannel)
+                        ? OrganizationChannel.MembershipOf((int)client.Character.CharacterId).OrganizationId
+                        : 0;
+                    this.LeaveOrganizations(client, organization > 0 ? (uint)organization : 0, leaveOrgMsg: false);
+                    foreach (ChannelBase raid in client.Channels.Where(x => x.channelType == ChannelType.Raid).ToArray())
+                    {
+                        LeaveChannel(client, raid);
+                    }
+                }
+            }
+        }
+
+        /// <summary>Takes the client out of the channel and closes its tab. Nothing when it is not in it.</summary>
+        private static void LeaveChannel(Client client, ChannelBase channel)
+        {
+            if (client.Channels.Remove(channel))
+            {
+                channel.RemoveClient(client);
+                client.Send(ChannelLeave.Create(ChannelWireId(channel)));
             }
         }
 

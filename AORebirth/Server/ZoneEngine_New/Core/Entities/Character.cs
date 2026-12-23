@@ -4717,22 +4717,21 @@ namespace ZoneEngine_New.Core.Entities
                 if (page == null)
                     continue;
 
-                List<KeyValuePair<int, Item>>? robes = null;
+                List<KeyValuePair<int, Item>>? covering = null;
                 foreach (KeyValuePair<int, Item> slot in page.EnumerateSlots())
                 {
                     ApplyWearAppearance(pageIndex, slot.Key, slot.Value, textures, worn);
-                    if (WearsRobe(slot.Value))
-                    {
-                        robe = true;
-                        (robes ??= []).Add(slot);
-                    }
+                    bool isRobe = WearsRobe(slot.Value);
+                    robe |= isRobe;
+                    if (isRobe || IsBackSuit(slot.Key, slot.Value))
+                        (covering ??= []).Add(slot);
                 }
 
-                // A robe covers everything under it on its page: its textures win over pieces in later slots (a back
-                // slot robe comes before the chest, arms and legs).
-                if (robes != null)
+                // A robe or a back slot body suit covers everything under it on its page: its textures win over pieces in
+                // later slots (the back slot comes before the chest, arms and legs).
+                if (covering != null)
                 {
-                    foreach (KeyValuePair<int, Item> slot in robes)
+                    foreach (KeyValuePair<int, Item> slot in covering)
                         ApplyWearAppearance(pageIndex, slot.Key, slot.Value, textures, worn);
                 }
 
@@ -4803,6 +4802,25 @@ namespace ZoneEngine_New.Core.Entities
                     && spell.Arguments.Count > 0
                     && string.Equals(spell.Arguments[0]?.ToString()?.TrimEnd('\0'), "robe", StringComparison.OrdinalIgnoreCase)
                     && spell.MeetsRequirements(Stats))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// A body suit worn in a player's back slot (armor or social): no mesh, only Texture spells for the places it covers
+        /// (Santa Suit 301762, Standard Bureaucrat Suit 160707). It covers clothing as a robe does, but keeps the body shape.
+        /// NPC equipment is keyed by free slot, so its slot numbers say nothing.
+        /// </summary>
+        bool IsBackSuit(int slot, Item item)
+        {
+            if (!StacksWornMeshes || !IsBodySlot(slot))
+                return false;
+
+            foreach (ItemSpell spell in item.WearSpells)
+            {
+                if (spell.Is(FunctionType.Texture) && spell.MeetsRequirements(Stats))
                     return true;
             }
 

@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Core.Accounts
     using System.Collections.Generic;
     using System.Globalization;
     using System.Linq;
+    using System.Threading;
     using System.Threading.Tasks;
 
     using AORebirth.Core.Security;
@@ -124,13 +125,19 @@ namespace ZoneEngine_New.Core.Accounts
         public bool Ok => Error.Length == 0;
     }
 
+    /// <summary>What replacing the role definitions did; the counts are this zone instance's.</summary>
+    public sealed record RoleDefinitionsResult(StaffRoleReplaceOutcome Outcome, string Reason, string Version, int Characters, int Changed);
+
     /// <summary>
     /// Grants and revokes GM roles (account_gm_roles) and brings a changed account's characters in play up to date: here at
     /// once, on other zone instances through World, and everywhere else at their next zone-in, which resolves the roles
-    /// again (CharacterHydrationService).
+    /// again (CharacterHydrationService). Changed role definitions (GmRoles.json) reach everyone in play the same way: a
+    /// sweep takes up definitions another engine saved, and resolves again any character still on older ones.
     /// </summary>
-    public sealed class AccountRoleService
+    public sealed class AccountRoleService : IDisposable
     {
+        static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(2);
+
         /// <summary>An account's roles changed on another zone instance: its account name, or <see cref="AllAccounts"/>.</summary>
         const string RolesChangedCommand = "account.roles";
 
@@ -141,16 +148,19 @@ namespace ZoneEngine_New.Core.Accounts
         readonly Lazy<PlayfieldManager> _playfields;
         readonly IZoneLogger _logger;
         readonly ZoneEngine_New.Core.World.WorldCommands? _commands;
+        readonly StaffRoleSource _definitions;
+        Timer? _sweep;
+        int _sweeping;
 
-        public AccountRoleService(IAccountRoleRepository repository, StaffRoleCatalog catalog, Lazy<PlayfieldManager> playfields,
+        public AccountRoleService(IAccountRoleRepository repository, StaffRoleSource definitions, Lazy<PlayfieldManager> playfields,
             IZoneLogger logger, ZoneEngine_New.Core.World.WorldCommands? commands = null)
         {
             ArgumentNullException.ThrowIfNull(repository);
-            ArgumentNullException.ThrowIfNull(catalog);
+            ArgumentNullException.ThrowIfNull(definitions);
             ArgumentNullException.ThrowIfNull(playfields);
             ArgumentNullException.ThrowIfNull(logger);
             _repository = repository;
-            Catalog = catalog;
+            _definitions = definitions;
             _playfields = playfields;
             _logger = logger;
             _commands = commands;
@@ -159,11 +169,117 @@ namespace ZoneEngine_New.Core.Accounts
                 if (command.Arguments.Count == 0 || string.IsNullOrWhiteSpace(command.Arguments[0]))
                     return;
                 string account = command.Arguments[0].Trim();
-                _ = Task.Run(() => SafeRefresh(account == AllAccounts ? null : account));
+                _ = Task.Run(() =>
+                {
+                    Sweep();
+                    SafeRefresh(account == AllAccounts ? null : account);
+                });
             });
         }
 
-        public StaffRoleCatalog Catalog { get; }
+        /// <summary>The role definitions in force now.</summary>
+        public StaffRoleCatalog Catalog => _definitions.Catalog;
+
+        /// <summary>The definitions in force with their version.</summary>
+        public StaffRoleDefinitions Definitions => _definitions.Current;
+
+        /// <summary>Starts the sweep; called once the zone's playfields exist.</summary>
+        public void Start() => _sweep ??= new Timer(_ => Sweep(), null, SweepInterval, SweepInterval);
+
+        public void Dispose() => _sweep?.Dispose();
+
+        /// <summary>
+        /// Takes up role definitions another engine saved, and resolves again every character in play still on older ones,
+        /// also one that was zoning in while they changed.
+        /// </summary>
+        internal void Sweep()
+        {
+            if (Interlocked.Exchange(ref _sweeping, 1) != 0)
+                return;
+            try
+            {
+                if (_definitions.Reload(out string? error))
+                    _logger.Info("GM role definitions reloaded version=" + _definitions.Current.Version);
+                else if (error != null)
+                    _logger.Error("The saved GM role definitions were not taken up; the previous ones stay in force: " + error);
+                ApplyDefinitions();
+            }
+            catch (Exception exception)
+            {
+                _logger.Error(exception, "GM role definitions could not be applied; they are tried again.");
+            }
+            finally
+            {
+                Volatile.Write(ref _sweeping, 0);
+            }
+        }
+
+        /// <summary>
+        /// Checks <paramref name="json"/> (the whole content of a GmRoles.json), saves it for every engine and applies it to
+        /// everyone in play: here at once, on the other zone instances through World, in chat within its next check. Who may
+        /// do this is the caller's to decide. Unless the outcome is Replaced nothing changed, and the reason says why.
+        /// </summary>
+        public Task<RoleDefinitionsResult> ReplaceDefinitions(string json, string? expectedVersion, string changedBy)
+        {
+            return Task.Run(() =>
+            {
+                StaffRoleReplaceOutcome outcome = _definitions.TryReplace(json, expectedVersion, out string reason);
+                string version = _definitions.Current.Version;
+                if (outcome != StaffRoleReplaceOutcome.Replaced)
+                {
+                    _logger.Warn(string.Format(CultureInfo.InvariantCulture, "GM role definitions not replaced by={0} outcome={1} reason={2}",
+                        changedBy, outcome, reason));
+                    return new RoleDefinitionsResult(outcome, reason, version, 0, 0);
+                }
+
+                (int characters, int changed) = ApplyDefinitions();
+                if (_commands != null)
+                    _ = _commands.BroadcastAsync(RolesChangedCommand, AllAccounts);
+                _logger.Warn(string.Format(CultureInfo.InvariantCulture,
+                    "GM role definitions replaced by={0} version={1} roles={2} characters={3} changed={4}",
+                    changedBy, version, string.Join(",", Catalog.Roles.Keys.OrderBy(x => x, StringComparer.Ordinal)), characters, changed));
+                return new RoleDefinitionsResult(outcome, string.Empty, version, characters, changed);
+            });
+        }
+
+        /// <summary>
+        /// Resolves the roles each character already holds against the definitions in force, for those on older ones. No
+        /// database read: the accounts' roles did not change.
+        /// </summary>
+        (int Characters, int Changed) ApplyDefinitions()
+        {
+            StaffRoleCatalog catalog = Catalog;
+            int characters = 0;
+            int changed = 0;
+            foreach (Player player in _playfields.Value.SnapshotPlayers())
+            {
+                if (player.Session == null || player.Playfield is not Playfield playfield)
+                    continue;
+                characters++;
+                StaffAccess access = player.Access;
+                if (ReferenceEquals(access.Catalog, catalog))
+                    continue;
+                if (!access.Gives(catalog.Resolve(access.Held)))
+                    changed++;
+                playfield.DispatchPlayerProjection(player, () => ApplyHeld(player, player.Access.Held));
+            }
+
+            return (characters, changed);
+        }
+
+        /// <summary>
+        /// On the player's tick: what <paramref name="held"/> give under the definitions in force at this moment, so that
+        /// changes queued in any order end on the newest ones. A player is only told when something changed for them.
+        /// </summary>
+        void ApplyHeld(Player player, IReadOnlyList<string> held)
+        {
+            StaffAccess before = player.Access;
+            StaffAccess now = Catalog.Resolve(held);
+            if (before.Gives(now))
+                player.Access = now;
+            else
+                ApplyTo(player, now);
+        }
 
         /// <summary>
         /// Why <paramref name="grantor"/> may not grant or revoke <paramref name="roleName"/>, or null when it may. Only
@@ -279,7 +395,7 @@ namespace ZoneEngine_New.Core.Accounts
         /// </summary>
         (int Characters, int Changed) Apply(IReadOnlyDictionary<string, IReadOnlyList<string>> roles)
         {
-            var access = new Dictionary<string, StaffAccess>(StringComparer.OrdinalIgnoreCase);
+            StaffRoleCatalog catalog = Catalog;
             int characters = 0;
             int changed = 0;
             foreach (Player player in _playfields.Value.SnapshotPlayers())
@@ -288,25 +404,14 @@ namespace ZoneEngine_New.Core.Accounts
                     || !roles.TryGetValue(session.AccountName, out IReadOnlyList<string>? held))
                     continue;
 
-                if (!access.TryGetValue(session.AccountName, out StaffAccess? resolved))
-                    access[session.AccountName] = resolved = Catalog.Resolve(held);
                 characters++;
-                if (Same(player.Access, resolved))
-                    continue;
-
-                changed++;
-                playfield.DispatchPlayerProjection(player, () =>
-                {
-                    if (!Same(player.Access, resolved))
-                        ApplyTo(player, resolved);
-                });
+                if (!player.Access.Gives(catalog.Resolve(held)))
+                    changed++;
+                playfield.DispatchPlayerProjection(player, () => ApplyHeld(player, held));
             }
 
             return (characters, changed);
         }
-
-        static bool Same(StaffAccess a, StaffAccess b)
-            => ReferenceEquals(a, b) || (a.GmLevel == b.GmLevel && a.Roles.SequenceEqual(b.Roles, StringComparer.Ordinal));
 
         /// <summary>
         /// Gives <paramref name="player"/> <paramref name="access"/> and the GmLevel it carries, and tells it. On the
@@ -314,13 +419,19 @@ namespace ZoneEngine_New.Core.Accounts
         /// </summary>
         internal static void ApplyTo(Player player, StaffAccess access)
         {
+            StaffAccess before = player.Access;
             player.Access = access;
             if (player.Stats.GetOrZero(CharacterStat.GmLevel) != access.GmLevel)
                 player.Stats.Set(CharacterStat.GmLevel, access.GmLevel, StatDetail.Base, dirty: true);
+            // What every account may do can change too; a player without a role is not told about roles.
+            if (before.Roles.Count == 0 && access.Roles.Count == 0)
+                return;
             player.Session?.Send(new ChatTextMessage
             {
                 Identity = player.Identity,
-                Text = "Your GM roles are now: " + (access.Roles.Count == 0 ? "(none)" : string.Join(", ", access.Roles)) + ".",
+                Text = before.Roles.SequenceEqual(access.Roles, StringComparer.Ordinal)
+                    ? "What your GM roles allow has changed."
+                    : "Your GM roles are now: " + (access.Roles.Count == 0 ? "(none)" : string.Join(", ", access.Roles)) + ".",
                 Unknown1 = 0,
                 Unknown2 = 0
             });

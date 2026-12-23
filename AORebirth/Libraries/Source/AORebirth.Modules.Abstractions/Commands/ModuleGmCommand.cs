@@ -32,6 +32,12 @@ namespace AORebirth.Modules.Commands
         public string Summary { get; init; } = string.Empty;
 
         /// <summary>
+        /// The permissions of its own the command checks with <see cref="GmCommandInvocation.HasPermission"/>, each with a line
+        /// on what it allows (module API 1.25), so a role editor can offer them. Declaring one grants nothing.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> Permissions { get; init; } = new Dictionary<string, string>();
+
+        /// <summary>
         /// The command. It runs synchronously on the issuing player's playfield tick, so like an event handler it must be
         /// fast and never block; hand slow work to another thread and answer with <see cref="World.IZoneActions"/>. If it
         /// throws, the player sees "Command failed" with the message and the exception is logged.

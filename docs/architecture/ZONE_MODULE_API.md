@@ -4,7 +4,7 @@ ZoneEngine_New loads external modules: trusted .NET assemblies that run in the z
 against `AORebirth.Modules.Abstractions` (`AORebirth/Libraries/Source/AORebirth.Modules.Abstractions`). That
 assembly is the whole contract. It holds primitives, strings and small records only, and no ZoneEngine type.
 
-The current version is **1.21**.
+The current version is **1.25**.
 
 ## Loading
 
@@ -55,6 +55,8 @@ The current version is **1.21**.
 | 1.17 | `StatChangeSource`; `PlayerStatChangedEvent.Source` and `ItemMovedEvent.Source`: who or what caused the change (the monster killed, the vendor, the other trader, the quest, the GM, the module) |
 | 1.21 | The `player.announce` operation (chat line plus center-screen announcement) |
 | 1.23 | `PlayerStatChanged` also reports shadow knowledge (`SK`, 573), the level-bar progress from level 200 on |
+| 1.24 | `SessionInfo.ClientVersion`: the version string the character's client sent at login |
+| 1.25 | `StaffRoles` (`IStaffRoles`): read and replace the GM role definitions, refresh an account's roles, list the GM commands and the other permissions; `ModuleGmCommand.Permissions`; the `read-gm-roles` and `manage-gm-roles` capabilities |
 
 ## Context members
 
@@ -70,6 +72,7 @@ The current version is **1.21**.
 | `RegisterMessageHandler` | Handles inbound N3 messages of one type the engine has no reader for (1.12). Only during `Initialize`; one module per type (see Message handlers). |
 | `RegisterReloadable` | Makes the module's own data reloadable while the zone runs, as `<module id>/<name>` (1.13). Only during `Initialize`; needs no capability (see GameData reloads). |
 | `Database` | The module's own tables: `TablePrefix`, `Table(name)`, `OpenAsync()` (1.14, see Module database). |
+| `StaffRoles` | The GM role definitions and what they can grant (1.25, see GM roles). |
 | `Clock` | The clock every timestamp is on (1.6, see below). |
 | `Events` | Gameplay events (see below). |
 | `Knubot` | `Check(id, json)`, `Reload()`, `OverrideDirectory` (the `AO_REBIRTH_KNUBOT_PATH` folder). |
@@ -150,6 +153,32 @@ During `Initialize`, a module calls `RegisterGmCommand(new ModuleGmCommand { Nam
   - The invocation is valid only while the handler runs.
   - If the handler throws, the issuer sees "Command failed: …" and the exception is logged.
 
+## GM roles
+
+`StaffRoles` (1.25) works on the GM role definitions (`GmRoles.json`) while the zone runs. It is safe from any thread,
+but not during `Initialize`: the services behind it do not exist yet.
+
+- `Read()` returns `Version` (it changes whenever the definitions do) and `Json`, a `GmRoles.json` without comments.
+- `Replace(json, expectedVersion, actor)` takes the whole content of a `GmRoles.json`. `actor` is for the log. The outcome is
+  - `Replaced`: saved, and queued for everyone in play on this instance, who have it from their next tick. Other zone instances and chat follow within about two seconds.
+  - `Rejected`: not valid; `Reason` says what is wrong.
+  - `Stale`: `expectedVersion` is not the version in force. Null skips this check.
+  - `Busy`: another engine is replacing them. `Failed`: they could not be saved.
+
+  Unless it is `Replaced`, nothing changed.
+- `Refresh(account)` does what `.role refresh` does, by login name, or for everyone in play with null.
+- `Commands()` lists every GM command registered now, with the module that added it (null for a built-in).
+- `Actions()` lists the permissions that are not a command's: the engine's, and those modules declare in
+  `ModuleGmCommand.Permissions` (name and what it allows). Declaring one grants nothing.
+
+**The engine checks only that definitions are valid.** Whoever calls `Replace` can give anyone every permission, so the
+module must know who is asking and what they may change.
+
+Zone, chat and login read the saved definitions from one file: `AO_REBIRTH_GMROLES_PATH`, else `gm-roles/GmRoles.json` in
+the folder `AO_REBIRTH_SESSION_OWNERSHIP_DIR` names (on Windows, without either, `%LOCALAPPDATA%\AORebirth`). It wins over
+the `Config/GmRoles.json` shipped with the build, which is only used until something is saved. To go back to the shipped
+roles, stop the engines and delete the saved file. Keep it out of GameData: whoever can replace it is an administrator.
+
 ## Capabilities
 
 The `Capabilities` entry in Modules.json is optional.
@@ -181,6 +210,8 @@ The `Capabilities` entry in Modules.json is optional.
 | `handle-messages` | `RegisterMessageHandler` (1.12) |
 | `send-raw-messages` | `Actions.SendMessage` (1.12) |
 | `database` | `Database.OpenAsync`, and shipping migrations at all (1.14) |
+| `read-gm-roles` | `StaffRoles.Read`, `Commands` and `Actions` (1.25) |
+| `manage-gm-roles` | `StaffRoles.Replace` and `Refresh` (1.25) |
 | an operation's name | `Actions.Invoke` of that operation (1.5), for example `player.teleport` |
 
 The operations that replace older actions are also granted by the older name: `refresh-npc` grants `npc.refresh`,

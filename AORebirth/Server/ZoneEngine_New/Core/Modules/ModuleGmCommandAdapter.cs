@@ -33,6 +33,9 @@ namespace ZoneEngine_New.Core.Modules
 
         public string Name => _command.Name;
 
+        /// <summary>The permissions of its own the command declares, with what each allows.</summary>
+        public System.Collections.Generic.IReadOnlyDictionary<string, string> Permissions => _command.Permissions;
+
 
         public string Usage => Help.Forms[0].Syntax;
 

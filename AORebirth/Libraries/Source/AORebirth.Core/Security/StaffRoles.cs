@@ -4,9 +4,12 @@ namespace AORebirth.Core.Security
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Security.Cryptography;
+    using System.Text;
     using System.Text.Json;
     using System.Text.Json.Serialization;
     using System.Text.RegularExpressions;
+    using System.Threading;
 
     // Compiled into ZoneEngine_New (C# 7.3), ChatEngine and LoginEngine: keep to C# 7.3 and no nullable annotations.
 
@@ -155,16 +158,37 @@ namespace AORebirth.Core.Security
     public sealed class StaffAccess
     {
         /// <summary>No roles and no permissions: what an account has when no catalog is loaded.</summary>
-        public static readonly StaffAccess None = new StaffAccess(new string[0], 0, new string[0]);
+        public static readonly StaffAccess None = new StaffAccess(new string[0], 0, new string[0], new string[0], null);
 
         readonly string[] permissions;
 
-        internal StaffAccess(string[] roles, int gmLevel, string[] permissions)
+        internal StaffAccess(string[] roles, int gmLevel, string[] permissions, string[] held, StaffRoleCatalog catalog)
         {
+            this.Held = Array.AsReadOnly(held);
+            this.Catalog = catalog;
             this.Roles = Array.AsReadOnly(roles);
             this.GmLevel = gmLevel;
             this.permissions = permissions;
             this.Permissions = Array.AsReadOnly(permissions);
+        }
+
+        /// <summary>
+        /// Every role name the account was resolved with, also one the catalog does not know, so changed definitions can be
+        /// applied without reading the account again.
+        /// </summary>
+        public IReadOnlyList<string> Held { get; private set; }
+
+        /// <summary>The definitions this was resolved against; null for <see cref="None"/>.</summary>
+        public StaffRoleCatalog Catalog { get; private set; }
+
+        /// <summary>Whether <paramref name="other"/> has the same roles, GM level and permissions.</summary>
+        public bool Gives(StaffAccess other)
+        {
+            return ReferenceEquals(this, other)
+                || (other != null
+                    && this.GmLevel == other.GmLevel
+                    && this.Roles.SequenceEqual(other.Roles, StringComparer.Ordinal)
+                    && new HashSet<string>(this.permissions, StringComparer.OrdinalIgnoreCase).SetEquals(other.permissions));
         }
 
         /// <summary>The account's roles the catalog knows, sorted; <see cref="StaffRoleCatalog.EveryoneRole"/> is not listed.</summary>
@@ -271,6 +295,7 @@ namespace AORebirth.Core.Security
         /// </summary>
         public StaffAccess Resolve(IEnumerable<string> heldRoles)
         {
+            string[] held = heldRoles == null ? new string[0] : heldRoles.ToArray();
             var names = new SortedSet<string>(StringComparer.Ordinal);
             var permissions = new List<string>();
             int gmLevel = 0;
@@ -280,23 +305,20 @@ namespace AORebirth.Core.Security
                 AddPermissions(permissions, everyone.EffectivePermissions);
             }
 
-            if (heldRoles != null)
+            foreach (string name in held)
             {
-                foreach (string held in heldRoles)
+                StaffRole role;
+                if (string.IsNullOrWhiteSpace(name) || !this.roles.TryGetValue(name.Trim(), out role)
+                    || role.Name == EveryoneRole || !names.Add(role.Name))
                 {
-                    StaffRole role;
-                    if (string.IsNullOrWhiteSpace(held) || !this.roles.TryGetValue(held.Trim(), out role)
-                        || role.Name == EveryoneRole || !names.Add(role.Name))
-                    {
-                        continue;
-                    }
-
-                    gmLevel = Math.Max(gmLevel, role.EffectiveGmLevel);
-                    AddPermissions(permissions, role.EffectivePermissions);
+                    continue;
                 }
+
+                gmLevel = Math.Max(gmLevel, role.EffectiveGmLevel);
+                AddPermissions(permissions, role.EffectivePermissions);
             }
 
-            return new StaffAccess(names.ToArray(), gmLevel, permissions.ToArray());
+            return new StaffAccess(names.ToArray(), gmLevel, permissions.ToArray(), held, this);
         }
 
         /// <summary>The names in a comma-separated list (a GROUP_CONCAT of account_gm_roles.Role); empty for null.</summary>
@@ -313,7 +335,18 @@ namespace AORebirth.Core.Security
                 .ToArray();
         }
 
+        /// <summary>
+        /// The definitions in force: the ones staff saved (<see cref="StaffRoleSource.EditedPath"/>) once there are any, else
+        /// the ones shipped with the build.
+        /// </summary>
         public static string ResolvePath(string gameDataRoot)
+        {
+            string edited = StaffRoleSource.EditedPath();
+            return edited != null && File.Exists(edited) ? edited : ShippedPath(gameDataRoot);
+        }
+
+        /// <summary>The definitions shipped with the build: beside the GameData tree, else beside the process.</summary>
+        public static string ShippedPath(string gameDataRoot)
         {
             if (string.IsNullOrWhiteSpace(gameDataRoot))
             {
@@ -341,7 +374,7 @@ namespace AORebirth.Core.Security
                 throw new ArgumentException("A path is needed.", "path");
             }
 
-            return File.Exists(path) ? Parse(File.ReadAllText(path), path) : Empty;
+            return File.Exists(path) ? Parse(StaffRoleSource.ReadText(path), path) : Empty;
         }
 
         public static StaffRoleCatalog Parse(string json, string source)
@@ -490,6 +523,331 @@ namespace AORebirth.Core.Security
             public List<string> Permissions { get; set; }
 
             public List<string> Inherits { get; set; }
+        }
+    }
+
+    /// <summary>One version of the role definitions.</summary>
+    public sealed class StaffRoleDefinitions
+    {
+        internal StaffRoleDefinitions(StaffRoleCatalog catalog, string version, string path)
+        {
+            this.Catalog = catalog;
+            this.Version = version;
+            this.Path = path;
+        }
+
+        public StaffRoleCatalog Catalog { get; private set; }
+
+        /// <summary>The SHA-256 of the file's text, in hex; empty when there is no file.</summary>
+        public string Version { get; private set; }
+
+        /// <summary>The file they were read from.</summary>
+        public string Path { get; private set; }
+    }
+
+    public enum StaffRoleReplaceOutcome
+    {
+        /// <summary>Stored, and in force here.</summary>
+        Replaced,
+
+        /// <summary>The definitions are not valid; nothing changed.</summary>
+        Rejected,
+
+        /// <summary>The definitions are no longer the version the caller edited; nothing changed.</summary>
+        Stale,
+
+        /// <summary>Another engine is replacing them; nothing changed.</summary>
+        Busy,
+
+        /// <summary>The file could not be written; nothing changed.</summary>
+        Failed
+    }
+
+    /// <summary>
+    /// The role definitions in force in this process. They start as the ones staff saved, or the shipped GmRoles.json while
+    /// nobody has saved any, and are replaced while running: by <see cref="TryReplace"/> here, or by <see cref="Reload"/>
+    /// after another engine did. Zone, chat and login share the saved file, which lives outside the build and outside
+    /// GameData: a deploy does not replace it, and being allowed to edit GameData does not give anyone GM permissions.
+    /// </summary>
+    public sealed class StaffRoleSource
+    {
+        /// <summary>Names the saved file; unset, it is kept in the folder the engines already share.</summary>
+        public const string PathVariable = "AO_REBIRTH_GMROLES_PATH";
+
+        /// <summary>The private folder zone, chat and login share for session handoffs (ZoneHandoffStore); kept over deploys.</summary>
+        const string SharedDirectoryVariable = "AO_REBIRTH_SESSION_OWNERSHIP_DIR";
+
+        /// <summary>How long a replacement waits for one another engine is making.</summary>
+        static readonly TimeSpan LockWait = TimeSpan.FromSeconds(2);
+
+        readonly object sync = new object();
+        readonly string editedPath;
+        StaffRoleDefinitions current;
+
+        /// <summary>The version of the saved file that was last refused, so it is reported once.</summary>
+        string refusedVersion;
+
+        StaffRoleSource(StaffRoleDefinitions current, string editedPath)
+        {
+            this.current = current;
+            this.editedPath = editedPath;
+        }
+
+        /// <summary>
+        /// Reads the definitions in force. Throws <see cref="InvalidDataException"/> when the file is not valid.
+        /// </summary>
+        /// <param name="shippedPath">The build's GmRoles.json.</param>
+        /// <param name="editedPath">Where saved definitions are kept; null when this process has no such place.</param>
+        public static StaffRoleSource Open(string shippedPath, string editedPath)
+        {
+            string path = editedPath != null && File.Exists(editedPath) ? editedPath : shippedPath;
+            StaffRoleDefinitions definitions = File.Exists(path)
+                ? Read(path)
+                : new StaffRoleDefinitions(StaffRoleCatalog.Empty, string.Empty, path);
+            return new StaffRoleSource(definitions, editedPath);
+        }
+
+        /// <summary>Definitions that never change.</summary>
+        public static implicit operator StaffRoleSource(StaffRoleCatalog catalog)
+        {
+            return catalog == null ? null : new StaffRoleSource(new StaffRoleDefinitions(catalog, string.Empty, string.Empty), null);
+        }
+
+        /// <summary>
+        /// Where saved definitions are kept: <see cref="PathVariable"/>, else gm-roles/GmRoles.json in the shared folder. Null
+        /// when neither is set (on Windows it is then in the user's local application data).
+        /// </summary>
+        public static string EditedPath()
+        {
+            string configured = Environment.GetEnvironmentVariable(PathVariable);
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                return Path.GetFullPath(configured.Trim());
+            }
+
+            string shared = Environment.GetEnvironmentVariable(SharedDirectoryVariable);
+            if (string.IsNullOrWhiteSpace(shared))
+            {
+                if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+                {
+                    return null;
+                }
+
+                shared = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AORebirth");
+            }
+
+            return Path.Combine(Path.GetFullPath(shared), "gm-roles", StaffRoleCatalog.ConfigFileName);
+        }
+
+        public StaffRoleDefinitions Current
+        {
+            get { return Volatile.Read(ref this.current); }
+        }
+
+        public StaffRoleCatalog Catalog
+        {
+            get { return this.Current.Catalog; }
+        }
+
+        /// <summary>
+        /// Takes up definitions another engine saved. True when they changed. Ones that cannot be read leave the current ones
+        /// in force, and <paramref name="error"/> says why, once per version. A saved file that is gone changes nothing: going
+        /// back to the shipped roles could give back what staff took away.
+        /// </summary>
+        public bool Reload(out string error)
+        {
+            error = null;
+            if (this.editedPath == null)
+            {
+                return false;
+            }
+
+            lock (this.sync)
+            {
+                string version = null;
+                try
+                {
+                    if (!File.Exists(this.editedPath))
+                    {
+                        return false;
+                    }
+
+                    string json = ReadText(this.editedPath);
+                    version = VersionOf(json);
+                    if (version == this.current.Version || version == this.refusedVersion)
+                    {
+                        return false;
+                    }
+
+                    Volatile.Write(ref this.current,
+                        new StaffRoleDefinitions(StaffRoleCatalog.Parse(json, this.editedPath), version, this.editedPath));
+                    this.refusedVersion = null;
+                    return true;
+                }
+                catch (Exception exception) when (exception is InvalidDataException || exception is IOException
+                    || exception is UnauthorizedAccessException)
+                {
+                    // A file that could not be read is tried again; one that was read and refused is not.
+                    if (version != null)
+                    {
+                        this.refusedVersion = version;
+                    }
+
+                    error = exception.Message;
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Checks <paramref name="json"/> (the whole content of a GmRoles.json), saves it for every engine and puts it in force
+        /// here. The file is written whole beside the old one and then renamed over it. With
+        /// <paramref name="expectedVersion"/> it is refused when that is not the version in force, so two editors cannot
+        /// overwrite each other.
+        /// </summary>
+        public StaffRoleReplaceOutcome TryReplace(string json, string expectedVersion, out string reason)
+        {
+            StaffRoleCatalog catalog;
+            try
+            {
+                catalog = StaffRoleCatalog.Parse(json, StaffRoleCatalog.ConfigFileName);
+            }
+            catch (InvalidDataException exception)
+            {
+                reason = exception.Message;
+                return StaffRoleReplaceOutcome.Rejected;
+            }
+
+            if (this.editedPath == null)
+            {
+                reason = "This server has no place to keep edited GM roles: set " + PathVariable + ".";
+                return StaffRoleReplaceOutcome.Failed;
+            }
+
+            lock (this.sync)
+            {
+                string temporary = null;
+                try
+                {
+                    string directory = Path.GetDirectoryName(this.editedPath);
+                    Directory.CreateDirectory(directory);
+                    using (FileStream writer = LockForWriting(this.editedPath + ".lock"))
+                    {
+                        if (writer == null)
+                        {
+                            reason = "Another change of the GM roles is running.";
+                            return StaffRoleReplaceOutcome.Busy;
+                        }
+
+                        string unreadable;
+                        this.Reload(out unreadable);
+                        if (expectedVersion != null && !string.Equals(expectedVersion, this.current.Version, StringComparison.OrdinalIgnoreCase))
+                        {
+                            reason = "The GM roles changed since they were read.";
+                            return StaffRoleReplaceOutcome.Stale;
+                        }
+
+                        temporary = Path.Combine(directory, StaffRoleCatalog.ConfigFileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+                        using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+                            file.Write(bytes, 0, bytes.Length);
+                            file.Flush(true);
+                        }
+
+                        MoveOver(temporary, this.editedPath);
+                        temporary = null;
+                        this.refusedVersion = null;
+                        Volatile.Write(ref this.current, new StaffRoleDefinitions(catalog, VersionOf(json), this.editedPath));
+                        reason = string.Empty;
+                        return StaffRoleReplaceOutcome.Replaced;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+                {
+                    reason = "The GM roles could not be saved: " + exception.Message;
+                    return StaffRoleReplaceOutcome.Failed;
+                }
+                finally
+                {
+                    if (temporary != null)
+                    {
+                        try
+                        {
+                            File.Delete(temporary);
+                        }
+                        catch (IOException)
+                        {
+                        }
+                        catch (UnauthorizedAccessException)
+                        {
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>The file's text, read without keeping another engine from renaming a new one over it.</summary>
+        internal static string ReadText(string path)
+        {
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(file, Encoding.UTF8))
+            {
+                return reader.ReadToEnd();
+            }
+        }
+
+        static StaffRoleDefinitions Read(string path)
+        {
+            string json = ReadText(path);
+            return new StaffRoleDefinitions(StaffRoleCatalog.Parse(json, path), VersionOf(json), path);
+        }
+
+        static string VersionOf(string json)
+        {
+            using (SHA256 hash = SHA256.Create())
+            {
+                return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(json))).Replace("-", string.Empty).ToLowerInvariant();
+            }
+        }
+
+        /// <summary>The file only one engine at a time can hold open, or null when another still held it after <see cref="LockWait"/>.</summary>
+        static FileStream LockForWriting(string path)
+        {
+            DateTime until = DateTime.UtcNow + LockWait;
+            while (true)
+            {
+                try
+                {
+                    return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    if (DateTime.UtcNow >= until)
+                    {
+                        return null;
+                    }
+
+                    Thread.Sleep(50);
+                }
+            }
+        }
+
+        /// <summary>Renames over the old file. Windows refuses while another engine is reading it, which takes a moment.</summary>
+        static void MoveOver(string source, string target)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Move(source, target, true);
+                    return;
+                }
+                catch (Exception exception) when (attempt < 20 && (exception is IOException || exception is UnauthorizedAccessException))
+                {
+                    Thread.Sleep(25);
+                }
+            }
         }
     }
 }
