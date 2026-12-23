@@ -142,6 +142,9 @@ namespace ZoneEngine_New.Core.World
             _world.TransferredAway(characterId);
             try
             {
+                // Ahead of the redirect, while the client still hears it.
+                if (ReferenceEquals(player.Playfield, source))
+                    Modules.ModuleHooks.PlayerLeaving(source, player);
                 if (IPAddress.TryParse(reply.Target.Address, out IPAddress? address) && reply.Target.Port is > 0 and <= ushort.MaxValue
                     && ReferenceEquals(player.Session, session))
                 {

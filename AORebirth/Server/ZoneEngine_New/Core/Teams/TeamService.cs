@@ -429,6 +429,24 @@ namespace ZoneEngine_New.Core.Teams
             return false;
         }
 
+        /// <summary>The player's team id and raid group (-1 outside a raid); false, with 0 and -1, when not in a team.</summary>
+        public bool TryGetTeamSeat(Player player, out int teamId, out int raidGroup)
+        {
+            lock (_sync)
+            {
+                if (Owns(player) && _membership.TryGetValue(player.Identity.Instance, out Team? team))
+                {
+                    teamId = team.Id;
+                    raidGroup = team.IsRaid ? RaidListOf(team, player.Identity.Instance) : -1;
+                    return true;
+                }
+            }
+
+            teamId = 0;
+            raidGroup = -1;
+            return false;
+        }
+
         public bool AreTeammates(Player first, Player second)
         {
             lock (_sync)

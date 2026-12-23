@@ -168,6 +168,7 @@ namespace ZoneEngine_New.Core.Nanos
                 Character recipient = spell.ActsOnlyOnRunner ? holder : opponent;
                 if (recipient.IsDead)
                     continue;
+                using Modules.HitOrigin.Scope origin = Modules.HitOrigin.Begin(AORebirth.Modules.Events.HealthSource.Proc, nanoId);
                 NanoRuntime.TryApplyImmediate(holder, recipient, nanoId, items, inventory, now, fromProc: true);
             }
         }

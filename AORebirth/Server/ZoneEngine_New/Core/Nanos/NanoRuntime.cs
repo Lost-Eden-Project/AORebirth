@@ -31,6 +31,9 @@ namespace ZoneEngine_New.Core.Nanos
     using ActionRefusal = AORebirth.Modules.Events.ActionRefusal;
     using CombatSource = AORebirth.Modules.Events.CombatSource;
     using CombatResult = AORebirth.Modules.Events.CombatResult;
+    using HealthResult = AORebirth.Modules.Events.HealthResult;
+    using HealthSource = AORebirth.Modules.Events.HealthSource;
+    using HitOrigin = ZoneEngine_New.Core.Modules.HitOrigin;
 
     /// <summary>
     /// Drives nano casts and NCU entries: gates a cast, runs the cast bar, lands or refuses the
@@ -570,6 +573,7 @@ namespace ZoneEngine_New.Core.Nanos
                 return false;
             }
 
+            applied.RememberCaster(caster);
             AnnounceReplaced(recipient, replaced, spell);
             SendNanoDuration(caster, recipient, applied);
             ExecuteOnUseEffects(caster, recipient, spell, skipPassiveModifiers: true);
@@ -980,11 +984,17 @@ namespace ZoneEngine_New.Core.Nanos
                     return false;
 
                 if (spell.IsHostile && !ownPet && target.IsEvading)
+                {
+                    NanoMissed(source, target, spell, HealthResult.Evaded);
                     return false;
+                }
 
                 // A proc or a nano's child resists by strain like a cast does.
                 if (spell.IsHostile && !ownPet && target.ResistsNanoStrain(spell.NanoStrain))
+                {
+                    NanoMissed(source, target, spell, HealthResult.Resisted);
                     return false;
+                }
 
                 // Team buffs, auras and other nanos a player's nano lands: helping a PvP-enabled player flags them.
                 if (!spell.IsHostile && !fromProc && source is Player helper)
@@ -1014,6 +1024,7 @@ namespace ZoneEngine_New.Core.Nanos
                 return false;
             }
 
+            applied.RememberCaster(source);
             applied.IsPlayfieldLanding = IsPlayfieldLandingOn(target);
             AnnounceReplaced(target, replaced, spell);
 
@@ -1211,6 +1222,7 @@ namespace ZoneEngine_New.Core.Nanos
                 return;
             }
 
+            applied.RememberCaster(caster);
             // Player casts use SetNanoDuration for NCU display (legacy never Buff-adds on land).
             // Buff remove is only for a different nano leaving a shared nano line.
             AnnounceReplaced(recipient, replaced, spell);
@@ -1275,6 +1287,7 @@ namespace ZoneEngine_New.Core.Nanos
                         spell.Id,
                         recipient.Identity.Instance));
                 ModuleHooks.CombatResolved(caster, recipient, CombatSource.Nano, spell.Id, CombatResult.Evaded, 0, 0);
+                NanoMissed(caster, recipient, spell, HealthResult.Evaded);
                 return "target evading";
             }
 
@@ -1292,6 +1305,7 @@ namespace ZoneEngine_New.Core.Nanos
                         spell.NanoStrain,
                         recipient.NanoStrainResistPercent(spell.NanoStrain)));
                 ModuleHooks.CombatResolved(caster, recipient, CombatSource.Nano, spell.Id, CombatResult.Resisted, 0, 0);
+                NanoMissed(caster, recipient, spell, HealthResult.Resisted);
                 return "strain resist";
             }
 
@@ -1311,10 +1325,18 @@ namespace ZoneEngine_New.Core.Nanos
                         defenseRating,
                         landChance));
                 ModuleHooks.CombatResolved(caster, recipient, CombatSource.Nano, spell.Id, CombatResult.Resisted, 0, 0);
+                NanoMissed(caster, recipient, spell, HealthResult.Resisted);
                 return "nano defense";
             }
 
             return null;
+        }
+
+        /// <summary>A hostile nano that did not land, for the health event (module API 1.26).</summary>
+        internal static void NanoMissed(Character caster, Character recipient, NanoSpell spell, HealthResult result)
+        {
+            HitOrigin origin = HitOrigin.Of(HealthSource.Nano, spell.Id);
+            ModuleHooks.HealthMissed(caster, recipient, origin.Source, origin.Id, result);
         }
 
         /// <summary>A started cast ended: <paramref name="outcome"/> with the request it came from.</summary>

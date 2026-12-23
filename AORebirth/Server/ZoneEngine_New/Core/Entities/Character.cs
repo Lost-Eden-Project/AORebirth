@@ -40,6 +40,8 @@ namespace ZoneEngine_New.Core.Entities
     using PlayerActionKind = AORebirth.Modules.Events.PlayerActionKind;
     using PlayerActionOutcome = AORebirth.Modules.Events.PlayerActionOutcome;
     using ActionRefusal = AORebirth.Modules.Events.ActionRefusal;
+    using HealthResult = AORebirth.Modules.Events.HealthResult;
+    using HealthSource = AORebirth.Modules.Events.HealthSource;
 
     /// <summary>
     /// Why delayed character actions are being interrupted.
@@ -2873,6 +2875,8 @@ namespace ZoneEngine_New.Core.Entities
                 Modules.ModuleHooks.CombatResolved(this, target, AutoAttackSource, 0,
                     target.IsEvading ? AORebirth.Modules.Events.CombatResult.Evaded : AORebirth.Modules.Events.CombatResult.Miss,
                     0, 0);
+                Modules.ModuleHooks.HealthMissed(this, target, HealthSource.Weapon, WeaponSourceId(weapon),
+                    target.IsEvading ? HealthResult.Evaded : HealthResult.Missed, attackInfoSlot);
                 OnSwingShown(characterWeapon);
                 return;
             }
@@ -2895,6 +2899,8 @@ namespace ZoneEngine_New.Core.Entities
                 ClientFeedback.SendFormatted(target, ClientFeedback.AttackShieldBlocked, shieldsLeft);
                 Modules.ModuleHooks.CombatResolved(this, target, AutoAttackSource, 0,
                     AORebirth.Modules.Events.CombatResult.Hit, 0, damageType);
+                Modules.ModuleHooks.HealthMissed(this, target, HealthSource.Weapon, WeaponSourceId(weapon), HealthResult.Blocked,
+                    attackInfoSlot, damageType);
                 OnSwingShown(characterWeapon);
                 return;
             }
@@ -2904,7 +2910,7 @@ namespace ZoneEngine_New.Core.Entities
             DamageReturn.Announce(this, target, returned);
             // The target's absorb layer and the PvP hit cap take theirs before the hit is shown: the shown number is
             // the damage taken.
-            damage = target.TakeOffShields(this, damage, damageType);
+            damage = target.TakeOffShields(this, damage, damageType, out int absorbed);
             bool killingHit = damage >= Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health));
             Cell?.Announce(
                 new AttackInfoMessage
@@ -2923,13 +2929,24 @@ namespace ZoneEngine_New.Core.Entities
             Modules.ModuleHooks.CombatResolved(this, target, AutoAttackSource, 0,
                 result.HitType == HitType.Critical ? AORebirth.Modules.Events.CombatResult.Critical : AORebirth.Modules.Events.CombatResult.Hit,
                 damage, damageType);
-            target.ApplyDamage(this, damage, result.HitType);
+            target.ApplyDamage(this, damage, result.HitType, returnedHit: false, new Modules.HealthHit(HealthSource.Weapon,
+                WeaponSourceId(weapon), attackInfoSlot, damageType, ResultOf(result.HitType), absorbed, returned.TurnedAway));
             if (weapon != null && !target.IsDead)
                 ApplyOnHitProcs(target, weapon);
             Nanos.ProcRules.OnWeaponHit(this, target, weapon);
             DamageReturn.Apply(this, target, returned);
             OnSwingShown(characterWeapon);
         }
+
+        /// <summary>A weapon as a health event names it (module API 1.26): its low item id, 0 unarmed.</summary>
+        static int WeaponSourceId(Item? weapon) => weapon?.LowId ?? 0;
+
+        internal static HealthResult ResultOf(HitType hitType) => hitType switch
+        {
+            HitType.Critical => HealthResult.Critical,
+            HitType.Glancing => HealthResult.Glancing,
+            _ => HealthResult.Hit
+        };
 
         /// <summary>A pet's swing is reported as a pet's (module API 1.6).</summary>
         AORebirth.Modules.Events.CombatSource AutoAttackSource
@@ -2956,6 +2973,7 @@ namespace ZoneEngine_New.Core.Entities
             if (items == null || inventory == null)
                 return;
 
+            using Modules.HitOrigin.Scope origin = Modules.HitOrigin.Begin(HealthSource.Proc, weapon.LowId);
             weapon.Definition.ExecuteSpells(
                 EventType.OnHit,
                 target,
@@ -2978,9 +2996,13 @@ namespace ZoneEngine_New.Core.Entities
         /// true when this hit killed the character.
         /// </summary>
         /// <param name="returnedHit">Reflect or shield damage sent back by <paramref name="attacker"/>.</param>
-        public virtual bool ApplyDamage(Character attacker, int damage, HitType hitType, bool returnedHit = false)
+        public bool ApplyDamage(Character attacker, int damage, HitType hitType, bool returnedHit = false)
+            => ApplyDamage(attacker, damage, hitType, returnedHit, Modules.HealthHit.Unknown(ResultOf(hitType)));
+
+        /// <param name="hit">What it was, for the module event (module API 1.26).</param>
+        internal bool ApplyDamage(Character attacker, int damage, HitType hitType, bool returnedHit, in Modules.HealthHit hit)
         {
-            if (_deathNotified || damage <= 0 || IsEvading)
+            if (_deathNotified || IsEvading)
                 return false;
 
             // Same-character hits are item and status effects. Cross-character damage is an attack.
@@ -2988,12 +3010,25 @@ namespace ZoneEngine_New.Core.Entities
             if (!ReferenceEquals(attacker, this) && !returnedToControlled && !CombatRules.CanAttack(attacker, this))
                 return false;
 
+            // Reflect and the absorb layers took it all.
+            if (damage <= 0)
+            {
+                Modules.ModuleHooks.HealthTaken(attacker, this, hit, removed: 0, over: 0, nanoShield: 0,
+                    Math.Max(0, Stats.GetOrZero(CharacterStat.Health)), killed: false);
+                return false;
+            }
+
             // A hit struck under mind control belongs to whoever controls the striker: no credit for the player.
             Player? controlled = returnedToControlled ? (Player)this : CombatRules.MindControlledStriker(attacker, this);
 
-            damage -= AbsorbIntoNano(damage);
+            int nanoShield = AbsorbIntoNano(damage);
+            damage -= nanoShield;
             if (damage <= 0)
+            {
+                Modules.ModuleHooks.HealthTaken(attacker, this, hit, removed: 0, over: 0, nanoShield,
+                    Math.Max(0, Stats.GetOrZero(CharacterStat.Health)), killed: false);
                 return false;
+            }
 
             int previousHealth = Math.Max(0, Stats.GetOrZero(CharacterStat.Health));
             int newHealth = Math.Max(0, previousHealth - damage);
@@ -3020,12 +3055,15 @@ namespace ZoneEngine_New.Core.Entities
                 _applyingDamage = false;
             }
 
+            Modules.ModuleHooks.HealthTaken(attacker, this, hit, hpRemoved, damage - hpRemoved, nanoShield, newHealth,
+                killed: newHealth == 0);
             if (hpRemoved > 0)
                 OnDamaged(attacker, hpRemoved, hitType);
 
             if (newHealth > 0)
                 return false;
 
+            using Modules.HitOrigin.Scope origin = Modules.HitOrigin.None();
             OnDeath(controlled == null ? attacker : controlled.FindMindController());
             return true;
         }
@@ -3038,13 +3076,18 @@ namespace ZoneEngine_New.Core.Entities
         /// cap. Before the hit is shown, as live orders it (ReflectAttack, Absorb, then an AttackInfo of what got through).
         /// </summary>
         public int TakeOffShields(Character attacker, int damage, int damageType)
+            => TakeOffShields(attacker, damage, damageType, out _);
+
+        /// <param name="absorbed">What the absorb layer took.</param>
+        internal int TakeOffShields(Character attacker, int damage, int damageType, out int absorbed)
         {
+            absorbed = 0;
             if (damage <= 0)
                 return 0;
 
             if (DamageCalculator.TryGetAbsorbStat(damageType, out CharacterStat layer))
             {
-                int absorbed = Math.Min(Math.Max(0, Stats.GetOrZero(layer, StatDetail.Base)), damage);
+                absorbed = Math.Min(Math.Max(0, Stats.GetOrZero(layer, StatDetail.Base)), damage);
                 if (absorbed > 0)
                 {
                     SpendAbsorb(layer, absorbed);
@@ -3133,7 +3176,13 @@ namespace ZoneEngine_New.Core.Entities
             int pool = Math.Max(0, Stats.GetOrZero(stat, StatDetail.Base));
             Stats.Set(stat, Math.Max(0, pool - amount), StatDetail.Base);
             for (int i = 0; i < _buffs.Count && amount > 0; i++)
-                amount -= _buffs[i].SpendAbsorb(stat, amount);
+            {
+                int spent = _buffs[i].SpendAbsorb(stat, amount);
+                if (spent <= 0)
+                    continue;
+                amount -= spent;
+                Modules.ModuleHooks.AbsorbSpent(this, _buffs[i], spent);
+            }
         }
 
         /// <summary>

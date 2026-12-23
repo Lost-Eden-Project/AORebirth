@@ -2,6 +2,8 @@ namespace ZoneEngine_New.Core.Helpers
 {
     using System;
 
+    using AORebirth.Modules.Events;
+
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages.N3Messages;
 
@@ -22,8 +24,11 @@ namespace ZoneEngine_New.Core.Helpers
     /// </summary>
     internal static class DamageReturn
     {
-        /// <summary>What a hit sends back: the reflected and the shield damage the attacker takes.</summary>
-        public readonly record struct Returned(int Reflected, int Shield)
+        /// <summary>
+        /// What a hit sends back: the reflected and the shield damage the attacker takes. <paramref name="TurnedAway"/> is
+        /// what the target's reflect kept off it, <paramref name="DamageType"/> the hit's.
+        /// </summary>
+        public readonly record struct Returned(int Reflected, int Shield, int TurnedAway = 0, int DamageType = 0)
         {
             public int Total => Reflected + Shield;
         }
@@ -39,10 +44,11 @@ namespace ZoneEngine_New.Core.Helpers
                 return damage;
 
             int reflectedBack = 0;
+            int turnedAway = 0;
             if (DamageCalculator.TryGetReflectStats(damageType, out CharacterStat reflectStat, out CharacterStat maxReflectedStat))
             {
                 int percent = Math.Clamp(Normalized(target, reflectStat), 0, 100);
-                int turnedAway = (int)((long)damage * percent / 100);
+                turnedAway = (int)((long)damage * percent / 100);
                 damage -= turnedAway;
                 reflectedBack = Math.Min(turnedAway, Math.Max(0, Normalized(target, maxReflectedStat)));
             }
@@ -51,7 +57,7 @@ namespace ZoneEngine_New.Core.Helpers
                 ? Math.Max(0, Normalized(target, shieldStat))
                 : 0;
 
-            returned = new Returned(reflectedBack, shieldBack);
+            returned = new Returned(reflectedBack, shieldBack, turnedAway, damageType);
             return damage;
         }
 
@@ -81,7 +87,8 @@ namespace ZoneEngine_New.Core.Helpers
         public static void Apply(Character attacker, Character target, Returned returned)
         {
             if (returned.Total > 0 && !attacker.IsDead)
-                attacker.ApplyDamage(target, returned.Total, HitType.Normal, returnedHit: true);
+                attacker.ApplyDamage(target, returned.Total, HitType.Normal, returnedHit: true,
+                    new Modules.HealthHit(HealthSource.Reflect, 0, 0, returned.DamageType, HealthResult.Hit, ShieldPart: returned.Shield));
         }
 
         static int Normalized(Character character, CharacterStat stat) => StatCollection.Normalize(character.Stats.GetOrZero(stat));

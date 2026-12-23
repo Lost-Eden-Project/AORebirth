@@ -218,7 +218,10 @@ namespace ZoneEngine_New.Core.Nanos
                 || (ReferenceEquals(candidate, center) && !ReferenceEquals(center, caster)))
                 return false;
 
-            return !DamageCalculator.ResolveNanoLand(caster, candidate, child, out _, out _, out _);
+            if (DamageCalculator.ResolveNanoLand(caster, candidate, child, out _, out _, out _))
+                return false;
+            NanoRuntime.NanoMissed(caster, candidate, child, AORebirth.Modules.Events.HealthResult.Resisted);
+            return true;
         }
 
         /// <summary>

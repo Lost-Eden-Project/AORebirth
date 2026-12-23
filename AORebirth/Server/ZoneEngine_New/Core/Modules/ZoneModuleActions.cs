@@ -129,6 +129,20 @@ namespace ZoneEngine_New.Core.Modules
             });
         }
 
+        /// <summary>A module's own N3 message at once, on the player's own tick (module API 1.26).</summary>
+        public bool SendNow(int characterId, int messageType, ReadOnlySpan<byte> body)
+        {
+            if (body.Length > ZoneEngine_New.Core.Network.ModuleRawMessage.MaxBodyLength)
+                throw new ArgumentOutOfRangeException(nameof(body), "A module message body is at most "
+                    + ZoneEngine_New.Core.Network.ModuleRawMessage.MaxBodyLength + " bytes.");
+            if (!_manager.Value.FindPlayer(characterId, out Player player) || player.Playfield is not Playfield playfield
+                || !playfield.IsTickHeldByCurrentThread || player.Session is not { } session)
+                return false;
+            session.Send(ZoneEngine_New.Core.Network.ModuleRawMessage.Encode(messageType, player.Identity,
+                playfield.ClientPlayfieldId, player.Identity.Instance, body));
+            return true;
+        }
+
         /// <summary>
         /// Sends <paramref name="instance"/>'s spawn extras again to its observers, with an explicit HasKnubotData 0 when it
         /// no longer talks through a script. Runs on the owning tick.

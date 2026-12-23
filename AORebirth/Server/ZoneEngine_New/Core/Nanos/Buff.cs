@@ -49,6 +49,7 @@ namespace ZoneEngine_New.Core.Nanos
             Source = source;
             NanoInstance = nanoInstance;
             ExpiresAtUtc = expiresAtUtc;
+            LandedFrom = Modules.HitOrigin.ForTicks;
         }
 
         /// <summary>
@@ -155,6 +156,26 @@ namespace ZoneEngine_New.Core.Nanos
 
         /// <summary>Caster identity. Kept so buffs can be attributed and audited.</summary>
         public Identity Source { get; }
+
+        /// <summary>
+        /// The perk action or proc this landed from, which its ticks still count as (module API 1.26); null for any other.
+        /// Not stored: an entry restored at login ticks as an ordinary nano.
+        /// </summary>
+        internal Modules.HitOrigin? LandedFrom { get; }
+
+        /// <summary>The caster's name, level and, for a pet, owning player, for a tick after the caster left. Not stored.</summary>
+        internal string CasterName { get; private set; } = string.Empty;
+
+        internal int CasterLevel { get; private set; }
+
+        internal Identity CasterOwner { get; private set; }
+
+        internal void RememberCaster(Entities.Character caster)
+        {
+            CasterName = Modules.ModuleHooks.FighterName(caster);
+            CasterLevel = caster.Stats.GetOrZero(CharacterStat.Level);
+            CasterOwner = Modules.ModuleHooks.PetOwnerIdentity(caster);
+        }
 
         /// <summary>
         /// A playfield nano put this entry on its owner, or a nano such an entry casts did: it is the owner's own nano, so

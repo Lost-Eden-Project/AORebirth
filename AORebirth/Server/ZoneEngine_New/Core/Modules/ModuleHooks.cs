@@ -44,6 +44,29 @@ namespace ZoneEngine_New.Core.Modules
                 });
         }
 
+        /// <summary>
+        /// 1.26: <paramref name="player"/> is about to leave, still registered here and with its session. Call before the
+        /// zone change's packets go out.
+        /// </summary>
+        public static void PlayerLeaving(Playfield playfield, Player player)
+        {
+            if (Events(playfield) is { PlayerLeaving.HasHandlers: true } events)
+                events.PlayerLeaving.Raise(new PlayerPlayfieldEvent
+                {
+                    CharacterId = player.Identity.Instance, PlayfieldId = playfield.Identity.Instance, Timestamp = Now
+                });
+        }
+
+        /// <summary>1.26: called at the end of each tick; raises <see cref="ZoneModuleEvents.PlayfieldPulse"/> once a second.</summary>
+        public static void Pulse(Playfield playfield, ref long lastPulse)
+        {
+            long now = Now;
+            if (now - lastPulse < Stopwatch.Frequency || Events(playfield) is not { PlayfieldPulse.HasHandlers: true } events)
+                return;
+            lastPulse = now;
+            events.PlayfieldPulse.Raise(new PlayfieldPulseEvent { PlayfieldId = playfield.Identity.Instance, Timestamp = now });
+        }
+
         public static void PlayerLoggedIn(Playfield playfield, Player player)
         {
             if (Events(playfield) is { PlayerLoggedIn.HasHandlers: true } events)
@@ -299,6 +322,124 @@ namespace ZoneEngine_New.Core.Modules
                 });
         }
 
+        // ---- 1.26: health ----
+
+        /// <summary>
+        /// <paramref name="removed"/> health was taken off <paramref name="target"/> by <paramref name="hit"/>, or none when
+        /// shields took it all. <paramref name="nanoShield"/>: what the nano shield took, on top of
+        /// <see cref="HealthHit.Absorbed"/>. Returned damage is raised as reflect's and the damage shield's part.
+        /// </summary>
+        public static void HealthTaken(Character attacker, Character target, in HealthHit hit, int removed, int over, int nanoShield,
+            int healthAfter, bool killed)
+        {
+            if (HealthEvents(attacker, target) is not { } events)
+                return;
+
+            int total = removed + over + nanoShield;
+            if (hit.Source != HealthSource.Reflect || hit.ShieldPart <= 0)
+            {
+                RaiseHealth(events, attacker, target, HealthKind.Damage, hit.Source, hit.SourceId, hit.Slot, hit.DamageType,
+                    hit.Result, removed, over, hit.Absorbed + nanoShield, hit.Reflected, healthAfter, killed);
+                return;
+            }
+
+            // Both parts land as one hit: reflect's share first, the shield's with what is left.
+            int reflect = Math.Max(0, total - hit.ShieldPart);
+            if (reflect == 0)
+            {
+                RaiseHealth(events, attacker, target, HealthKind.Damage, HealthSource.DamageShield, 0, 0, hit.DamageType,
+                    hit.Result, removed, over, nanoShield, 0, healthAfter, killed);
+                return;
+            }
+
+            int reflectAbsorbed = (int)((long)nanoShield * reflect / total);
+            int reflectRemoved = Math.Min(reflect - reflectAbsorbed, removed);
+            int reflectOver = reflect - reflectAbsorbed - reflectRemoved;
+            int shieldRemoved = removed - reflectRemoved;
+            bool shieldKilled = killed && shieldRemoved > 0;
+            RaiseHealth(events, attacker, target, HealthKind.Damage, HealthSource.Reflect, 0, 0, hit.DamageType, hit.Result,
+                reflectRemoved, reflectOver, reflectAbsorbed, 0, healthAfter + shieldRemoved, killed && !shieldKilled);
+            RaiseHealth(events, attacker, target, HealthKind.Damage, HealthSource.DamageShield, 0, 0, hit.DamageType, hit.Result,
+                shieldRemoved, over - reflectOver, nanoShield - reflectAbsorbed, 0, healthAfter, shieldKilled);
+        }
+
+        /// <summary>A hit that took no health: missed, evaded, resisted or blocked.</summary>
+        public static void HealthMissed(Character attacker, Character target, HealthSource source, int sourceId, HealthResult result,
+            int slot = 0, int damageType = 0)
+        {
+            if (HealthEvents(attacker, target) is { } events)
+                RaiseHealth(events, attacker, target, HealthKind.Damage, source, sourceId, slot, damageType, result, 0, 0, 0, 0,
+                    Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health)), killed: false);
+        }
+
+        /// <summary>A heal of <paramref name="applied"/>, with <paramref name="over"/> more that found no health missing.</summary>
+        public static void HealthGiven(Character healer, Character target, HitOrigin origin, int applied, int over)
+        {
+            if (HealthEvents(healer, target) is { } events)
+                RaiseHealth(events, healer, target, HealthKind.Heal, origin.Source, origin.Id, 0, 0, HealthResult.Hit, applied, over,
+                    0, 0, Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health)), killed: false);
+        }
+
+        /// <summary><paramref name="buff"/>'s absorb layer took <paramref name="amount"/> for <paramref name="wearer"/>.</summary>
+        public static void AbsorbSpent(Character wearer, Nanos.Buff buff, int amount)
+        {
+            if (wearer.Playfield is Playfield playfield && Events(playfield) is { AbsorbSpent.HasHandlers: true } events)
+                events.AbsorbSpent.Raise(new AbsorbSpentEvent
+                {
+                    PlayfieldId = playfield.Identity.Instance,
+                    Timestamp = Now,
+                    Caster = Entity(buff.Source),
+                    CasterOwner = Entity(buff.CasterOwner),
+                    CasterName = buff.CasterName,
+                    Wearer = Entity(wearer.Identity),
+                    NanoId = buff.Id,
+                    Amount = amount
+                });
+        }
+
+        static ZoneModuleEvents? HealthEvents(Character actor, Character target)
+            => (target.Playfield ?? actor.Playfield) is Playfield playfield
+                && Events(playfield) is { HealthResolved.HasHandlers: true } events ? events : null;
+
+        static void RaiseHealth(ZoneModuleEvents events, Character actor, Character target, HealthKind kind, HealthSource source,
+            int sourceId, int slot, int damageType, HealthResult result, int amount, int over, int absorbed, int reflected,
+            int healthAfter, bool killed)
+        {
+            // A tick whose caster left the playfield runs as its wearer's own; the event names the caster.
+            Nanos.Buff? absent = ReferenceEquals(actor, target) ? HitOrigin.AbsentCastersBuff : null;
+            if (absent != null && (absent.Source.Instance == 0 || absent.Source == actor.Identity))
+                absent = null;
+            events.HealthResolved.Raise(new HealthResolvedEvent
+            {
+                PlayfieldId = (target.Playfield ?? actor.Playfield)!.Identity.Instance,
+                Timestamp = Now,
+                Actor = Entity(absent?.Source ?? actor.Identity),
+                ActorOwner = absent != null ? Entity(absent.CasterOwner) : PetOwner(actor),
+                ActorName = absent != null ? absent.CasterName : FighterName(actor),
+                ActorLevel = absent != null ? absent.CasterLevel : actor.Stats.GetOrZero(CharacterStat.Level),
+                Target = Entity(target.Identity),
+                TargetOwner = PetOwner(target),
+                TargetName = FighterName(target),
+                TargetLevel = target.Stats.GetOrZero(CharacterStat.Level),
+                Kind = kind,
+                Source = source,
+                SourceId = sourceId,
+                Slot = slot,
+                DamageType = damageType,
+                Result = result,
+                Amount = Math.Max(0, amount),
+                Over = Math.Max(0, over),
+                Absorbed = Math.Max(0, absorbed),
+                Reflected = Math.Max(0, reflected),
+                HealthAfter = healthAfter,
+                MaxHealth = Math.Max(0, target.Stats.GetOrZero(CharacterStat.MaxHealth)),
+                Killed = killed
+            });
+        }
+
+        internal static string FighterName(Character character)
+            => character.Name ?? (character as NpcCharacter)?.MobTemplate?.Name ?? string.Empty;
+
         // ---- 1.6 D: visibility ----
 
         /// <summary>
@@ -466,8 +607,10 @@ namespace ZoneEngine_New.Core.Modules
         // ---- helpers ----
 
         /// <summary>The player owning <paramref name="character"/> when it is a pet; empty otherwise.</summary>
-        static EntityRef PetOwner(Character character)
-            => character is NpcCharacter { PetOwner: Player owner } ? Entity(owner.Identity) : default;
+        static EntityRef PetOwner(Character character) => Entity(PetOwnerIdentity(character));
+
+        internal static Identity PetOwnerIdentity(Character character)
+            => character is NpcCharacter { PetOwner: Player owner } ? owner.Identity : default;
 
         public static ItemRef ItemRefOf(Item? item) => item == null ? default : new ItemRef(item.LowId, item.HighId, item.Quality);
 

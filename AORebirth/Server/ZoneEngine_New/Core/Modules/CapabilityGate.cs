@@ -139,6 +139,12 @@ namespace ZoneEngine_New.Core.Modules
             gate.Require(ModuleCapabilities.ReadSessions);
             return world.MessageCounts(sessionId);
         }
+
+        public bool ReadFighters(int playfieldId, List<FighterInfo> into)
+        {
+            gate.Require(ModuleCapabilities.ReadWorld);
+            return world.ReadFighters(playfieldId, into);
+        }
     }
 
     internal sealed class GatedActions(IZoneActions actions, CapabilityGate gate) : IZoneActions
@@ -177,6 +183,12 @@ namespace ZoneEngine_New.Core.Modules
         {
             gate.Require(ModuleCapabilities.SendRawMessages);
             return actions.SendMessage(characterId, messageType, body);
+        }
+
+        public bool SendNow(int characterId, int messageType, ReadOnlySpan<byte> body)
+        {
+            gate.Require(ModuleCapabilities.SendRawMessages);
+            return actions.SendNow(characterId, messageType, body);
         }
 
         public IReadOnlyList<OperationDescriptor> Operations

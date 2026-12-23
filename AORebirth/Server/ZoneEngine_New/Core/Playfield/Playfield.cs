@@ -859,6 +859,9 @@ namespace ZoneEngine_New.Core.Playfield
             finally { ZoneEngine_New.Core.Metrics.TickStallWatch.EndTick(); }
         }
 
+        /// <summary>When the modules' once-a-second event was last raised (module API 1.26).</summary>
+        long _lastModulePulse;
+
         private void TickCore(double deltaTime)
         {
             long tickStart = Stopwatch.GetTimestamp();
@@ -948,6 +951,7 @@ namespace ZoneEngine_New.Core.Playfield
                 {
                     ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("modules.world");
                     moduleWorld.OnTick(this);
+                    Modules.ModuleHooks.Pulse(this, ref _lastModulePulse);
                 }
             }
         }

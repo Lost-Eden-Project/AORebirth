@@ -30,6 +30,8 @@ namespace ZoneEngine_New.Core.Inventory
     using MsgVector3 = LostEden.Protocol.GameData.Vector3;
     using CombatResult = AORebirth.Modules.Events.CombatResult;
     using CombatSource = AORebirth.Modules.Events.CombatSource;
+    using HealthResult = AORebirth.Modules.Events.HealthResult;
+    using HealthSource = AORebirth.Modules.Events.HealthSource;
     using Quaternion = AORebirth.Core.Vector.Quaternion;
     using Vector3 = AORebirth.Core.Vector.Vector3;
 
@@ -248,6 +250,16 @@ namespace ZoneEngine_New.Core.Inventory
         static (CombatSource Source, int Id) Origin(int templateId, ItemTemplate? sourceTemplate)
             => (sourceTemplate is NanoSpell ? CombatSource.Nano : CombatSource.Item, templateId);
 
+        /// <summary>The same for a health event (module API 1.26): the perk, proc, special or tick it runs in goes first.</summary>
+        static Modules.HitOrigin HealthOrigin((CombatSource Source, int Id) origin)
+            => Modules.HitOrigin.Of(origin.Source switch
+            {
+                CombatSource.Nano => HealthSource.Nano,
+                CombatSource.Item => HealthSource.Item,
+                CombatSource.Perk => HealthSource.Perk,
+                _ => HealthSource.Other
+            }, origin.Id);
+
         static bool Hit(Character target, Character? source, ItemSpell spell, bool addDamage,
             (CombatSource Source, int Id) origin, int defaultAcStat = 0)
         {
@@ -385,7 +397,7 @@ namespace ZoneEngine_New.Core.Inventory
             int drained = (int)((long)dealt * Math.Clamp(percent, 0, 100) / 100);
             // The drain returns a share of the damage dealt; healing efficiency and reactivity do not change it.
             if (drained > 0 && !source.IsDead)
-                ApplyHealthDelta(source, source, drained, 0, healModifiers: false);
+                ApplyHealthDelta(source, source, drained, 0, healModifiers: false, origin: origin);
             return true;
         }
 
@@ -468,14 +480,11 @@ namespace ZoneEngine_New.Core.Inventory
                     recipient = caster;
             }
 
-            return NanoRuntime.TryApplyImmediate(
-                caster,
-                recipient,
-                nanoId,
-                items,
-                inventory,
-                DateTime.UtcNow,
-                fromProc: criteria.WeaponProc);
+            if (!criteria.WeaponProc)
+                return NanoRuntime.TryApplyImmediate(caster, recipient, nanoId, items, inventory, DateTime.UtcNow);
+
+            using Modules.HitOrigin.Scope origin = Modules.HitOrigin.Begin(HealthSource.Proc, nanoId);
+            return NanoRuntime.TryApplyImmediate(caster, recipient, nanoId, items, inventory, DateTime.UtcNow, fromProc: true);
         }
 
         /// <summary>
@@ -546,12 +555,16 @@ namespace ZoneEngine_New.Core.Inventory
                 int damage = DamageReturn.Resolve(caster, target, caster.ScaleOutgoingDamage(target, -delta), acStat, shield: false,
                     out DamageReturn.Returned returned);
                 DamageReturn.Announce(caster, target, returned);
-                damage = target.TakeOffShields(caster, damage, acStat);
+                damage = target.TakeOffShields(caster, damage, acStat, out int absorbed);
+                Modules.HitOrigin from = HealthOrigin(origin);
                 // An evading NPC takes nothing (ApplyDamage drops it).
                 Modules.ModuleHooks.CombatResolved(caster, target, origin.Source, origin.Id,
                     target.IsEvading ? CombatResult.Evaded : CombatResult.Hit, target.IsEvading ? 0 : damage, acStat);
                 int before = Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health));
-                target.ApplyDamage(caster, damage, HitType.Normal);
+                if (target.IsEvading)
+                    Modules.ModuleHooks.HealthMissed(caster, target, from.Source, from.Id, HealthResult.Evaded, damageType: acStat);
+                target.ApplyDamage(caster, damage, HitType.Normal, returnedHit: false, new Modules.HealthHit(from.Source, from.Id, 0,
+                    acStat, HealthResult.Hit, absorbed, returned.TurnedAway));
 
                 int after = Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health));
                 int actual = before - after;
@@ -576,12 +589,17 @@ namespace ZoneEngine_New.Core.Inventory
             int current = Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health));
             int applied = Math.Min(delta, Math.Max(0, maxHealth - current));
             if (applied <= 0)
+            {
+                if (delta > 0)
+                    Modules.ModuleHooks.HealthGiven(caster, target, HealthOrigin(origin), 0, delta);
                 return true;
+            }
 
             int healed = current + applied;
             target.Stats.Set(CharacterStat.Health, healed, StatDetail.Base, dirty: true);
             target.Stats.ClearDirty(CharacterStat.Health);
             target.AnnounceHealthDamage(caster, healed, applied, damageTypeStat: 0);
+            Modules.ModuleHooks.HealthGiven(caster, target, HealthOrigin(origin), applied, delta - applied);
             GiveFeedback.HealthGiven(caster, target, applied);
             Ai.HealThreat.Apply(caster, target, applied);
             return true;

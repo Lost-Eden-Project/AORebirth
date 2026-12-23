@@ -1705,6 +1705,9 @@ namespace ZoneEngine_New.Core.Entities
             ClientFeedback.Send(this, ClientFeedback.TargetResisted);
             Modules.ModuleHooks.CombatResolved(this, use.Target, AORebirth.Modules.Events.CombatSource.Perk, use.Hash,
                 AORebirth.Modules.Events.CombatResult.Evaded, 0, 0);
+            Modules.ModuleHooks.HealthMissed(this, use.Target, AORebirth.Modules.Events.HealthSource.Perk, use.LowId,
+                AORebirth.Modules.Events.HealthResult.Evaded);
+            using Modules.HitOrigin.Scope origin = Modules.HitOrigin.Begin(AORebirth.Modules.Events.HealthSource.Perk, use.LowId);
             use.Template.ExecuteSpells(EventType.OnFailure, use.Target, inventoryRepository, _items, source: this);
         }
 
@@ -1717,8 +1720,11 @@ namespace ZoneEngine_New.Core.Entities
         {
             ArgumentNullException.ThrowIfNull(use);
             ArgumentNullException.ThrowIfNull(inventoryRepository);
-            if (!use.Template.ExecuteOnUseSpells(use.Target, inventoryRepository, _items, source: this))
-                return false;
+            using (Modules.HitOrigin.Begin(AORebirth.Modules.Events.HealthSource.Perk, use.LowId))
+            {
+                if (!use.Template.ExecuteOnUseSpells(use.Target, inventoryRepository, _items, source: this))
+                    return false;
+            }
 
             Character shown = ReferenceEquals(use.Target, this) ? TryResolveFightingTarget() ?? this : use.Target;
             var performed = new TemplateActionMessage

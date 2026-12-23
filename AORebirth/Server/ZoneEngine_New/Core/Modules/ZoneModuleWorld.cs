@@ -157,6 +157,39 @@ namespace ZoneEngine_New.Core.Modules
                 ? session.MessageCounts()
                 : null;
 
+        /// <summary>The players on the playfield whose tick this thread runs, read live (module API 1.26).</summary>
+        public bool ReadFighters(int playfieldId, List<FighterInfo> into)
+        {
+            ArgumentNullException.ThrowIfNull(into);
+            into.Clear();
+            if (Find(playfieldId) is not Playfield playfield || !playfield.IsTickHeldByCurrentThread)
+                return false;
+
+            Teams.TeamService? teams = playfield.GetService<Teams.TeamService>();
+            foreach (Dynel dynel in playfield.GetRequiredService<DynelRegistry>().Dynels())
+            {
+                if (dynel is not Player player || !ReferenceEquals(player.Playfield, playfield))
+                    continue;
+                int teamId = 0;
+                int raidGroup = -1;
+                teams?.TryGetTeamSeat(player, out teamId, out raidGroup);
+                into.Add(new FighterInfo
+                {
+                    CharacterId = player.Identity.Instance,
+                    Name = DebugMcp.ZoneDebugSnapshots.DisplayName(player),
+                    Level = player.Stats.GetOrZero(CharacterStat.Level),
+                    ProfessionId = player.Stats.GetOrZero(CharacterStat.Profession),
+                    TeamId = teamId,
+                    RaidGroup = raidGroup,
+                    IsDead = player.IsDead,
+                    InCombat = player.IsOrPetInCombat,
+                    ClientPlayfieldId = playfield.ClientPlayfieldId
+                });
+            }
+
+            return true;
+        }
+
         public int? Stat(EntityRef entity, int statId)
         {
             if (entity.Type != EntityRef.CharacterType)

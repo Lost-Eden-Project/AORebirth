@@ -4,7 +4,7 @@ ZoneEngine_New loads external modules: trusted .NET assemblies that run in the z
 against `AORebirth.Modules.Abstractions` (`AORebirth/Libraries/Source/AORebirth.Modules.Abstractions`). That
 assembly is the whole contract. It holds primitives, strings and small records only, and no ZoneEngine type.
 
-The current version is **1.25**.
+The current version is **1.26**.
 
 ## Loading
 
@@ -57,6 +57,7 @@ The current version is **1.25**.
 | 1.23 | `PlayerStatChanged` also reports shadow knowledge (`SK`, 573), the level-bar progress from level 200 on |
 | 1.24 | `SessionInfo.ClientVersion`: the version string the character's client sent at login |
 | 1.25 | `StaffRoles` (`IStaffRoles`): read and replace the GM role definitions, refresh an account's roles, list the GM commands and the other permissions; `ModuleGmCommand.Permissions`; the `read-gm-roles` and `manage-gm-roles` capabilities |
+| 1.26 | `HealthResolved` and `AbsorbSpent` (every hit, miss, heal and spent absorb, see Health); `PlayerLeaving`; `PlayfieldPulse`; `World.ReadFighters`; `Actions.SendNow` |
 
 ## Context members
 
@@ -76,8 +77,8 @@ The current version is **1.25**.
 | `Clock` | The clock every timestamp is on (1.6, see below). |
 | `Events` | Gameplay events (see below). |
 | `Knubot` | `Check(id, json)`, `Reload()`, `OverrideDirectory` (the `AO_REBIRTH_KNUBOT_PATH` folder). |
-| `World` | Read-only snapshots: `Players()`, `Player(id)`, `Playfields()`, `Npcs(pf)`, `Npc(pf, instance)`, `Stat(entity, statId)`. `Session(characterId)` (1.5) reads the character's connection. `Cooldowns(characterId)` and `MessageCounts(sessionId)` (1.6). |
-| `Actions` | `RefreshNpc(pf, instance)`, `SendSystemMessage(characterId, text)`, `SendFeedback(characterId, feedbackId)`, `RespawnNpc(pf, instance)`. From 1.5 also `Operations` and `Invoke(name, target, args)` (see below). From 1.8 `AccountSanctions(account, limit)` (see Account sanctions). |
+| `World` | Read-only snapshots: `Players()`, `Player(id)`, `Playfields()`, `Npcs(pf)`, `Npc(pf, instance)`, `Stat(entity, statId)`. `Session(characterId)` (1.5) reads the character's connection. `Cooldowns(characterId)` and `MessageCounts(sessionId)` (1.6). `ReadFighters(pf, list)` (1.26) reads a playfield's players live, only on its own tick. |
+| `Actions` | `RefreshNpc(pf, instance)`, `SendSystemMessage(characterId, text)`, `SendFeedback(characterId, feedbackId)`, `RespawnNpc(pf, instance)`. From 1.5 also `Operations` and `Invoke(name, target, args)` (see below). From 1.8 `AccountSanctions(account, limit)` (see Account sanctions). `SendMessage` (1.12) and, on the player's own tick, `SendNow` (1.26) send a module's own message. |
 | `GameData` | `OverrideDirectory` (the `AO_REBIRTH_GAMEDATA_OVERRIDE_PATH` folder), `Reloadable` (the names), `Reload(name)` (see below). |
 
 `World` and `Actions` cover **this zone instance only**. A player or NPC on another instance is not found, and
@@ -102,6 +103,10 @@ actions on it return false.
 | `MissionCompleted` | A player completed a mission and its reward was committed (1.12; see Mission completion). |
 | `PlayerStatChanged` | The stored credits, experience, level, alien experience, alien level or shadow knowledge of a player in play changed (1.16, SK from 1.23; see Audited stats). |
 | `GmCommandUsed` | A character ran a GM command (1.16; see GM command audit). |
+| `HealthResolved` | A hit, miss or heal between any two characters was resolved (1.26; see Health). |
+| `AbsorbSpent` | A buff's absorb layer took damage (1.26; see Health). |
+| `PlayerLeaving` | A player is about to leave a playfield, by zone change, move to another instance or logout (1.26). Their client still gets what `Actions.SendNow` sends it, ahead of the zone change. |
+| `PlayfieldPulse` | About once a second on each playfield's tick (1.26), for work that belongs there. |
 
 From 1.6 every event carries `Timestamp`, when the engine raised it on `Clock`. An event a client message caused
 also carries `RequestTimestamp`: that message's `MessageSample.Timestamp`, so an observer can match the two exactly,
@@ -208,7 +213,7 @@ The `Capabilities` entry in Modules.json is optional.
 | `read-sanctions` | `Actions.AccountSanctions` (1.8) |
 | `roll-missions` | `RegisterMissionRollHook` (1.10) |
 | `handle-messages` | `RegisterMessageHandler` (1.12) |
-| `send-raw-messages` | `Actions.SendMessage` (1.12) |
+| `send-raw-messages` | `Actions.SendMessage` (1.12), `Actions.SendNow` (1.26) |
 | `database` | `Database.OpenAsync`, and shipping migrations at all (1.14) |
 | `read-gm-roles` | `StaffRoles.Read`, `Commands` and `Actions` (1.25) |
 | `manage-gm-roles` | `StaffRoles.Replace` and `Refresh` (1.25) |
@@ -495,6 +500,27 @@ because chat is personal. Tells and channels go through the chat server and are 
 between NPCs are left out to keep the volume down. From 1.16 `AttackerOwner` and `TargetOwner` name the player who
 owns a pet attacker or target (empty otherwise), so a pet's damage counts toward its owner.
 
+## Health (1.26)
+
+`HealthResolved` is raised once for every hit, miss and heal between any two characters, creatures among themselves
+too, after the health changed and before a killing hit's death is handled. It is a struct: raising it allocates nothing.
+
+- **Who.** `Actor` and `Target` with their owners (pets), names and levels. A nano's tick names its caster, also after
+  that character left the playfield. Damage nobody did has an empty `Actor`.
+- **What.** `Kind`, `Source` and `SourceId`: `Weapon` (low item id, 0 unarmed; `Slot` as AttackInfo has it), `Special`
+  (stat id), `Nano` (its landing) and `NanoOverTime` (its later ticks), `Perk` (the action's item id, with the nanos it
+  casts and their ticks), `Proc` (the nano, else the weapon), `Item`, `Reflect`, `DamageShield`, `Other`. `DamageType` is
+  the AC stat.
+- **How much.** `Amount` is the health really taken or given back; `Over` the overkill or overheal; `Absorbed` what
+  absorb layers and the nano shield took, `Reflected` what reflect turned away. A miss, a resist, a hit wholly absorbed
+  and a heal on a full target are all raised, with `Amount` 0.
+- **Returned damage** is the reflector's own event, `Reflect` and `DamageShield` apart, against whoever hit.
+- Passive regeneration, respawns and other resets of health raise nothing. A perk's or proc's nano restored at login
+  ticks as `NanoOverTime`, and the caster of a restored nano who is not here has no name.
+
+`AbsorbSpent` names the buff, its caster and the amount, once for each buff that gave, before the hit's `HealthResolved`.
+`CombatResolved` is unchanged.
+
 ## Audited stats (1.16)
 
 `PlayerStatChanged` reports every change to the stored value of a player's `Cash` (61), `XP` (52), `Level` (54),
@@ -627,7 +653,9 @@ in the engine's `N3MessageType` is refused), and that no other module took.
 
 `Actions.SendMessage(characterId, messageType, body)` (`send-raw-messages`) sends the character an N3 message of a
 module's own type: the engine writes the packet header and the N3 header (the type, the character's identity, the byte
-1) and appends `body` as given, at most 8163 bytes. False when the character is not in play on this instance.
+1) and appends `body` as given, at most 8163 bytes. False when the character is not in play on this instance. It is
+queued for the player's tick; `Actions.SendNow` (1.26) sends the same at once, in order with what the engine sends, and
+works only on the tick of the playfield the character is on.
 
 The engine reads neither message; the client library that defines them is the layout's authority (Lost Eden's are in
 `LostEden.Protocol.Extensions`).

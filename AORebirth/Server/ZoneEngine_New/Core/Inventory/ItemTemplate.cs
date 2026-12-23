@@ -703,6 +703,7 @@ namespace ZoneEngine_New.Core.Inventory
             ArgumentNullException.ThrowIfNull(inventoryRepository);
             ArgumentNullException.ThrowIfNull(items);
 
+            using Modules.HitOrigin.Scope origin = Modules.HitOrigin.Tick(this, casterPresent: source != null);
             return ExecuteSpells(
                 EventType.OnTerminate,
                 target,
@@ -872,8 +873,11 @@ namespace ZoneEngine_New.Core.Inventory
 
         internal bool ExecutePeriodicSpell(Character target, Character? source, ItemSpell spell,
             IInventoryRepository inventoryRepository, IItemBuilder items)
-            => ExecuteSpell(target, source, spell, inventoryRepository, items,
+        {
+            using Modules.HitOrigin.Scope origin = Modules.HitOrigin.Tick(this, casterPresent: source != null);
+            return ExecuteSpell(target, source, spell, inventoryRepository, items,
                 skipPassiveModifiers: false, new SpellCriteria(), isTick: true);
+        }
 
         /// <summary>
         /// One requirement leaf against the character. A VisualProfession requirement also passes on the

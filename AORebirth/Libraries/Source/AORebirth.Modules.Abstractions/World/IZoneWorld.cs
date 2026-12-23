@@ -61,6 +61,39 @@ namespace AORebirth.Modules.World
         /// <c>read-sessions</c>.
         /// </summary>
         IReadOnlyDictionary<int, MessageCount>? MessageCounts(Guid sessionId);
+
+        /// <summary>
+        /// Clears <paramref name="into"/> and fills it with every player on <paramref name="playfieldId"/> as they are now
+        /// (module API 1.26). Only on that playfield's own tick (its events and message handlers); false anywhere else.
+        /// Builds no snapshot. Needs <c>read-world</c>.
+        /// </summary>
+        bool ReadFighters(int playfieldId, List<FighterInfo> into);
+    }
+
+    /// <summary>A player's name, team and combat state (module API 1.26).</summary>
+    public readonly record struct FighterInfo
+    {
+        public int CharacterId { get; init; }
+
+        public string Name { get; init; }
+
+        public int Level { get; init; }
+
+        public int ProfessionId { get; init; }
+
+        /// <summary>As <see cref="PlayerInfo.TeamId"/>; a raid is one team.</summary>
+        public int TeamId { get; init; }
+
+        /// <summary>The raid group, 0 and up; -1 outside a raid.</summary>
+        public int RaidGroup { get; init; }
+
+        public bool IsDead { get; init; }
+
+        /// <summary>The player, or a pet of theirs, is in combat.</summary>
+        public bool InCombat { get; init; }
+
+        /// <summary>The playfield as the client knows it: for a copy of a playfield, the one it copies.</summary>
+        public int ClientPlayfieldId { get; init; }
     }
 
     /// <summary>A lock running on a player (module API 1.6).</summary>

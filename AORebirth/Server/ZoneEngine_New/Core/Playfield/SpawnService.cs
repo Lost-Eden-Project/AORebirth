@@ -1468,6 +1468,9 @@ namespace ZoneEngine_New.Core.Playfield
             if (!ReferenceEquals(player.Playfield, _playfield))
                 throw new InvalidOperationException("Player is not on this playfield.");
 
+            // While the client still hears it: the N3Teleport follows on arrival.
+            Modules.ModuleHooks.PlayerLeaving(_playfield, player);
+
             // Zoning ends a /terminate countdown.
             player.CancelSelfTermination();
 
@@ -1857,6 +1860,7 @@ namespace ZoneEngine_New.Core.Playfield
         private void DespawnPlayer(Player player)
         {
             int characterId = player.Identity.Instance;
+            Modules.ModuleHooks.PlayerLeaving(_playfield, player);
             player.CancelSelfTermination();
             // Logging out leaves the player's pets waiting here for it to come back (retail: 30 seconds).
             // Charmed NPCs stay here, their own again, and do not turn on a player who is gone.

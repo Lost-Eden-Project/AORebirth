@@ -98,6 +98,24 @@ namespace AORebirth.Modules.Events
         /// (1.16). Raised on the issuer's playfield tick after the command ran.
         /// </summary>
         event Action<GmCommandUsedEvent> GmCommandUsed;
+
+        /// <summary>
+        /// Health was taken or given back, or a hit missed, between any two characters, creatures among themselves too
+        /// (1.26). Raised after the health changed, a killing hit's before its death is handled.
+        /// </summary>
+        event Action<HealthResolvedEvent> HealthResolved;
+
+        /// <summary>A buff's absorb layer took damage (1.26), once for each buff that gave, ahead of the hit's <see cref="HealthResolved"/>.</summary>
+        event Action<AbsorbSpentEvent> AbsorbSpent;
+
+        /// <summary>
+        /// A player is about to leave a playfield (1.26): what <see cref="IZoneActions.SendNow"/> sends them now still
+        /// reaches their client ahead of the zone change. <see cref="PlayerLeftPlayfield"/> follows, unless the change fails.
+        /// </summary>
+        event Action<PlayerPlayfieldEvent> PlayerLeaving;
+
+        /// <summary>A playfield's tick, about once a second, for work that belongs on it (1.26).</summary>
+        event Action<PlayfieldPulseEvent> PlayfieldPulse;
     }
 
     public sealed class PlayerPlayfieldEvent

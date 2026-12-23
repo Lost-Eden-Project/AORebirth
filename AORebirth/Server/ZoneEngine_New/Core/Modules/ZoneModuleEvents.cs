@@ -37,6 +37,10 @@ namespace ZoneEngine_New.Core.Modules
             MissionCompleted = new HandlerList<MissionCompletedEvent>("MissionCompleted", logger);
             PlayerStatChanged = new HandlerList<PlayerStatChangedEvent>("PlayerStatChanged", logger);
             GmCommandUsed = new HandlerList<GmCommandUsedEvent>("GmCommandUsed", logger);
+            HealthResolved = new HandlerList<HealthResolvedEvent>("HealthResolved", logger);
+            AbsorbSpent = new HandlerList<AbsorbSpentEvent>("AbsorbSpent", logger);
+            PlayerLeaving = new HandlerList<PlayerPlayfieldEvent>("PlayerLeaving", logger);
+            PlayfieldPulse = new HandlerList<PlayfieldPulseEvent>("PlayfieldPulse", logger);
             PrimaryChanged = new HandlerList<bool>("PrimaryChanged", logger);
             Visibility = new ModuleVisibilityObservers(logger);
         }
@@ -90,8 +94,21 @@ namespace ZoneEngine_New.Core.Modules
 
         public HandlerList<GmCommandUsedEvent> GmCommandUsed { get; }
 
+        // Module API 1.26
+        public HandlerList<HealthResolvedEvent> HealthResolved { get; }
+
+        public HandlerList<AbsorbSpentEvent> AbsorbSpent { get; }
+
+        public HandlerList<PlayerPlayfieldEvent> PlayerLeaving { get; }
+
+        public HandlerList<PlayfieldPulseEvent> PlayfieldPulse { get; }
+
         internal void RemoveModule(string moduleId)
         {
+            HealthResolved.RemoveModule(moduleId);
+            AbsorbSpent.RemoveModule(moduleId);
+            PlayerLeaving.RemoveModule(moduleId);
+            PlayfieldPulse.RemoveModule(moduleId);
             PrimaryChanged.RemoveModule(moduleId);
             MissionCompleted.RemoveModule(moduleId);
             PlayerStatChanged.RemoveModule(moduleId);

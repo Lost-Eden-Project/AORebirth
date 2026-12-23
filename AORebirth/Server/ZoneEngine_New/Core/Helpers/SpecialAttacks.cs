@@ -24,6 +24,10 @@ namespace ZoneEngine_New.Core.Helpers
     using ActionRefusal = AORebirth.Modules.Events.ActionRefusal;
     using CombatSource = AORebirth.Modules.Events.CombatSource;
     using CombatResult = AORebirth.Modules.Events.CombatResult;
+    using HealthResult = AORebirth.Modules.Events.HealthResult;
+    using HealthSource = AORebirth.Modules.Events.HealthSource;
+    using HealthHit = ZoneEngine_New.Core.Modules.HealthHit;
+    using HitOrigin = ZoneEngine_New.Core.Modules.HitOrigin;
 
     /// <summary>
     /// Weapon special attacks requested by CharSecSpecAttack: Brawl, Fast Attack, Burst, Fling Shot, Aimed Shot,
@@ -313,7 +317,7 @@ namespace ZoneEngine_New.Core.Helpers
             if (special == CharacterStat.Dimach && specialItem != null && HealsOrDrains(specialItem))
             {
                 // Keeper heal / Shade drain: the item's own functions are the whole effect.
-                RunItemFunctions(attacker, specialItem);
+                RunItemFunctions(attacker, specialItem, special);
                 return true;
             }
 
@@ -377,6 +381,8 @@ namespace ZoneEngine_New.Core.Helpers
                 });
                 ModuleHooks.CombatResolved(attacker, target, CombatSource.Special, (int)special,
                     result.IsHit ? CombatResult.Evaded : CombatResult.Miss, 0, 0);
+                ModuleHooks.HealthMissed(attacker, target, HealthSource.Special, (int)special,
+                    result.IsHit ? HealthResult.Evaded : HealthResult.Missed);
                 if (shooter != null)
                     WeaponAmmo.ReloadIfEmptied(shooter, weapon);
                 return false;
@@ -393,8 +399,9 @@ namespace ZoneEngine_New.Core.Helpers
                 shield: true, out DamageReturn.Returned returned);
             DamageReturn.Announce(attacker, target, returned);
             // The shown number is the damage taken: what the target's absorb layer and the PvP hit cap leave.
-            damage = target.TakeOffShields(attacker, damage, damageType);
-            target.ApplyDamage(attacker, damage, result.HitType);
+            damage = target.TakeOffShields(attacker, damage, damageType, out int absorbed);
+            target.ApplyDamage(attacker, damage, result.HitType, returnedHit: false, new HealthHit(HealthSource.Special, (int)special,
+                0, damageType, Character.ResultOf(result.HitType), absorbed, returned.TurnedAway));
             if (damage == 0 || target.Stats.GetOrZero(CharacterStat.Health) < healthBefore)
                 AnnounceSpecialHit(attacker, target, special, slot, roundsLeft ?? bullets, damage);
             ModuleHooks.CombatResolved(attacker, target, CombatSource.Special, (int)special,
@@ -409,7 +416,7 @@ namespace ZoneEngine_New.Core.Helpers
             // A landed Brawl or Dimach also runs its item's OnUse on the struck target (Brawl Item: 20% stun 211405 on
             // the fighting target).
             if (specialItem != null && special is CharacterStat.Brawl or CharacterStat.Dimach)
-                RunItemFunctions(attacker, specialItem, target);
+                RunItemFunctions(attacker, specialItem, special, target);
             return true;
         }
 
@@ -588,7 +595,7 @@ namespace ZoneEngine_New.Core.Helpers
         /// Runs the item's OnUse functions with the attacker as user. Target functions land on
         /// <paramref name="eventTarget"/> (the attacker when null); Fightingtarget is the attacker's fight target.
         /// </summary>
-        static void RunItemFunctions(Character attacker, Item item, Character? eventTarget = null)
+        static void RunItemFunctions(Character attacker, Item item, CharacterStat special, Character? eventTarget = null)
         {
             var playfield = attacker.Playfield;
             IInventoryRepository? inventory = playfield?.GetService<IInventoryRepository>();
@@ -596,6 +603,7 @@ namespace ZoneEngine_New.Core.Helpers
             if (inventory == null || items == null)
                 return;
 
+            using HitOrigin.Scope origin = HitOrigin.Begin(HealthSource.Special, (int)special);
             item.Definition.ExecuteOnUseSpells(eventTarget ?? attacker, inventory, items, source: attacker);
         }
 

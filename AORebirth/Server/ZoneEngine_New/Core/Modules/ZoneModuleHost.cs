@@ -817,6 +817,30 @@ namespace ZoneEngine_New.Core.Modules
                 remove => _events.CombatResolved.Remove(_moduleId, value);
             }
 
+            public event Action<HealthResolvedEvent> HealthResolved
+            {
+                add { _gate.ThrowIfRevoked(); _events.HealthResolved.Add(_moduleId, value); }
+                remove => _events.HealthResolved.Remove(_moduleId, value);
+            }
+
+            public event Action<AbsorbSpentEvent> AbsorbSpent
+            {
+                add { _gate.ThrowIfRevoked(); _events.AbsorbSpent.Add(_moduleId, value); }
+                remove => _events.AbsorbSpent.Remove(_moduleId, value);
+            }
+
+            public event Action<PlayerPlayfieldEvent> PlayerLeaving
+            {
+                add { _gate.ThrowIfRevoked(); _events.PlayerLeaving.Add(_moduleId, value); }
+                remove => _events.PlayerLeaving.Remove(_moduleId, value);
+            }
+
+            public event Action<PlayfieldPulseEvent> PlayfieldPulse
+            {
+                add { _gate.ThrowIfRevoked(); _events.PlayfieldPulse.Add(_moduleId, value); }
+                remove => _events.PlayfieldPulse.Remove(_moduleId, value);
+            }
+
             public event Action<NpcKilledEvent> NpcKilled
             {
                 add { _gate.ThrowIfRevoked(); _events.NpcKilled.Add(_moduleId, value); }

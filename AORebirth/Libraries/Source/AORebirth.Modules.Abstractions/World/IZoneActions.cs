@@ -64,6 +64,13 @@ namespace AORebirth.Modules.World
         /// this instance. Needs <c>send-raw-messages</c>.
         /// </summary>
         Task<bool> SendMessage(int characterId, int messageType, ReadOnlyMemory<byte> body);
+
+        /// <summary>
+        /// <see cref="SendMessage"/> at once, in order with what the engine sends (module API 1.26). Only on the tick of the
+        /// playfield the character is on (its events and message handlers); false anywhere else, and when the character has
+        /// no connection. Needs <c>send-raw-messages</c>.
+        /// </summary>
+        bool SendNow(int characterId, int messageType, ReadOnlySpan<byte> body);
     }
 
     /// <summary>
@@ -130,7 +137,7 @@ namespace AORebirth.Modules.World
         /// <summary><see cref="IZoneModuleContext.RegisterMessageHandler"/> (module API 1.12).</summary>
         public const string HandleMessages = "handle-messages";
 
-        /// <summary><see cref="IZoneActions.SendMessage"/> (module API 1.12).</summary>
+        /// <summary><see cref="IZoneActions.SendMessage"/> (module API 1.12) and <see cref="IZoneActions.SendNow"/> (1.26).</summary>
         public const string SendRawMessages = "send-raw-messages";
 
         /// <summary><see cref="Data.IModuleDatabase.OpenAsync"/> and shipping migrations (module API 1.14).</summary>

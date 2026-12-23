@@ -509,9 +509,9 @@ namespace ZoneEngine_New.Tests
         public void SendSamePlayfieldRespawnTeleport(Vector3 landing)
             => throw new NotSupportedException();
 
-        public void Send(byte[] packet)
-        {
-        }
+        public List<byte[]> RawPackets { get; } = new();
+
+        public void Send(byte[] packet) => RawPackets.Add(packet);
 
         public void Send(MessageBody body)
         {
