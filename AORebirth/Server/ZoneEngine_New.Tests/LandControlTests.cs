@@ -1389,6 +1389,39 @@ public sealed partial class CityPlotTests
     }
 
     [TestMethod]
+    public void AClientIsToldAContractIsOnWithTheByteSetAndOffWithItClear()
+    {
+        using var rig = new LandRig();
+        Item controller = rig.GiveTower(rig.Leader, ControllerItem, TowerTypes.Controller, 150);
+        rig.OnTick(() => rig.LandControl.Plant(rig.Leader, controller, rig.SlotOf(rig.Leader, controller)));
+        rig.Settle();
+        Item advantage = rig.GiveContract(rig.Leader, ContractItem, 100);
+        rig.OnTick(() => rig.LandControl.InstallContract(rig.Leader, new Identity(IdentityType.Organization, LcOrganization),
+            rig.SlotOf(rig.Leader, advantage)));
+        rig.Settle();
+        rig.Store.AgeContracts(TimeSpan.FromHours(3));
+        rig.LandControl.SyncNow();
+        rig.OnTick(() => rig.LandControl.ClientEntered(rig.Leader));
+        rig.Settle();
+
+        // The stock client applies the advantage's effects for a set byte and takes them away for a clear one.
+        OrgContractAdvantage on = Advantages(rig.Leader).Single();
+        Assert.AreEqual((ContractItem, 100, true), (on.LowId, on.Ql, on.Active));
+
+        SessionOf(rig.Leader).Packets.Clear();
+        rig.OnTick(() => rig.LandControl.RemoveContract(rig.Leader, new Identity(IdentityType.Contract, rig.Store.LoadContracts().Single().Slot), 0));
+        rig.Settle();
+        OrgContractAdvantage off = Advantages(rig.Leader).Single();
+        Assert.AreEqual((ContractItem, 100, false), (off.LowId, off.Ql, off.Active));
+    }
+
+    /// <summary>The advantage lines a client was sent, as its own library reads them.</summary>
+    static OrgContractAdvantage[] Advantages(Player player)
+        => SessionOf(player).Packets
+            .Select(packet => new ZoneEngine_New.Core.Network.ZoneMessageCodec().Deserialize(packet).Body)
+            .OfType<OrgServerMessage>().Select(message => message.IOrgServerMessage).OfType<OrgContractAdvantage>().ToArray();
+
+    [TestMethod]
     public void ATowerOffTheClientsPlacementMapIsRefusedAndKeepsItsItem()
     {
         // 50 x 50 tiles of 4 m; only tile (25, 25), under (100, 100), is placeable.

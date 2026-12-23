@@ -2221,6 +2221,9 @@ public sealed partial class CityPlotTests
     sealed class Session : IZoneSession
     {
         internal readonly List<MessageBody> Sent = [];
+
+        /// <summary>What was sent already encoded.</summary>
+        internal readonly List<byte[]> Packets = [];
         public SessionState State { get; set; } = SessionState.InPlay;
         public Player? Player { get; private set; }
         public void BindPlayer(Player player) => Player = player;
@@ -2233,7 +2236,7 @@ public sealed partial class CityPlotTests
             return true;
         }
         public void SendSamePlayfieldRespawnTeleport(Vector3 landing) { }
-        public void Send(byte[] packet) { }
+        public void Send(byte[] packet) { lock (Packets) Packets.Add(packet); }
         public void Send(MessageBody body) { lock (Sent) Sent.Add(body); }
         public void Send(MessageBody body, int sender, int receiver) => Send(body);
         public void SendInitiateCompression() { }
