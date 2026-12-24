@@ -93,6 +93,27 @@ public sealed class ShopInventoryStockTests
         Assert.AreEqual(ordinary.Template.Stats[CharacterStat.BuyModifier], ordinary.BuyModifier);
     }
 
+    /// <summary>
+    /// Every restock of the Ofab weapon and armor vendors carries each piece at each QL, 25 to 300, as the retail captures
+    /// list them: 60 melee weapon rows, and 7 pieces at 12 QLs for a profession.
+    /// </summary>
+    [TestMethod]
+    [DataRow(266577, 5)]
+    [DataRow(266562, 7)]
+    [DataRow(266573, 7)]
+    public void OfabVendorsAlwaysStockEveryPieceAtEveryQuality(int shopId, int pieces)
+    {
+        World world = LoadWorld();
+        ItemTemplate shop = world.Template(shopId);
+        for (int seed = 0; seed < 10; seed++)
+        {
+            IReadOnlyList<ShopStockSlot> slots = world.Roll(shop.ShopInventory, seed);
+            for (int quality = 25; quality <= 300; quality += 25)
+                Assert.IsTrue(slots.Count(slot => slot.Quality == quality) >= pieces,
+                    $"{shop.Name} restock {seed}: {slots.Count(slot => slot.Quality == quality)} of {pieces} at QL {quality}.");
+        }
+    }
+
     static VendingMachine Machine(ItemTemplate template)
         => new(new Identity { Type = IdentityType.VendingMachine, Instance = 1 }, template);
 
@@ -130,10 +151,10 @@ public sealed class ShopInventoryStockTests
 
         public ItemTemplate Template(int id) => Catalog.TryGet(id, out ItemTemplate template) ? template : throw new AssertFailedException("No template " + id);
 
-        public IReadOnlyList<ShopStockSlot> Roll(IReadOnlyList<ShopInventoryEntry> lines)
+        public IReadOnlyList<ShopStockSlot> Roll(IReadOnlyList<ShopInventoryEntry> lines, int seed = 1)
         {
             var stock = new ShopStock();
-            stock.EnsureFreshFromShopInventory(lines, _minter, new Random(1),
+            stock.EnsureFreshFromShopInventory(lines, _minter, new Random(seed),
                 (low, high) => Catalog.TryGet(low, out _) && Catalog.TryGet(high, out _));
             return stock.Slots;
         }

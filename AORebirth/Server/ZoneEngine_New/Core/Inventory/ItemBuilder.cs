@@ -408,7 +408,7 @@ namespace ZoneEngine_New.Core.Inventory
         /// (Gamecode 100cb909) and the client builds the item: from the smaller value, a half rounds up. A QL 30 Belt
         /// Component Platform (2 slots at QL 20, 3 at QL 40) has 3 slots, where round-half-to-even gave 2.
         /// </summary>
-        private readonly struct QlSpan
+        internal readonly struct QlSpan
         {
             private readonly int ql1;
             private readonly int ql2;

@@ -238,9 +238,9 @@ namespace ZoneEngine_New.Core.Inventory
 
     /// <summary>
     /// One line of a shop item's stock list (items.dat ShopInventory, from the client's RDB record): <see cref="Amount"/>
-    /// rolls for each child of item hash <see cref="Hash"/> between <see cref="MinQl"/> and <see cref="MaxQl"/>, a roll
-    /// kept when random(0, 100) &lt; <see cref="Chance"/>. Regen and Interval are carried as the record has them; the
-    /// shop stock does not use them.
+    /// rolls for each child of item hash <see cref="Hash"/> between <see cref="MinQl"/> and <see cref="MaxQl"/>. Regen,
+    /// Interval and Chance are carried as the record has them; neither the shop stock nor its prices use them. Chance is
+    /// 100 or 105 on most lines and runs from 1 to 200000: retail stocks an Ofab line of 20 every time, at full price.
     /// </summary>
     public sealed class ShopInventoryEntry
     {

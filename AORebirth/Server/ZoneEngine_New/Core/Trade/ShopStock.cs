@@ -108,8 +108,9 @@ namespace ZoneEngine_New.Core.Trade
         /// <summary>
         /// Stock from the shop item's own list (items.dat ShopInventory), as the stock engine expands it: each line's
         /// hash fans out one level (a leaf hash is its own single child), and each child is rolled
-        /// <see cref="Inventory.ShopInventoryEntry.Amount"/> times. A roll is kept when random(0, 100) &lt;
-        /// <see cref="Inventory.ShopInventoryEntry.Chance"/> and adds the row <see cref="TryPickShopLeaf"/> picks. A child
+        /// <see cref="Inventory.ShopInventoryEntry.Amount"/> times, each roll adding the row <see cref="TryPickShopLeaf"/>
+        /// picks. The line's <see cref="Inventory.ShopInventoryEntry.Chance"/> plays no part: Ofab Melee Weapons (266577)
+        /// holds 20 to 100 there and retail listed all 60 of its lines. A child
         /// that is itself a category yields one random item per roll: the ICC Special Weapons hash JJTQ (Amount 30) has one
         /// pool child, and each retail terminal sent exactly 30 weapons (captures 2026-06-10 and 2026-06-11). Retail
         /// Specialist Commerce (KWJH QL 1-200, Amount 1) lists 48 of KWJH's 49 children, every one of them inside the band,
@@ -147,7 +148,6 @@ namespace ZoneEngine_New.Core.Trade
 
                 int minQuality = Math.Max(1, Math.Min(line.MinQl, line.MaxQl));
                 int maxQuality = Math.Max(1, Math.Max(line.MinQl, line.MaxQl));
-                int chance = (int)Math.Min(line.Chance, 100u);
                 IReadOnlyList<string> groups = minter.TryGetChildHashes(line.Hash, out IReadOnlyList<string> children)
                     ? children
                     : new[] { line.Hash };
@@ -175,9 +175,6 @@ namespace ZoneEngine_New.Core.Trade
                             (order![step], order[pick]) = (order[pick], order[step]);
                             g = order[step];
                         }
-
-                        if (random.Next(100) >= chance)
-                            continue;
 
                         leaves.Clear();
                         minter.CollectLeafInstances(groups[g], leaves);

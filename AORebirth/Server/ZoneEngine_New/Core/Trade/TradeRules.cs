@@ -59,8 +59,9 @@ namespace ZoneEngine_New.Core.Trade
 
         /// <summary>
         /// Quality-interpolated shop value. items.dat stores <c>price</c> on the low and high
-        /// template of a family; anything between them scales quadratically with quality, matching
-        /// the live client's item tooltips.
+        /// template of a family; anything between them is what the client shows: the value blended between the
+        /// two (Gamecode 100cb909), then scaled quadratically and truncated (100cbb68). A QL 25 Ofab Panther Mk 1
+        /// (1 at QL 1, 1948 at QL 99) is worth 117.
         /// </summary>
         public static int ItemValue(IItemTemplateCatalog catalog, int lowId, int highId, int quality)
         {
@@ -79,12 +80,21 @@ namespace ZoneEngine_New.Core.Trade
             if (lowQuality == highQuality || highValue == 0)
                 return lowValue;
 
-            double qualityDelta = quality - lowQuality;
-            double qualityRange = highQuality - lowQuality;
-            double scaled = lowValue
-                + Math.Pow(qualityDelta, 2.0d) * (highValue - lowValue) / Math.Pow(qualityRange, 2.0d);
+            int blended = new ItemBuilder.QlSpan(lowQuality, highQuality, quality).Between(lowValue, highValue);
+            return Math.Max(0, Quadratic(blended, lowValue, highValue));
+        }
 
-            return Math.Max(0, (int)Math.Round(scaled));
+        // Stock 100cbb68: with t the blended value's place between the smaller and the larger end, the smaller end
+        // plus t squared times their difference, truncated.
+        static int Quadratic(int blended, int v1, int v2)
+        {
+            if (v1 == v2 || blended == v1 || blended == v2)
+                return blended;
+
+            float low = Math.Min(v1, v2);
+            float range = Math.Max(v1, v2) - low;
+            float t = (blended - low) / range;
+            return (int)((double)t * t * range + low);
         }
 
         /// <summary>Computer Literacy above this does not change shop buy/sell prices.</summary>
@@ -127,11 +137,15 @@ namespace ZoneEngine_New.Core.Trade
             return capped / 40;
         }
 
-        /// <summary>What the shopper pays the machine for one stocked item.</summary>
+        /// <summary>
+        /// What the shopper pays the machine for one stocked item, as the client shows it (Gamecode 10099e9b): the
+        /// machine's percentage of the value, truncated, less the skill's percentage of that, truncated.
+        /// </summary>
         public static int BuyPrice(int itemValue, int sellModifier, int skillSteps)
         {
-            int discountSteps = Math.Max(0, 100 - skillSteps);
-            return Math.Max(0, (int)Math.Round(itemValue * (double)sellModifier * discountSteps / 10000.0d));
+            long price = (long)itemValue * sellModifier / 100;
+            price -= price * skillSteps / 100;
+            return (int)Math.Clamp(price, 0L, int.MaxValue);
         }
 
         /// <summary>

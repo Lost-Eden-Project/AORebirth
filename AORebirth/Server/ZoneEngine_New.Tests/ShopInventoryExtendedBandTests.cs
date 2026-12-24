@@ -163,6 +163,25 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(200, stock.Slots[0].Quality);
         }
 
+        [TestMethod]
+        public void LineWithALowLastFieldIsAlwaysStocked()
+        {
+            // Ofab Melee Weapons (266577) carries 20 to 100 in a line's last field, rising with its QL, and retail listed
+            // all 60 of its lines (5 weapons at 12 QLs). Other records hold up to 200000 there: it is not a stock chance.
+            for (int seed = 0; seed < 50; seed++)
+            {
+                ShopStock stock = new();
+                stock.EnsureFreshFromShopInventory(
+                    Lines(
+                        new DatShopItem { Hash = Hash("KFAR"), MinQl = 25, MaxQl = 25, Amount = 1, Regen = 1, Chance = 1 },
+                        new DatShopItem { Hash = Hash("KSAM"), MinQl = 200, MaxQl = 200, Amount = 1, Regen = 1, Chance = 20 }),
+                    Minter(),
+                    new Random(seed));
+
+                Assert.AreEqual(2, stock.Slots.Count, "restock " + seed);
+            }
+        }
+
         static ShopInventoryEntry Map(DatShopItem line)
         {
             IReadOnlyList<ShopInventoryEntry> lines = Lines(line);

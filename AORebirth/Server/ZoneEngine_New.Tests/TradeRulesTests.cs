@@ -17,7 +17,17 @@ namespace ZoneEngine_New.Tests
         static readonly StubCatalog Catalog = new StubCatalog()
             .Add(LowId, quality: 1, price: 100)
             .Add(HighId, quality: 200, price: 10000)
-            .Add(300, quality: 50, price: 500);
+            .Add(300, quality: 50, price: 500)
+            .Add(264936, quality: 1, price: 1)
+            .Add(264937, quality: 99, price: 1948)
+            .Add(264202, quality: 1, price: 1)
+            .Add(264203, quality: 300, price: 12000)
+            .Add(264198, quality: 1, price: 1)
+            .Add(264199, quality: 300, price: 11250)
+            .Add(264204, quality: 1, price: 1)
+            .Add(264205, quality: 300, price: 7500)
+            .Add(267560, quality: 1, price: 100)
+            .Add(267561, quality: 300, price: 24000);
 
         [TestMethod]
         public void ClampCashKeepsValueInsideClientSafeRange()
@@ -43,6 +53,26 @@ namespace ZoneEngine_New.Tests
             // the 100..10000 value spread: 100 + 99^2 * 9900 / 199^2.
             int mid = TradeRules.ItemValue(Catalog, LowId, HighId, quality: 100);
             Assert.AreEqual(2550, mid);
+        }
+
+        /// <summary>Prices retail showed and charged for QL 25 Ofab pieces, in a shop that sells at 100%.</summary>
+        [TestMethod]
+        [DataRow(264936, 264937, 117)] // Ofab Panther Mk 1
+        [DataRow(264202, 264203, 78)] // Body Armor
+        [DataRow(264198, 264199, 73)] // Pants
+        [DataRow(264204, 264205, 49)] // Sleeves
+        [DataRow(267560, 267561, 253)] // Jayde's Odyssey ring
+        public void OfabPricesMatchRetail(int lowId, int highId, int price)
+        {
+            int value = TradeRules.ItemValue(Catalog, lowId, highId, quality: 25);
+            Assert.AreEqual(price, TradeRules.BuyPrice(value, sellModifier: 100, skillSteps: 0));
+        }
+
+        [TestMethod]
+        public void BuyPriceTruncatesThePriceAndThenTheDiscount()
+        {
+            Assert.AreEqual(103, TradeRules.BuyPrice(99, sellModifier: 105, skillSteps: 0));
+            Assert.AreEqual(93, TradeRules.BuyPrice(99, sellModifier: 105, skillSteps: 10));
         }
 
         [TestMethod]

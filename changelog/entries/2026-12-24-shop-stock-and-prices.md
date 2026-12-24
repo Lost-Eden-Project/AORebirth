@@ -1,0 +1,2 @@
+- Fixed: The Ofab armor and weapon vendors, and a few other shops, always sell everything on their list. Lower quality pieces were often missing.
+- Fixed: Shops charge exactly the price shown in the trade window. Some items cost slightly more than shown.
