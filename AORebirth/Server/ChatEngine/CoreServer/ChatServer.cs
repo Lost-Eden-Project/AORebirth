@@ -344,6 +344,110 @@ namespace ChatEngine.CoreServer
             }
         }
 
+        /// <summary>Where tells to characters who are not on chat wait for their next login.</summary>
+        public IOfflineTellStore OfflineTellStore = new MySqlOfflineTellStore();
+
+        /// <summary>
+        /// A tell to a character who is not on chat: it waits for their next login unless their inbox is full or the
+        /// sender already has too many tells waiting. The sender is told which.
+        /// </summary>
+        internal void QueueOfflineTell(Client sender, uint recipientId, string message, bool gm)
+        {
+            OfflineTellResult result;
+            try
+            {
+                result = this.OfflineTellStore.Queue(
+                    recipientId,
+                    sender.Character.CharacterId,
+                    sender.Character.characterName,
+                    message,
+                    gm,
+                    DateTime.UtcNow,
+                    OfflineTells.InboxSize,
+                    OfflineTells.SenderLimit);
+            }
+            catch (Exception exception)
+            {
+                LogUtil.Debug(DebugInfoDetail.Error,
+                    string.Format("Could not queue an offline tell for character {0}: {1}", recipientId, exception.Message));
+                sender.Send(MsgSystem.Create("Player not online."));
+                return;
+            }
+
+            switch (result)
+            {
+                case OfflineTellResult.Queued:
+                    sender.Send(MsgSystem.Create("Player not online. Your message will be delivered when they log in."));
+                    break;
+                case OfflineTellResult.InboxFull:
+                    sender.Send(MsgSystem.Create(
+                        "Player not online, and their inbox is full (" + OfflineTells.InboxSize + " messages). Your message was not sent."));
+                    return;
+                case OfflineTellResult.SenderLimit:
+                    sender.Send(MsgSystem.Create(
+                        "Player not online. You already have " + OfflineTells.SenderLimit
+                        + " messages waiting for offline players; your message was not sent."));
+                    return;
+                default:
+                    sender.Send(MsgSystem.Create("Player not online."));
+                    return;
+            }
+
+            // The recipient may have logged in after the online check and taken its tells before this one was stored.
+            Client recipient;
+            if (this.ConnectedClients.TryGetValue(recipientId, out recipient) && recipient != null && recipient.IsChatReady)
+            {
+                this.DeliverOfflineTells(recipient);
+            }
+        }
+
+        /// <summary>Login: sends the character every tell that waited for it, oldest first, each once.</summary>
+        internal void DeliverOfflineTells(Client client)
+        {
+            if (client == null || client.Character == null || client.Character.CharacterId == 0)
+            {
+                return;
+            }
+
+            IReadOnlyList<OfflineTell> tells;
+            try
+            {
+                tells = this.OfflineTellStore.Take(client.Character.CharacterId);
+            }
+            catch (Exception exception)
+            {
+                LogUtil.Debug(DebugInfoDetail.Error,
+                    string.Format("Could not load offline tells for character {0}: {1}",
+                        client.Character.CharacterId, exception.Message));
+                return;
+            }
+
+            if (tells.Count == 0)
+            {
+                return;
+            }
+
+            client.Send(MsgSystem.Create(tells.Count == 1
+                ? "1 message arrived while you were offline."
+                : tells.Count + " messages arrived while you were offline."));
+            foreach (OfflineTell tell in tells)
+            {
+                // EXPLOIT guard: a panel sent while its staff reader was offline is broken as from an unknown sender.
+                string shown = PanelLinks.ForReader(tell.Message, null, client);
+                if (!client.KnownClients.Contains(tell.SenderId))
+                {
+                    client.Send(PlayerName.Create(tell.SenderId, tell.SenderName));
+                    client.KnownClients.Add(tell.SenderId);
+                }
+
+                client.Send(MsgPrivate.Create(
+                    tell.SenderId,
+                    "[" + tell.SentAtUtc.ToString("MMM d HH:mm", System.Globalization.CultureInfo.InvariantCulture)
+                        + " UTC] " + shown,
+                    tell.Gm));
+            }
+        }
+
         /// <summary>
         /// Login: a bot re-invites the members its private group had when it left; a player is re-invited to every
         /// connected bot's group it was in.

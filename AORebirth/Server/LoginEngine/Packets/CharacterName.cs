@@ -47,6 +47,8 @@ namespace LoginEngine.Packets
 
     using LoginEngine.CharacterCreation;
 
+    using MySqlConnector;
+
     using SmokeLounge.AOtomation.Messaging.GameData;
 
     #endregion
@@ -523,6 +525,7 @@ namespace LoginEngine.Packets
                 if (connection == null) throw new InvalidOperationException("Character creation connection is unavailable.");
                 if (connection.State != ConnectionState.Open) connection.Open();
                 transaction = connection.BeginTransaction();
+                const string insertionStage = "character insertion";
                 string stage = "character slot limit";
                 try
                 {
@@ -536,7 +539,7 @@ namespace LoginEngine.Packets
                         return 0;
                     }
 
-                    stage = "character insertion";
+                    stage = insertionStage;
                     CharacterDao.Instance.Add(newCharacter, connection, transaction);
                     charID = newCharacter.Id;
                     if (charID <= 0) throw new InvalidOperationException("Character insertion returned no identity.");
@@ -574,6 +577,10 @@ namespace LoginEngine.Packets
                         catch (Exception rollbackFailure) { exception.Data["CharacterCreation.RollbackFailure"] = rollbackFailure; }
                     }
                     if (exception is CharacterPersistenceCommitOutcomeUnknownException) throw;
+                    // EXPLOIT guard: another account took the name since CheckAgainstDatabase looked. The unique index on
+                    // characters.Name decides who has it; the loser is told "name in use", as if it had come a moment later.
+                    if (stage == insertionStage && exception is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry })
+                        return 0;
                     throw new InvalidOperationException("Character creation failed during " + stage + ".", exception);
                 }
             }

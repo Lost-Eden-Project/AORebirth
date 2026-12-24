@@ -1282,6 +1282,173 @@ public sealed class TradeQueuedInsertOrderTests
         rig.AssertStorageMatchesMemory();
     }
 
+    /// <summary>
+    /// The client places everything it received at once and folds the merging stacks in after that, so an item behind a
+    /// merged stack lands past the slot that stack was parked in (team request 219: armor and ring one slot off).
+    /// </summary>
+    [TestMethod]
+    public void ItemsBehindAMergedStackLandWhereTheClientPlacesThem()
+    {
+        using var rig = new Rig();
+        Item stack = rig.CarriedStack(rig.Partner, 51223001, 6000, 100);
+        rig.Carried(rig.Partner, 51223002, persisted: true);
+        Item ammo = rig.CarriedStack(rig.Player, 51223003, 6000, 40);
+        Item armor = rig.Carried(rig.Player, 51223004, persisted: true);
+        Item ring = rig.Carried(rig.Player, 51223005, persisted: true);
+        int first = rig.Partner.Inventory.Inventory.Offset;
+
+        rig.TradeAsTheClientSeesIt([ammo, armor, ring], []);
+
+        Assert.AreEqual(140, stack.StackCount);
+        Assert.AreEqual(first + 3, rig.SlotOn(rig.Partner, armor));
+        Assert.AreEqual(first + 4, rig.SlotOn(rig.Partner, ring));
+        rig.Store.AssertRetired(ammo);
+    }
+
+    /// <summary>Each merging stack is parked in a slot of its own: a shared source slot left the second one on the client.</summary>
+    [TestMethod]
+    public void TwoMergedStacksEachNameTheSlotTheClientParkedThemIn()
+    {
+        using var rig = new Rig();
+        Item stack = rig.CarriedStack(rig.Partner, 51223001, 6000, 100);
+        Item ammo = rig.CarriedStack(rig.Player, 51223003, 6000, 40);
+        Item more = rig.CarriedStack(rig.Player, 51223004, 6000, 7);
+
+        rig.TradeAsTheClientSeesIt([ammo, more], []);
+
+        Assert.AreEqual(147, stack.StackCount);
+        rig.Store.AssertRetired(ammo);
+        rig.Store.AssertRetired(more);
+    }
+
+    /// <summary>With one free slot the client can park only one merging stack; the next goes to overflow, whole and stored.</summary>
+    [TestMethod]
+    public void AMergingStackWithNoSlotToParkInGoesToOverflow()
+    {
+        using var rig = new Rig();
+        Item stack = rig.CarriedStack(rig.Partner, 51223001, 6000, 100);
+        Container page = rig.Partner.Inventory.Inventory;
+        for (int id = 51224000; page.Capacity - page.Content.Count > 1; id++)
+            rig.Carried(rig.Partner, id, persisted: true);
+        Item ammo = rig.CarriedStack(rig.Player, 51223003, 6000, 40);
+        Item more = rig.CarriedStack(rig.Player, 51223004, 6000, 7);
+
+        rig.TradeAsTheClientSeesIt([ammo, more], []);
+
+        Assert.AreEqual(140, stack.StackCount);
+        Assert.AreEqual(7, more.StackCount);
+        Assert.AreSame(more, rig.Partner.Inventory.Overflow.Content.Values.Single());
+        rig.Store.AssertRetired(ammo);
+    }
+
+    /// <summary>
+    /// A trade that would push the receiver's overflow past what it keeps is refused: the trim would delete an item, one
+    /// the receiver already had or one just traded.
+    /// </summary>
+    [TestMethod]
+    [DataRow(20, 2)]
+    [DataRow(0, 22)]
+    public void ATradeThatWouldTrimTheOverflowIsRefusedAndNothingIsLost(int inOverflow, int stacks)
+    {
+        using var rig = new Rig();
+        Assert.AreEqual(20, OverflowGrants.Capacity(rig.Partner));
+        Item stack = rig.CarriedStack(rig.Partner, 51223001, 6000, 100);
+        Container page = rig.Partner.Inventory.Inventory;
+        for (int id = 51224000; page.Capacity - page.Content.Count > 1; id++)
+            rig.Carried(rig.Partner, id, persisted: true);
+        Container overflow = rig.Partner.Inventory.Overflow;
+        for (int i = 0; i < inOverflow; i++)
+        {
+            Item held = TestWorld.CreateItem(instanceId: 51225000 + i);
+            Assert.IsTrue(overflow.Add(overflow.Offset + i, held));
+            rig.Store.Seed(held, (int)overflow.Identity.Type, rig.Partner.Identity.Instance, overflow.Offset + i);
+        }
+        TradeSession trade = rig.OpenPlayerTrade();
+        for (int i = 0; i < stacks; i++)
+            Assert.IsTrue(rig.TryOffer(rig.Player, trade, rig.CarriedStack(rig.Player, 51226000 + i, 6000, 5)));
+
+        rig.CommitPlayerTrade(trade);
+
+        Assert.AreEqual(stacks, trade.InitiatorOffer.Count, "the stacks are still on the table");
+        Assert.AreEqual(100, stack.StackCount);
+        Assert.AreEqual(inOverflow, overflow.Content.Count);
+
+        // One fewer fits exactly.
+        rig.TakeOffTheTable(rig.Player, trade, stacks - 1);
+        rig.CommitAsTheClientSeesIt(trade);
+        Assert.AreEqual(105, stack.StackCount);
+        Assert.AreEqual(20, overflow.Content.Count);
+    }
+
+    /// <summary>A shop sends each item's AddTemplate and JoinItems before the next item, so the slot a merged stack was parked in is free again.</summary>
+    [TestMethod]
+    public void AShopPurchaseBehindAMergedStackTakesTheSlotItWasParkedIn()
+    {
+        using var rig = new Rig();
+        rig.CarriedStack(rig.Player, 51223001, 6000, 100);
+        Item ammo = TestWorld.CreateItem(lowId: 6000, highId: 6000, instanceId: 51223002, persisted: false, can: CanFlags.Stackable, stackCount: 5);
+        Item other = TestWorld.CreateItem(instanceId: 51223003, persisted: false);
+        MethodInfo plan = typeof(TradeService).GetMethod("TryPlanDeliveries", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var deliveries = (System.Collections.IList)Activator.CreateInstance(plan.GetParameters()[2].ParameterType)!;
+
+        // Type.Missing: the default the shop paths use.
+        Assert.IsTrue((bool)plan.Invoke(null, BindingFlags.OptionalParamBinding | BindingFlags.InvokeMethod, null,
+            [new[] { ammo, other }, rig.Player, deliveries, Type.Missing], null)!);
+
+        int free = rig.Player.Inventory.Inventory.Offset + 1;
+        CollectionAssert.AreEqual(new[] { free, free },
+            deliveries.Cast<object>().Select(d => (int)d.GetType().GetProperty("Slot")!.GetValue(d)!).ToArray());
+    }
+
+    /// <summary>Items taken off the table and put back fill its slots again out of order; the client still places by trade slot.</summary>
+    [TestMethod]
+    public void ItemsPutBackOnTheTableArePlacedByTradeSlot()
+    {
+        using var rig = new Rig();
+        Item[] items = [.. Enumerable.Range(0, 4).Select(i => rig.Carried(rig.Player, 51223010 + i, persisted: true))];
+        TradeSession trade = rig.OpenPlayerTrade();
+        foreach (Item item in items)
+            Assert.IsTrue(rig.TryOffer(rig.Player, trade, item));
+        rig.TakeOffTheTable(rig.Player, trade, 0);
+        rig.TakeOffTheTable(rig.Player, trade, 1);
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, items[0]));
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, items[1]));
+
+        rig.CommitAsTheClientSeesIt(trade);
+
+        int first = rig.Partner.Inventory.Inventory.Offset;
+        for (int i = 0; i < items.Length; i++)
+            Assert.AreEqual(first + i, rig.SlotOn(rig.Partner, items[i]));
+    }
+
+    /// <summary>Both sides trade random stacks and items: slots, counts and stored rows match the client's, and nothing is made or lost.</summary>
+    [TestMethod]
+    public void RandomPlayerTradesLeaveTheClientsSlotsOnTheServer()
+    {
+        for (int seed = 1; seed <= 200; seed++)
+        {
+            using var rig = new Rig();
+            var random = new Random(seed);
+            int id = 51230000;
+            foreach (Player player in new[] { rig.Player, rig.Partner })
+                for (int i = random.Next(4, 26); i > 0; i--)
+                    if (random.Next(2) == 0)
+                        rig.CarriedStack(player, id++, 6000 + random.Next(3), random.Next(5) == 0 ? 49990 : random.Next(1, 100));
+                    else
+                        rig.Carried(player, id++, persisted: true);
+
+            Item[] Some(Player player) => [.. player.Inventory.Inventory.Content.Values.OrderBy(_ => random.Next()).Take(random.Next(0, 9))];
+            try
+            {
+                rig.TradeAsTheClientSeesIt(Some(rig.Player), Some(rig.Partner));
+            }
+            catch (Exception exception)
+            {
+                throw new AssertFailedException("seed " + seed + ": " + exception.Message, exception);
+            }
+        }
+    }
+
     [TestMethod]
     public void RandomInterleavingsOfQueuedCommitsKeepStorageInStepWithMemory()
     {
@@ -1597,6 +1764,92 @@ public sealed class TradeQueuedInsertOrderTests
             Invoke("CommitPlayerTrade", session);
             Assert.IsTrue(given == null || Holder(given) == Partner, "the partner holds what was given");
             Assert.IsTrue(returned == null || Holder(returned) == Player, "the player holds what was returned");
+        }
+
+        /// <summary>A stored stack of a stackable template in the next free inventory slot.</summary>
+        internal Item CarriedStack(Player player, int instanceId, int template, int count)
+        {
+            Container page = player.Inventory.Inventory;
+            int slot = page.FindFreeSlot();
+            Item item = TestWorld.CreateItem(lowId: template, highId: template, instanceId: instanceId, can: CanFlags.Stackable, stackCount: count);
+            Assert.IsTrue(page.Add(slot, item));
+            Store.Seed(item, (int)page.Identity.Type, player.Identity.Instance, slot);
+            return item;
+        }
+
+        internal int SlotOn(Player player, Item item) => SlotOf(player, item);
+
+        internal void TakeOffTheTable(Player player, TradeSession session, int tradeSlot)
+        {
+            Invoke("HandleRemoveItem", player, session, new TradeMessage
+            {
+                Identity = player.Identity, Action = TradeAction.RemoveItem, Target = player.Identity,
+                Container = new Identity { Type = IdentityType.TradeWindow, Instance = tradeSlot }
+            });
+            Assert.IsFalse(session.OfferFor(player).Items.ContainsKey(tradeSlot), "the item is off the table");
+        }
+
+        internal void TradeAsTheClientSeesIt(Item[] given, Item[] returned)
+        {
+            TradeSession session = OpenPlayerTrade();
+            foreach (Item item in given)
+                Offer(Player, session, item);
+            foreach (Item item in returned)
+                Offer(Partner, session, item);
+            CommitAsTheClientSeesIt(session);
+        }
+
+        /// <summary>
+        /// Commits the trade and plays it on both clients: every item of the other side into the first free slot, in trade
+        /// slot order and all at once, then each JoinItems sent. The server must hold, and store, the same slots and counts.
+        /// </summary>
+        internal void CommitAsTheClientSeesIt(TradeSession session)
+        {
+            var clients = new List<(Player Player, Session Session, Dictionary<int, (int Id, int Template, int Count)> Slots, List<int> Overflow)>();
+            foreach ((Player player, Session wire, Player other) in new[] { (Player, Session, Partner), (Partner, PartnerSession, Player) })
+            {
+                Container page = player.Inventory.Inventory;
+                var slots = page.Content.ToDictionary(pair => pair.Key, pair => (pair.Value.InstanceId, pair.Value.LowId, pair.Value.StackCount));
+                List<int> overflow = [.. player.Inventory.Overflow.Content.Values.Select(item => item.InstanceId)];
+                foreach (Item item in session.OfferFor(other).Items.OrderBy(pair => pair.Key).Select(pair => pair.Value))
+                {
+                    int slot = page.Offset;
+                    while (slots.ContainsKey(slot))
+                        slot++;
+                    if (slot < page.Offset + page.Capacity)
+                        slots.Add(slot, (item.InstanceId, item.LowId, item.StackCount));
+                    else
+                        overflow.Add(item.InstanceId);
+                }
+                clients.Add((player, wire, slots, overflow));
+                wire.Sent.Clear();
+            }
+
+            CommitPlayerTrade(session);
+
+            foreach ((Player player, Session wire, var slots, List<int> overflow) in clients)
+            {
+                foreach (CharacterActionMessage join in wire.Sent.OfType<CharacterActionMessage>().Where(m => m.Action == CharacterActionType.JoinItems))
+                {
+                    Assert.IsTrue(slots.Remove(join.Parameter2, out var parked), "the client holds a stack in the source slot " + join.Parameter2);
+                    var target = slots[join.Target.Instance];
+                    Assert.AreEqual(target.Template, parked.Template, "the client joins two of a kind");
+                    slots[join.Target.Instance] = target with { Count = target.Count + parked.Count };
+                }
+                CollectionAssert.AreEquivalent(
+                    slots.Select(pair => (pair.Key, pair.Value.Id, pair.Value.Count)).ToArray(),
+                    player.Inventory.Inventory.Content.Select(pair => (pair.Key, pair.Value.InstanceId, pair.Value.StackCount)).ToArray(),
+                    "character " + player.Identity.Instance + ": the server's slots are the client's");
+                CollectionAssert.AreEquivalent(overflow, player.Inventory.Overflow.Content.Values.Select(item => item.InstanceId).ToArray());
+            }
+
+            Flush.HardFlush(Player);
+            Flush.HardFlush(Partner);
+            AssertHealthy();
+            AssertStorageMatchesMemory();
+            foreach (Player player in new[] { Player, Partner })
+                foreach (Item item in player.Inventory.Inventory.Content.Values.Concat(player.Inventory.Overflow.Content.Values))
+                    Assert.AreEqual(item.StackCount, Store.Count(item.InstanceId), "stored count of item " + item.InstanceId);
         }
 
         /// <summary>A move to another free slot committed through <see cref="InventoryActionService.TryCommit"/>.</summary>
@@ -2129,6 +2382,7 @@ public sealed class TradeQueuedInsertOrderTests
 
         readonly object _sync = new();
         readonly Dictionary<int, (int Type, int Owner, int Slot)> _rows = new();
+        readonly Dictionary<int, int> _counts = new();
         readonly Dictionary<int, List<string>> _history = new();
         int _batches;
 
@@ -2157,8 +2411,16 @@ public sealed class TradeQueuedInsertOrderTests
             lock (_sync)
             {
                 _rows.Add(item.InstanceId, (type, owner, slot));
+                _counts[item.InstanceId] = item.StackCount;
                 Note(item.InstanceId, "seeded " + (type, owner, slot));
             }
+        }
+
+        /// <summary>The stack size the item's row holds.</summary>
+        internal int Count(int instanceId)
+        {
+            lock (_sync)
+                return _counts[instanceId];
         }
 
         internal bool Has(int instanceId)
@@ -2264,11 +2526,14 @@ public sealed class TradeQueuedInsertOrderTests
                 foreach (ItemInstanceRecord insert in inserts)
                 {
                     _rows[insert.InstanceId] = (insert.ContainerType, insert.ContainerInstance, insert.ContainerPlacement);
+                    _counts[insert.InstanceId] = insert.StackCount;
                     Note(insert.InstanceId, "#" + batch + " insert " + _rows[insert.InstanceId]);
                 }
                 foreach (ItemLocationUpdate update in updates)
                 {
                     _rows[update.InstanceId] = (update.ContainerType, update.ContainerInstance, update.ContainerPlacement);
+                    if (update.StackCount is int count)
+                        _counts[update.InstanceId] = count;
                     Note(update.InstanceId, "#" + batch + " update " + _rows[update.InstanceId]);
                 }
             }

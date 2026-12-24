@@ -4,8 +4,12 @@ using System.Globalization;
 using System.Text.Json;
 
 using AORebirth.Core.GameData;
+using AORebirth.Enums;
+
+using LostEden.Protocol.GameData;
 
 using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Mobs;
 
 static class Program
@@ -48,6 +52,10 @@ static class Program
               cast through the engine's cast completion; reports how much of the fight the mob spent on each, and the
               threat per heal and per taunt.
 
+          dojo swings <playfield> --at x,z --mob HASH [--mob-level N] [--mob-init N] [--level 220] [--seconds 40]
+              A mob's auto-attack timeline against a tank it cannot kill: every armed weapon with its base and effective
+              attack/recharge phases, then each swing's time and the gaps between swings.
+
           dojo run <scenario.json>
               A pull scenario saved as JSON: the pull options by name, e.g.
               { "Playfield": 585, "At": [ 1234, 2345 ], "Pulls": [ "face", "taunt" ], "Trials": 20 }
@@ -74,7 +82,9 @@ static class Program
                 "calm" => Calm(args),
                 "aggro" => Aggro(args),
                 "tank" => Tank(args),
+                "swings" => Swings(args),
                 "pets" => Pets(args),
+                "nanos" => Nanos(args),
                 _ => throw new DojoException("Unknown command '" + args[0] + "'.\n" + Usage)
             };
         }
@@ -144,6 +154,41 @@ static class Program
             Option(args, "--profession") is string prof ? int.Parse(prof, CultureInfo.InvariantCulture) : null);
     }
 
+    /// <summary>Names the nanos and lists their stat-modifying functions, for reading a capture's cast list.</summary>
+    static int Nanos(string[] args)
+    {
+        var logger = new DojoLogger(verbose: false);
+        var data = new GameDataStore(logger);
+        var templates = new ZoneEngine_New.Core.Inventory.ItemTemplateCatalog(data, logger);
+        string ids = Option(args, "--ids") ?? throw new DojoException("dojo nanos --ids 1,2,3 [--stats 118,119,120]");
+        HashSet<int>? stats = Option(args, "--stats") is string st
+            ? st.Split(',', StringSplitOptions.TrimEntries).Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToHashSet() : null;
+        foreach (string text in ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int id = int.Parse(text, CultureInfo.InvariantCulture);
+            if (!templates.TryGet(id, out ZoneEngine_New.Core.Inventory.ItemTemplate template))
+            {
+                Console.WriteLine($"{id}: not in the GameData");
+                continue;
+            }
+            var functions = new List<string>();
+            foreach ((EventType type, List<ItemSpell> spells) in template.SpellList)
+            {
+                foreach (ItemSpell function in spells)
+                {
+                    bool statHit = function.TryReadInt(0, out int stat) && (stats == null || stats.Contains(stat));
+                    if (stats != null && !statHit)
+                        continue;
+                    functions.Add($"{type}:{(FunctionType)function.FunctionType}[{string.Join(",", function.Arguments)}]");
+                }
+            }
+            ZoneEngine_New.Core.Nanos.NanoSpell spell = ZoneEngine_New.Core.Nanos.NanoSpell.From(template);
+            Console.WriteLine($"{id} {template.Name} strain {spell.NanoStrain} stacking {spell.StackingOrder} duration {spell.DurationCentiseconds / 100.0:0.#} s "
+                + $"({template.SpellList.Sum(pair => pair.Value.Count)} functions): {string.Join(" ", functions)}");
+        }
+        return 0;
+    }
+
     static int Aggro(string[] args)
     {
         if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
@@ -187,6 +232,31 @@ static class Program
         using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
         options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
         return new AggroSim(world, options).Run();
+    }
+
+    static int Swings(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo swings <playfield> --at x,z --mob HASH [--mob-level N] [--mob-init N] [--level 220] [--seconds 40]");
+        var options = new SwingOptions
+        {
+            Playfield = playfield,
+            At = Floats(Option(args, "--at") ?? throw new DojoException("--at x,z is required")),
+            Mob = Option(args, "--mob"),
+            MobLevel = Option(args, "--mob-level") is string ml ? int.Parse(ml, CultureInfo.InvariantCulture) : null,
+            Gameplay = Option(args, "--gameplay"),
+            Verbose = args.Contains("--verbose")
+        };
+        if (Option(args, "--level") is string level)
+            options.Level = int.Parse(level, CultureInfo.InvariantCulture);
+        if (Option(args, "--seconds") is string seconds)
+            options.Seconds = double.Parse(seconds, CultureInfo.InvariantCulture);
+        if (Option(args, "--mob-init") is string init)
+            options.MobInit = int.Parse(init, CultureInfo.InvariantCulture);
+
+        using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
+        options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
+        return new SwingSim(world, options).Run();
     }
 
     static int Tank(string[] args)

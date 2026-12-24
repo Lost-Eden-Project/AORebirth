@@ -498,7 +498,31 @@ namespace Cell.Core
             }
         }
 
+        /// <summary>
+        /// Reads that may complete at once in a row before the loop moves to another pool thread, so a flooding peer
+        /// cannot hold the thread that called it (the one accepting connections, for a new client).
+        /// </summary>
+        private const int MaxInlineReceives = 32;
+
+        /// <summary>
+        /// Reads until a read has to wait for data. EXPLOIT guard: a read that finds data completes at once, and each one
+        /// used to start the next from inside itself, so a peer sending faster than it was read overflowed the stack and
+        /// ended the process. The next read starts from this loop, never from the handling of the last.
+        /// </summary>
         private void ResumeReceive()
+        {
+            for (int reads = 0; reads < MaxInlineReceives; reads++)
+            {
+                SocketAsyncEventArgs completed = StartReceive();
+                if (completed == null || !ProcessReceive(completed))
+                    return;
+            }
+
+            ThreadPool.UnsafeQueueUserWorkItem(state => ((ClientBase)state).ResumeReceive(), this);
+        }
+
+        /// <summary>Starts one read. Returns it when it completed at once; null when it is pending or could not start.</summary>
+        private SocketAsyncEventArgs StartReceive()
         {
             BufferSegment operationSegment;
             Socket socket;
@@ -506,7 +530,7 @@ namespace Cell.Core
             lock (_sendSync)
             {
                 if (disposed || !IsConnected || _bufferSegment == null)
-                    return;
+                    return null;
                 operationSegment = _bufferSegment;
                 operationSegment.IncrementUsage();
                 socket = _tcpSock;
@@ -532,21 +556,20 @@ namespace Cell.Core
                 else
                     ReleaseReceiveArgs(socketArgs);
                 DisconnectAfterSocketFailure(exception, true);
-                return;
+                return null;
             }
 
-            if (!willRaiseEvent)
-            {
-                ProcessReceive(socketArgs);
-            }
+            return willRaiseEvent ? null : socketArgs;
         }
 
         private void ReceiveAsyncComplete(object sender, SocketAsyncEventArgs args)
         {
-            ProcessReceive(args);
+            if (ProcessReceive(args))
+                ResumeReceive();
         }
 
-        private void ProcessReceive(SocketAsyncEventArgs args)
+        /// <summary>Handles one completed read. True when the next may start.</summary>
+        private bool ProcessReceive(SocketAsyncEventArgs args)
         {
             try
             {
@@ -557,7 +580,7 @@ namespace Cell.Core
                 {
                     if (disposed || operationSegment == null || _bufferSegment == null
                         || !ReferenceEquals(operationSegment, _bufferSegment))
-                        return;
+                        return false;
                     received = args.BytesTransferred;
                     socketError = args.SocketError;
                     if (received > 0 && socketError == SocketError.Success)
@@ -571,14 +594,14 @@ namespace Cell.Core
                 {
                     DisconnectAfterSocketFailure(socketError == SocketError.Success
                         ? null : new SocketException((int)socketError), true);
-                    return;
+                    return false;
                 }
 
                 bool consumed = OnReceive(operationSegment);
                 lock (_sendSync)
                 {
                     if (disposed || _bufferSegment == null || !ReferenceEquals(operationSegment, _bufferSegment))
-                        return;
+                        return false;
                     if (consumed)
                     {
                         _offset = 0;
@@ -592,15 +615,17 @@ namespace Cell.Core
                     }
                 }
 
-                ResumeReceive();
+                return true;
             }
             catch (ObjectDisposedException)
             {
                 DisconnectAfterSocketFailure(null, true);
+                return false;
             }
             catch (Exception e)
             {
                 DisconnectAfterSocketFailure(e, true);
+                return false;
             }
             finally
             {

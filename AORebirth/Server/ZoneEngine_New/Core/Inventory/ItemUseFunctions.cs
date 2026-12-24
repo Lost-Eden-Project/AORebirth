@@ -335,12 +335,10 @@ namespace ZoneEngine_New.Core.Inventory
                 maxHit = swap;
             }
 
-            int delta = minHit == maxHit
-                ? minHit
-                : Random.Shared.Next(minHit, maxHit + 1);
-
             if (stat == CharacterStat.Health)
-                return ApplyHealthDelta(target, source, delta, acStat, addDamage, direct: addDamage, origin: origin);
+                return ApplyHealthRange(target, source, minHit, maxHit, acStat, addDamage, origin);
+
+            int delta = Roll(minHit, maxHit);
 
             if (stat == CharacterStat.CurrentNano || stat == CharacterStat.NanoPool)
                 return ApplyNanoDelta(target, source, delta);
@@ -391,8 +389,7 @@ namespace ZoneEngine_New.Core.Inventory
             }
 
             int before = Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health));
-            ApplyHealthDelta(target, source, Random.Shared.Next(minHit, maxHit + 1), acStat, addDamage, direct: addDamage,
-                origin: origin);
+            ApplyHealthRange(target, source, minHit, maxHit, acStat, addDamage, origin);
             int dealt = before - Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health));
             int drained = (int)((long)dealt * Math.Clamp(percent, 0, 100) / 100);
             // The drain returns a share of the damage dealt; healing efficiency and reactivity do not change it.
@@ -435,8 +432,8 @@ namespace ZoneEngine_New.Core.Inventory
                     || !center.HasLineOfSightTo(candidate))
                     continue;
 
-                ApplyHealthDelta(candidate, caster, Random.Shared.Next(minHit, maxHit + 1), acStat, addDamage, direct: addDamage,
-                    origin: origin);
+                // Each target's own armour cuts its own roll.
+                ApplyHealthRange(candidate, caster, minHit, maxHit, acStat, addDamage, origin);
             }
 
             return true;
@@ -514,6 +511,48 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         internal static Character ResolveUser(Character eventTarget, Character? source)
             => source == null || NanoRuntime.IsPlayfieldLandingOn(eventTarget) ? eventTarget : source;
+
+        static int Roll(int min, int max) => min >= max ? min : Random.Shared.Next(min, max + 1);
+
+        /// <summary>
+        /// A Hit on Health rolled from its Min-Max range (nano, perk, proc or item: Hit, SpecialHit, DrainHit, AreaHit).
+        /// A damage range (both ends below 0) rolls as a weapon hit does: from someone else, a direct hit's ends gain the
+        /// caster's Direct Nano Damage Efficiency and then its Add Damage; then the target's AC for the hit's damage type
+        /// takes AC/10 off the maximum, never below the minimum (retail: Volcanic Eruption hits high-AC MSOA mobs for the
+        /// same number every time, its minimum). A hit with min = max, as most ticks are, is not changed by armour.
+        /// Any other range (a heal) rolls as it stands.
+        /// </summary>
+        static bool ApplyHealthRange(Character target, Character? source, int minHit, int maxHit, int acStat, bool addDamage,
+            (CombatSource Source, int Id) origin)
+        {
+            if (minHit > maxHit)
+                (minHit, maxHit) = (maxHit, minHit);
+            if (maxHit >= 0)
+                return ApplyHealthDelta(target, source, Roll(minHit, maxHit), acStat, addDamage, direct: addDamage, origin: origin);
+
+            Character caster = source ?? target;
+            int low = -maxHit;
+            int high = -minHit;
+            if (!ReferenceEquals(caster, target) && addDamage)
+            {
+                low = ScaleByPercent(low, caster, CharacterStat.NanoDamageMultiplier);
+                high = ScaleByPercent(high, caster, CharacterStat.NanoDamageMultiplier);
+                // Add Damage can be negative (retail); the hit still does at least 1, as a weapon hit does.
+                if (Helpers.DamageCalculator.TryGetAddDamageStat(acStat, out CharacterStat addDamageStat))
+                {
+                    int bonus = StatCollection.Normalize(caster.Stats.GetOrZero(addDamageStat));
+                    low += bonus;
+                    high += bonus;
+                }
+            }
+
+            low = Math.Max(1, low);
+            int armor = Helpers.DamageCalculator.ArmorClassAgainst(target, acStat);
+            high = Math.Max(low, (int)(high - (armor / 10.0)));
+
+            // The modifiers are in the roll: the delta goes on as a plain hit.
+            return ApplyHealthDelta(target, source, -Roll(low, high), acStat, addDamage: false, direct: false, origin: origin);
+        }
 
         /// <summary>
         /// A Hit on Health. <paramref name="direct"/> is a landing hit rather than a timed tick; <paramref name="addDamage"/>

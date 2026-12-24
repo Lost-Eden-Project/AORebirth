@@ -25,7 +25,7 @@
   "xp": {
     "globalModifier": 1.0,
     "shadowlandsModifier": 1.85,
-    "killPercentPerLevelDifference": 2.5,
+    "killPercentAtGreyRange": 30,
     "alienMinimumXp": 150,
     "alienRegularXpModifier": 0.05,
     "sideBonusPercent": 10,
@@ -136,6 +136,12 @@
     "min": 0,
     "max": 150,
     "topTargetSettleSeconds": 2
+  },
+  "monsterAttack": {
+    "aggDefPerBoostPercent": 8,
+    "maxBoostPercent": 18,
+    "damageArCap": 3950,
+    "damageSoftCapSteps": [ 10000, 13000 ]
   },
   "factions": {
     "stats": [ 566, 567, 568, 569, 570, 571, 572 ],

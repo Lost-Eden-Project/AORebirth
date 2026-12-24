@@ -98,7 +98,7 @@
         "sideBonusPercent": {
           "type": "number"
         },
-        "killPercentPerLevelDifference": {
+        "killPercentAtGreyRange": {
           "type": "number"
         },
         "alienMinimumXp": {
@@ -665,6 +665,30 @@
           "type": "boolean"
         },
         "enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "monsterAttack": {
+      "type": "object",
+      "properties": {
+        "aggDefPerBoostPercent": {
+          "type": "integer"
+        },
+        "maxBoostPercent": {
+          "type": "integer"
+        },
+        "damageArCap": {
+          "type": "integer"
+        },
+        "damageSoftCapSteps": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "isValid": {
           "type": "boolean"
         }
       },

@@ -52,6 +52,20 @@ namespace ZoneEngine_New.Core.Helpers
                 Flag(helper);
         }
 
+        /// <summary>
+        /// Helping <paramref name="target"/> now would flag <paramref name="helper"/>, who is neither in PvP nor flagged. A
+        /// pet's standing heal order ends on this instead of flagging an owner who did nothing.
+        /// </summary>
+        public static bool WouldFlagHelper(Player helper, Character target)
+        {
+            ArgumentNullException.ThrowIfNull(helper);
+            ArgumentNullException.ThrowIfNull(target);
+            int nanoId = helper.Playfield?.GetService<GameplaySettings>()?.Pvp.AttackerFlagNano ?? 0;
+            // The buff is asked for too: one landed on this tick is not in the action restrictions yet.
+            return nanoId > 0 && OtherPlayerSide(helper, target) is Player helped && CombatRules.IsPvpEnabled(helped)
+                && !CombatRules.IsPvpEnabled(helper) && !helper.TryGetBuff(nanoId, out _);
+        }
+
         /// <summary>The player <paramref name="target"/> belongs to (itself, or a pet's owner) when that is not <paramref name="actor"/>.</summary>
         static Player? OtherPlayerSide(Player actor, Character target)
         {

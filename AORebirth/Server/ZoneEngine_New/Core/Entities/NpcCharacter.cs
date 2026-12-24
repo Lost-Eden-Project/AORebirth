@@ -926,6 +926,8 @@ namespace ZoneEngine_New.Core.Entities
             }
 
             ApplyBuffBonuses();
+            // TimedEffect (53014) bonuses on an NPC: a trimmer used on a robot pet (Divert Energy to Offense 88378).
+            ApplyTimedEffectBonuses();
             // A charmed NPC keeps pace with its owner through a bonus; the charm ending drops it with the next rebase.
             AppliedCharmRunSpeedBonus = Pets.PetService.CharmRunSpeedBonus(this);
             if (AppliedCharmRunSpeedBonus != 0)

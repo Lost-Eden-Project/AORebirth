@@ -46,7 +46,7 @@
     <EmbeddedResource Include="Fixtures/LegacyProductionCharacterStats.json" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="ChatNetworkTests.cs;ClientSendTests.cs;BuddyListPersistenceTests.cs;LftTeamRangeTests.cs;ChatLineFilterTests.cs;ChatLineRelayGuardTests.cs" />
+    <Compile Remove="ChatNetworkTests.cs;ClientSendTests.cs;BuddyListPersistenceTests.cs;LftTeamRangeTests.cs;ChatLineFilterTests.cs;ChatLineRelayGuardTests.cs;OfflineTellTests.cs;ConnectionFloodTests.cs;LoginFloodTests.cs" />
   </ItemGroup>
   <!-- Explicit focused run: the clean baseline contains unrelated stale test types.
        The default/full suite remains unchanged and continues reporting those failures. -->
@@ -56,10 +56,18 @@
     <Compile Remove="@(Compile)" />
     <Compile Include="ChatNetworkTests.cs" />
     <Compile Include="ClientSendTests.cs" />
+    <Compile Include="ConnectionFloodTests.cs" />
     <Compile Include="BuddyListPersistenceTests.cs" />
     <Compile Include="LftTeamRangeTests.cs" />
     <Compile Include="ChatLineFilterTests.cs" />
     <Compile Include="ChatLineRelayGuardTests.cs" />
+    <Compile Include="OfflineTellTests.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LoginFocusedTests)' == 'true'">
+    <ProjectReference Remove="@(ProjectReference)" />
+    <ProjectReference Include="../../../WindowsBuildNet10/Projects/LoginEngine.WinNet10.csproj" />
+    <Compile Remove="@(Compile)" />
+    <Compile Include="LoginFloodTests.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(StaticDoorFocusedTests)' == 'true'">
     <Compile Remove="@(Compile)" />

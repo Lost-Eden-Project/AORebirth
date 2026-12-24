@@ -113,6 +113,13 @@ namespace ZoneEngine_New.Core.Ai
         Identity _fightAggDefTop = Identity.None;
         double _fightAggDefTopHeldSeconds;
 
+        /// <summary>
+        /// The agg/def the fight has set on the NPC's slider (<see cref="RefreshFightAggDef"/>), or null while its
+        /// template's slider stands: out of a fight, a pet, or no monsterAggDef rule. Boosts its weapon skill (Gameplay.json
+        /// monsterAttack).
+        /// </summary>
+        public int? FightAggDef => _fightAggDefSet ? _fightAggDef : null;
+
         /// <summary>A summoned pet's brain: the pet tree instead of the roaming-NPC one, and no home to leash to.</summary>
         NpcBrain(NpcCharacter npc, Pets.PetController pet)
         {

@@ -1,0 +1,1 @@
+- Fixed: Trimmers used on robot pets now take effect. Divert Energy to Offense and the other trimmers change your pet's damage and armour for their full duration instead of doing nothing.

@@ -1,0 +1,1 @@
+- Added: A tell sent to a player who is offline is now kept and delivered when they next log in, marked with the time it was sent. A player can hold up to 20 waiting tells; once their inbox is full, the sender is told their message was not sent.

@@ -101,6 +101,10 @@ namespace LoginEngine.CoreClient
 
         private Timer handoffTimeout;
 
+        // EXPLOIT guard: every message queues work for the database. A client on the login and character screens sends a
+        // handful; one that goes past this is flooding and is disconnected.
+        private readonly TokenBucket messageBudget = new TokenBucket(60, 5);
+
         /// <summary>
         /// </summary>
         private enum AuthenticationState
@@ -641,6 +645,13 @@ namespace LoginEngine.CoreClient
         {
             Message message = null;
 
+            if (!this.messageBudget.TryTake())
+            {
+                this.Server.Warning(this, "Login client is flooding; disconnecting");
+                this.Server.DisconnectClient(this);
+                return true;
+            }
+
             var packet = new byte[this._remainingLength];
             Array.Copy(buffer.SegmentData, packet, this._remainingLength);
 
@@ -664,8 +675,6 @@ namespace LoginEngine.CoreClient
                 LogUtil.Debug(DebugInfoDetail.Error, "Malformed login payload omitted.");
                 return false;
             }
-
-            buffer.IncrementUsage();
 
             if (message == null)
             {

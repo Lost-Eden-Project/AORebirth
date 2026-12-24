@@ -114,13 +114,25 @@ namespace ZoneEngine_New.Core.Helpers
             if (weaponMin < 0 || weaponMax < weaponMin)
                 throw new ArgumentOutOfRangeException(nameof(minDamageOverride));
 
+            // A monster's (any NPC's) hits follow Gameplay.json monsterAttack; a player's do not.
+            Configuration.GameplayMonsterAttack? monsterAttack = attacker is NpcCharacter
+                ? attacker.Playfield?.GetService<Configuration.GameplaySettings>()?.MonsterAttack ?? DefaultMonsterAttack
+                : null;
+
             // Specials use the weapon's own attack rating; the special's skill only shortens its recharge.
             // Backstab uses the Sneak Attack skill as its attack rating instead of the weapon's attack lines.
-            int attackRating = attackSkillOverride.HasValue
-                ? NormalizeStat(attackSkillOverride.Value) + AddAllOffense(attacker)
-                : ResolveAttackRating(attacker, attackDefendSource);
+            int weaponSkill = attackSkillOverride.HasValue
+                ? NormalizeStat(attackSkillOverride.Value)
+                : ResolveAttackRating(attacker, attackDefendSource, addAllOffense: false);
+            // A fighting monster's agg/def boosts its weapon skill, rounded down, up to 18%; Add All Off. is not boosted.
+            if (monsterAttack != null && attacker is NpcCharacter { Brain.FightAggDef: int fightAggDef })
+                weaponSkill = (int)((long)weaponSkill * (100 + monsterAttack.BoostPercent(fightAggDef)) / 100);
+            int attackRating = weaponSkill + AddAllOffense(attacker);
             int defenseRating = ResolveDefenseRating(target, attackDefendSource);
             int cappedAttackRating = amsCap > 0 ? Math.Min(attackRating, amsCap) : attackRating;
+            // A monster's rating scales its damage only up to its cap (~3950); the full rating still rolls the hit and crit.
+            if (monsterAttack is { DamageArCap: > 0 })
+                cappedAttackRating = Math.Min(cappedAttackRating, monsterAttack.DamageArCap);
 
             // AggDef keeps its sign: a defensive bar (down to -100) makes the target harder to hit.
             double hitChance = HitChance(attackRating, defenseRating, StatCollection.Normalize(target.Stats.GetOrZero(CharacterStat.AggDef)));
@@ -136,11 +148,7 @@ namespace ZoneEngine_New.Core.Helpers
                 ? StatCollection.Normalize(attacker.Stats.GetOrZero(addDamageStat))
                 : 0;
 
-            // Armour only ever reduces damage: a negative AC adds none (live: a level 13 Workman Striker hits a
-            // -405 Melee AC character for 14-32, its weapon's own range).
-            int targetArmorClass = TryGetArmorStat(rawDamageType, out CharacterStat armorStat)
-                ? Math.Max(0, NormalizeStat(target.Stats.GetOrZero(armorStat)))
-                : 0;
+            int targetArmorClass = ArmorClassAgainst(target, rawDamageType);
 
             // Aimed Shot and Sneak Attack / Backstab ignore armour and start from the weapon's max damage.
             if (specialAttackStat is CharacterStat.AimedShot or CharacterStat.SneakAttack)
@@ -155,9 +163,16 @@ namespace ZoneEngine_New.Core.Helpers
                 attacker.Playfield?.GetService<IGameData>()?.RootPath,
                 attacker.IsPlayer ? attacker.Stats.GetOrZero(CharacterStat.Profession) : null,
                 cappedAttackRating);
-            int minDamage = (int)(weaponMin * multiplier + damageBonus);
+            // A monster's scaled min, max and crit bonus are rounded up (Reimagine's measurements); a player's down.
+            int minDamage = monsterAttack != null
+                ? RoundUp(weaponMin * multiplier) + damageBonus
+                : (int)(weaponMin * multiplier + damageBonus);
             // AC/10 comes off the maximum once, never below the minimum.
-            int maxDamage = Math.Max((int)((weaponMax * multiplier) + damageBonus - (targetArmorClass / 10.0)), minDamage);
+            int maxDamage = Math.Max(
+                monsterAttack != null
+                    ? (int)(RoundUp(weaponMax * multiplier) + damageBonus - (targetArmorClass / 10.0))
+                    : (int)((weaponMax * multiplier) + damageBonus - (targetArmorClass / 10.0)),
+                minDamage);
 
             HitType hitType = HitType.Normal;
             bool isBurst = specialAttackStat == CharacterStat.Burst;
@@ -175,7 +190,9 @@ namespace ZoneEngine_New.Core.Helpers
                 hitType = HitType.Critical;
                 // The weapon's crit bonus scales with the same attack rating multiplier as its damage, on top of the
                 // max hit after armour.
-                minDamage = maxDamage + (int)(weaponCritBonus * multiplier);
+                minDamage = maxDamage + (monsterAttack != null
+                    ? RoundUp(weaponCritBonus * multiplier)
+                    : (int)(weaponCritBonus * multiplier));
                 maxDamage = minDamage;
             }
 
@@ -184,6 +201,10 @@ namespace ZoneEngine_New.Core.Helpers
                 ? minDamage
                 : NextInt(minDamage, rolledMaximum + 1);
 
+            // A monster's hit past 10000 after armour counts half, past 13000 a quarter, as player Full Auto.
+            if (monsterAttack != null)
+                damage = SoftenPast(damage, monsterAttack.DamageSoftCapSteps);
+
             // TODO: Determine what to do with Rocket Launchers. Rocket-ammo weapons (Rocket Launcher 266989-266993,
             // Man Portable Anti-Vehicular Missile Launcher 264084) hit for 1 until then; a GM's hit for full damage.
             if (weapon != null && (AmmoType)NormalizeStat(weapon.GetStat(CharacterStat.AmmoType)) == AmmoType.Rockets
@@ -191,6 +212,32 @@ namespace ZoneEngine_New.Core.Helpers
                 damage = 1;
 
             return new DamageResult(true, Math.Max(1, damage), hitType);
+        }
+
+        static readonly Configuration.GameplayMonsterAttack DefaultMonsterAttack = new();
+
+        /// <summary>Rounds a scaled damage up, ignoring floating-point dust (100 x 3.5 stays 350).</summary>
+        static int RoundUp(double value) => (int)Math.Ceiling(value - 1e-9);
+
+        /// <summary>
+        /// Softens <paramref name="damage"/> past each of <paramref name="steps"/> (rising): what lies past the first counts
+        /// half, past the next a quarter, and so on. [10000, 13000]: 14000 becomes 10000 + 1500 + 250 = 11750.
+        /// </summary>
+        internal static int SoftenPast(int damage, System.Collections.Generic.IReadOnlyList<int> steps)
+        {
+            int softened = 0;
+            double rate = 1.0;
+            int from = 0;
+            foreach (int step in steps)
+            {
+                if (damage <= step)
+                    break;
+                softened += (int)((step - from) * rate);
+                from = step;
+                rate /= 2;
+            }
+
+            return softened + (int)((damage - from) * rate);
         }
 
         /// <summary>Stub for nano/spell damage; returns a miss until spell math is implemented.</summary>
@@ -379,6 +426,17 @@ namespace ZoneEngine_New.Core.Helpers
                     return false;
             }
         }
+
+        /// <summary>
+        /// The target's armour against a hit of damage type <paramref name="rawDamageType"/> (90-97, the AC stat ids), for
+        /// weapon, nano and perk damage alike: AC/10 comes off the hit's maximum, never below its minimum. Armour only ever
+        /// reduces damage: a negative AC counts as none (live: a level 13 Workman Striker hits a -405 Melee AC character
+        /// for 14-32, its weapon's own range). 0 for a hit with no damage type.
+        /// </summary>
+        internal static int ArmorClassAgainst(Character target, int rawDamageType)
+            => TryGetArmorStat(rawDamageType, out CharacterStat armorStat)
+                ? Math.Max(0, NormalizeStat(target.Stats.GetOrZero(armorStat)))
+                : 0;
 
         /// <summary>Whether <paramref name="stat"/> is an absorb layer (Absorb Projectile AC 238 to Absorb Nano AC 246).</summary>
         internal static bool IsAbsorbStat(CharacterStat stat)

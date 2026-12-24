@@ -128,6 +128,9 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>How a monster's agg/def slider is set by the targets on its hate list and its level over the one it is on.</summary>
         public GameplayMonsterAggDef MonsterAggDef { get; init; } = new();
 
+        /// <summary>How a monster's fight agg/def boosts its attack rating, how far its attack rating scales damage, and its damage soft cap.</summary>
+        public GameplayMonsterAttack MonsterAttack { get; init; } = new();
+
         public static string ResolvePath(string gameDataRoot)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(gameDataRoot);
@@ -189,8 +192,8 @@ namespace ZoneEngine_New.Core.Configuration
             }
             if (!double.IsFinite(ZoneInGraceSeconds) || ZoneInGraceSeconds < 0)
                 throw new InvalidDataException(path + ": zoneInGraceSeconds must be a finite number, 0 or more.");
-            if (Xp == null || !double.IsFinite(Xp.KillPercentPerLevelDifference) || Xp.KillPercentPerLevelDifference < 0)
-                throw new InvalidDataException(path + ": xp.killPercentPerLevelDifference must be a finite, non-negative number.");
+            if (Xp == null || !double.IsFinite(Xp.KillPercentAtGreyRange) || Xp.KillPercentAtGreyRange < 0 || Xp.KillPercentAtGreyRange > 100)
+                throw new InvalidDataException(path + ": xp.killPercentAtGreyRange must be a finite number from 0 to 100.");
             if (!double.IsFinite(Xp.GlobalModifier) || Xp.GlobalModifier < 0)
                 throw new InvalidDataException(path + ": xp.globalModifier must be a finite, non-negative multiplier.");
             if (!double.IsFinite(Xp.ShadowlandsModifier) || Xp.ShadowlandsModifier < 0)
@@ -327,6 +330,9 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": monsterAggDef needs perTarget and perLevel of 0 or more, min from "
                     + GameplayMonsterAggDef.SliderLowest + " up to max, max up to " + GameplayMonsterAggDef.SliderHighest
                     + ", and topTargetSettleSeconds of 0 or more.");
+            if (MonsterAttack == null || !MonsterAttack.IsValid)
+                throw new InvalidDataException(path + ": monsterAttack needs aggDefPerBoostPercent of 1 or more, maxBoostPercent from 0 to "
+                    + GameplayMonsterAttack.MaxBoostPercentLimit + ", damageArCap of 0 (none) or more, and damageSoftCapSteps of rising damage above 0.");
             if (PlayerShops == null || !PlayerShops.IsValid)
                 throw new InvalidDataException(path + ": playerShops needs rentCost 0 or more, rentPeriodDays from 1 to "
                     + GameplayPlayerShops.MaxRentPeriodDaysLimit + ", maxPrepaidPeriods from 1 to " + GameplayPlayerShops.MaxPrepaidPeriodsLimit
@@ -429,6 +435,52 @@ namespace ZoneEngine_New.Core.Configuration
         /// </summary>
         public int For(int targets, int? levelGap)
             => Math.Clamp(PerTarget * targets + (levelGap is int gap ? PerLevel * gap : 0), Min, Max);
+    }
+
+    /// <summary>
+    /// The monsterAttack section of Gameplay.json: how a monster's weapon hits scale (Reimagine's live measurements,
+    /// anarchaeology.github.io/theory/mob-damage.html, 18.4 mob weapon skills confirmed for 18.8.62). The monster's fight
+    /// agg/def (<see cref="GameplayMonsterAggDef"/>) boosts its weapon skill: boost % = agg/def / <see
+    /// cref="AggDefPerBoostPercent"/>, rounded down, held to 0..<see cref="MaxBoostPercent"/>; attack rating = weapon skill x
+    /// (1 + boost % / 100), rounded down, plus Add All Off., which is not boosted. That rating rolls the hit; its damage
+    /// multiplier (AR / 400 + 1) counts it only up to <see cref="DamageArCap"/>, or the held weapon's MBS when lower (The
+    /// Beast and Anansi's hands hit as AR ~3950; an Add All Off. debuff does nothing to damage until the rating drops below
+    /// it). A hit past the first of <see cref="DamageSoftCapSteps"/> counts half, past the next a quarter, and so on, as
+    /// player Full Auto: 10000 and 13000, so 14000 after armour lands 11750. Only monsters that fight with a fight agg/def
+    /// get the boost; pets keep their own slider and get none.
+    /// </summary>
+    public sealed class GameplayMonsterAttack
+    {
+        public const int MaxBoostPercentLimit = 100;
+
+        /// <summary>Fight agg/def for every percent of weapon skill boost.</summary>
+        public int AggDefPerBoostPercent { get; init; } = 8;
+
+        /// <summary>The largest weapon skill boost, in percent.</summary>
+        public int MaxBoostPercent { get; init; } = 18;
+
+        /// <summary>The highest attack rating a monster's damage multiplier counts; 0: no cap past the weapon's MBS.</summary>
+        public int DamageArCap { get; init; } = 3950;
+
+        /// <summary>Damage past each step counts half as much as below it; empty: no soft cap.</summary>
+        public int[] DamageSoftCapSteps { get; init; } = [10000, 13000];
+
+        public bool IsValid => AggDefPerBoostPercent >= 1 && MaxBoostPercent is >= 0 and <= MaxBoostPercentLimit && DamageArCap >= 0
+            && DamageSoftCapSteps != null && StepsRise(DamageSoftCapSteps);
+
+        /// <summary>The weapon skill boost in percent at fight agg/def <paramref name="aggDef"/>.</summary>
+        public int BoostPercent(int aggDef) => Math.Clamp(aggDef / AggDefPerBoostPercent, 0, MaxBoostPercent);
+
+        static bool StepsRise(int[] steps)
+        {
+            for (int i = 0; i < steps.Length; i++)
+            {
+                if (steps[i] <= 0 || (i > 0 && steps[i] <= steps[i - 1]))
+                    return false;
+            }
+
+            return true;
+        }
     }
 
     /// <summary>
@@ -1218,9 +1270,11 @@ namespace ZoneEngine_New.Core.Configuration
         public double SideBonusPercent { get; init; }
 
         /// <summary>
-        /// Percent of the victim's KillAward added per level the victim is above the recipient (removed per level below).
+        /// Percent of the victim's KillAward removed when the victim is a full grey range (the recipient's Xp.json
+        /// XPKillRange) below the recipient, and added when it is that far above; in between it scales linearly, and
+        /// past the range above it stays capped. 30 pays 70% just before grey and at most 130% (formula by Spinnerite).
         /// </summary>
-        public double KillPercentPerLevelDifference { get; init; } = 2.5;
+        public double KillPercentAtGreyRange { get; init; } = 30;
 
         /// <summary>
         /// Least alien XP each recipient gets from an alien that is not grey to them (grey: more than the recipient's

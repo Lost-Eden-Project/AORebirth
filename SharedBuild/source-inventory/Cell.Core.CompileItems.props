@@ -22,6 +22,7 @@
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Libraries/Source/Cell.Core/SegmentStream.cs" />
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Libraries/Source/Cell.Core/ServerBase.cs" />
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Libraries/Source/Cell.Core/SocketHelpers.cs" />
+    <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Libraries/Source/Cell.Core/TokenBucket.cs" />
     <EmbeddedResource Include="$(AORebirthRepositoryRoot)/AORebirth/Libraries/Source/Cell.Core/Localization/Cell.Core.resx">
       <SubType>Designer</SubType>
       <Generator>ResXFileCodeGenerator</Generator>

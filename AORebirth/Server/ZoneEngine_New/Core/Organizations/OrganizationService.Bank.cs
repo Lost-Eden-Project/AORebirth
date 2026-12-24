@@ -99,7 +99,7 @@ namespace ZoneEngine_New.Core.Organizations
                             PayOrElse(player, () => Refund(player, organizationId, amount, done),
                                 () => _logger.Error(string.Format(CultureInfo.InvariantCulture,
                                     "Organization bank deposit was refused after the player left; owed to character={0} org={1} amount={2}",
-                                    characterId, organizationId, amount)));
+                                    characterId, organizationId, amount)), waitWhileHere: true);
                         else
                         {
                             Deliver(player, done);
@@ -215,27 +215,37 @@ namespace ZoneEngine_New.Core.Organizations
         /// <summary>
         /// Exactly one of the two: <paramref name="pay"/> on the player's tick, tried again for a while should the player be
         /// between playfields, or <paramref name="gone"/> once the player has left without being paid.
+        /// EXPLOIT guard: a player being handed to another zone server is still registered here with its character already
+        /// saved, so credits paid into that copy were lost. It counts as between playfields.
         /// </summary>
-        void PayOrElse(Player player, Action pay, Action gone)
+        /// <param name="waitWhileHere">
+        /// A refund, which has no bank to go back to: tried for as long as this instance still has the player.
+        /// </param>
+        void PayOrElse(Player player, Action pay, Action gone, bool waitWhileHere = false)
         {
-            int settled = 0;
+            var owed = new OwedPayout(gone);
+            _owed[owed] = 0;
             void TryPay() => Dispatch(player, () =>
             {
-                if (System.Threading.Interlocked.Exchange(ref settled, 1) == 0)
-                    pay();
+                if (player.Session is not { IsTransferring: false } || !owed.TryClaim())
+                    return;
+                _owed.TryRemove(owed, out _);
+                pay();
             });
 
             TryPay();
+            if (_disposed)
+                SettleOwed();
             _ = System.Threading.Tasks.Task.Run(async () =>
             {
                 try
                 {
-                    for (int attempt = 1; attempt <= PayoutAttempts; attempt++)
+                    for (int attempt = 1; attempt <= PayoutAttempts || (waitWhileHere && IsHere(player)); attempt++)
                     {
                         await System.Threading.Tasks.Task.Delay(PayoutRetryDelay).ConfigureAwait(false);
-                        if (System.Threading.Volatile.Read(ref settled) != 0)
+                        if (owed.Settled)
                             return;
-                        if (attempt < PayoutAttempts)
+                        if (attempt < PayoutAttempts || waitWhileHere)
                             TryPay();
                     }
                 }
@@ -244,14 +254,42 @@ namespace ZoneEngine_New.Core.Organizations
                     _logger.Error(exception, "Organization payout retry failed character=" + player.Identity.Instance);
                 }
 
-                if (System.Threading.Interlocked.Exchange(ref settled, 1) == 0)
-                    gone();
+                GiveUp(owed);
             });
+        }
+
+        bool IsHere(Player player)
+            => _playfields.Value.FindPlayer(player.Identity.Instance, out Player current) && ReferenceEquals(current, player);
+
+        readonly System.Collections.Concurrent.ConcurrentDictionary<OwedPayout, byte> _owed = new();
+
+        /// <summary>Credits taken out of a bank and not paid to anyone yet.</summary>
+        sealed class OwedPayout(Action gone)
+        {
+            int _settled;
+            public Action Gone { get; } = gone;
+            public bool Settled => System.Threading.Volatile.Read(ref _settled) != 0;
+            public bool TryClaim() => System.Threading.Interlocked.Exchange(ref _settled, 1) == 0;
+        }
+
+        void GiveUp(OwedPayout owed)
+        {
+            if (!owed.TryClaim())
+                return;
+            _owed.TryRemove(owed, out _);
+            owed.Gone();
+        }
+
+        /// <summary>This instance is stopping (a zone swap): what it still owes goes back now, not when a retry runs out.</summary>
+        void SettleOwed()
+        {
+            foreach (OwedPayout owed in _owed.Keys)
+                GiveUp(owed);
         }
 
         void ReturnToBank(int organizationId, int amount)
         {
-            _ = System.Threading.Tasks.Task.Run(() =>
+            void Return()
             {
                 try
                 {
@@ -266,7 +304,13 @@ namespace ZoneEngine_New.Core.Organizations
                 {
                     _logger.Error(exception, "Organization bank return failed org=" + organizationId);
                 }
-            });
+            }
+
+            // Stopping: the process may be gone before a pool thread gets to it.
+            if (_disposed)
+                Return();
+            else
+                _ = System.Threading.Tasks.Task.Run(Return);
         }
 
         /// <summary>The organization bank as a module audit source (module API 1.17): the org id and its name.</summary>

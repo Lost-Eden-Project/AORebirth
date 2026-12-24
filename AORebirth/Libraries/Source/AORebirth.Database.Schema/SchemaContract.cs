@@ -51,7 +51,10 @@ public static class SchemaContract
         "20261215_mail.sql",
         "20261218_player_shop_sales.sql",
         "20261218_player_shops_account.sql",
-        "20261223_clear_sql_shop_inventories.sql"
+        "20261223_clear_sql_shop_inventories.sql",
+        // After the Dec 23 one, which reached databases first: a ledger may not skip an entry.
+        "20261221_offline_tells.sql",
+        "20261223_unique_character_names.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -80,13 +83,14 @@ public static class SchemaContract
         "city_plots", "city_houses",
         "player_shops", "player_shop_items", "player_shop_sales",
         "lc_sites", "lc_towers", "lc_contracts",
-        "mail"
+        "mail", "offline_tells"
     });
 
     public static readonly IReadOnlyList<(string Table, string Columns)> UniqueKeys = Array.AsReadOnly(new[]
     {
         ("item_instances", "InstanceId"), ("item_instances", "ContainerType,ContainerInstance,ContainerPlacement"),
         ("item_instance_id_sequence", "Id"), ("schema_migrations", "MigrationName"), ("stats", "Type,Instance,StatId"),
+        ("characters", "Name"),
         ("missionrewardledger", "CharacterId,QuestId,RewardKey"), ("charactersactivenanos", "Id"), ("generatedmissionsequences", "SequenceName"),
         ("missionstates", "CharacterId,QuestId"), ("missionobjectiveprogress", "CharacterId,QuestId,ObjectiveId"),
         ("missionflags", "CharacterId,QuestId,FlagKey"), ("missionaccountflags", "AccountKey,FlagKey"),
@@ -115,7 +119,8 @@ public static class SchemaContract
         ("player_shops", "ShopId"), ("player_shops", "PlayfieldId,TerminalInstance"), ("player_shops", "AccountId"),
         ("player_shop_items", "ItemInstanceId"), ("player_shop_sales", "SaleId"),
         ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot"),
-        ("mail", "MailId"), ("mail", "ItemInstanceId")
+        ("mail", "MailId"), ("mail", "ItemInstanceId"),
+        ("offline_tells", "TellId")
     });
 
     private static IReadOnlyList<ColumnRequirement> BuildColumns()
@@ -263,6 +268,12 @@ public static class SchemaContract
         Add("mail", "bigint", "Credits Cod", false);
         Add("mail", "tinyint", "Returned", false);
         Add("mail", "datetime", "SentAtUtc ReadAtUtc");
+        Add("offline_tells", "bigint", "TellId", false);
+        Add("offline_tells", "int", "RecipientId SenderId", false);
+        Add("offline_tells", "varchar", "SenderName");
+        Add("offline_tells", "mediumtext", "Message");
+        Add("offline_tells", "tinyint", "Gm", false);
+        Add("offline_tells", "datetime", "SentAtUtc");
         Add("lc_sites", "int", "PlayfieldId Site OrganizationId Side ControllerQuality PlantedBy ShieldDisabledBy LoserOrganizationId LoserSide", false);
         Add("lc_sites", "tinyint", "LostTerminated", false);
         Add("lc_sites", "bigint", "Version", false);

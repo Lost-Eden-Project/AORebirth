@@ -1,0 +1,2 @@
+- Fixed: After a trade between players in which a stack joined one you already carry, the other items you received no longer sit in the wrong inventory slots, and a second joining stack no longer stays behind as a leftover copy until you zone.
+- Fixed: A trade between players is now refused when the receiver has no room for all of it in the inventory and overflow, instead of deleting the oldest overflow items.

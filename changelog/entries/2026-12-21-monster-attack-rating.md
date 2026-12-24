@@ -1,0 +1,3 @@
+- Changed: Monsters hit harder the more of you they are fighting and the more they outlevel the one they are on, by up to 18%, as on live.
+- Changed: The hardest-hitting bosses (The Beast, Anansi's hands and the like) no longer scale their damage past live's limit, and an attack rating debuff only softens their hits once it brings them under that limit.
+- Changed: A monster hit above 10,000 counts half past 10,000 and a quarter past 13,000, so the biggest boss crits land around live's numbers instead of one-shotting.

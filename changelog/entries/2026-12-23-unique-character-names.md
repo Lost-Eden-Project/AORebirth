@@ -1,0 +1,1 @@
+- Fixed: Two players creating a character with the same name at the same moment no longer both get it. Where two characters already shared a name, the older one keeps it and the newer one has a number added to theirs.

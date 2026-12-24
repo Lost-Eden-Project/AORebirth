@@ -180,6 +180,9 @@ namespace ZoneEngine_New.Core.Inventory
                 () => page.Content.Remove(placement), expectedSources: expectedSources, stored: stored);
             if (result)
             {
+                // EXPLOIT guard: as for a take, the chest stores this before it reloads its rows. A quick reopen offered the
+                // deleted item again, and taking it broke the player's writes: a way to undo them on purpose.
+                (loot as Chest)?.RecordPendingTake(player);
                 loot?.NotifyLootChanged();
                 ModuleHooks.ItemMoved(player, item, ItemPlaces.Of(page, loot), ModuleHooks.Place(destination));
                 // A deleted or dropped bag loses its name (a dropped bag picked up again is a new item).

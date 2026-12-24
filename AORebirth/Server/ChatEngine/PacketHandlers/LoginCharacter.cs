@@ -134,6 +134,7 @@ namespace ChatEngine.PacketHandlers
             }
 
             client.ChatServer().RestorePrivateGroupInvitations(client);
+            client.ChatServer().DeliverOfflineTells(client);
         }
 
         #endregion

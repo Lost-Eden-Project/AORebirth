@@ -624,22 +624,7 @@ namespace ZoneEngine_New.Core.Helpers
         }
 
         static int SoftCapFullAuto(int damage)
-        {
-            int capped = 0;
-            double rate = 1.0;
-            int from = 0;
-            foreach (int step in FullAutoDamageSteps)
-            {
-                if (damage <= step)
-                    break;
-                capped += (int)((step - from) * rate);
-                from = step;
-                rate /= 2;
-            }
-
-            capped += (int)((damage - from) * rate);
-            return Math.Min(capped, FullAutoMaxDamage);
-        }
+            => Math.Min(DamageCalculator.SoftenPast(damage, FullAutoDamageSteps), FullAutoMaxDamage);
 
         /// <summary>
         /// Skill lock after a special, in whole seconds (AOWiki "Special Attack", AO-Universe). Attack and Recharge are the

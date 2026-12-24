@@ -334,7 +334,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
         /// <summary>
         /// Puts an arriving client's copy of every static door on the server's state, as retail's zone-in sends a
-        /// DoorStatusUpdate per door. Quest dungeon doors carry theirs in their spawn.
+        /// DoorStatusUpdate per door. A quest dungeon door sends its own with its spawn (Door.BuildSpawnCompanionMessages).
         /// </summary>
         public void SendStates(Network.IZoneSession session)
         {

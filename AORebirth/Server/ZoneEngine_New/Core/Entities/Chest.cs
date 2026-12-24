@@ -55,7 +55,7 @@ namespace ZoneEngine_New.Core.Entities
         readonly HashSet<Player> _pendingTakers = new();
 
         /// <summary>
-        /// Records a take applied on the tick whose row relocation is queued with the player's flush
+        /// Records a take or delete applied on the tick whose row relocation is queued with the player's flush
         /// (<see cref="Inventory.InventoryActionService.QueueSharedSourceRelocation"/>). Called under <see cref="LootGate"/>.
         /// </summary>
         public void RecordPendingTake(Player player)

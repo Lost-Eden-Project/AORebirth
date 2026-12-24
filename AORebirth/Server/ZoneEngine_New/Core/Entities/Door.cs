@@ -124,12 +124,18 @@ namespace ZoneEngine_New.Core.Entities
             };
         }
 
-        /// <summary>The full spawn carries flags, but an authored close-inhibit latch needs the status message.</summary>
+        /// <summary>
+        /// The status message that follows the full spawn for a door that is open or latched. Retail sends each door's
+        /// state as a DoorStatusUpdate at zone-in and with visibility refreshes; the Flags stat in the full spawn does not
+        /// move the client's door (bug 1167: a door that spawned open, DungeonDoorStyles OpenChancePercent, was drawn
+        /// shut while the server, and every NPC behind it, saw and fought through it). An authored close-inhibit latch
+        /// needs the status message as well. A closed door needs nothing: the client builds a door closed.
+        /// </summary>
         public override IEnumerable<MessageBody> BuildSpawnCompanionMessages()
         {
-            if (CloseInhibited)
+            if (IsOpen || CloseInhibited)
             {
-                yield return StatusMessage(Identity, IsOpen, IsLocked, closeInhibit: true);
+                yield return StatusMessage(Identity, IsOpen, IsLocked, CloseInhibited);
             }
         }
 

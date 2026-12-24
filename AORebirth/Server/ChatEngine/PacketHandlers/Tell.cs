@@ -111,8 +111,10 @@ namespace ChatEngine.PacketHandlers
             }
             else
             {
-                byte[] sysmsg = MsgSystem.Create("Player not online.");
-                client.Send(sysmsg);
+                // Not on chat: the tell waits for the recipient's next login, up to a full inbox.
+                // Cleaned as a live tell is; what the reader may see of its panels is decided when it is delivered.
+                client.ChatServer().QueueOfflineTell(
+                    client, playerId, PlayerText.Line(message, client.IsBot, panels: true), ChatLineFlags.IsGm(client));
             }
         }
 

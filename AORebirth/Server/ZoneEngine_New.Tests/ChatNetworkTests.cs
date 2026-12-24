@@ -377,6 +377,22 @@ public sealed class ChatNetworkTests
     }
 
     [TestMethod]
+    public void AChatFloodIsDisconnectedWhileABusyBotIsNot()
+    {
+        using var world = new ChatWorld();
+        byte[] ping = Frame(100, new byte[] { 1, 2 });
+
+        // A bot's burst at login: over the packet budget (the rest is dropped), but no attack.
+        for (int i = 0; i < 2000; i++)
+            world.Sender.Feed(ping);
+        Assert.IsTrue(world.Sender.HasSocket, "a busy bot stays connected");
+
+        for (int i = 0; i < 100_000 && world.Sender.HasSocket; i++)
+            world.Sender.Feed(ping);
+        Assert.IsFalse(world.Sender.HasSocket, "a flood is disconnected");
+    }
+
+    [TestMethod]
     public void AHandlerDisposingItsClientStopsTheCoalescedTail()
     {
         using var world = new ChatWorld();

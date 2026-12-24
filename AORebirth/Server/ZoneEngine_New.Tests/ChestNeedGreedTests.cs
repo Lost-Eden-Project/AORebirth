@@ -408,6 +408,37 @@ public sealed partial class ChestNeedGreedTests
         rig.AssertNoFailure();
     }
 
+    /// <summary>
+    /// A chest reopened before a delete was stored showed the deleted item again. Taking that copy broke the player's queued
+    /// writes, and the reload that follows undid whatever else was queued: a way to roll back an opened random container.
+    /// </summary>
+    [TestMethod]
+    public void AChestReopenedAtOnceNeverOffersAnItemJustDeletedFromIt()
+    {
+        using var rig = new Rig();
+        Item sword = rig.Stock(0, 51500121);
+        Item pistol = rig.Stock(1, 51500122);
+        rig.Chest.RefreshLoot = rig.RebuildFromRows;
+        Assert.IsTrue(rig.Chest.TryUse(rig.Leader));
+        // The leader's writes are held up, as by a slow database.
+        using var storing = new ManualResetEventSlim();
+        lock (rig.Leader.PersistenceGate)
+            rig.Flush.Enqueue(rig.Leader, () => storing.Wait(TimeSpan.FromSeconds(10)));
+
+        sword = rig.Chest.Loot.Content[0];
+        rig.Delete(rig.Leader, rig.Chest, 0, sword);
+        Assert.IsFalse(rig.Chest.Loot.Content.ContainsKey(0), "the sword is deleted");
+        rig.Chest.Close();
+        using var release = new Timer(_ => storing.Set(), null, 200, Timeout.Infinite);
+        Assert.IsTrue(rig.Chest.TryUse(rig.Leader), "the chest opens again");
+
+        CollectionAssert.AreEqual(new[] { pistol.InstanceId }, rig.Chest.Loot.Content.Values.Select(i => i.InstanceId).ToArray(),
+            "only what is left is offered");
+        rig.Flush.HardFlush(rig.Leader);
+        rig.Store.AssertRow(sword, (int)IdentityType.None, LeaderId, sword.InstanceId);
+        rig.AssertNoFailure();
+    }
+
     [TestMethod]
     public void DeletingAnItemFromACorpseTellsTheTeamAndThePlayersNearby()
     {

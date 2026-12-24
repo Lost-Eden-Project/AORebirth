@@ -1,0 +1,1 @@
+- Fixed: Mission doors that start open now show as open. Before, they looked closed while creatures behind them could still see you and attack you through them, most often right after taking a lift to another floor.

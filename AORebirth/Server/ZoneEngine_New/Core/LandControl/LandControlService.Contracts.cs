@@ -413,7 +413,8 @@ namespace ZoneEngine_New.Core.LandControl
                 Item item = _items.CreateWithNewInstance(contract.ItemLowId, contract.ItemHighId, contract.Quality, ItemSource.Other);
                 Container page = null!;
                 int placed = 0;
-                if (player.IsPersistenceQuarantined || !player.Inventory.IsHydrated || !player.Inventory.TryPlace(item, out page, out placed))
+                // EXPLOIT guard: a player being handed to another zone server is already saved; an item put here is lost.
+                if (player.IsPersistenceQuarantined || player.Session is not { IsTransferring: false } || !player.Inventory.IsHydrated || !player.Inventory.TryPlace(item, out page, out placed))
                 {
                     Queue((-1, contract.OrganizationId), () =>
                     {

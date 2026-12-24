@@ -341,7 +341,10 @@ namespace ZoneEngine_New.Core.Ai
 
             if (pet.HealTarget.Instance != 0)
             {
-                if (ResolveFriend(brain.Npc, pet.HealTarget) is Character ordered)
+                // EXPLOIT guard: a charge who enters PvP after the order (or once the owner's flag has run out) is given up,
+                // so it is neither healed unflagged nor a way to flag the owner. A new order heals it, and flags the owner.
+                if (ResolveFriend(brain.Npc, pet.HealTarget) is Character ordered
+                    && !(pet.Owner is Player owner && Helpers.PvpAttackerFlag.WouldFlagHelper(owner, ordered)))
                     return ordered;
                 pet.EndHeal();
             }

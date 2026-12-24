@@ -1,0 +1,1 @@
+- Fixed: Armor class now reduces nano, perk and proc damage the same way it reduces weapon damage, so nukes against well-armored targets hit closer to their minimum.

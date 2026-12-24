@@ -114,6 +114,7 @@ namespace ChatEngine.PacketHandlers
             client.ChatServer().InitializeBuddyPresence(client);
             client.ChatServer().AddClientToChannels(client);
             client.ChatServer().RestorePrivateGroupInvitations(client);
+            client.ChatServer().DeliverOfflineTells(client);
         }
 
         #endregion

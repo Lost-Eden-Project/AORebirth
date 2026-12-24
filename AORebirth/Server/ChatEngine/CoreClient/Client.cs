@@ -95,6 +95,10 @@ namespace ChatEngine.CoreClient
 
         private readonly TokenBucket messageBudget = new TokenBucket(20, 4);
 
+        // Every frame counts here, also those the budgets above drop. Far above any client or bot (one adding a thousand
+        // buddies at login included): past it the connection is an attack and is closed.
+        private readonly TokenBucket floodBudget = new TokenBucket(4000, 400);
+
         #endregion
 
         #region Constructors and Destructors
@@ -421,8 +425,15 @@ namespace ChatEngine.CoreClient
                 this.receivePacketLength = 0;
                 ushort messageNumber = this.GetMessageNumber(packet);
 
+                if (!this.floodBudget.TryTake())
+                {
+                    this.Server.Warning(this, "Chat client is flooding; disconnecting");
+                    this.Server.DisconnectClient(this);
+                    return true;
+                }
+
                 // Login requests carry the encrypted password; never write them to a log.
-                if (messageNumber != 0 && messageNumber != 2)
+                if (messageNumber != 0 && messageNumber != 2 && LogUtil.HasDetail(DebugInfoDetail.Network))
                 {
                     LogUtil.Debug(DebugInfoDetail.Network, "\r\nReceived:\r\n" + HexOutput.Output(packet));
                 }
@@ -440,40 +451,5 @@ namespace ChatEngine.CoreClient
         }
 
         #endregion
-
-        private sealed class TokenBucket
-        {
-            private readonly double capacity;
-
-            private readonly double refillPerSecond;
-
-            private double tokens;
-
-            private long lastTimestamp;
-
-            internal TokenBucket(double capacity, double refillPerSecond)
-            {
-                this.capacity = capacity;
-                this.refillPerSecond = refillPerSecond;
-                this.tokens = capacity;
-                this.lastTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
-            }
-
-            // Called only from this client's receive loop, which handles one packet at a time.
-            internal bool TryTake()
-            {
-                long now = System.Diagnostics.Stopwatch.GetTimestamp();
-                double elapsed = (now - this.lastTimestamp) / (double)System.Diagnostics.Stopwatch.Frequency;
-                this.lastTimestamp = now;
-                this.tokens = Math.Min(this.capacity, this.tokens + (elapsed * this.refillPerSecond));
-                if (this.tokens < 1)
-                {
-                    return false;
-                }
-
-                this.tokens -= 1;
-                return true;
-            }
-        }
     }
 }

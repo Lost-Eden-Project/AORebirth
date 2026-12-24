@@ -1,4 +1,7 @@
 using System;
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -10,6 +13,7 @@ using AORebirth.Interfaces.Persistence.CharacterCreation;
 using LoginEngine.CharacterCreation;
 using LoginEngine.Packets;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using MySqlConnector;
 
 namespace ZoneEngine_New.Tests;
 
@@ -189,6 +193,92 @@ public sealed class CharacterCreationTests
     {
         AssertRejectedBeforeConnection(() => Character(1).CreateNewChar(false, NewCharacterStats.Load(DefaultFile),
             emptyAccount ? new DBLoginData() : null!, Package(), RefuseConnection));
+    }
+
+    /// <summary>
+    /// EXPLOIT: two accounts create the same name at once. The second insert meets the unique index; its player is told the
+    /// name is in use (0, the client's own message) rather than disconnected, and nothing of the character is stored.
+    /// </summary>
+    [TestMethod]
+    public void LosingTheRaceForANameIsRefusedAsNameInUse()
+    {
+        var database = new NameTakenDatabase(MySqlErrorCode.DuplicateKeyEntry);
+        Assert.AreEqual(0, Create(database));
+        Assert.IsTrue(database.Inserted && database.RolledBack);
+        Assert.IsFalse(database.Committed);
+    }
+
+    /// <summary>Any other failure of the insert is no name refusal.</summary>
+    [TestMethod]
+    public void AnotherInsertFailureIsNotShownAsNameInUse()
+    {
+        var database = new NameTakenDatabase(MySqlErrorCode.LockDeadlock);
+        Assert.ThrowsExactly<InvalidOperationException>(() => Create(database));
+        Assert.IsTrue(database.Inserted && database.RolledBack);
+    }
+
+    static int Create(NameTakenDatabase database) => Character(1).CreateNewChar(false, NewCharacterStats.Load(DefaultFile),
+        new DBLoginData { Id = 1, Username = "creation_fixture", Expansions = (int)Expansions.All, AllowedCharacters = 8 },
+        Package(), () => database);
+
+    /// <summary>An account with a free slot, whose character insert fails as MySQL would.</summary>
+    sealed class NameTakenDatabase(MySqlErrorCode error) : DbConnection
+    {
+        ConnectionState _state = ConnectionState.Closed;
+        public bool Inserted, RolledBack, Committed;
+
+        [AllowNull] public override string ConnectionString { get; set; } = "";
+        public override string Database => "fixture";
+        public override string DataSource => "fixture";
+        public override string ServerVersion => "fixture";
+        public override ConnectionState State => _state;
+        public override void Open() => _state = ConnectionState.Open;
+        public override void Close() => _state = ConnectionState.Closed;
+        public override void ChangeDatabase(string databaseName) { }
+        protected override DbTransaction BeginDbTransaction(IsolationLevel level) => new Transaction(this);
+        protected override DbCommand CreateDbCommand() => new Command(this);
+
+        object Run(string sql)
+        {
+            if (sql.Contains("FROM login")) return 1;
+            if (sql.Contains("COUNT(*)")) return 0L;
+            StringAssert.Matches(sql, new System.Text.RegularExpressions.Regex("INSERT INTO `?characters`?[ (]",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            Inserted = true;
+            throw (MySqlException)Activator.CreateInstance(typeof(MySqlException), BindingFlags.Instance | BindingFlags.NonPublic,
+                null, new object[] { error, "fixture" }, null)!;
+        }
+
+        sealed class Transaction(NameTakenDatabase database) : DbTransaction
+        {
+            public override IsolationLevel IsolationLevel => IsolationLevel.RepeatableRead;
+            protected override DbConnection DbConnection => database;
+            public override void Commit() => database.Committed = true;
+            public override void Rollback() => database.RolledBack = true;
+        }
+
+        sealed class Command(NameTakenDatabase database) : DbCommand
+        {
+            readonly MySqlCommand _parameters = new();
+            [AllowNull] public override string CommandText { get; set; } = "";
+            public override int CommandTimeout { get; set; }
+            public override CommandType CommandType { get; set; } = CommandType.Text;
+            public override bool DesignTimeVisible { get; set; }
+            public override UpdateRowSource UpdatedRowSource { get; set; }
+            protected override DbConnection? DbConnection { get; set; } = database;
+            protected override DbTransaction? DbTransaction { get; set; }
+            protected override DbParameterCollection DbParameterCollection => _parameters.Parameters;
+            protected override DbParameter CreateDbParameter() => new MySqlParameter();
+            public override void Cancel() { }
+            public override void Prepare() { }
+            public override int ExecuteNonQuery() => Convert.ToInt32(database.Run(CommandText));
+            public override object ExecuteScalar() => database.Run(CommandText);
+            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
+            {
+                database.Run(CommandText);
+                throw new AssertFailedException("Unexpected read: " + CommandText);
+            }
+        }
     }
 
     static CharacterName Character(int breed) => new CharacterName

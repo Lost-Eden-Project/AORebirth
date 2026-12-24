@@ -12,6 +12,7 @@ set AO_REBIRTH_GAMEDATA_PATH=C:\Dev\AORebirth-Scripts\GameData
 Tools\Dojo\bin\Debug\net10.0\Dojo.exe camps 4543
 Tools\Dojo\bin\Debug\net10.0\Dojo.exe pull 4543 --at 835.6,1409.5 --trials 20 --verbose
 Tools\Dojo\bin\Debug\net10.0\Dojo.exe run Tools\Dojo\Scenarios\pull-camp-4543.json
+Tools\Dojo\bin\Debug\net10.0\Dojo.exe swings 4331 --at 197,111 --mob THBA --mob-level 300 --seconds 30
 ```
 
 Gameplay.json is the file the engine would load. Use `--gameplay <file>` to try a changed copy without
@@ -68,6 +69,28 @@ owner and pet aggro spells (per minute, average, median, longest), switches per 
 aggro and the end threat. `--verbose` prints each fight's timeline, one letter a second (`O` owner, `p` pet).
 The dojo owner has no armour or evades, so the owner's damage share reads high; the target share is the number
 to tune on.
+
+## swings
+
+`swings <pf> --at x,z --mob HASH [--mob-level N] [--mob-init N] [--level 220] [--seconds 40]` shows how a
+mob's attack bars interleave. A fresh copy of the mob is spawned at `--at` with a tank it cannot kill in its
+melee range; the tank hits it once a second so the fight holds. The report lists every weapon the mob armed
+(item, SAW tag, range, the item's attack and recharge delays, the base and effective phase lengths after
+initiative and AggDef), then each swing's time, the gap since the previous swing, a 250 ms timeline and the
+gap distribution. `--mob-init` sets the mob's three initiative skills when the loaded template's differ from
+the live ones. `--verbose` samples every half second what could be holding the bars: cast, stun, calm,
+target, distance, line of sight, AggDef and each bar's state (`a` charging, `F` full, `r` recharging; `+` could
+hit now).
+
+Retail reference (Beast capture 2026-12-11, 258 swings): monster weapons swing strictly in turn, one attack
+phase apart, never two at once; after the last weapon the next swing waits the attack phase plus the 1 s
+recharge. That is the engine's model, so a burst of simultaneous hits in this report is a defect.
+
+## nanos
+
+`nanos --ids 1,2,3 [--stats 118,119,120]` names nanos and lists their functions (strain, stacking order,
+duration), optionally only the functions on the given stats. Use it to read a capture's cast list, for example
+to find the initiative debuffs a raid kept on a boss.
 
 ## Scenarios
 

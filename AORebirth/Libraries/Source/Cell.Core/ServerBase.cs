@@ -529,29 +529,69 @@ namespace Cell.Core
             Info(null, Resources.ListeningTCPSocketStopped, TcpEndPoint);
         }
 
+        /// <summary>
+        /// Accepts until an accept has to wait for a connection. A connection already waiting completes the accept at once;
+        /// it is handled from this loop, never from inside the previous one, so a burst of connections cannot overflow the
+        /// stack.
+        /// </summary>
         protected void StartAccept(SocketAsyncEventArgs acceptEventArg)
         {
-            if (_tcpListen == null)
-            {
-                return;
-            }
-
             if (acceptEventArg == null)
             {
                 acceptEventArg = new SocketAsyncEventArgs();
                 acceptEventArg.Completed += AcceptEventCompleted;
             }
-            else
+
+            for (int accepts = 0; accepts < MaxInlineAccepts; accepts++)
             {
+                Socket listener = _tcpListen;
+                if (listener == null)
+                {
+                    return;
+                }
+
                 acceptEventArg.AcceptSocket = null;
+                if (listener.AcceptAsync(acceptEventArg))
+                {
+                    return;
+                }
+
+                if (!_running)
+                {
+                    CloseRefused(acceptEventArg.AcceptSocket);
+                    return;
+                }
+
+                if (acceptEventArg.SocketError != SocketError.Success)
+                {
+                    // Out of sockets or the like: the next accept would fail at once too. Wait instead of spinning.
+                    System.Threading.Thread.Sleep(AcceptErrorDelayMilliseconds);
+                }
+
+                HandleAccepted(acceptEventArg.AcceptSocket, acceptEventArg.SocketError);
             }
 
-            bool willRaiseEvent = _tcpListen.AcceptAsync(acceptEventArg);
-            if (!willRaiseEvent)
+            // Still busy: go on from another thread, so a flood of connections never holds the caller (startup, or a
+            // connection waiting to be handled).
+            System.Threading.ThreadPool.UnsafeQueueUserWorkItem(state =>
             {
-                ProcessAccept(acceptEventArg);
-            }
+                try
+                {
+                    StartAccept((SocketAsyncEventArgs)state);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (Exception e)
+                {
+                    LogAcceptFailure(e);
+                }
+            }, acceptEventArg);
         }
+
+        private const int MaxInlineAccepts = 32;
+
+        private const int AcceptErrorDelayMilliseconds = 50;
 
         protected void StartReceivingUdp(SocketAsyncEventArgs args)
         {
@@ -621,9 +661,24 @@ namespace Cell.Core
                 Socket accepted = args.AcceptSocket;
                 SocketError acceptError = args.SocketError;
 
-                // Re-arm first: nothing below may stop the listener from accepting the next connection.
+                // Never throws or waits on the client, so the listener is always armed again.
+                HandleAccepted(accepted, acceptError);
                 StartAccept(args);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception e)
+            {
+                LogAcceptFailure(e);
+            }
+        }
 
+        /// <summary>Admits or refuses one accepted connection. Never throws: the accept loop goes on after it.</summary>
+        private void HandleAccepted(Socket accepted, SocketError acceptError)
+        {
+            try
+            {
                 if (acceptError != SocketError.Success || accepted == null)
                 {
                     CloseRefused(accepted);
@@ -673,7 +728,8 @@ namespace Cell.Core
                     _clients.Add(client);
                 }
 
-                client.BeginReceive();
+                // On another thread: what a new client sends first must not hold up the next connection.
+                System.Threading.ThreadPool.UnsafeQueueUserWorkItem(state => ((IClient)state).BeginReceive(), client);
 
                 if (!OnClientConnected(client))
                 {
@@ -684,22 +740,30 @@ namespace Cell.Core
             catch (ObjectDisposedException)
             {
             }
-            catch (SocketException e)
-            {
-#if AOREBIRTH_LINUX
-                LogManager.GetLogger(CellDef.CORE_LOG_FNAME).Warn(e, Resources.SocketExceptionAsyncAccept);
-#else
-                LogManager.GetLogger(CellDef.CORE_LOG_FNAME).WarnException(Resources.SocketExceptionAsyncAccept, e);
-#endif
-            }
             catch (Exception e)
             {
-#if AOREBIRTH_LINUX
-                LogManager.GetLogger(CellDef.CORE_LOG_FNAME).Fatal(e, Resources.FatalAsyncAccept);
-#else
-                LogManager.GetLogger(CellDef.CORE_LOG_FNAME).FatalException(Resources.FatalAsyncAccept, e);
-#endif
+                LogAcceptFailure(e);
             }
+        }
+
+        private static void LogAcceptFailure(Exception e)
+        {
+            Logger logger = LogManager.GetLogger(CellDef.CORE_LOG_FNAME);
+            if (e is SocketException)
+            {
+#if AOREBIRTH_LINUX
+                logger.Warn(e, Resources.SocketExceptionAsyncAccept);
+#else
+                logger.WarnException(Resources.SocketExceptionAsyncAccept, e);
+#endif
+                return;
+            }
+
+#if AOREBIRTH_LINUX
+            logger.Fatal(e, Resources.FatalAsyncAccept);
+#else
+            logger.FatalException(Resources.FatalAsyncAccept, e);
+#endif
         }
 
         /// <summary>True for the first refusal of <paramref name="address"/> in a minute.</summary>

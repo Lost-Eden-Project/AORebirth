@@ -702,8 +702,9 @@ namespace ZoneEngine_New.Core.Trade
         /// </summary>
         static string? ValidateSide(Player giver, TradeOffer given, Player receiver, TradeOffer received)
         {
-            // What does not fit in the inventory goes to overflow.
-            if (!receiver.Inventory.HasRoomFor(given.Count))
+            // What does not fit in the inventory goes to overflow, but never past the size OverflowGrants.Trim keeps:
+            // the trim after the commit would destroy items. Every item needs a slot, a merging stack too (see TryPlanDeliveries).
+            if (!receiver.Inventory.HasRoomFor(given.Count) || given.Count > RoomWithoutTrimming(receiver))
                 return receiver.Name + " does not have enough free inventory slots.";
 
             if (UniqueItems.HasRepeatedUnique(given.Items.Values.ToList(), out string repeated))
@@ -756,6 +757,14 @@ namespace ZoneEngine_New.Core.Trade
             return null;
         }
 
+        /// <summary>How many items <paramref name="player"/> can receive before the overflow trim would delete one.</summary>
+        static int RoomWithoutTrimming(Player player)
+        {
+            Container page = player.Inventory.Inventory;
+            return page.Capacity - page.Content.Count
+                + Math.Max(0, OverflowGrants.Capacity(player) - player.Inventory.Overflow.Content.Count);
+        }
+
         void CommitPlayerTrade(TradeSession session)
         {
             if (session.Committing)
@@ -783,8 +792,8 @@ namespace ZoneEngine_New.Core.Trade
             {
                 WithGates(initiator, partner, () =>
                 {
-                    PlanDeliveries(session.InitiatorOffer.Items.Values, partner, deliveries);
-                    PlanDeliveries(session.PartnerOffer.Items.Values, initiator, deliveries);
+                    PlanDeliveries(InSlotOrder(session.InitiatorOffer), partner, deliveries, placedTogether: true);
+                    PlanDeliveries(InSlotOrder(session.PartnerOffer), initiator, deliveries, placedTogether: true);
                     int initiatorCash = checked(initiator.Stats.GetOrZero(CharacterStat.Cash) - initiatorCredits + partnerCredits);
                     int partnerCash = checked(partner.Stats.GetOrZero(CharacterStat.Cash) - partnerCredits + initiatorCredits);
                     TradePlan plan = PlanRows(initiator, initiatorCash, partner, partnerCash, deliveries, [], Identity.None);
@@ -885,18 +894,25 @@ namespace ZoneEngine_New.Core.Trade
             => player.Inventory.TryGetBackpackPage(bag.Identity, out Container page) && page.IsHydrated && page.Content.Count == 0;
 
         // Reserve only durable main-inventory locations. Offers remain untouched until COMMIT.
-        static void PlanDeliveries(IEnumerable<Item> items, Player receiver, List<Delivery> deliveries)
+        static void PlanDeliveries(IEnumerable<Item> items, Player receiver, List<Delivery> deliveries, bool placedTogether = false)
         {
-            if (!TryPlanDeliveries(items, receiver, deliveries))
+            if (!TryPlanDeliveries(items, receiver, deliveries, placedTogether))
                 throw new InvalidOperationException("Inventory has no durable location for the trade.");
         }
+
+        /// <summary>The offer by trade slot, the order the receiving client places it in (a slot freed and filled again is out of order in the offer itself).</summary>
+        static IEnumerable<Item> InSlotOrder(TradeOffer offer)
+            => offer.Items.OrderBy(pair => pair.Key).Select(pair => pair.Value);
 
         /// <summary>
         /// Plans each item in send order, as the client will place them: a stackable item that fits whole onto an
         /// existing stack merges into it (the client parks the AddTemplate copy in its first free slot and folds it
         /// in on the JoinItems echo, freeing that slot again); anything else takes the first free slot.
         /// </summary>
-        static bool TryPlanDeliveries(IEnumerable<Item> items, Player receiver, List<Delivery> deliveries)
+        /// <param name="placedTogether">A player trade: the client places every item on the Complete frames and folds the
+        /// merging ones in only after that, so each merging copy keeps a slot of its own until all are placed. False where
+        /// each item's AddTemplate and JoinItems go out before the next item's (shops).</param>
+        static bool TryPlanDeliveries(IEnumerable<Item> items, Player receiver, List<Delivery> deliveries, bool placedTogether = false)
         {
             Container page = receiver.Inventory.Inventory;
             Container overflow = receiver.Inventory.Overflow;
@@ -909,10 +925,13 @@ namespace ZoneEngine_New.Core.Trade
                     continue;
                 if (ReferenceEquals(delivery.Page, overflow))
                     overflowOccupied.Add(delivery.Slot);
-                else if (delivery.MergeTarget == null)
-                    occupied.Add(delivery.Slot);
                 else
-                    planned[delivery.MergeTarget] = planned.GetValueOrDefault(delivery.MergeTarget) + delivery.Item.StackCount;
+                {
+                    if (delivery.MergeTarget == null || placedTogether)
+                        occupied.Add(delivery.Slot);
+                    if (delivery.MergeTarget != null)
+                        planned[delivery.MergeTarget] = planned.GetValueOrDefault(delivery.MergeTarget) + delivery.Item.StackCount;
+                }
             }
 
             foreach (Item item in items)
@@ -935,6 +954,8 @@ namespace ZoneEngine_New.Core.Trade
                 if (InventoryStacking.TryFindStackTarget(page, item, planned, out int targetSlot, out Item target))
                 {
                     planned[target] = planned.GetValueOrDefault(target) + item.StackCount;
+                    if (placedTogether)
+                        occupied.Add(slot);
                     deliveries.Add(new Delivery(item, receiver, page, slot, target, targetSlot));
                     continue;
                 }

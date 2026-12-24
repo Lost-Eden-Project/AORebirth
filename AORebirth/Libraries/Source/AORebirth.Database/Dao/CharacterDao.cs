@@ -298,6 +298,12 @@ namespace AORebirth.Database.Dao
                 "DELETE FROM characterresearch WHERE CharacterId=@CharacterId",
                 new { CharacterId = id },
                 transaction);
+
+            // tells waiting for this character to log in
+            connection.Execute(
+                "DELETE FROM offline_tells WHERE RecipientId=@CharacterId",
+                new { CharacterId = id },
+                transaction);
         }
 
         /// <summary>

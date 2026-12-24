@@ -123,6 +123,7 @@ namespace ZoneEngine_New.Core.Organizations
         public void Dispose()
         {
             _disposed = true;
+            SettleOwed();
             _syncTimer?.Dispose();
             _voteTimer?.Dispose();
             if (_started != 0)

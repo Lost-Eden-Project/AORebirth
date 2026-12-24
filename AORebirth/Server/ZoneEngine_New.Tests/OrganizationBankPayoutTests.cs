@@ -70,6 +70,27 @@ public sealed class OrganizationBankPayoutTests
         Assert.AreEqual(Cash, rig.StoredCash);
     }
 
+    /// <summary>A refund has no bank to go back to: a slow zone change must not use up its attempts.</summary>
+    [TestMethod]
+    public void ARefusedDepositIsRefundedOnceAfterALongZoneChange()
+    {
+        using var rig = new Rig();
+        rig.OnDeposit = () =>
+        {
+            rig.Player.Session!.State = SessionState.Loading;
+            throw new InvalidOperationException("deadlock, rolled back");
+        };
+
+        rig.Deposit(400_000);
+        rig.Settle(); // Several times the ordinary attempts.
+        Assert.AreEqual(Cash - 400_000, rig.Cash, "not paid while the player may be handed away");
+        rig.Player.Session!.State = SessionState.InPlay;
+        rig.Settle();
+
+        Assert.AreEqual(Cash, rig.Cash, "refunded on arrival");
+        Assert.AreEqual(Cash, rig.StoredCash);
+    }
+
     [TestMethod]
     public void AWithdrawalIsPaidOnce()
     {
@@ -111,6 +132,57 @@ public sealed class OrganizationBankPayoutTests
         Assert.AreEqual(200_000, rig.Bank);
     }
 
+    /// <summary>
+    /// A player being handed to another zone server is still registered here with its character already saved: credits paid
+    /// into that copy were gone from the bank and from the player.
+    /// </summary>
+    [TestMethod]
+    public void AWithdrawalForAPlayerOnTheWayToAnotherZoneServerGoesBackToTheBank()
+    {
+        using var rig = new Rig { Bank = 500_000 };
+        rig.BeforeDelivery = () => rig.Player.Session!.State = SessionState.Loading;
+
+        rig.Withdraw(300_000);
+        rig.Settle();
+
+        Assert.AreEqual(Cash, rig.Cash, "nothing is paid into the copy left behind");
+        Assert.AreEqual(500_000, rig.Bank, "the bank has it back");
+    }
+
+    [TestMethod]
+    public void AWithdrawalIsPaidOnceWhenTheMoveToAnotherZoneServerIsCalledOff()
+    {
+        using var rig = new Rig { Bank = 500_000 };
+        rig.BeforeDelivery = () => rig.Player.Session!.State = SessionState.Loading;
+
+        rig.Withdraw(300_000);
+        Thread.Sleep(60);
+        rig.Player.Session!.State = SessionState.InPlay;
+        rig.Settle();
+
+        Assert.AreEqual(Cash + 300_000, rig.Cash);
+        Assert.AreEqual(Cash + 300_000, rig.StoredCash);
+        Assert.AreEqual(200_000, rig.Bank);
+    }
+
+    /// <summary>A zone swap ends the process long before the last payout attempt.</summary>
+    [TestMethod]
+    public void AWithdrawalStillOwedWhenTheZoneServerStopsGoesBackToTheBankAtOnce()
+    {
+        using var rig = new Rig(payoutRetry: TimeSpan.FromMinutes(1)) { Bank = 500_000 };
+        using var withdrawn = new ManualResetEventSlim();
+        rig.BeforeDelivery = () => { rig.Player.Session!.State = SessionState.Loading; withdrawn.Set(); };
+
+        rig.Withdraw(300_000);
+        Assert.IsTrue(withdrawn.Wait(TimeSpan.FromSeconds(5)));
+        rig.Stop();
+
+        Assert.IsTrue(SpinWait.SpinUntil(() => rig.Bank == 500_000, TimeSpan.FromSeconds(2)), "the bank has it back: " + rig.Bank);
+        rig.Settle();
+        Assert.AreEqual(500_000, rig.Bank, "once");
+        Assert.AreEqual(Cash, rig.Cash);
+    }
+
     [TestMethod]
     public void AWithdrawalForAQuarantinedCharacterGoesBackToTheBank()
     {
@@ -142,7 +214,7 @@ public sealed class OrganizationBankPayoutTests
         readonly OrganizationService _service;
         readonly ServiceProvider _services;
 
-        internal Rig()
+        internal Rig(TimeSpan? payoutRetry = null)
         {
             string root = AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot();
             OrganizationRules rules = OrganizationRules.Load(root, Log);
@@ -180,7 +252,7 @@ public sealed class OrganizationBankPayoutTests
             IOrganizationStore store = Fake<IOrganizationStore>(Store);
             IGameData data = Fake<IGameData>((m, _) => m.Name == "get_Organizations" ? rules : throw new NotSupportedException(m.Name));
             _service = new OrganizationService(store, data, new Lazy<PlayfieldManager>(() => _manager),
-                Fake<IChatEngineLink>((_, _) => null), Log) { PayoutRetryDelay = TimeSpan.FromMilliseconds(10) };
+                Fake<IChatEngineLink>((_, _) => null), Log) { PayoutRetryDelay = payoutRetry ?? TimeSpan.FromMilliseconds(10) };
         }
 
         // The transaction on the organization's row. Its result type says who asks: the bank taking credits back is a bool,
@@ -231,6 +303,9 @@ public sealed class OrganizationBankPayoutTests
             lock ((Lock)Get(_manager, "_sync"))
                 _online.Remove(PlayerId);
         }
+
+        /// <summary>The zone server stops.</summary>
+        internal void Stop() => _service.Dispose();
 
         void OnTick(Action work)
         {

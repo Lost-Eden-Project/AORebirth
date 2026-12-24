@@ -46,6 +46,7 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
                 ValidateRetiredShopKeys(disposable.ApplicationConnectionString);
                 ValidateMailedMissionKeys(disposable.ApplicationConnectionString);
                 ValidateTradeStats(disposable.ApplicationConnectionString);
+                ValidateUniqueCharacterNames(disposable.ApplicationConnectionString);
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_TEST_MODE=ISOLATED_PRODUCTION_SOURCES");
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_CHECKS=" + checks.ToString(CultureInfo.InvariantCulture));
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_MYSQL_INTEGRATION=PASS");

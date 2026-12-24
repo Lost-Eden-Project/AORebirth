@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Core.Helpers
     /// interpolated from the soft cap on, and past the last sample the multiplier holds (the hardcap). No closed formula
     /// fits the curves, so the table is the rule. The curves are player rules: an NPC, whatever its Profession stat, and
     /// a profession without a curve (Monster, None) gain a flat fallbackGainPer400 per 400 AR past the soft cap; 1.0 keeps
-    /// NPCs on AR / 400 + 1 with no soft cap (live: mob damage scales linearly with Add All Off. debuffs well past AR
-    /// 1000). Without the file every attacker uses that flat gain.
+    /// NPCs on AR / 400 + 1 past AR 1000 (live: mob damage scales linearly with Add All Off. debuffs well past AR 1000)
+    /// up to the monster cap in Gameplay.json monsterAttack (~3950). Without the file every attacker uses that flat gain.
     /// </summary>
     public static class ArMultiplierTable
     {

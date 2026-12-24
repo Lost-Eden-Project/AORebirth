@@ -75,6 +75,53 @@ public sealed class PvpAttackerFlagTests
     }
 
     /// <summary>
+    /// Healing a PvP-enabled player flags the healer; a healing pet's owner did it unflagged and could not be attacked.
+    /// </summary>
+    [TestMethod]
+    public void AHealingPetSentAtAPvpEnabledPlayerFlagsItsOwner()
+    {
+        using var world = new World();
+        Player owner = world.Player(1);
+        Player bystander = world.Player(3);
+        Player victim = world.Victim(2);
+        NpcCharacter pet = world.Pet(owner, PetTypes.Heal);
+
+        world.OrderHeal(owner, owner);
+        world.OrderHeal(owner, bystander);
+        Assert.AreSame(bystander, world.Charge(pet));
+        Assert.IsFalse(Flagged(owner), "healing its owner or a player out of PvP flags nobody");
+
+        world.OrderHeal(owner, victim);
+        Assert.AreSame(victim, world.Charge(pet), "the pet heals at once, before the flag's stats are in");
+        Assert.IsTrue(Flagged(owner), "the owner helped a player who is in PvP");
+        Assert.AreSame(victim, world.Charge(pet), "and goes on healing");
+    }
+
+    /// <summary>
+    /// A heal order stands until changed: its charge entering PvP later is neither healed by an owner nobody can attack, nor
+    /// a trick to get the owner flagged.
+    /// </summary>
+    [TestMethod]
+    public void AChargeWhoEntersPvpLaterIsGivenUpAndDoesNotFlagTheOwner()
+    {
+        using var world = new World();
+        Player owner = world.Player(1);
+        Player friend = world.Player(3);
+        NpcCharacter pet = world.Pet(owner, PetTypes.Heal);
+        world.OrderHeal(owner, friend);
+        Assert.AreSame(friend, world.Charge(pet));
+
+        PvpAttackerFlag.OnHostileAction(friend, world.Victim(2));
+        Assert.IsTrue(Flagged(friend));
+
+        Assert.AreSame(owner, world.Charge(pet), "the pet goes back to its owner");
+        Assert.IsFalse(Flagged(owner), "who did nothing");
+        world.OrderHeal(owner, friend);
+        Assert.AreSame(friend, world.Charge(pet));
+        Assert.IsTrue(Flagged(owner), "a new order is the owner's choice");
+    }
+
+    /// <summary>
     /// Neither a free hit on a flagged player, nor a way for a flagged one to step into an area meant for monsters and get
     /// its caster flagged.
     /// </summary>
@@ -315,10 +362,10 @@ public sealed class PvpAttackerFlagTests
             return npc;
         }
 
-        internal NpcCharacter Pet(Player owner)
+        internal NpcCharacter Pet(Player owner, int type = PetTypes.Attack)
         {
             NpcCharacter pet = Npc(900 + owner.Identity.Instance);
-            pet.BindPet(new PetController(owner, PetTypes.Attack, "TEST", 60, expiresUtc: null));
+            pet.BindPet(new PetController(owner, type, "TEST", 60, expiresUtc: null));
             owner.OwnedPets.Add(pet);
             return pet;
         }
@@ -326,6 +373,16 @@ public sealed class PvpAttackerFlagTests
         internal void Special(Player attacker, Character target)
             => new CharSecSpecAttackMessageHandler().Handle(
                 new CharSecSpecAttackMessage { Identity = attacker.Identity, Target = target.Identity, Stat = (Stat)(int)CharacterStat.Brawl }, attacker.Session!);
+
+        internal void OrderHeal(Player owner, Character target)
+        {
+            owner.SetTarget(target.Identity);
+            _pets.Command(owner, PetCommandCode.Heal, []);
+        }
+
+        /// <summary>Who the pet's behaviour looks after now.</summary>
+        internal Character? Charge(NpcCharacter pet)
+            => ZoneEngine_New.Core.Ai.PetAi.Charge(ZoneEngine_New.Core.Ai.NpcBrain.CreatePet(pet, pet.Pet!));
 
         internal void SendPet(Player owner, Character target)
         {

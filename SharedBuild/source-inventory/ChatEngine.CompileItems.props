@@ -31,6 +31,7 @@
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Server/ChatEngine/Lists/BuddyList.cs" />
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Server/ChatEngine/Lists/BuddyListEntry.cs" />
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Server/ChatEngine/Lists/LftRegistry.cs" />
+    <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Server/ChatEngine/Lists/OfflineTells.cs" />
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Server/ChatEngine/Lists/LftPlayfieldRegistry.cs" />
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Server/ChatEngine/Lists/TeamLevelRanges.cs" />
     <Compile Include="$(AORebirthRepositoryRoot)/AORebirth/Server/ChatEngine/Lists/TeamChatBridge.cs" />

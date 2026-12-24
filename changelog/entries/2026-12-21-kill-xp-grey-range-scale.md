@@ -1,0 +1,1 @@
+- Changed: Kill XP now scales with your grey range instead of a flat amount per level. A creature just before it turns grey pays 70% of its XP, and one as many levels above you as your grey range pays 130%; higher creatures still pay more for their level, but that range bonus stops at 130%. Formula by Spinnerite.

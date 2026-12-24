@@ -1542,7 +1542,7 @@ namespace ZoneEngine_New.Core.Entities
             if (pool <= 0)
                 return;
 
-            double percentPerLevel = xpRules.KillPercentPerLevelDifference;
+            double percentAtGreyRange = xpRules.KillPercentAtGreyRange;
             GameplayFactions? factionRules = playfield.GetService<GameplaySettings>()?.Factions;
             DynelRegistry registry = playfield.GetRequiredService<DynelRegistry>();
             // One share per team (or solo player), split evenly between the team's nearby members, so every member gets
@@ -1594,7 +1594,9 @@ namespace ZoneEngine_New.Core.Entities
                     if (recipients[r].Stats.GetOrOne(CharacterStat.Level) >= ShadowLevelStart && factionRules != null)
                         skPercent = Factions.KillFaction.ShadowKnowledgePercent(factionRules, recipients[r], out skFaction);
 
-                    if (IsGreyFor(recipients[r], victimLevel, gameData))
+                    int recipientLevel = recipients[r].Stats.GetOrOne(CharacterStat.Level);
+                    int greyRange = GreyRangeOf(recipientLevel, gameData);
+                    if (IsGrey(recipientLevel, greyRange, victimLevel))
                     {
                         recipients[r].AwardXp(1, XpSource.Kill, skPercent, skFaction);
                         continue;
@@ -1604,7 +1606,7 @@ namespace ZoneEngine_New.Core.Entities
                     if (amount <= 0)
                         continue;
 
-                    amount = ScaleForLevelDifference(amount, victimLevel, recipients[r].Stats.GetOrOne(CharacterStat.Level), percentPerLevel);
+                    amount = ScaleForLevelDifference(amount, victimLevel, recipientLevel, greyRange, percentAtGreyRange);
                     recipients[r].AwardXp(amount, XpSource.Kill, skPercent, skFaction);
                 }
             }
@@ -1619,25 +1621,41 @@ namespace ZoneEngine_New.Core.Entities
             => ReferenceEquals(recipient, creditedTo) ? victim : victim with { DetailId = creditedTo.Identity.Instance };
 
         /// <summary>
-        /// Relative kill XP: each level the victim is above (or below) the recipient adds (or removes)
-        /// <paramref name="percentPerLevel"/> percent of the award (Gameplay.json xp.killPercentPerLevelDifference).
-        /// The add-XP modifier is applied afterwards in <see cref="AwardXp"/>. Never below 1.
+        /// Relative kill XP, formula by Spinnerite: award × (1 + p × (victim level − recipient level) ÷ grey range), with
+        /// p = <paramref name="percentAtGreyRange"/> percent (Gameplay.json xp.killPercentAtGreyRange). The grey range
+        /// below the recipient is mirrored above them: a victim just before grey pays 1 − p, one a full range above pays
+        /// 1 + p, and a higher one pays no more than that (it is still worth more through its own level's KillAward).
+        /// No grey range (no Xp.json row) leaves the award unscaled. The add-XP modifier is applied afterwards in
+        /// <see cref="AwardXp"/>. Never below 1.
         /// </summary>
-        static int ScaleForLevelDifference(int amount, int victimLevel, int recipientLevel, double percentPerLevel)
+        internal static int ScaleForLevelDifference(int amount, int victimLevel, int recipientLevel, int greyRange,
+            double percentAtGreyRange)
         {
-            double factor = 1 + percentPerLevel / 100 * (victimLevel - recipientLevel);
+            if (greyRange <= 0)
+                return Math.Max(1, amount);
+            int difference = Math.Clamp(victimLevel - recipientLevel, -greyRange, greyRange);
+            double factor = 1 + percentAtGreyRange / 100 * difference / greyRange;
             return Math.Max(1, (int)Math.Round(amount * factor, MidpointRounding.AwayFromZero));
         }
 
         /// <summary>
+        /// The grey range of a recipient at <paramref name="level"/>: the level delta (XPKillRange) of their Xp.json row,
+        /// 0 when there is none. The XP table decides, not the character's own XPKillRange stat.
+        /// </summary>
+        static int GreyRangeOf(int level, IGameData gameData)
+            => gameData.TryGetXpLevel(level, out XpLevelEntry entry) ? entry.XpKillRange : 0;
+
+        /// <summary>Grey: the victim is more than <paramref name="greyRange"/> levels below <paramref name="level"/>.</summary>
+        static bool IsGrey(int level, int greyRange, int victimLevel) => greyRange > 0 && victimLevel < level - greyRange;
+
+        /// <summary>
         /// Grey for <paramref name="recipient"/>: the victim is more than the level delta (XPKillRange) of the recipient's
-        /// Xp.json row below them. The XP table decides, not the character's own XPKillRange stat.
+        /// Xp.json row below them.
         /// </summary>
         internal static bool IsGreyFor(Character recipient, int victimLevel, IGameData gameData)
         {
             int level = recipient.Stats.GetOrOne(CharacterStat.Level);
-            int range = gameData.TryGetXpLevel(level, out XpLevelEntry entry) ? entry.XpKillRange : 0;
-            return range > 0 && victimLevel < level - range;
+            return IsGrey(level, GreyRangeOf(level, gameData), victimLevel);
         }
 
         /// <summary>
@@ -2794,7 +2812,10 @@ namespace ZoneEngine_New.Core.Entities
             // While a full bar waits, only a weapon that could land a hit now may charge. Out of range on every weapon,
             // the bars would otherwise all fill and land back to back as one walks in; a weapon in range (a gun while the
             // fist is out of reach) must still cycle. The client charges one bar at a time and holds recharges while one
-            // charges (Gamecode.dll FUN_1003d4bd).
+            // charges (Gamecode.dll FUN_1003d4bd). Retail's server does the same for a monster's weapons: in a retail
+            // Beast capture (2026-12-11, 258 swings) its five monster weapons swing strictly in turn, one attack phase
+            // apart (1.05 s at full initiative, 1.28 s once drained to 1511), never two at once, and after the fifth the
+            // next swing waits the attack phase plus the 1 s recharge; each weapon comes round every 5 attack phases + 1 s.
             CharacterWeapon? charging = null;
             foreach (CharacterWeapon weapon in Weapons.Values)
             {

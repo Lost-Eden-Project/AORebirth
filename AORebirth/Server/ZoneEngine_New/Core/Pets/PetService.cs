@@ -668,7 +668,10 @@ namespace ZoneEngine_New.Core.Pets
 
                         if (healPet && controller.Mode is PetMode.Follow or PetMode.Wait)
                             controller.Order(PetMode.Guard);
-                        controller.Heal(ResolveHealTarget(owner).Identity);
+                        Character charge = ResolveHealTarget(owner);
+                        // As for an attack order: healing a PvP-enabled player through a pet is the owner's help.
+                        Helpers.PvpAttackerFlag.OnFriendlyAction(owner, charge);
+                        controller.Heal(charge.Identity);
                         if (healPet)
                             Answer(owner, pet, command.ToString());
                         break;

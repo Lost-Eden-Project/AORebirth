@@ -1469,6 +1469,29 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, rig.LandControl.TickStepsWaiting);
     }
 
+    /// <summary>The leader's character is already saved for the move: an item put into that copy was lost with the contract.</summary>
+    [TestMethod]
+    public void AContractTakenOutOnTheWayToAnotherZoneServerStaysInstalled()
+    {
+        using var rig = new LandRig();
+        Item advantage = rig.GiveContract(rig.Leader, ContractItem, 100);
+        rig.OnTick(() => rig.LandControl.InstallContract(rig.Leader, new Identity(IdentityType.Organization, LcOrganization),
+            rig.SlotOf(rig.Leader, advantage)));
+        rig.Settle();
+        int slot = rig.Store.LoadContracts().Single().Slot;
+
+        rig.OnTick(() =>
+        {
+            rig.LandControl.RemoveContract(rig.Leader, new Identity(IdentityType.Contract, slot), 0);
+            SessionOf(rig.Leader).State = ZoneEngine_New.Core.Network.SessionState.Loading;
+        });
+        rig.Settle();
+
+        Assert.IsFalse(rig.Leader.Inventory.Inventory.Content.Values.Any(i => i.LowId == ContractItem), "nothing goes into the copy left behind");
+        Assert.AreEqual(1, rig.Store.LoadContracts().Count, "the organization still has it");
+        Assert.AreEqual(0, rig.LandControl.RequestsInFlight(rig.Leader));
+    }
+
     [TestMethod]
     public void ANewMemberGetsTheContractsOnlyOnceTheActivationDelayHasPassed()
     {

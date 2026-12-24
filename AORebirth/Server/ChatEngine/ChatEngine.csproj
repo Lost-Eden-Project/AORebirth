@@ -104,6 +104,7 @@
     <Compile Include="Lists\BuddyList.cs" />
     <Compile Include="Lists\BuddyListEntry.cs" />
     <Compile Include="Lists\LftRegistry.cs" />
+    <Compile Include="Lists\OfflineTells.cs" />
     <Compile Include="Lists\LftPlayfieldRegistry.cs" />
     <Compile Include="Lists\TeamLevelRanges.cs" />
     <Compile Include="Lists\TeamChatBridge.cs" />

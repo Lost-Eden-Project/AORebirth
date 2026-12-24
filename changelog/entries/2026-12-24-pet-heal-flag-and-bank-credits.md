@@ -1,0 +1,3 @@
+- Fixed: Ordering your healing pet to heal a player who is flagged for PvP now flags you too, as healing them yourself does.
+- Fixed: Credits taken from the organization bank, and advantages taken out of its contract, are no longer lost when you change zones at the same moment.
+- Fixed: An item deleted from a mission chest no longer shows up again when the chest is reopened right away.
