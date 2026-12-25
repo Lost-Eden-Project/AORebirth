@@ -163,6 +163,10 @@
     <Compile Include="SkillLockTests.cs" />
     <Compile Include="RequirementExpressionTests.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(HealFeedbackFocusedTests)' == 'true'">
+    <Compile Remove="@(Compile)" />
+    <Compile Include="HealFeedbackTests.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(HostileAreaPetFocusedTests)' == 'true'">
     <Compile Remove="@(Compile)" />
     <Compile Include="TestDoubles.cs" />

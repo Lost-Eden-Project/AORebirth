@@ -1,0 +1,1 @@
+- Fixed: Nano you give yourself from your own weapon, item or nano program (such as the nano per hit from Neleb's Nightmare Battlerod, or a nano recharger or kit used on yourself) now prints "You increased your nanopool with ... points." in the combat window.

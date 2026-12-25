@@ -393,7 +393,7 @@ namespace ZoneEngine_New.Core.Inventory
                 int taken = nanoBefore - Math.Max(0, target.Stats.GetOrZero(CharacterStat.CurrentNano));
                 int returned = (int)((long)taken * Math.Clamp(percent, 0, 100) / 100);
                 if (returned > 0 && !source.IsDead)
-                    ApplyNanoDelta(source, source, returned);
+                    ApplyNanoDelta(source, source, returned, selfLine: false);
                 return true;
             }
 
@@ -683,9 +683,10 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// CurrentNano changed by <paramref name="delta"/>, held to 0..MaxNanoEnergy. Nano another character
-        /// (<paramref name="source"/>) gives is reported to both of them.
+        /// (<paramref name="source"/>) gives is reported to both of them; nano a player's own item or nano gives them
+        /// prints their "You increased your nanopool" line unless <paramref name="selfLine"/> is false (a drain's return).
         /// </summary>
-        static bool ApplyNanoDelta(Character target, Character? source, int delta)
+        static bool ApplyNanoDelta(Character target, Character? source, int delta, bool selfLine = true)
         {
             int maxNano = Math.Max(0, target.Stats.GetOrZero(CharacterStat.MaxNanoEnergy));
             int current = Math.Max(0, target.Stats.GetOrZero(CharacterStat.CurrentNano));
@@ -698,7 +699,15 @@ namespace ZoneEngine_New.Core.Inventory
 
             target.Stats.Set(CharacterStat.CurrentNano, next, StatDetail.Base, dirty: true);
             if (next > current)
-                GiveFeedback.NanoGiven(source ?? target, target, next - current);
+            {
+                if (source == null || ReferenceEquals(source, target))
+                {
+                    if (selfLine)
+                        GiveFeedback.NanoGainedSelf(target, next - current);
+                }
+                else
+                    GiveFeedback.NanoGiven(source, target, next - current);
+            }
             return true;
         }
 

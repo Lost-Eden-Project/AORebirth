@@ -29,6 +29,8 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// Bug #652: healing a teammate printed nothing in the healer's combat window ("You gave health"), and the healed one
 /// saw no "healed you" line. A player's heal or nano given to another character now sends the healer CharacterAction
 /// 0x82 / 0x8B and a healed player 0x81 / 0x8A, each only to that player, with the amount actually gained.
+/// Team request 220 (bug #972): nano a player's own item or nano gives them (Neleb's Nightmare Battlerod's OnHit, a nano
+/// recharger used on oneself) sends that player 0x8C, "You increased your nanopool with %d points."
 /// </summary>
 [TestClass]
 public sealed class HealFeedbackTests
@@ -107,6 +109,45 @@ public sealed class HealFeedbackTests
     }
 
     [TestMethod]
+    public void NanoFromYourOwnItemPrintsYourNanopoolLineWithTheAmountGained()
+    {
+        (Player self, _) = Pair(healerNano: 900);
+
+        Cast(Nano(250), self, self);
+
+        Assert.AreEqual(1000, self.Stats.GetOrZero(CharacterStat.CurrentNano));
+        CharacterActionMessage[] sent = SelfNanoLines(self).ToArray();
+        Assert.AreEqual(1, sent.Length);
+        Assert.AreEqual((CharacterActionType)0x8C, sent[0].Action);
+        Assert.AreEqual(self.Identity, sent[0].Identity);
+        Assert.AreEqual(self.Identity, sent[0].Target, "Target is the player's own character");
+        Assert.AreEqual(0, sent[0].Parameter1);
+        Assert.AreEqual(100, sent[0].Parameter2, "the amount gained after the max-nano cap, not the roll");
+        Assert.IsFalse(Actions(self).Any(), "no give lines for your own nano");
+    }
+
+    [TestMethod]
+    public void NanoFromYourOwnItemAtFullNanoSendsNoLine()
+    {
+        (Player self, _) = Pair(healerNano: 1000);
+
+        Cast(Nano(250), self, self);
+
+        Assert.IsFalse(SelfNanoLines(self).Any());
+    }
+
+    [TestMethod]
+    public void NanoGivenToATeammateSendsNoSelfNanopoolLine()
+    {
+        (Player giver, Player receiver) = Pair(receiverNano: 900);
+
+        Cast(Nano(250), receiver, giver);
+
+        Assert.IsFalse(SelfNanoLines(giver).Any());
+        Assert.IsFalse(SelfNanoLines(receiver).Any());
+    }
+
+    [TestMethod]
     public void DamageAndDrainsSendNoGiveLines()
     {
         (Player attacker, Player victim) = Pair(healerHealth: 500, healerNano: 100);
@@ -116,6 +157,7 @@ public sealed class HealFeedbackTests
 
         Assert.AreEqual(110, attacker.Stats.GetOrZero(CharacterStat.CurrentNano), "the drain returned its share");
         Assert.IsFalse(Actions(attacker).Any(), "a drain's own return is no gift");
+        Assert.IsFalse(SelfNanoLines(attacker).Any(), "nor a nanopool line");
         Assert.IsFalse(Actions(victim).Any());
     }
 
@@ -135,6 +177,9 @@ public sealed class HealFeedbackTests
         => Sent(player).OfType<CharacterActionMessage>()
             .Where(message => message.Action is CharacterActionType.HealedBy or CharacterActionType.Healed
                 or CharacterActionType.NanoIncreasedBy or CharacterActionType.NanoIncreased);
+
+    static IEnumerable<CharacterActionMessage> SelfNanoLines(Player player)
+        => Sent(player).OfType<CharacterActionMessage>().Where(message => message.Action == (CharacterActionType)0x8C);
 
     static List<MessageBody> Sent(Player player) => ((Session)player.Session!).Sent;
 
