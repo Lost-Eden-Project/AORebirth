@@ -75,16 +75,166 @@ public sealed class ItemChargeAndExpiryTests
         Assert.IsNull(rig.UseSlot(), "nothing is left to use");
     }
 
+    /// <summary>
+    /// Team request 222: Weak Coil of Health 218351 and the like (MaxEnergy above 0, no Consume or UseEmptyDestruct flag)
+    /// never ran down on the server, while the client counted the slot down on every use.
+    /// </summary>
     [TestMethod]
-    public void AnEnergyItemThatIsNotDestroyedWhenEmptyKeepsItsCount()
+    [DataRow(0, DisplayName = "no energy flag")]
+    [DataRow((int)ItemFlags.HasEnergy, DisplayName = "HasEnergy without UseEmptyDestruct")]
+    public void AnItemWithMaxEnergySpendsAUseWhateverItsFlagsAndTheClientIsNotToldUntilTheLast(int flags)
+    {
+        using var rig = new Rig();
+        Item coil = rig.AddKit(stackCount: 2, flags);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+        Assert.AreEqual(1, coil.StackCount);
+        Assert.IsTrue(rig.Player.Inventory.HasDirtyEntries, "the spent use is stored, so a relog does not refill it");
+        Assert.IsFalse(Deletes(rig), "the client counted that use down itself");
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+        Assert.IsFalse(rig.Player.Inventory.Inventory.Content.ContainsKey(Placement), "the last use takes the item");
+        Assert.IsTrue(Deletes(rig));
+        Assert.IsNull(rig.UseSlot());
+
+        static bool Deletes(Rig rig) => rig.Session.Bodies.OfType<CharacterActionMessage>()
+            .Any(action => action.Action == CharacterActionType.DeleteItem);
+    }
+
+    [TestMethod]
+    [DataRow((int)ItemClass.Weapon, 50, DisplayName = "a weapon's clip is not its uses")]
+    [DataRow(0, 0, DisplayName = "no MaxEnergy")]
+    public void AnItemWithoutUsesToSpendKeepsItsCount(int itemClass, int maxEnergy)
     {
         using var rig = new Rig();
         Item item = rig.AddKit(stackCount: 5, flags: (int)ItemFlags.HasEnergy);
+        item.Definition.Stats[CharacterStat.ItemClass] = itemClass;
+        item.Definition.Stats[CharacterStat.MaxEnergy] = maxEnergy;
 
         Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
 
         Assert.AreEqual(5, item.StackCount);
     }
+
+    /// <summary>
+    /// Team request 221: the client was never told how long a temporary item lasts. It gets the item's own update with the
+    /// time left (stat 8, hundredths of a second) instead of AddTemplate: adding both would show the pass twice.
+    /// </summary>
+    [TestMethod]
+    public void ATemporaryItemIsGivenWithItsTimeLeft()
+    {
+        using var rig = new Rig();
+        rig.AddSealedPass(timeExist: 60, spawned: IdentityType.Terminal);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Item pass = rig.Carried().Single(item => item.LowId == PassId);
+        SimpleItemFullUpdateMessage update = rig.Session.Bodies.OfType<SimpleItemFullUpdateMessage>().Single();
+        Assert.AreEqual(pass.Identity, update.Identity);
+        Assert.AreEqual(rig.Player.Identity.Instance, update.OwnerInstance);
+        Assert.AreEqual((short)0x016F, update.Unknown2, "the client's own first free inventory slot");
+        CollectionAssert.AreEqual(new[] { 0, 23, 701, 702, 703, 412, 8 }, update.Stats.Select(stat => (int)stat.Value1).ToArray());
+        Assert.IsTrue(TimeLeft(update.Stats) is > 5800 and <= 6000, "sixty seconds in hundredths: " + TimeLeft(update.Stats));
+        Assert.IsFalse(rig.Session.Bodies.OfType<AddTemplateMessage>().Any(), "not added a second time");
+    }
+
+    [TestMethod]
+    public void ALastingItemIsStillGivenWithAddTemplate()
+    {
+        using var rig = new Rig();
+        rig.AddSealedPass(timeExist: 0, spawned: IdentityType.Terminal);
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Assert.AreEqual(1, rig.Session.Bodies.OfType<AddTemplateMessage>().Count());
+        Assert.IsFalse(rig.Session.Bodies.OfType<SimpleItemFullUpdateMessage>().Any());
+    }
+
+    [TestMethod]
+    public void ATemporaryItemLandingInOverflowComesWithItsTimeAndIsShownOnce()
+    {
+        using var rig = new Rig();
+        rig.AddSealedPass(timeExist: 60, spawned: IdentityType.Terminal);
+        rig.FillInventory();
+
+        Assert.AreEqual(ItemUseStart.Executed, rig.UseSlot(), rig.Log.Problems);
+
+        Item pass = rig.Player.Inventory.Overflow.Content.Values.Single();
+        List<MessageBody> sent = rig.Session.Bodies;
+        SimpleItemFullUpdateMessage update = sent.OfType<SimpleItemFullUpdateMessage>().Single();
+        Assert.AreEqual((short)0x716F, update.Unknown2, "retail's overflow bytes");
+        InventoryUpdateMessage window = sent.OfType<InventoryUpdateMessage>().Single();
+        Assert.IsTrue(sent.IndexOf(update) < sent.IndexOf(window), "the window's slot names an item the client then holds");
+        Assert.AreEqual(pass.Identity, window.Items.Single().Identity);
+        Assert.AreEqual(0x02, window.Items.Single().Flags & 0x03, "bound to that item");
+        Assert.IsFalse(sent.OfType<TemplateActionMessage>().Any(message => message.Action == TemplateActionType.Overflow));
+    }
+
+    /// <summary>The window is sent again by /overflow and by anything else landing there; a repeated weapon crashed the client.</summary>
+    [TestMethod]
+    public void ATemporaryWeaponInOverflowIsAnnouncedOncePerWorldEntry()
+    {
+        using var rig = new Rig();
+        rig.Temporary(rig.Player.Inventory.Overflow, 0, 650406, IdentityType.WeaponInstance, weapon: true, TimeSpan.FromHours(2));
+        int Weapons() => rig.Session.Bodies.OfType<WeaponItemFullUpdateMessage>().Count();
+
+        OverflowGrants.SendWindow(rig.Player);
+        OverflowGrants.SendWindow(rig.Player);
+        Assert.AreEqual(1, Weapons());
+        Assert.AreEqual(2, rig.Session.Bodies.OfType<InventoryUpdateMessage>().Count());
+
+        TemporaryItems.SendBeforeFullCharacter(rig.Player);
+        Assert.AreEqual(1, Weapons(), "the overflow window brings its own");
+        OverflowGrants.SendWindow(rig.Player);
+        Assert.AreEqual(2, Weapons(), "a client that zoned holds none of them");
+    }
+
+    [TestMethod]
+    public void EnteringAPlayfieldTellsEachTemporaryItemsSlotAndTheTimeLeftThen()
+    {
+        using var rig = new Rig();
+        Item pass = rig.Temporary(rig.Player.Inventory.Inventory, 0x57, 650401, IdentityType.Terminal, weapon: false, TimeSpan.FromSeconds(16));
+        Item armor = rig.Temporary(rig.Player.Inventory.Armor, 0x12, 650402, (IdentityType)0xC74E, weapon: false, TimeSpan.FromHours(6));
+        Item staff = rig.Temporary(rig.Player.Inventory.Inventory, 0x58, 650403, IdentityType.WeaponInstance, weapon: true, TimeSpan.FromHours(2));
+        Item lasting = rig.Temporary(rig.Player.Inventory.Inventory, 0x59, 650404, IdentityType.Terminal, weapon: false, null);
+
+        TemporaryItems.SendBeforeFullCharacter(rig.Player);
+
+        SimpleItemFullUpdateMessage[] items = rig.Session.Bodies.OfType<SimpleItemFullUpdateMessage>().ToArray();
+        Assert.AreEqual(2, items.Length, "the lasting item is not announced");
+        SimpleItemFullUpdateMessage passUpdate = items.Single(update => update.Identity == pass.Identity);
+        Assert.AreEqual((short)0x0157, passUpdate.Unknown2);
+        Assert.IsTrue(TimeLeft(passUpdate.Stats) is > 1400 and <= 1600);
+        Assert.AreEqual((short)0x0112, items.Single(update => update.Identity == armor.Identity).Unknown2);
+        WeaponItemFullUpdateMessage weapon = rig.Session.Bodies.OfType<WeaponItemFullUpdateMessage>().Single();
+        Assert.AreEqual(staff.Identity, weapon.Identity);
+        Assert.AreEqual(0x58, weapon.CurrBodyLocation);
+        Assert.IsTrue(TimeLeft(weapon.Stats) is > 719000 and <= 720000);
+
+        // FullCharacter names each under the identity it was announced by, bound to it; the lasting item as before.
+        InventorySlot[] slots = rig.Player.Inventory.BuildInventorySlots().ToArray();
+        foreach (Item item in new[] { pass, armor, staff })
+            Assert.AreEqual(0x02, slots.Single(slot => slot.Identity == item.Identity).Flags & 0x03);
+        Assert.AreEqual(0, slots.Single(slot => slot.Identity == lasting.Identity).Flags & 0x02);
+    }
+
+    [TestMethod]
+    public void AWornTemporaryWeaponCarriesItsTimeAndIsAnnouncedOnce()
+    {
+        using var rig = new Rig();
+        Item staff = rig.Temporary(rig.Player.Inventory.Equipment, (int)WeaponSlots.Righthand, 650405, IdentityType.WeaponInstance,
+            weapon: true, TimeSpan.FromHours(2));
+
+        TemporaryItems.SendBeforeFullCharacter(rig.Player);
+        Assert.IsFalse(rig.Session.Bodies.OfType<WeaponItemFullUpdateMessage>().Any(), "the hand weapon has its own message");
+
+        WeaponItemFullUpdateMessage worn = rig.Player.BuildWeaponInstanceMessages().Single();
+        Assert.AreEqual(staff.Identity, worn.Identity);
+        Assert.IsTrue(TimeLeft(worn.Stats) is > 719000 and <= 720000);
+        Assert.AreEqual(0x02, rig.Player.Inventory.BuildInventorySlots().Single(slot => slot.Identity == staff.Identity).Flags & 0x03);
+    }
+
+    static int TimeLeft(GameTuple<Stat, int>[] stats) => stats.Single(stat => (int)stat.Value1 == 8).Value2;
 
     [TestMethod]
     public void BreakingTheSealGivesAPassThatLastsOneMinute()
@@ -450,10 +600,42 @@ public sealed class ItemChargeAndExpiryTests
 
         readonly Playfield _world = Blank<Playfield>();
         readonly ServiceProvider _services;
+        readonly Items _items = new();
+
+        /// <summary>Every inventory slot taken but none new to fill.</summary>
+        internal void FillInventory()
+        {
+            for (int slot; (slot = Player.Inventory.Inventory.FindFreeSlot()) >= 0;)
+                Assert.IsTrue(Player.Inventory.Inventory.Add(slot, new Item
+                {
+                    LowId = 990000 + slot, HighId = 990000 + slot, Quality = 1, StackCount = 1, Definition = new ItemTemplate { Id = 990000 + slot }
+                }));
+        }
+
+        /// <summary>An item in <paramref name="slot"/> that lasts <paramref name="left"/> more, or for good when null.</summary>
+        internal Item Temporary(Container page, int slot, int instanceId, IdentityType type, bool weapon, TimeSpan? left)
+        {
+            var item = new Item
+            {
+                LowId = instanceId, HighId = instanceId, Quality = 1, StackCount = 1,
+                Definition = new ItemTemplate
+                {
+                    Id = instanceId, Quality = 1, DynelType = (int)type,
+                    Stats = new Dictionary<CharacterStat, int>
+                    {
+                        [CharacterStat.ItemClass] = weapon ? (int)ItemClass.Weapon : 0, [CharacterStat.WeaponMesh] = weapon ? 5 : 0
+                    }
+                }
+            };
+            item.AssignInstanceId(instanceId);
+            item.ExpiresAtUtc = left is TimeSpan time ? DateTime.UtcNow + time : null;
+            Assert.IsTrue(page.Add(slot, item));
+            return item;
+        }
 
         internal Rig()
         {
-            var items = new Items();
+            Items items = _items;
             var catalog = new Templates([(PassId, 1)]);
             IGameData data = HashData(HashItemCatalog.Parse("""{ "IEST": { "Templates": [207108] } }"""));
 
@@ -525,8 +707,9 @@ public sealed class ItemChargeAndExpiryTests
         }
 
         /// <summary>Sealed Inner Sanctum Pass 207107: OnUse SpawnItem IEST, QL 1, min 0, TimeExist, Flags 1 (into the inventory), then DestroyItem.</summary>
-        internal Item AddSealedPass(int timeExist)
+        internal Item AddSealedPass(int timeExist, IdentityType spawned = IdentityType.None)
         {
+            _items.DynelType = (int)spawned;
             var template = new ItemTemplate
             {
                 Id = SealedPassId,
@@ -688,7 +871,9 @@ public sealed class ItemChargeAndExpiryTests
             return item;
         }
 
-        public ItemTemplate CreateTemplate(int lowId, int highId, int quality) => new() { Id = lowId, Quality = quality };
+        internal int DynelType;
+
+        public ItemTemplate CreateTemplate(int lowId, int highId, int quality) => new() { Id = lowId, Quality = quality, DynelType = DynelType };
 
         public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item) => throw new NotSupportedException();
     }

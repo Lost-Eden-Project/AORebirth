@@ -146,6 +146,13 @@ namespace ZoneEngine_New.Core.Quests
         public string? SpawnQuest { get; set; }
 
         /// <summary>
+        /// The items.dat SolveQuest hash that completes this quest: a carried item whose OnUse SolveQuest names it completes
+        /// this step for a user who holds it. Null: the quest's own <see cref="Hash"/>, which is what most items name. Dark
+        /// Ruins names others: the Energy Extraction Syringe's CUAZ completes 1IQ8, the Jamming Device's IVMU completes AMBL.
+        /// </summary>
+        public string? SolveQuest { get; set; }
+
+        /// <summary>
         /// The item whose <see cref="SpawnQuest"/> gives this step may give it again once it is completed (never while it
         /// is active). Live repeated the Sector 7 Alien Gene Bank's IVYZ ("This mission can be repeated") and the Empty
         /// Power Core Slot's C1QG, which the items' own ToUse checks gate (team request #93). False: given once.

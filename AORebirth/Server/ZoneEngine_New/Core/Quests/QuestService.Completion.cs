@@ -364,6 +364,18 @@ public sealed partial class QuestService
         }
     }
 
+    /// <summary>
+    /// True when a Use on <paramref name="objective"/> picks it up as ClientGetItem does: the item of the player's own
+    /// Quests.json quest's dungeon copy (Find Item) or of a Return Item mission. A terminal-rolled Find Item completes on
+    /// the select alone (<see cref="TryEarnTargetedFindItem"/>): a Use there would also hand the item over.
+    /// </summary>
+    internal bool IsPickedUpOnUse(Player player, MissionObjectiveItem objective)
+    {
+        lock (player.PersistenceGate)
+            return GetLog(player).Quests.TryGetValue(objective.Binding.QuestId, out PlayerQuest? quest)
+                && (quest.Template.IsReturnItem || (quest.Template.IsFindItem && IsQuestsJsonCopy(quest)));
+    }
+
     /// <summary>Only the registered owner-bound world objective can call this collection path.</summary>
     internal bool TryCollectFindItem(Player player, MissionObjectiveItem objective)
     {
@@ -387,9 +399,12 @@ public sealed partial class QuestService
 
             Item item = _items.Create(objective.LowId, objective.HighId, objective.Quality,
                 ItemSource.Quest, 1, objective.Identity.Instance, objective.Identity);
-            if (!InventoryGrantPlan.TryCreate(player, [item], out var grant))
+            if (!InventoryGrantPlan.TryCreate(player, [item], out var grant, out GrantRefusal refusal))
             {
-                ClientFeedback.Send(player, "Make inventory space before picking up the mission item.");
+                if (refusal is GrantRefusal.UniqueHeld)
+                    ClientFeedback.SendFormatted(player, ClientFeedback.AlreadyHaveUniqueItem, item.Name);
+                else
+                    ClientFeedback.Send(player, "Make inventory space before picking up the mission item.");
                 return false;
             }
             bool returnItem = quest.Template.IsReturnItem;

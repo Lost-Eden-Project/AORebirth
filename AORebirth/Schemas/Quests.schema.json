@@ -160,6 +160,12 @@
           "null"
         ]
       },
+      "SolveQuest": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "Repeatable": {
         "type": "boolean"
       },

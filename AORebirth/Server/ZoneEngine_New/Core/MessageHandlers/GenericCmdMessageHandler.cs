@@ -400,6 +400,23 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return;
             }
 
+            // A quest dungeon's item is picked up on Use too (a right click), with every check of the pick-up itself; a
+            // terminal mission's Find Item still completes on the select only (team request 223).
+            if (dynel is MissionObjectiveItem objective
+                && playfield.GetService<Quests.QuestService>()?.IsPickedUpOnUse(player, objective) == true)
+            {
+                double distance = objective.GetEdgeDistanceTo(player);
+                bool collected = objective.TryPickup(player);
+                player.Logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Mission pickup on use actor={0} target={1} quest={2} edgeDistance={3} collected={4}",
+                    player.Identity, target, objective.Binding.QuestId, distance, collected));
+                if (collected)
+                    Acknowledge(session, message, target);
+                else
+                    Deny(session, message, player, "mission pickup on use refused for " + target);
+                return;
+            }
+
             if (dynel is not IUsableDynel usable)
             {
                 Deny(

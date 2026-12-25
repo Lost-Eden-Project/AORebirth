@@ -377,6 +377,48 @@ namespace ZoneEngine_New.Core.Quests
         }
 
         /// <summary>
+        /// An item's OnUse SolveQuest (<paramref name="solveQuestHash"/>, its first argument): the user's active quest it
+        /// names completes as its objective would complete it, with reward and next step. A quest is named by its
+        /// <see cref="QuestTemplate.SolveQuest"/>, else by its own hash. A mission with a bound objective is never solved
+        /// this way. The syringe lists its steps last to first, so a next step given by one row is not solved by a later one.
+        /// True when a quest was completed.
+        /// </summary>
+        public bool SolveQuest(Player player, string solveQuestHash)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            foreach (PlayerQuest quest in GetLog(player).Quests.Values)
+            {
+                if (!quest.IsActive || RequiresBoundObjective(quest) || !IsSolvedBy(quest, solveQuestHash))
+                    continue;
+
+                Complete(player, quest);
+                _logger.Info(string.Format(CultureInfo.InvariantCulture, "SolveQuest {0} char={1} quest={2} state={3}",
+                    solveQuestHash, player.Identity.Instance, quest.QuestId, quest.State));
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>The loaded content decides, so a held quest accepted before its SolveQuest was written is solved too.</summary>
+        bool IsSolvedBy(PlayerQuest quest, string solveQuestHash)
+        {
+            string hash = string.IsNullOrEmpty(quest.Template.TemplateHash) ? quest.Template.Hash : quest.Template.TemplateHash;
+            QuestTemplate template = _catalog.TryGet(hash, out QuestTemplate loaded) ? loaded : quest.Template;
+            return string.Equals(string.IsNullOrWhiteSpace(template.SolveQuest) ? hash : template.SolveQuest,
+                solveQuestHash, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// True when <paramref name="item"/>'s own OnUse SolveQuest completes <paramref name="quest"/>: that use, with its
+        /// ToUse checks, is then the only one that does. Dragging the item onto the NPC would skip them.
+        /// </summary>
+        bool IsSolvedByUsing(Item item, PlayerQuest quest)
+            => item.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells)
+                && spells.Exists(spell => spell.Is(FunctionType.SolveQuest)
+                    && spell.TryReadString(0, out string hash) && IsSolvedBy(quest, hash));
+
+        /// <summary>
         /// A dungeon quest given while the caller holds the player's persistence gate: a Knubot line applies its effects
         /// under it, and a completed quest gives its NextStep under it. Accepting a dungeon quest hard-flushes the
         /// player's write-behind lane before it takes that gate (lane first, then gate), so the give is queued on the
@@ -668,7 +710,8 @@ namespace ZoneEngine_New.Core.Quests
         /// <summary>
         /// <paramref name="player"/> used <paramref name="item"/> on <paramref name="npc"/> (GenericCmd UseItemOnCharacter):
         /// active UseItemOnCharacter quests on that NPC whose <see cref="QuestObjective.SpecItem"/> hash covers the item
-        /// complete when the player has line of sight to it. The item is kept. True when one completed.
+        /// complete when the player has line of sight to it. The item is kept. True when one completed. A quest the item's
+        /// own use solves (<see cref="SolveQuest"/>) is left to that use.
         /// </summary>
         public bool OnItemUsedOnNpc(Player player, Item item, NpcCharacter npc)
         {
@@ -686,7 +729,8 @@ namespace ZoneEngine_New.Core.Quests
                     && !RequiresBoundObjective(quest)
                     && Matches(npc, quest.Template.Objective.Npc)
                     && quest.Template.Objective.SpecItem is { Length: > 0 } specItem
-                    && HashHolds(gameData, specItem, item))
+                    && HashHolds(gameData, specItem, item)
+                    && !IsSolvedByUsing(item, quest))
                     (found ??= new List<PlayerQuest>()).Add(quest);
             }
 

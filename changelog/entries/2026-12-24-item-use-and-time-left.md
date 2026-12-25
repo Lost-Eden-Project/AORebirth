@@ -1,0 +1,5 @@
+- Added: Temporary items such as the summoned weapons, grid armor and the Inner Sanctum Pass now show how much time they have left (needs the latest Lost Eden client).
+- Changed: Items with a number of uses, such as the Coils of Health and Energized Funeral Urns, now lose one with each use and are gone after the last.
+- Fixed: Using the Energy Extraction Syringe on a weakened Notum Saturated Rafter now advances the harvest mission, one step per rafter.
+- Fixed: The Jamming Device now works on the Dark Ruins turrets and completes each turret's mission.
+- Fixed: Right-clicking a mission item in a mission dungeon now picks it up when the mission asks you to bring it back.

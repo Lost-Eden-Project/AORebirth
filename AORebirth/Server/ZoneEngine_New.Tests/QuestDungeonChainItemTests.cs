@@ -175,6 +175,46 @@ public sealed class QuestDungeonChainItemTests
         Assert.AreEqual(1, rig.Player.Inventory.Inventory.Content.Count(pair => pair.Value.LowId == CardLowId));
     }
 
+    /// <summary>
+    /// Team request 223: a right click on the card (GenericCmd Use) was refused, and only a double-click took it. It picks
+    /// the card up as the pick-up does, once however often it is sent.
+    /// </summary>
+    [TestMethod]
+    public void UsingTheItemPicksItUpOnce()
+    {
+        using var rig = new Rig(questsJsonCopy: true);
+        rig.OnTick(() =>
+        {
+            rig.SendUse();
+            rig.SendUse();
+            rig.SendPickUp();
+        });
+        rig.Settle();
+        rig.OnTick(rig.SendUse);
+        rig.Settle();
+
+        Assert.IsFalse(rig.Log.Problems.Contains("ERROR", StringComparison.Ordinal), rig.Log.Problems);
+        Assert.IsFalse(rig.Player.IsPersistenceQuarantined);
+        Assert.AreEqual(1, rig.Earns);
+        Assert.AreEqual(1, rig.EarnGrants);
+        Assert.AreEqual(1, rig.Player.Inventory.Inventory.Content.Count(pair => pair.Value.LowId == CardLowId));
+        Assert.IsFalse(rig.IsInWorld);
+        Assert.IsTrue(rig.Quest.IsRewardPending, "the step is done");
+    }
+
+    /// <summary>A terminal-rolled Find Item is not handed over by a Use: it still completes on the select alone.</summary>
+    [TestMethod]
+    public void UsingATerminalMissionsItemGivesNothing()
+    {
+        using var rig = new Rig(questsJsonCopy: false);
+        rig.OnTick(rig.SendUse);
+        rig.Settle();
+
+        Assert.AreEqual(0, rig.Earns);
+        Assert.IsFalse(rig.HoldsCard);
+        Assert.IsTrue(rig.IsInWorld);
+    }
+
     /// <summary>A terminal-rolled Find Item mission still completes on selecting its item, nothing picked up.</summary>
     [TestMethod]
     public void ATerminalFindItemMissionStillCompletesOnTheSelect()
@@ -390,6 +430,13 @@ public sealed class QuestDungeonChainItemTests
         internal void SendPickUp()
             => new ClientGetItemMessageHandler(Blank<InventoryActionService>())
                 .Handle(new PickUpMessage { Identity = Player.Identity, Target = _card.Identity }, _session);
+
+        /// <summary>The client's Use on the card (a right click), through the real handler.</summary>
+        internal void SendUse()
+            => new GenericCmdMessageHandler(Fake<IInventoryRepository>(), _items).Handle(new GenericCmdMessage
+            {
+                Identity = Player.Identity, Action = GenericCmdAction.Use, Count = 1, User = Player.Identity, Target = _card.Identity
+            }, _session);
 
         /// <summary>The player's reward tick once the objective is earned, then the reward's own transaction.</summary>
         internal void DeliverReward()

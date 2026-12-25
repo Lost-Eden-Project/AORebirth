@@ -1501,6 +1501,11 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 Item item = slotEntry.Value;
                 short flags = SlotFlags(pageType, slotEntry.Key, item);
+                // A temporary item's slot is bound to the object announced just before (TemporaryItems), whose time the
+                // client reads by the slot's identity. Retail's bound slots never carry 0x01, which the client tests first.
+                if (TemporaryItems.IsAnnouncedAt(slotEntry.Key, item)
+                    || (item.ExpiresAtUtc != null && (flags & AnnouncedInstanceFlag) != 0))
+                    flags = TemporaryItems.BoundSlotFlags(flags);
 
                 yield return new InventorySlot
                 {

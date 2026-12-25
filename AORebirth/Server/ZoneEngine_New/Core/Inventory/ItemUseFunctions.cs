@@ -181,6 +181,15 @@ namespace ZoneEngine_New.Core.Inventory
                     return (source as Player ?? target as Player) is Player questUser
                         && spell.TryReadString(0, out string spawnQuest) && !string.IsNullOrWhiteSpace(spawnQuest)
                         && questUser.Playfield?.GetService<Quests.QuestService>()?.TryGiveSpawnQuest(questUser, spawnQuest) == true;
+                // [quest hash]: the user's active quest that hash completes, as its objective would (Energy Extraction Syringe
+                // 281350, Jamming Device 281354). Only a carried item's own rows. A use never fails for want of the quest.
+                case FunctionType.SolveQuest:
+                    if ((source as Player ?? target as Player) is not Player solver || criteria?.Subject?.Definition.Id != templateId
+                        || !spell.TryReadString(0, out string solveQuest) || string.IsNullOrWhiteSpace(solveQuest)
+                        || solver.Playfield?.GetService<Quests.QuestService>() is not { } solving)
+                        return false;
+                    solving.SolveQuest(solver, solveQuest);
+                    return true;
                 case FunctionType.NpcSocialAnim:
                     return NpcSocialAnim(target, spell);
                 case FunctionType.NpcSayRobotSpeech:
@@ -1019,11 +1028,15 @@ namespace ZoneEngine_New.Core.Inventory
             if (ReferenceEquals(page, player.Inventory.Overflow))
             {
                 // A full inventory: it waits in overflow, which keeps only its newest items.
-                OverflowGrants.Send(player, item);
+                // The window sent by Trim brings a temporary item's own update with it.
+                if (!TemporaryItems.IsAnnounced(item))
+                    OverflowGrants.Send(player, item);
                 OverflowGrants.Trim(player);
                 return true;
             }
 
+            if (TemporaryItems.TrySendGranted(player, item))
+                return true;
             player.Session!.Send(
                 new AddTemplateMessage
                 {

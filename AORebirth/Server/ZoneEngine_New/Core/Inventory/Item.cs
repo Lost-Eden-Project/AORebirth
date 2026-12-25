@@ -195,12 +195,14 @@ namespace ZoneEngine_New.Core.Inventory
             => ((CanFlags)(uint)GetStat(CharacterStat.Can) & flags) == flags;
 
         /// <summary>
-        /// True when each use spends one charge: the Consume flag, or an item that keeps its uses as energy and is
-        /// destroyed once that runs out (flags HasEnergy and UseEmptyDestruct, e.g. Battle Prepared Treatment Kit 204270
-        /// and Nano Recharge Kit 204267, Can 521 without Consume, MaxEnergy 50, which mints as StackCount 50).
+        /// True when each use spends one charge: the Consume flag, or an item that keeps its uses as energy, minted as its
+        /// StackCount (MaxEnergy 1 or more): Battle Prepared Treatment Kit 204270 (50), Weak Coil of Health 218351 (100),
+        /// Energized Funeral Urn 204709 (10). The client counts the slot down itself on that rule and reads no item flag
+        /// (Gamecode 10049fa1, team request #222), so the flags do not matter. A weapon's MaxEnergy is its clip, not uses.
         /// </summary>
         public bool SpendsChargeOnUse
             => Can(CanFlags.Consume)
+                || (GetStat(CharacterStat.MaxEnergy) >= 1 && !IsWieldableCombatWeapon())
                 || ((ItemFlags)Flags & (ItemFlags.HasEnergy | ItemFlags.UseEmptyDestruct))
                     == (ItemFlags.HasEnergy | ItemFlags.UseEmptyDestruct);
 

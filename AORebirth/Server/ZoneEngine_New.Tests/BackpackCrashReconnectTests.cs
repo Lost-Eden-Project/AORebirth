@@ -75,6 +75,32 @@ public sealed class BackpackCrashReconnectTests
     }
 
     /// <summary>
+    /// Team request 221: every world entry tells the client how long a temporary item has left, after the character's own
+    /// SimpleCharFullUpdate (the item needs its owner) and before the FullCharacter whose slot names it.
+    /// </summary>
+    [TestMethod]
+    public void A_temporary_item_is_announced_between_the_character_and_its_inventory_on_every_entry()
+    {
+        using var w = new Rig();
+        Player player = w.Player(3);
+        Playfield rubiKa = w.Playfield(RubiKa);
+        Item pass = w.CarryPass(player, TimeSpan.FromSeconds(60));
+
+        w.Enter(player, rubiKa);
+        AssertAnnounced(w.Sent(player));
+        AssertAnnounced(w.Crash(player, rubiKa).Sent);
+
+        void AssertAnnounced(List<MessageBody> sent)
+        {
+            SimpleItemFullUpdateMessage update = sent.OfType<SimpleItemFullUpdateMessage>().Single(message => message.Identity == pass.Identity);
+            int at = sent.IndexOf(update);
+            Assert.IsTrue(sent.FindIndex(message => message is SimpleCharFullUpdateMessage) is var self and >= 0 && self < at);
+            Assert.IsTrue(at < sent.FindIndex(message => message is FullCharacterMessage), "before FullCharacter");
+            Assert.IsTrue(update.Stats.Single(stat => (int)stat.Value1 == 8).Value2 is > 4000 and <= 6000);
+        }
+    }
+
+    /// <summary>
     /// Reconnecting with only a pet in the fight brought the zone-in protection back, and the pet shares it: it fought
     /// on and could not be hurt, for as long as its owner kept reconnecting.
     /// </summary>
@@ -218,6 +244,16 @@ public sealed class BackpackCrashReconnectTests
             if (!bag.IsBackpackUse)
                 Assert.Inconclusive("Item " + BagLowId + " in the runtime items.dat is not a usable backpack.");
             return new Identity { Type = IdentityType.Inventory, Instance = slot };
+        }
+
+        /// <summary>An Inner Sanctum Pass (207108) in the player's inventory that lasts <paramref name="left"/> more.</summary>
+        internal Item CarryPass(Player player, TimeSpan left)
+        {
+            Item pass = _items.CreateWithNewInstance(207108, 207108, 1, ItemSource.Loot);
+            pass.IsPersisted = true;
+            pass.ExpiresAtUtc = DateTime.UtcNow + left;
+            Assert.IsTrue(player.Inventory.Inventory.Add(player.Inventory.Inventory.FindFreeSlot(), pass));
+            return pass;
         }
 
         internal List<MessageBody> Sent(Player player) => ((Session)player.Session!).Sent;

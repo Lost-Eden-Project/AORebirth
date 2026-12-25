@@ -2,8 +2,11 @@ namespace ZoneEngine_New.Core.Inventory
 {
     using System;
     using System.Collections.Generic;
+    using AORebirth.Enums;
     using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
     using LostEden.Protocol.Messages.N3Messages;
+    using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
 
     /// <summary>
@@ -90,6 +93,130 @@ namespace ZoneEngine_New.Core.Inventory
                 yield return inventory.Bank;
             foreach (Container bag in inventory.BagsLoadedWithTemporaryItems)
                 yield return bag;
+        }
+
+        /// <summary>Inventory id byte of an item update for the character's own slots (inventory and wear pages).</summary>
+        const byte OwnSlots = 0x01;
+
+        /// <summary>Inventory id byte of an item update for the overflow window.</summary>
+        const byte OverflowSlots = 0x71;
+
+        /// <summary>Slot byte: the client puts the item in the first free slot itself, with no other message (Gamecode 10047b5c).</summary>
+        const byte NextFreeSlot = 0x6F;
+
+        /// <summary>Stat 8 of an item update: the time left, in hundredths of a second, at least 1.</summary>
+        internal static int TimeLeftHundredths(DateTime expiresAtUtc, DateTime nowUtc)
+            => (int)Math.Clamp(Math.Ceiling((expiresAtUtc - nowUtc).TotalMilliseconds / 10), 1, int.MaxValue);
+
+        /// <summary>
+        /// True for an item the client is told about under its own identity, with its time left: a temporary one whose
+        /// identity a SimpleItemFullUpdate (the receptacle is C73D, summoned armor C74E) or, for a weapon instance (C74A),
+        /// a WeaponItemFullUpdate can carry. A bag has its own update.
+        /// </summary>
+        internal static bool IsAnnounced(Item item)
+            => item.ExpiresAtUtc != null && item.Identity.Instance > 0
+                && item.Identity.Type is not (IdentityType.None or IdentityType.Container)
+                && (item.Identity.Type != IdentityType.WeaponInstance || item.IsWieldableCombatWeapon());
+
+        /// <summary>
+        /// Whether world entry announces the item worn or carried at <paramref name="placement"/> here. A weapon in a hand
+        /// slot, worn or social, is not: the client wields what it is sent there, and the hand weapons have their own
+        /// message (<see cref="Character.BuildWeaponInstanceMessages"/>).
+        /// </summary>
+        internal static bool IsAnnouncedAt(int placement, Item item)
+            => IsAnnounced(item) && (item.Identity.Type != IdentityType.WeaponInstance
+                || placement is not ((int)WeaponSlots.Righthand or (int)WeaponSlots.LeftHand or 0x3D or 0x3F));
+
+        /// <summary>Slot flags of a slot bound to an object announced on its own: 0x02 without 0x01, as retail sends every one.</summary>
+        internal static short BoundSlotFlags(short flags) => (short)((flags | 0x0002) & ~0x0001);
+
+        /// <summary>
+        /// World entry, after the character's SimpleCharFullUpdate and before FullCharacter: every temporary item in the
+        /// inventory and on the wear pages at its own slot with the time it has left, under the identity FullCharacter's
+        /// slot names (retail, Data Receptacle 160978, capture 2026-11-22: 01 57, stat 8 = 1600 then 200). The overflow
+        /// window announces its own (<see cref="AnnounceOverflow"/>). A banked one, left from before the bank refused
+        /// them, is not announced: the client's item update has no bank id and would put it in the inventory.
+        /// </summary>
+        public static void SendBeforeFullCharacter(Player player)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            PlayerInventory inventory = player.Inventory;
+            // The client builds its world anew: it holds none of the items announced before.
+            player.AnnouncedTemporaryItems.Clear();
+            if (!inventory.IsHydrated || player.Session == null)
+                return;
+            foreach (Container page in new[] { inventory.Inventory, inventory.Equipment, inventory.Armor, inventory.Implant, inventory.Social })
+                foreach (KeyValuePair<int, Item> entry in page.Content)
+                    if (IsAnnouncedAt(entry.Key, entry.Value))
+                        Announce(player, entry.Value, OwnSlots, (byte)entry.Key);
+        }
+
+        /// <summary>
+        /// The temporary items in overflow, just before its window is sent: the window's slots name them by identity. Each
+        /// is announced once per world entry, however often the window is sent, and the window replaces the client's whole
+        /// overflow list, so none shows twice. An explicit slot is never sent here: the client would write it into the main inventory.
+        /// </summary>
+        internal static void AnnounceOverflow(Player player)
+        {
+            foreach (Item item in player.Inventory.Overflow.Content.Values)
+                if (IsAnnounced(item))
+                    Announce(player, item, OverflowSlots, NextFreeSlot);
+        }
+
+        /// <summary>
+        /// Tells the client <paramref name="item"/>, just placed in the first free inventory slot, is there and how long
+        /// it lasts, in place of AddTemplate. False when it cannot be told this way (not temporary, or a stack: the client
+        /// counts an item added this way as one): send AddTemplate then.
+        /// </summary>
+        public static bool TrySendGranted(Player player, Item item)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            ArgumentNullException.ThrowIfNull(item);
+            if (!IsAnnounced(item) || item.StackCount != 1)
+                return false;
+            Announce(player, item, OwnSlots, NextFreeSlot);
+            return true;
+        }
+
+        /// <summary>
+        /// Sends the item's update unless this client already holds it: a second weapon object under one identity
+        /// mid-session has crashed the client (<see cref="Player.OnEquipmentChanged"/>).
+        /// </summary>
+        static void Announce(Player player, Item item, byte inventoryId, byte slot)
+        {
+            if (player.Session != null && player.AnnouncedTemporaryItems.Add(item.Identity))
+                player.Session.Send(BuildUpdate(player, item, inventoryId, slot));
+        }
+
+        /// <summary>The item's full update as retail sends a held temporary item: stats 0, 23, 701, 702, 703, 412 and 8.</summary>
+        static MessageBody BuildUpdate(Player player, Item item, byte inventoryId, byte slot)
+        {
+            if (item.Identity.Type == IdentityType.WeaponInstance)
+                return player.BuildCarriedWeaponItemFullUpdate(item, inventoryId, slot);
+
+            static GameTuple<Stat, int> Stat(CharacterStat id, int value) => new((Stat)id, value);
+            return new SimpleItemFullUpdateMessage
+            {
+                Identity = item.Identity,
+                Unknown = 0,
+                Unknown1 = 0x0B,
+                OwnerType = (int)player.Identity.Type,
+                OwnerInstance = player.Identity.Instance,
+                PlayfieldId = player.Playfield?.ClientPlayfieldId ?? 0,
+                StateMachine = new Identity { Type = (IdentityType)0xF424F, Instance = 0 },
+                Unknown2 = (short)((inventoryId << 8) | slot),
+                Stats =
+                [
+                    Stat(CharacterStat.Flags, item.GetStat(CharacterStat.Flags)),
+                    Stat(CharacterStat.StaticInstance, item.LowId),
+                    Stat(CharacterStat.ACGItemLevel, item.Quality),
+                    Stat(CharacterStat.ACGItemTemplateID, item.LowId),
+                    Stat(CharacterStat.ACGItemTemplateID2, item.HighId),
+                    Stat(CharacterStat.MultipleCount, item.StackCount),
+                    Stat(CharacterStat.TimeExist, TimeLeftHundredths(item.ExpiresAtUtc!.Value, DateTime.UtcNow))
+                ],
+                Name = string.Empty
+            };
         }
 
         /// <summary>Removes every temporary item of <paramref name="player"/> whose time is up. Returns how many went.</summary>

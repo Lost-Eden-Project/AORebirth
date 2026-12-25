@@ -1095,6 +1095,7 @@ namespace ZoneEngine_New.Core.Playfield
             SendSpawnMovement(session, player);
             foreach (WeaponItemFullUpdateMessage wifu in player.BuildWeaponInstanceMessages())
                 session.Send(wifu);
+            ZoneEngine_New.Core.Inventory.TemporaryItems.SendBeforeFullCharacter(player);
             foreach (MessageBody stance in player.BuildCombatStanceMessages())
                 session.Send(stance);
             // The client establishes vending dynels at the pre-FullCharacter world-entry
@@ -1212,6 +1213,7 @@ namespace ZoneEngine_New.Core.Playfield
             SendSpawnMovement(session, player);
             foreach (WeaponItemFullUpdateMessage wifu in player.BuildWeaponInstanceMessages())
                 session.Send(wifu);
+            ZoneEngine_New.Core.Inventory.TemporaryItems.SendBeforeFullCharacter(player);
             foreach (MessageBody stance in player.BuildCombatStanceMessages())
                 session.Send(stance);
             // Reconnect must use the same pre-FullCharacter vending boundary as initial entry.
@@ -1596,6 +1598,7 @@ namespace ZoneEngine_New.Core.Playfield
             SendSpawnMovement(session, player);
             foreach (WeaponItemFullUpdateMessage wifu in player.BuildWeaponInstanceMessages())
                 session.Send(wifu);
+            ZoneEngine_New.Core.Inventory.TemporaryItems.SendBeforeFullCharacter(player);
             foreach (MessageBody stance in player.BuildCombatStanceMessages())
                 session.Send(stance);
             session.Send(player.BuildFullCharacterMessage());

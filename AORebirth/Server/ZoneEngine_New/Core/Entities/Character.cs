@@ -5580,6 +5580,10 @@ namespace ZoneEngine_New.Core.Entities
             if (damageType > 0)
                 stats.Add(StatTuple(CharacterStat.DamageType, damageType));
 
+            // A temporary weapon's time left: the client counts it down in the item's info (team request 221).
+            if (item.ExpiresAtUtc is DateTime expires)
+                stats.Add(StatTuple(CharacterStat.TimeExist, TemporaryItems.TimeLeftHundredths(expires, DateTime.UtcNow)));
+
             return new WeaponItemFullUpdateMessage
             {
                 Identity = new Identity

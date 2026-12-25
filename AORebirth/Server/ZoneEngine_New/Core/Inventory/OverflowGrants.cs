@@ -70,6 +70,10 @@ namespace ZoneEngine_New.Core.Inventory
             InventoryUpdateMessage window = overflow.BuildInventoryUpdateMessage(player.Identity, player.Identity, WindowPlacement);
             int highest = overflow.Content.Count == 0 ? -1 : overflow.Content.Keys.Max();
             window.Unknown1 = Math.Max(WindowSlots, highest + 1);
+            foreach (InventorySlot slot in window.Items)
+                if (TemporaryItems.IsAnnounced(overflow.Content[slot.Placement]))
+                    slot.Flags = TemporaryItems.BoundSlotFlags(slot.Flags);
+            TemporaryItems.AnnounceOverflow(player);
             player.Session.Send(window);
         }
 

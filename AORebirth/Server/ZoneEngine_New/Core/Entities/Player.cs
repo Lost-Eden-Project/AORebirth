@@ -3528,6 +3528,18 @@ namespace ZoneEngine_New.Core.Entities
             return true;
         }
 
+        /// <summary>Temporary items this client was sent since it entered the world (<see cref="TemporaryItems"/>). Playfield tick only.</summary>
+        internal HashSet<Identity> AnnouncedTemporaryItems { get; } = [];
+
+        /// <summary>A carried combat weapon announced under its own identity, in the slot and inventory the two bytes name.</summary>
+        internal WeaponItemFullUpdateMessage BuildCarriedWeaponItemFullUpdate(Item item, byte inventoryId, byte slot)
+        {
+            WeaponItemFullUpdateMessage message = TryBuildWeaponItemFullUpdate(item, slot, carriedIdentity: item.Identity)
+                ?? throw new InvalidOperationException("Not a wieldable combat weapon: " + item.LowId);
+            message.InventoryId = inventoryId;
+            return message;
+        }
+
         /// <summary>
         /// WeaponItemFullUpdate for a weapon going into a social hand, sent at equip time under a fresh weapon-instance id.
         /// The client mounts a social weapon only on a weapon object it holds; the item's own identity cannot be reused

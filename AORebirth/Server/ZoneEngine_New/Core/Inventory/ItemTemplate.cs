@@ -909,6 +909,10 @@ namespace ZoneEngine_New.Core.Inventory
         /// <c>IsSameAs, Not</c> pair ("not on yourself": Deprive Skills, Red Tape). No target is never the user.</item>
         /// <item>MustBeCastersPet: <paramref name="target"/> is a pet the user owns (Health and Nano Recharger 291082's
         /// alternative to a sitting non-NPC target; pet Trimmers).</item>
+        /// <item>IsNpc with Value 3 (<see cref="ItemTarget.Target"/>): the value names whose kind is read (Gamecode.dll
+        /// 100065d8 case 0x2c -> 10001fba: 3 is a player's selected target). The Jamming Device 281354, the Spirit Energy
+        /// Bottle 281352 and the Energy Focus Disruptor 282147 are used only on an NPC; read on the user, no use ever
+        /// passed. Any other value keeps <paramref name="resolve"/>.</item>
         /// </list>
         /// </summary>
         public static Func<ItemRequirement, bool?> WithActionTarget(Func<ItemRequirement, bool?>? resolve, object user,
@@ -919,6 +923,7 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 Operator.IsSameAs => ReferenceEquals(user, target),
                 Operator.MustBeCastersPet => target is NpcCharacter { Pet: { } pet } && ReferenceEquals(pet.Owner, user),
+                Operator.IsNpc when requirement.Value == (int)ItemTarget.Target => target is NpcCharacter,
                 _ => resolve?.Invoke(requirement)
             };
         }
