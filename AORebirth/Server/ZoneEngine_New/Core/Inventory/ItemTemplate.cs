@@ -729,6 +729,15 @@ namespace ZoneEngine_New.Core.Inventory
                 ? target
                 : ItemUseFunctions.ResolveApplyOn(target, source, spell);
 
+        /// <summary>
+        /// The character <paramref name="spell"/> would act on if this template ran on <paramref name="target"/> from
+        /// <paramref name="source"/> now, or null when its requirements would stop it. A random roll reads as 0.
+        /// </summary>
+        internal Character? RecipientOf(ItemSpell spell, Character target, Character source)
+            => SpellRequirementsMet(target, source, spell, new SpellCriteria { NextRoll = static () => 0 })
+                ? ResolveApplyOn(target, source, spell)
+                : null;
+
         /// <summary>Executes one retained static action after its owner-specific scheduling and requirement gate.</summary>
         internal bool ExecuteStaticSpell(ItemSpell row, Character character, SpellCriteria criteria,
             bool requirementsAlreadyChecked = false)

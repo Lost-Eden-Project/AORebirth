@@ -1,0 +1,1 @@
+- Fixed: A nano that gives its target a unique item (such as "A Shirt for You") can now be cast by someone who already has that item. If the target already has it, the cast is refused before any nano is spent and you are told so.

@@ -229,6 +229,9 @@ namespace ZoneEngine_New.Core.Helpers
         /// <summary>"You already have this unique item: %s" (category 110, FormatFeedback with the item name; retail 2026-10-25).</summary>
         public const int AlreadyHaveUniqueItem = 128711717;
 
+        /// <summary>"Target already contains this unique item." (category 110): a nano that would give the target a unique they hold.</summary>
+        public const int TargetHasUniqueItem = 56094733;
+
         /// <summary>"Your trade partner already has this unique item: %s" (category 110, FormatFeedback with the item name).</summary>
         public const int TradePartnerHasUniqueItem = 205739797;
 

@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Core.Inventory
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics.CodeAnalysis;
 
     using AORebirth.Enums;
 
@@ -29,8 +30,49 @@ namespace ZoneEngine_New.Core.Inventory
         {
             ArgumentNullException.ThrowIfNull(template);
             ArgumentNullException.ThrowIfNull(player);
+            // Only the branches this player would actually run: the Izgimmer cyberdecks (253195-253214) carry one
+            // SpawnItem per breed/gender, and the branch for the deck's own breed/gender spawns the deck itself.
+            return TryFindHeldUniqueOnly(
+                template,
+                spell => ItemTemplate.MeetsRequirements(spell.Requirements, stat => player.Stats.Get(stat), player.ResolveRequirement)
+                    ? player
+                    : null,
+                gameData, catalog, out _, out itemName);
+        }
+
+        /// <summary>
+        /// The same for a nano <paramref name="caster"/> is about to cast on <paramref name="target"/>: each SpawnItem is
+        /// checked against the player it gives its item to. That is the caster for most (Engineer pet nanos) and the target
+        /// for some (A Shirt for You, 288603; Hack Grid Data Stream, 160981). <paramref name="holder"/> is who holds it.
+        /// </summary>
+        public static bool TryFindHeldUniqueOnly(
+            ItemTemplate nano,
+            Player caster,
+            Character target,
+            IGameData gameData,
+            IItemTemplateCatalog catalog,
+            [NotNullWhen(true)] out Player? holder,
+            out string itemName)
+        {
+            ArgumentNullException.ThrowIfNull(nano);
+            ArgumentNullException.ThrowIfNull(caster);
+            ArgumentNullException.ThrowIfNull(target);
+            return TryFindHeldUniqueOnly(nano, spell => nano.RecipientOf(spell, target, caster) as Player,
+                gameData, catalog, out holder, out itemName);
+        }
+
+        /// <param name="receiverOf">Who a SpawnItem gives its item to; null when it would not run or goes to no player.</param>
+        static bool TryFindHeldUniqueOnly(
+            ItemTemplate template,
+            Func<ItemSpell, Player?> receiverOf,
+            IGameData gameData,
+            IItemTemplateCatalog catalog,
+            [NotNullWhen(true)] out Player? holder,
+            out string itemName)
+        {
             ArgumentNullException.ThrowIfNull(gameData);
             ArgumentNullException.ThrowIfNull(catalog);
+            holder = null;
             itemName = string.Empty;
             if (!template.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells))
                 return false;
@@ -40,9 +82,7 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 if (!spell.Is(FunctionType.SpawnItem) || !spell.TryReadString(0, out string hash) || string.IsNullOrWhiteSpace(hash))
                     continue;
-                // Only the branches this player would actually run: the Izgimmer cyberdecks (253195-253214) carry one
-                // SpawnItem per breed/gender, and the branch for the deck's own breed/gender spawns the deck itself.
-                if (!ItemTemplate.MeetsRequirements(spell.Requirements, stat => player.Stats.Get(stat), player.ResolveRequirement))
+                if (receiverOf(spell) is not { } player)
                     continue;
 
                 leaves.Clear();
@@ -73,6 +113,7 @@ namespace ZoneEngine_New.Core.Inventory
 
                 if (allHeldUnique && held != null)
                 {
+                    holder = player;
                     itemName = held;
                     return true;
                 }

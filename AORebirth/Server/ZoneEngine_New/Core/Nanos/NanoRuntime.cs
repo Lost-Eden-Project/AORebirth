@@ -310,21 +310,22 @@ namespace ZoneEngine_New.Core.Nanos
             if (refusal == NanoCastRefusal.None && (IsNoCombat(caster) || IsNoCombat(recipient)))
                 refusal = NanoCastRefusal.InvalidTarget;
 
-            // A nano whose SpawnItem can only make a Unique the caster already holds is refused before anything is spent.
-            string? heldUnique = null;
-            if (refusal == NanoCastRefusal.None && caster is Player uniqueHolder && caster.Playfield is { } castPlayfield
-                && Inventory.UniqueSpawnCheck.TryFindHeldUniqueOnly(spell, uniqueHolder,
+            // A nano whose SpawnItem can only make a Unique its receiver (caster or target) already holds is refused before
+            // anything is spent.
+            Player? uniqueHolder = null;
+            string heldUnique = string.Empty;
+            if (refusal == NanoCastRefusal.None && caster is Player uniqueCaster && caster.Playfield is { } castPlayfield
+                && Inventory.UniqueSpawnCheck.TryFindHeldUniqueOnly(spell, uniqueCaster, recipient!,
                     castPlayfield.GetRequiredService<GameData.IGameData>(),
-                    castPlayfield.GetRequiredService<Inventory.IItemTemplateCatalog>(), out string uniqueName))
-            {
+                    castPlayfield.GetRequiredService<Inventory.IItemTemplateCatalog>(), out uniqueHolder, out heldUnique))
                 refusal = NanoCastRefusal.UniqueItemHeld;
-                heldUnique = uniqueName;
-            }
 
             if (refusal != NanoCastRefusal.None)
             {
                 LogCastRefused(caster, nanoId, target, refusal, phase: "start", attempt: attempt, spell: spell);
-                if (heldUnique != null)
+                if (uniqueHolder != null && !ReferenceEquals(uniqueHolder, caster))
+                    ClientFeedback.Send(caster, ClientFeedback.TargetHasUniqueItem);
+                else if (uniqueHolder != null)
                     ClientFeedback.SendFormatted(caster, ClientFeedback.AlreadyHaveUniqueItem, heldUnique);
                 else
                     Refuse(caster, refusal);
