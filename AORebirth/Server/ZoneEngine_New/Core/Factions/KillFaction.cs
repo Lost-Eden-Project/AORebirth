@@ -54,9 +54,10 @@ namespace ZoneEngine_New.Core.Factions
         /// <summary>
         /// Points one kill adds to <paramref name="standing"/> toward <paramref name="mobValue"/>: the distance divided by
         /// <see cref="GameplayFactions.GainDistanceDivisor"/> (rounded down), but no more than
-        /// <see cref="GameplayFactions.GainStandingPercent"/> of the standing or <see cref="GameplayFactions.MinGain"/>,
-        /// whichever is more; never past <see cref="GameplayFactions.MaxStanding"/>. Repeated kills stop at
+        /// <see cref="GameplayFactions.GainStandingPercent"/> of the standing's size or <see cref="GameplayFactions.MinGain"/>,
+        /// whichever is more, so a deep dislike is worked off as fast as a standing that high is built; never past <see cref="GameplayFactions.MaxStanding"/>. Repeated kills stop at
         /// value - (divisor - 1), where the distance divides to 0.
+        /// NOTE: no retail kill from below 0 is recorded (lowest is 5); reading the size there mirrors <see cref="Loss"/>.
         /// </summary>
         public static int Gain(GameplayFactions rules, int mobValue, int standing)
         {
@@ -65,7 +66,7 @@ namespace ZoneEngine_New.Core.Factions
                 return 0;
 
             long byDistance = distance / rules.GainDistanceDivisor;
-            long byStanding = Math.Max(rules.MinGain, (long)Math.Floor(Math.Max(0, standing) * rules.GainStandingPercent / 100));
+            long byStanding = Math.Max(rules.MinGain, (long)Math.Floor(Math.Abs((long)standing) * rules.GainStandingPercent / 100));
             long gain = Math.Min(byDistance, byStanding);
             gain = Math.Min(gain, (long)rules.MaxStanding - standing);
             return gain <= 0 ? 0 : (int)gain;

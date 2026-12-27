@@ -1,0 +1,1 @@
+- Fixed: Kills raise a negative Shadowlands standing by more the lower it is, instead of 5 points every time.

@@ -520,10 +520,10 @@ namespace ZoneEngine_New.Core.Configuration
         /// </summary>
         public int GainDistanceDivisor { get; init; } = 10;
 
-        /// <summary>A gain is also at most this percent of the standing (rounded down), or <see cref="MinGain"/> when that is more.</summary>
+        /// <summary>A gain is also at most this percent of the standing's size (rounded down), or <see cref="MinGain"/> when that is more.</summary>
         public double GainStandingPercent { get; init; } = 15;
 
-        /// <summary>The smallest gain a kill short of the stop gives (retail 5), from any standing at or below 0 up.</summary>
+        /// <summary>What a gain may always reach however small the standing (retail 5), unless the distance to the monster's value allows less.</summary>
         public int MinGain { get; init; } = 5;
 
         /// <summary>A loss is this percent of the standing's size (rounded down), or <see cref="MinLoss"/> when that is more.</summary>

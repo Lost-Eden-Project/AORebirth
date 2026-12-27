@@ -75,6 +75,40 @@ namespace ZoneEngine_New.Tests
         }
 
         [TestMethod]
+        public void ADeepDislikeIsWorkedOffByKillsOfTheOtherSide()
+        {
+            using var world = new World();
+            // Bug 1275: every kill gave 5 points below 0, so -30,000 took 6,000 kills to work off.
+            NpcCharacter monster = world.Npc(1001, (Unredeemed, 44_550), (Redeemed, -44_550));
+            Player player = world.Player(16, standing: -30_000);
+
+            Kill(world, monster, player);
+            Assert.AreEqual(-25_500, player.Stats.GetOrZero(Unredeemed, StatDetail.Base), "a kill did not give 15% of the dislike");
+
+            int kills = 1;
+            int before = player.Stats.GetOrZero(Unredeemed, StatDetail.Base);
+            while (before < 0 && kills < 100)
+            {
+                Kill(world, monster, player);
+                kills++;
+                int after = player.Stats.GetOrZero(Unredeemed, StatDetail.Base);
+                Assert.IsTrue(after > before, $"kill {kills} raised nothing from {before}");
+                Assert.IsTrue(after < world.Factions.MinGain, $"kill {kills} jumped from {before} to {after}");
+                before = after;
+            }
+            Assert.IsTrue(before >= 0, $"still at {before} after {kills} kills");
+        }
+
+        [TestMethod]
+        public void AGainFromADislikeIsStillHeldToATenthOfTheDistance()
+        {
+            GameplayFactions rules = World.Shipped().Factions;
+            Assert.AreEqual((352 + 30_000) / 10, KillFaction.Gain(rules, 352, -30_000), "a weak monster gave more than a tenth of the distance");
+            Assert.AreEqual(5, KillFaction.Gain(rules, 44_550, -39), "a small dislike gave other than the smallest gain");
+            Assert.AreEqual(5, KillFaction.Gain(rules, 44_550, 0));
+        }
+
+        [TestMethod]
         public void RepeatedKillsOfHaiTempterusClimbAsRecordedAndStopNineShortOfItsValue()
         {
             using var world = new World();
