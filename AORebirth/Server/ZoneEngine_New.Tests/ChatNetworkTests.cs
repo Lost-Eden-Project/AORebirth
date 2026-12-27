@@ -37,6 +37,54 @@ public sealed class ChatNetworkTests
     }
 
     /// <summary>
+    /// Bug 1276: a tell to a name nobody has also sent an online status for the "no such player" id, and the client
+    /// listed it in the friends window as a grey entry without a name. Only the lookup result may be sent.
+    /// </summary>
+    [TestMethod]
+    public void LookingUpANameNobodyHasAddsNoFriendEntry()
+    {
+        using var world = new ChatWorld();
+        const string Nobody = "Nosuchnamefixture";
+
+        world.Sender.Feed(NameLookupFrame(Nobody));
+
+        CollectionAssert.AreEqual(
+            ChatEngine.Packets.NameLookupResult.Create(uint.MaxValue, Nobody), world.Sender.Sent.Single());
+        CollectionAssert.DoesNotContain(world.Sender.KnownClients, uint.MaxValue);
+    }
+
+    /// <summary>A real player's lookup still brings their id and online state, which the tell window shows.</summary>
+    [TestMethod]
+    public void LookingUpARealPlayerStillSendsTheirOnlineStatus()
+    {
+        var dao = AORebirth.Database.Dao.CharacterDao.Instance;
+        int id = Enumerable.Range(1, 500).FirstOrDefault(i => !string.IsNullOrWhiteSpace(dao.GetCharacterNameById(i)));
+        if (id == 0)
+        {
+            Assert.Inconclusive("needs a character in the database");
+        }
+
+        using var world = new ChatWorld();
+        string name = dao.GetCharacterNameById(id);
+        world.Sender.Feed(NameLookupFrame(name));
+
+        Assert.AreEqual(2, world.Sender.Sent.Count);
+        CollectionAssert.AreEqual(ChatEngine.Packets.NameLookupResult.Create((uint)id, name), world.Sender.Sent[0]);
+        Assert.AreEqual(40, BinaryPrimitives.ReadUInt16BigEndian(world.Sender.Sent[1].AsSpan(0, 2)));
+        Assert.AreEqual((uint)id, BinaryPrimitives.ReadUInt32BigEndian(world.Sender.Sent[1].AsSpan(4, 4)));
+        CollectionAssert.Contains(world.Sender.KnownClients, (uint)id);
+    }
+
+    static byte[] NameLookupFrame(string name)
+    {
+        byte[] text = Encoding.Latin1.GetBytes(name);
+        byte[] body = new byte[2 + text.Length];
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(0, 2), checked((ushort)text.Length));
+        text.CopyTo(body, 2);
+        return Frame(21, body);
+    }
+
+    /// <summary>
     /// LE-13: 0 is "no group", which every ungrouped client is in. A message naming group 0 reached every ungrouped
     /// client (bots included) past the moderation filters; it now reaches nobody. A real group still gets its lines.
     /// </summary>

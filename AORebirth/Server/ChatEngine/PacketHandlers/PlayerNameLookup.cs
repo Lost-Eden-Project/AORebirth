@@ -92,17 +92,21 @@ namespace ChatEngine.PacketHandlers
             byte[] namelookup = NameLookupResult.Create(playerId, playerName);
             client.Send(namelookup);
 
-            int online = 0;
-            if (playerId != uint.MaxValue)
+            // Nobody has that name: the lookup result says so. An online status would make the client list a friend
+            // with that id, a grey entry without a name.
+            if (playerId == uint.MaxValue)
             {
-                try
-                {
-                    online = CharacterDao.Instance.IsOnline((int)playerId);
-                }
-                catch
-                {
-                    online = 0;
-                }
+                return;
+            }
+
+            int online = 0;
+            try
+            {
+                online = CharacterDao.Instance.IsOnline((int)playerId);
+            }
+            catch
+            {
+                online = 0;
             }
 
             client.Send(
@@ -110,7 +114,7 @@ namespace ChatEngine.PacketHandlers
                     playerId,
                     (uint)online,
                     new byte[] { 0x00, 0x01, 0x00 }));
-            if (playerId != uint.MaxValue && !client.KnownClients.Contains(playerId))
+            if (!client.KnownClients.Contains(playerId))
             {
                 client.KnownClients.Add(playerId);
             }

@@ -1,0 +1,1 @@
+- Fixed: Sending a tell to a name that does not exist no longer adds a grey entry without a name to your friends list.
