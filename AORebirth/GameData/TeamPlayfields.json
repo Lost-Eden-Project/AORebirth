@@ -6,6 +6,7 @@
     "4365": { "Note": "Sector 13, through its door in 4368", "MaxCopies": 255, "Exit": { "Playfield": 4368, "X": 146.2, "Y": 0.5, "Z": 208.7 } },
     "4366": { "Note": "Sector 28, through its door in 4368", "MaxCopies": 255, "Exit": { "Playfield": 4368, "X": 230.4, "Y": 0.4, "Z": 238.8 } },
     "4367": { "Note": "Sector 35, through its door in 4368", "MaxCopies": 255, "Exit": { "Playfield": 4368, "X": 231.0, "Y": 0.7, "Z": 172.1 } },
+    "4900": { "Note": "The Gauntlet, Pandemonium Tower Gigantomachy, through the entrance portal Vizaresh leaves in 4328", "MaxCopies": 255, "Exit": { "Playfield": 4328, "X": 298.4, "Y": 33.4, "Z": 30.0 } },
     "6003": { "Note": "Dust Brigade 1, The Dig Site (Ground Chief Mikkelsen), through its door in 570", "MaxCopies": 255, "Exit": { "Playfield": 570, "X": 2122.492, "Y": 0.426, "Z": 2768.502 } },
     "6015": { "Note": "Xan 12-man, The Elder Hall, through its door in 6013", "MaxCopies": 255, "Exit": { "Playfield": 6013, "X": 418.3, "Y": 311.9, "Z": 323.5 } },
     "6017": { "Note": "Mitaar, Teachers' Chamber, through its door in 6013", "MaxCopies": 255, "Exit": { "Playfield": 6013, "X": 348.0, "Y": 310.9, "Z": 408.1 } },

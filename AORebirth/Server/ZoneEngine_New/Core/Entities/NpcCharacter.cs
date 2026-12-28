@@ -570,6 +570,12 @@ namespace ZoneEngine_New.Core.Entities
             }
         }
 
+        /// <summary>Health lost to each damage type (stats Percent&lt;Type&gt;Damage). Null until a hit with a type lands.</summary>
+        internal DamageByType? DamageTaken { get; private set; }
+
+        protected override void CountDamage(int damageType, int hpRemoved)
+            => (DamageTaken ??= new DamageByType()).Add(Stats, damageType, hpRemoved);
+
         public override bool IsEvading => Brain?.IsEvading == true;
 
         /// <summary>
@@ -582,6 +588,7 @@ namespace ZoneEngine_New.Core.Entities
                 Playfield?.GetService<Pets.PetService>()?.DismissAll(this, "owner reset");
 
             ClearKillRewards();
+            DamageTaken?.Clear(Stats);
             int maxHealth = Stats.GetOrZero(CharacterStat.MaxHealth);
             if (maxHealth > 0)
                 Stats.Set(CharacterStat.Health, maxHealth, StatDetail.Base, dirty: true);

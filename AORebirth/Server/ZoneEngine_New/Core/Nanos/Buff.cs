@@ -145,6 +145,21 @@ namespace ZoneEngine_New.Core.Nanos
             }
         }
 
+        /// <summary>
+        /// Repeating functions that ask for a damage percent that just rose (<see cref="Entities.DamageByType"/>). They
+        /// also run between their intervals, and keep their schedule: live's Urqhart had his melee shield up 0.7 s after
+        /// he lost 6% to melee, not at the next 20 s tick of Adopt Damage 251942 (LiveCapture 2026-12-26).
+        /// </summary>
+        internal void CollectDamageChecks(int raised, List<ItemSpell> due)
+        {
+            for (int i = 0; i < _periodic.Count; i++)
+            {
+                PeriodicEffect effect = _periodic[i];
+                if (effect.Remaining > 0 && !IsDelayedOnce(effect.Spell) && Entities.DamageByType.Reads(effect.Spell, raised))
+                    due.Add(effect.Spell);
+            }
+        }
+
         sealed class PeriodicEffect(ItemSpell spell, int remaining, DateTime nextUtc)
         {
             public ItemSpell Spell { get; } = spell;

@@ -1,0 +1,1 @@
+- Fixed: Urqhart the Absorber now raises a reflect shield against a damage type once he has lost 6% of his health to it, and turns on the closest player when he does.

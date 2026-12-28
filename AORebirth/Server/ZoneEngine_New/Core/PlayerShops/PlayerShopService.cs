@@ -1841,9 +1841,9 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// <summary>"3x Item Name (QL 100) to Buyer for 1,000 credits".</summary>
         string Describe(PlayerShopSaleRecord sale)
         {
-            string name = _templates.TryGet(sale.LowId, out ItemTemplate template) && !string.IsNullOrWhiteSpace(template.Name)
-                ? template.Name!
-                : "an item";
+            string name = ItemBuilder.NameAt(_templates, sale.LowId, sale.HighId, sale.Quality);
+            if (string.IsNullOrWhiteSpace(name))
+                name = "an item";
             string count = sale.StackCount > 1 ? sale.StackCount.ToString(CultureInfo.InvariantCulture) + "x " : string.Empty;
             string buyer = sale.BuyerName.Length > 0 ? sale.BuyerName : "someone";
             return count + name + " (QL " + sale.Quality.ToString(CultureInfo.InvariantCulture) + ") to " + buyer + " for "
@@ -1900,7 +1900,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                 int itemClass = 0;
                 if (_templates.TryGet(item.LowId, out ItemTemplate template))
                 {
-                    name = template.Name ?? string.Empty;
+                    name = ItemBuilder.NameAt(_templates, item.LowId, item.HighId, item.Quality);
                     itemClass = PlayerMarketTerminal.SearchClass(template.Stats.GetValueOrDefault(CharacterStat.ItemClass), name);
                 }
                 published.Add(new PlayerMarketListing(shop.ShopId, shop.Name, shop.OwnerName, item.LowId, item.HighId, item.Quality,

@@ -28,12 +28,16 @@ using ZoneEngine_New.Core.Teams;
 /// Dust Brigade 1-3, the Xan 12-man, Mitaar, Ground Chief Vortexx and Sectors 13/28/35 as live runs them (team request
 /// #153, captures 2026-12-06 to 2026-12-11): every entry through the door lands a team in a Playfield2 copy of its own,
 /// and leaving goes back in front of that door. Ours had one shared instance of each, so every team met the others'
-/// fight and a cleared boss stayed dead for everybody. TeamPlayfields.json lists all nine as Alappaa is.
+/// fight and a cleared boss stayed dead for everybody. TeamPlayfields.json lists all nine as Alappaa is, and the Gauntlet, whose
+/// first boss stays dead for 18 hours in a shared instance.
 /// </summary>
 [TestClass]
 [DoNotParallelize]
 public sealed class TeamCopiesDustBrigadeXanSectorsTests
 {
+    /// <summary>Its entrance is a portal a script places for some minutes, so no door of Dynels.dat stands at its exit.</summary>
+    const int Gauntlet = 4900;
+
     /// <summary>Playfield, the playfield its door stands in, and the spot in front of that door (live's Destination).</summary>
     static readonly (int Playfield, int Exit, float X, float Y, float Z)[] Listed =
     [
@@ -46,11 +50,12 @@ public sealed class TeamCopiesDustBrigadeXanSectorsTests
         (4365, 4368, 146.2f, 0.5f, 208.7f),          // Sector 13
         (4366, 4368, 230.4f, 0.4f, 238.8f),          // Sector 28
         (4367, 4368, 231.0f, 0.7f, 172.1f),          // Sector 35
+        (Gauntlet, 4328, 298.4f, 33.4f, 30.0f),      // The Gauntlet, through the portal Vizaresh leaves (team request #230)
     ];
 
     /// <summary>The shipped rules: every slot, and anyone put out lands in front of the door they came through.</summary>
     [TestMethod]
-    public void TeamPlayfieldsJsonListsAllNineWithTheirDoorsAsTheExit()
+    public void TeamPlayfieldsJsonListsThemAllWithTheirDoorsAsTheExit()
     {
         var shipped = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
         foreach (var (playfield, exit, x, y, z) in Listed)
@@ -71,7 +76,7 @@ public sealed class TeamCopiesDustBrigadeXanSectorsTests
     public void EveryExitIsInFrontOfADoor()
     {
         var data = new GameDataStore(new StubLogger());
-        foreach (var (playfield, exit, x, y, z) in Listed)
+        foreach (var (playfield, exit, x, y, z) in Listed.Where(entry => entry.Playfield != Gauntlet))
         {
             PlayfieldGeometryData geometry = data.GetPlayfieldGeometry(exit);
             if (geometry?.Dynels?.Dynels is not { Count: > 0 } dynels)
@@ -88,7 +93,7 @@ public sealed class TeamCopiesDustBrigadeXanSectorsTests
     }
 
     /// <summary>
-    /// Through any of the nine doors two teams get two copies, teammates share theirs, nobody goes in alone, and inside a
+    /// Through any of the entrances two teams get two copies, teammates share theirs, nobody goes in alone, and inside a
     /// copy whoever is not in its team is put out at the door's playfield.
     /// </summary>
     [TestMethod]

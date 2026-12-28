@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.Entities
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
 
     using AORebirth.Enums;
@@ -73,7 +74,7 @@ namespace ZoneEngine_New.Core.Entities
         protected override GameTuple<Stat, int>[] BuildStats()
         {
             int flags = Template.Stats.TryGetValue(CharacterStat.Flags, out int templateFlags) ? templateFlags : 0;
-            return
+            GameTuple<Stat, int>[] stats =
             [
                 Stat(CharacterStat.Flags, flags | WorldItemFlags),
                 Stat(CharacterStat.StaticInstance, LowId),
@@ -82,6 +83,20 @@ namespace ZoneEngine_New.Core.Entities
                 Stat(CharacterStat.ACGItemTemplateID2, HighId),
                 Stat(CharacterStat.MultipleCount, Math.Max(1, StackCount))
             ];
+            return RemainingTimeExist() is int left ? [.. stats, Stat(CharacterStat.TimeExist, left)] : stats;
+        }
+
+        /// <summary>
+        /// What is left of a temporary item's time, in centiseconds, for an item whose template has a TimeExist: the client
+        /// shows its countdown and would otherwise start from the template's own 18 hours (Entrance: The Gauntlet 290396,
+        /// which live sends as 36000, six minutes; capture 2026-12-17). Null for any other item, as live leaves it out.
+        /// </summary>
+        int? RemainingTimeExist()
+        {
+            if (ExpiresAtUtc is not DateTime expires || Template.Stats.GetValueOrDefault(CharacterStat.TimeExist) <= 0)
+                return null;
+            double left = Math.Ceiling((expires - DateTime.UtcNow).TotalMilliseconds / 10.0);
+            return (int)Math.Clamp(left, 0, int.MaxValue);
         }
 
         static GameTuple<Stat, int> Stat(CharacterStat stat, int value) => new((Stat)stat, value);

@@ -237,6 +237,28 @@ namespace ZoneEngine_New.Core.Inventory
             return quality;
         }
 
+        /// <summary>
+        /// The name of an item at <paramref name="quality"/> between two templates, as the client shows it (Gamecode
+        /// 1007d26c): the template's whose QL is nearer, the higher one's on a tie. A Belt Component Platform at QL 39
+        /// (QL 20 "Ti-200X", QL 40 "300X") is a 300X (bug #1144).
+        /// </summary>
+        internal static string NameAt(ItemTemplate low, ItemTemplate high, int quality)
+        {
+            (ItemTemplate lower, ItemTemplate higher) = low.Quality <= high.Quality ? (low, high) : (high, low);
+            return quality - lower.Quality < higher.Quality - quality ? lower.Name : higher.Name;
+        }
+
+        /// <summary><see cref="NameAt(ItemTemplate, ItemTemplate, int)"/> from the catalog; empty for an unknown item.</summary>
+        internal static string NameAt(IItemTemplateCatalog catalog, int lowId, int highId, int quality)
+        {
+            if (!catalog.TryGet(lowId, out ItemTemplate? low))
+                return string.Empty;
+            string? name = highId != lowId && catalog.TryGet(highId, out ItemTemplate? high) && high.Quality != low.Quality
+                ? NameAt(low, high, quality)
+                : low.Name;
+            return name ?? string.Empty;
+        }
+
         private static ItemTemplate BuildEffectiveDefinition(ItemTemplate low, ItemTemplate high, int quality)
         {
             if (ReferenceEquals(low, high) || low.Quality == high.Quality || low.Id == high.Id)
@@ -253,7 +275,7 @@ namespace ZoneEngine_New.Core.Inventory
             return new ItemTemplate
             {
                 Id = low.Id,
-                Name = low.Name,
+                Name = NameAt(low, high, quality),
                 Quality = quality,
                 Flags = low.Flags,
                 ItemType = low.ItemType,

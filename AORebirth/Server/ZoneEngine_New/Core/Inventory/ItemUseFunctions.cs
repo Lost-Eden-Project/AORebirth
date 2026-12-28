@@ -784,6 +784,8 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
 
             target.Stats.Set((CharacterStat)statId, value, StatDetail.Base, dirty: true);
+            // Here and not on the stat's change: Track<Type>Damage is written 1 every time, and each write counts.
+            (target as NpcCharacter)?.DamageTaken?.Restart(target.Stats, (CharacterStat)statId);
             return true;
         }
 

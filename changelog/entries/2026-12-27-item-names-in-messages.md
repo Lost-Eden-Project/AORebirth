@@ -1,0 +1,1 @@
+- Fixed: Loot messages, player shop sales and market searches now name an item the same way its own window does when its quality lies between two versions of it.

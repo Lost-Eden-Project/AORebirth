@@ -76,10 +76,13 @@ namespace ZoneEngine_New.Core.Nanos
 
             List<(Buff Buff, ItemSpell Spell)>? due = null;
             var spells = new List<ItemSpell>();
+            int raised = (character as NpcCharacter)?.DamageTaken?.TakeRaised() ?? 0;
             for (int i = 0; i < buffs.Count; i++)
             {
                 spells.Clear();
                 buffs[i].CollectDueTicks(nowUtc, spells);
+                if (raised != 0)
+                    buffs[i].CollectDamageChecks(raised, spells);
                 for (int s = 0; s < spells.Count; s++)
                     (due ??= new()).Add((buffs[i], spells[s]));
             }

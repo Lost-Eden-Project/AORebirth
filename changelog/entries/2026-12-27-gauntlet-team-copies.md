@@ -1,0 +1,2 @@
+- Changed: Each team now gets its own Gauntlet, with all of its bosses alive.
+- Fixed: The Gauntlet's portals and other temporary objects show the time they really have left.

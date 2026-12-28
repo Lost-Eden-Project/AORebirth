@@ -3079,7 +3079,10 @@ namespace ZoneEngine_New.Core.Entities
             Modules.ModuleHooks.HealthTaken(attacker, this, hit, hpRemoved, damage - hpRemoved, nanoShield, newHealth,
                 killed: newHealth == 0);
             if (hpRemoved > 0)
+            {
+                CountDamage(hit.DamageType, hpRemoved);
                 OnDamaged(attacker, hpRemoved, hitType);
+            }
 
             if (newHealth > 0)
                 return false;
@@ -3393,6 +3396,11 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         protected virtual void OnDamaged(Character attacker, int hpRemoved, HitType hitType)
+        {
+        }
+
+        /// <summary>Health lost to a hit of <paramref name="damageType"/> (90-97; anything else is a hit without a type).</summary>
+        protected virtual void CountDamage(int damageType, int hpRemoved)
         {
         }
 
@@ -4597,12 +4605,15 @@ namespace ZoneEngine_New.Core.Entities
 
         public abstract void RebaseWeapons();
 
+        /// <summary>
+        /// A weapon's AttackDelay or RechargeDelay in seconds, as the item has it: Tentacle-Lazy1 really takes 29 s to
+        /// attack and a Supernova 12 s. Anything over 5 s used to become 1 s (team request #232). Only an item without the
+        /// stat gets <paramref name="fallbackSeconds"/>.
+        /// </summary>
         protected static double NormalizeDelayCentisecondsToSeconds(int delayCentiseconds, double fallbackSeconds)
         {
-            if (delayCentiseconds <= 0)
+            if (delayCentiseconds <= 0 || StatCollection.IsUnset(delayCentiseconds))
                 return fallbackSeconds;
-            if (delayCentiseconds > 500)
-                delayCentiseconds = 100;
             return Math.Max(0.05, delayCentiseconds / 100.0);
         }
 

@@ -1,0 +1,1 @@
+- Fixed: Weapons with an attack or recharge time over 5 seconds now swing at their own pace instead of every second. This slows the heaviest hits of Cerubin's tentacles and many other monsters, and very slow player weapons such as the Supernova.
