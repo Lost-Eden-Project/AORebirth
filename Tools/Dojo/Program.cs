@@ -52,6 +52,10 @@ static class Program
               cast through the engine's cast completion; reports how much of the fight the mob spent on each, and the
               threat per heal and per taunt.
 
+          dojo wave <playfield> --script name --tag tag [--players 6] [--speed 0] [--seconds 20] [--gameplay path] [--verbose]
+              What one SpawnNpc wave of an NpcScripts encounter costs the tick, with players fighting it: tick times,
+              path searches and the slowest ticks.
+
           dojo swings <playfield> --at x,z --mob HASH [--mob-level N] [--mob-init N] [--level 220] [--seconds 40]
               A mob's auto-attack timeline against a tank it cannot kill: every armed weapon with its base and effective
               attack/recharge phases, then each swing's time and the gaps between swings.
@@ -83,6 +87,7 @@ static class Program
                 "aggro" => Aggro(args),
                 "tank" => Tank(args),
                 "swings" => Swings(args),
+                "wave" => Wave(args),
                 "pets" => Pets(args),
                 "nanos" => Nanos(args),
                 _ => throw new DojoException("Unknown command '" + args[0] + "'.\n" + Usage)
@@ -232,6 +237,29 @@ static class Program
         using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
         options.At = WithFloorHeight(world.Data, options.Playfield, options.At);
         return new AggroSim(world, options).Run();
+    }
+
+    static int Wave(string[] args)
+    {
+        if (args.Length < 2 || !int.TryParse(args[1], out int playfield))
+            throw new DojoException("dojo wave <playfield> --script name --tag tag [--players 6] [--speed 0] [--seconds 20]");
+        var options = new WaveOptions
+        {
+            Playfield = playfield,
+            Script = Option(args, "--script") ?? throw new DojoException("--script name is required"),
+            Tag = Option(args, "--tag") ?? throw new DojoException("--tag tag is required"),
+            Gameplay = Option(args, "--gameplay"),
+            Verbose = args.Contains("--verbose")
+        };
+        if (Option(args, "--players") is string players)
+            options.Players = int.Parse(players, CultureInfo.InvariantCulture);
+        if (Option(args, "--speed") is string speed)
+            options.Speed = double.Parse(speed, CultureInfo.InvariantCulture);
+        if (Option(args, "--seconds") is string seconds)
+            options.Seconds = double.Parse(seconds, CultureInfo.InvariantCulture);
+
+        using DojoWorld world = DojoWorld.Open(options.Playfield, options.Gameplay, options.Verbose);
+        return new WaveSim(world, options).Run();
     }
 
     static int Swings(string[] args)

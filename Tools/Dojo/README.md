@@ -18,6 +18,15 @@ Tools\Dojo\bin\Debug\net10.0\Dojo.exe swings 4331 --at 197,111 --mob THBA --mob-
 Gameplay.json is the file the engine would load. Use `--gameplay <file>` to try a changed copy without
 touching the shipped one.
 
+## wave
+
+Runs one `SpawnNpc` wave of an `NpcScripts` encounter and reports what it costs the tick: tick times, path searches
+and the slowest ticks. `--players` fight it (all on every add's hate list), standing or circling at `--speed` m/s.
+
+```cmd
+Tools\Dojo\bin\Debug\net10.0\Dojo.exe wave 4336 --script Alappaa_SheilaMarlene --tag wave5 --players 6
+```
+
 ## camps
 
 Lists a playfield's spawn points that call for help (AssistanceRadius above 0), with the most other points

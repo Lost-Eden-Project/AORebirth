@@ -20,5 +20,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AORebirth.World.Pathfinding.Tests" />
+    <InternalsVisibleTo Include="ZoneEngine_New.Tests" />
   </ItemGroup>
 </Project>

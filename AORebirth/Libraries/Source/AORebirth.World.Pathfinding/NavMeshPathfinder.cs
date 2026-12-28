@@ -61,7 +61,7 @@ namespace AORebirth.World.Pathfinding
         public const float PrefetchExtent = 64f;
 
         readonly NavMeshTileStreamer _streamer;
-        readonly DtNavMeshQuery _query;
+        readonly NavMeshFloodQuery _query;
         /// <summary>Path searches: water costs <see cref="NavMeshBuildSettings.WaterAreaCost"/> per metre.</summary>
         readonly DtQueryDefaultFilter _filter;
 
@@ -89,17 +89,12 @@ namespace AORebirth.World.Pathfinding
         readonly NavMeshIslands? _islands;
         readonly long[] _columnPolys = new long[MaxColumnPolys];
 
-        // Reach-map flood scratch, grown on demand.
-        long[] _reachRefs = [];
-        long[] _reachParents = [];
-        float[] _reachCosts = [];
-
         NavMeshPathfinder(int playfieldId, NavMeshTileStreamer streamer, NavMeshIslands? islands, NavMeshBuildSettings settings)
         {
             PlayfieldId = playfieldId;
             Settings = settings;
             _streamer = streamer;
-            _query = new DtNavMeshQuery(streamer.Mesh);
+            _query = new NavMeshFloodQuery(streamer.Mesh);
             _filter = new DtQueryDefaultFilter(0xFFFF, 0, NavMeshAreas.Costs(settings.WaterAreaCost));
             _wanderFilter = new DtQueryDefaultFilter(0xFFFF, NavMeshDropLinks.PolyFlag, NavMeshAreas.Costs(settings.WaterAreaCost));
             _dryWanderFilter = new NavMeshDryGroundFilter(_wanderFilter);
@@ -513,31 +508,9 @@ namespace AORebirth.World.Pathfinding
             // Stamped right before the flood: only an unload after this can retire polygons the map holds.
             long stamp = _streamer.Stamp;
 
-            // One slot past the limit tells "exactly full" from "ran out of room".
-            int capacity = maxPolys + 1;
-            if (_reachRefs.Length < capacity)
-            {
-                _reachRefs = new long[capacity];
-                _reachParents = new long[capacity];
-                _reachCosts = new float[capacity];
-            }
-
-            DtStatus flood = _query.FindPolysAroundCircle(
-                endRef,
-                endPt,
-                radius,
-                _distanceFilter,
-                _reachRefs.AsSpan(0, capacity),
-                _reachParents.AsSpan(0, capacity),
-                _reachCosts.AsSpan(0, capacity),
-                out int count,
-                capacity);
-            if (flood.Failed() || count > maxPolys)
+            Dictionary<long, float>? polys = _query.Flood(endRef, endPt, radius, _distanceFilter, maxPolys, out int count);
+            if (polys == null)
                 return new ReachMap(ReachMapKind.TooLarge, null, end, count, stamp);
-
-            var polys = new Dictionary<long, float>(count);
-            for (int i = 0; i < count; i++)
-                polys[_reachRefs[i]] = _reachCosts[i];
             return new ReachMap(ReachMapKind.Flooded, polys, end, count, stamp);
         }
 

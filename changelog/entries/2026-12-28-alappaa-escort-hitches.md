@@ -1,0 +1,1 @@
+- Fixed: Fights with several monsters and players on open ground no longer make the area stutter, most noticeably in the last wave of Sheila Marlene's escort in Alappaa.
