@@ -147,6 +147,18 @@ namespace ZoneEngine_New.Core.Ai
         public const int MaxStuckWarps = 2;
 
         /// <summary>
+        /// The longest an NPC waits before it searches again for a route whose search ran to its limit
+        /// (<see cref="NpcBrain"/> doubles the wait from one second).
+        /// </summary>
+        public const int CappedRouteMaxWaitSeconds = 8;
+
+        /// <summary>The same with somebody on the hate list: a target that steps to where a route exists is soon chased.</summary>
+        public const double CappedRouteMaxWaitInCombatSeconds = 2;
+
+        /// <summary>How far either end of such a route has to move for the search to be worth running at once.</summary>
+        public const float CappedRouteForgetMeters = 5f;
+
+        /// <summary>
         /// A scripted walk that plans no route at all (its point is on another navmesh island, or off the mesh) never
         /// moves, so the stuck clock never starts. After this long without a route it ends as Stuck, about as long as a
         /// stuck walk takes to give up through its warps.

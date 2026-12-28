@@ -945,11 +945,14 @@ namespace ZoneEngine_New.Core.Playfield
             Player player = ActivatorUtilities.CreateInstance<Player>(_services, identity);
             player.Playfield = _playfield;
             player.SpawnSource = SpawnSource.Player;
-            IDisposable? ownership = _snapshot.AcquireOnlineOwnership(characterId);
+            IDisposable? ownership;
+            using (Metrics.TickStallWatch.Enter("arrive.online", characterId))
+                ownership = _snapshot.AcquireOnlineOwnership(characterId);
             bool registered = false;
             try
             {
-                _services.GetRequiredService<PlayerHydrator>().Apply(player, hydration);
+                using (Metrics.TickStallWatch.Enter("arrive.apply", characterId))
+                    _services.GetRequiredService<PlayerHydrator>().Apply(player, hydration);
                 player.SaveState.SeedPersisted(character, hydration.Stats);
                 // The stored movement mode (Sit or Swim after a seated or swimming logout) follows the motor's standing runner before
                 // FullCharacter reports it and before the nano cast rules read it.
@@ -963,9 +966,13 @@ namespace ZoneEngine_New.Core.Playfield
                         Characters.CashLimit.Max));
                 }
                 // A city playfield's houses stand first: their stairs are the floor a character leaving one lands on.
-                _playfield.GetService<ZoneEngine_New.Core.Cities.CityService>()?.EnsureFixtures(_playfield);
-                player.Position = _playfield.SnapFeetToFloor(player.Position);
-                player.Rebase();
+                using (Metrics.TickStallWatch.Enter("arrive.floor", characterId))
+                {
+                    _playfield.GetService<ZoneEngine_New.Core.Cities.CityService>()?.EnsureFixtures(_playfield);
+                    player.Position = _playfield.SnapFeetToFloor(player.Position);
+                }
+                using (Metrics.TickStallWatch.Enter("arrive.rebase", characterId))
+                    player.Rebase();
                 PlayerSpawnPayloadValidator.RequireValid(player);
                 PlayerSpawnPayloadValidator.RequireValidMessages(player.BuildSpawnMessage(), player.BuildFullCharacterMessage(), player.IsGm);
                 _playfieldManager.RegisterPlayer(player);
@@ -1886,8 +1893,10 @@ namespace ZoneEngine_New.Core.Playfield
                         TemporaryItems.PauseForLogout(player, DateTime.UtcNow);
                     }
                     // Also stores queued quest commits; an unhydrated player with none has nothing to flush.
-                    _flush.HardFlush(player);
+                    using (Metrics.TickStallWatch.Enter("logout.flush", characterId))
+                        _flush.HardFlush(player);
 
+                    using Metrics.TickStallWatch.StageScope save = Metrics.TickStallWatch.Enter("logout.save", characterId);
                     // Leaving dead must not store the corpse: the character is saved where its respawn would put it.
                     _snapshot.Commit(player, player.SettleDeathForLogout());
                 }

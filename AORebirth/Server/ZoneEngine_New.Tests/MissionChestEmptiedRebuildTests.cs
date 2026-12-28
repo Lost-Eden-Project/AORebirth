@@ -96,8 +96,9 @@ public sealed partial class ChestNeedGreedTests
         EmptyDespawnDue(back);
         rig.Service<SpawnService>().Tick();
         Assert.IsFalse(rig.Registry.TryGet(back.Identity, out _));
-        Assert.AreEqual(3, flags.Get(MissionChestPopulationFlags.EmptiedKey(MissionAssigned))!.Split(',').Length);
         MissionChestPopulation third = MissionPopulation(flags);
+        third.WaitForEmptiedWrites();
+        Assert.AreEqual(3, flags.Get(MissionChestPopulationFlags.EmptiedKey(MissionAssigned))!.Split(',').Length);
         Assert.IsNull(PlaceMissionChest(rig, third, UnstoredChest, third.ReadEmptied(), rows));
         rig.AssertNoFailure();
     }
@@ -109,22 +110,63 @@ public sealed partial class ChestNeedGreedTests
         var chest = new Chest(new Identity { Type = IdentityType.Container, Instance = RiftChest });
 
         // The run's chest population is already gone from storage.
-        MissionPopulation(flags).MarkEmptied(chest);
+        MissionChestPopulation ended = MissionPopulation(flags);
+        ended.MarkEmptied(chest);
+        ended.WaitForEmptiedWrites();
         Assert.IsNull(flags.Get(MissionChestPopulationFlags.EmptiedKey(MissionAssigned)));
 
         flags.Set(MissionChestPopulationFlags.Key(MissionAssigned), RiftChest.ToString());
         MissionChestPopulation retired = MissionPopulation(flags);
         retired.Retire();
         retired.MarkEmptied(chest);
+        retired.WaitForEmptiedWrites();
         Assert.IsNull(flags.Get(MissionChestPopulationFlags.EmptiedKey(MissionAssigned)));
 
         // A failed write keeps the tick running and is logged; the chest comes back empty on a later build, as before.
         flags.FailSaves = true;
         var log = new Logger();
-        new MissionChestPopulation(flags.Dao, LeaderId, MissionQuest, MissionAssigned, MissionParameters(), new Items(), log)
-            .MarkEmptied(chest);
+        var failing = new MissionChestPopulation(flags.Dao, LeaderId, MissionQuest, MissionAssigned, MissionParameters(), new Items(), log);
+        failing.MarkEmptied(chest);
+        failing.WaitForEmptiedWrites();
         Assert.IsNull(flags.Get(MissionChestPopulationFlags.EmptiedKey(MissionAssigned)));
         StringAssert.Contains(log.Problems, "was emptied but not recorded");
+    }
+
+    /// <summary>
+    /// The tick that despawns emptied chests does not wait for storage (33 ms live), a dungeon built again meanwhile waits
+    /// for the records and leaves those chests out (also a Shadow Rift whose dungeon stopped before it was written, or its
+    /// blessing could be had again), and a mission that ends first gets none.
+    /// </summary>
+    [TestMethod]
+    [Timeout(20000)]
+    public void EmptiedChestsAreRecordedOffTheTickAndTheNextBuildWaitsForThem()
+    {
+        var flags = MissionFlags.Create(LeaderId);
+        flags.Set(MissionChestPopulationFlags.Key(MissionAssigned), string.Join(",", RiftChest, UnstoredChest));
+        using var storage = new System.Threading.ManualResetEventSlim(false);
+        flags.HoldStorage = storage;
+        MissionChestPopulation first = MissionPopulation(flags);
+
+        first.MarkEmptied(new Chest(new Identity { Type = IdentityType.Container, Instance = RiftChest }));
+        first.MarkEmptied(new Chest(new Identity { Type = IdentityType.Container, Instance = UnstoredChest }));
+        Assert.IsNull(flags.Get(MissionChestPopulationFlags.EmptiedKey(MissionAssigned)), "the tick went on while storage was busy");
+
+        System.Threading.Tasks.Task<IReadOnlySet<int>> rebuilt = System.Threading.Tasks.Task.Run(() => MissionPopulation(flags).ReadEmptied());
+        Assert.IsFalse(rebuilt.Wait(100), "the next build waits for them");
+        storage.Set();
+        CollectionAssert.AreEquivalent(new[] { RiftChest, UnstoredChest }, rebuilt.Result.ToArray());
+
+        storage.Reset();
+        first.MarkEmptied(new Chest(new Identity { Type = IdentityType.Container, Instance = UntouchedChest }));
+        first.Retire();
+        storage.Set();
+        Assert.IsTrue(MissionPopulation(flags).ReadEmptied().Contains(UntouchedChest), "the stopped dungeon's last chest is recorded");
+
+        const long ended = 4242;
+        var over = new MissionChestPopulation(flags.Dao, LeaderId, MissionQuest, ended, MissionParameters(), new Items(), new Logger());
+        over.MarkEmptied(new Chest(new Identity { Type = IdentityType.Container, Instance = UntouchedChest }));
+        over.WaitForEmptiedWrites();
+        Assert.IsNull(flags.Get(MissionChestPopulationFlags.EmptiedKey(ended)), "a run whose chests are retired records nothing");
     }
 
     static MissionChestPopulation MissionPopulation(MissionFlags flags)
@@ -206,6 +248,7 @@ public sealed partial class ChestNeedGreedTests
         readonly Dictionary<string, MissionFlagData> _flags = new();
         int _owner;
         internal bool FailSaves;
+        internal System.Threading.ManualResetEventSlim? HoldStorage;
 
         internal IMissionDao Dao => (IMissionDao)(object)this;
 
@@ -225,6 +268,7 @@ public sealed partial class ChestNeedGreedTests
         {
             if (targetMethod!.Name == nameof(IMissionDao.Execute) && args!.Length == 2 && args[0] is int owner && owner == _owner)
             {
+                HoldStorage?.Wait();
                 try { return ((Delegate)args[1]!).DynamicInvoke(Transaction.Create(this)); }
                 catch (TargetInvocationException exception) when (exception.InnerException != null) { throw exception.InnerException; }
             }

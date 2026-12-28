@@ -26,6 +26,32 @@ namespace ZoneEngine_New.Core.Characters
             _gameData = gameData;
         }
 
+        /// <summary>
+        /// Builds the shared definitions of the character's items and running nanos into the item builder's cache, off the
+        /// tick that is about to apply <paramref name="hydration"/>: about 5 ms for 250 items nobody else has. Changes
+        /// nothing else, and a definition that cannot be built is left for <see cref="Apply"/> to deal with.
+        /// </summary>
+        public void PrepareDefinitions(CharacterHydrationResult hydration)
+        {
+            ArgumentNullException.ThrowIfNull(hydration);
+            foreach (ItemInstanceRecord row in hydration.Items)
+                Prepare(row.LowId, row.HighId, row.Quality);
+            foreach (ActiveNanoRecord nano in hydration.ActiveNanos)
+                Prepare(nano.NanoId, nano.NanoId, 1);
+
+            void Prepare(int lowId, int highId, int quality)
+            {
+                try
+                {
+                    _items.CreateTemplate(lowId, highId, quality);
+                }
+                catch (Exception)
+                {
+                    // Apply builds it again, and reports or skips it as it always did.
+                }
+            }
+        }
+
         public void Apply(Player player, CharacterHydrationResult hydration)
         {
             ArgumentNullException.ThrowIfNull(player);

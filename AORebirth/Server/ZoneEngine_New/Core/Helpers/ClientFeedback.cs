@@ -26,6 +26,9 @@ namespace ZoneEngine_New.Core.Helpers
         /// <summary>"Not enough nano energy to execute nanoprogram." (category 110): live's line for a cast without the nano for it.</summary>
         public const int NotEnoughNanoToExecute = 206104233;
 
+        /// <summary>"%s has played %d days %d hours %d minutes %d seconds" (category 110, Feedback_Played): the answer to /played.</summary>
+        public const int Played = 265992564;
+
         /// <summary>"You countered %s's attempt to run %s within your NCU." (category 110): to a player who resisted another's hostile nano.</summary>
         public const int CounteredAttemptToRun = 227119501;
 

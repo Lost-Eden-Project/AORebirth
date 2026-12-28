@@ -42,6 +42,19 @@ namespace ZoneEngine_New.Core.MessageHandlers
             _dailyLogin = dailyLogin;
         }
 
+        /// <summary>
+        /// The client's /played (Gamecode.dll N3Msg_TextCommand, 0x100403f1). It prints the Time and Date lines itself and
+        /// leaves the played time to the server; Unknown1 is the chat window it was typed in.
+        /// </summary>
+        internal const CharacterActionType PlayedAction = (CharacterActionType)0x85;
+
+        static void SendPlayed(Player player, int chatWindow, long nowMs)
+        {
+            int seconds = player.PlayedSeconds(nowMs);
+            ClientFeedback.SendFormattedWithUnknown1(player, chatWindow, ClientFeedback.Played, player.Name ?? string.Empty,
+                seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+        }
+
         public Type MessageBodyType => typeof(CharacterActionMessage);
 
         public void Handle(MessageBody body, IZoneSession session)
@@ -328,6 +341,11 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     // the tower item where the player stands.
                     if (message.Identity == player.Identity)
                         player.Playfield?.GetService<LandControl.LandControlService>()?.CheckBuild(player, message.Target);
+                    break;
+
+                case PlayedAction:
+                    if (message.Identity == player.Identity)
+                        SendPlayed(player, message.Unknown1, Environment.TickCount64);
                     break;
 
                 case OverflowGrants.OpenWindowAction:

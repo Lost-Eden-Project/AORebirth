@@ -1592,6 +1592,20 @@ public sealed partial class CityPlotTests
 
         internal ZoneEngine_New.Core.Playfield.Playfield Field => _world;
 
+        /// <summary>Whether playfield geometry answers from memory; false until read, as for a playfield nobody has entered.</summary>
+        internal volatile bool GeometryLoaded = true;
+
+        /// <summary>The threads that read geometry while it was not in memory.</summary>
+        internal readonly ConcurrentQueue<int> GeometryReads = new();
+
+        PlayfieldGeometryData ReadGeometry(PlayfieldGeometryData geometry)
+        {
+            if (!GeometryLoaded)
+                GeometryReads.Enqueue(Environment.CurrentManagedThreadId);
+            GeometryLoaded = true;
+            return geometry;
+        }
+
         /// <param name="headquarters">The headquarters template to use instead of a bare 20x20 one.</param>
         /// <param name="geometry">The city playfield's geometry; with it the playfield gets a world simulation.</param>
         /// <param name="secondDistrict">A second district on the playfield, its controller at (100, 10, 200).</param>
@@ -1617,7 +1631,8 @@ public sealed partial class CityPlotTests
                 "get_Organizations" => rules,
                 "get_RootPath" => root,
                 nameof(IGameData.TryGetHashInstance) => TryGetHash(args!),
-                nameof(IGameData.GetPlayfieldGeometry) => geometry ?? new PlayfieldGeometryData(),
+                nameof(IGameData.GetPlayfieldGeometry) => ReadGeometry(geometry ?? new PlayfieldGeometryData()),
+                nameof(IGameData.IsPlayfieldGeometryLoaded) => GeometryLoaded,
                 nameof(IGameData.GetPlayfieldMetaData) => new PlayfieldMetaData
                 {
                     UnknownV9A = ShadowlandsPlayfields.Contains((int)args![0]!) ? PlayfieldEntryFlags.ShadowlandsMetaDataBit : 0

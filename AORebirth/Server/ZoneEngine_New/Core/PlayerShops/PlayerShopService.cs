@@ -298,13 +298,28 @@ namespace ZoneEngine_New.Core.PlayerShops
             return true;
         }
 
+        /// <summary><see cref="ReadBack"/>, by one playfield's tick at a time.</summary>
+        bool Recover(ZoneEngine_New.Core.Playfield.Playfield playfield, PlayerShop shop)
+        {
+            if (!shop.TryBeginReadBack())
+                return false;
+            try
+            {
+                return ReadBack(playfield, shop);
+            }
+            finally
+            {
+                shop.EndReadBack();
+            }
+        }
+
         /// <summary>
         /// Reads a shop whose memory can no longer be trusted back from storage, on its playfield's tick, once nothing of
         /// it is pending: a shop row restores its listings, balance, rent and name, puts it at the booth the row holds (or
         /// lapsed, at none) and unlocks it; no row (its rent, or its abandon, never stored) releases its booth. A read that
         /// fails leaves the shop locked until the next start. True when the shop changed.
         /// </summary>
-        bool Recover(ZoneEngine_New.Core.Playfield.Playfield playfield, PlayerShop shop)
+        bool ReadBack(ZoneEngine_New.Core.Playfield.Playfield playfield, PlayerShop shop)
         {
             PlayerShopSnapshot snapshot;
             try
@@ -571,13 +586,14 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>
         /// On the playfield tick: settles stored writes of its shops (and of the lapsed shops attended here), reads back
-        /// those that need it, lapses a shop whose paid rent ran out, refreshes viewers, and
+        /// those that need it (as many as fit <see cref="ReadBackBudget"/>, the rest on the next ticks), lapses a shop whose paid rent ran out, refreshes viewers, and
         /// republishes what a market search sees of each shop that changed.
         /// </summary>
         public void Tick(ZoneEngine_New.Core.Playfield.Playfield playfield)
         {
             ArgumentNullException.ThrowIfNull(playfield);
             int here = playfield.Identity.Instance;
+            long readBackStarted = 0;
             if (_byPlayfield.TryGetValue(here, out ConcurrentDictionary<int, PlayerShop>? terminals))
             {
                 long now = Now;
@@ -587,7 +603,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                     bool changed = shop.HasPendingWrites && shop.Settle();
                     if (changed && shop.Locked && !locked)
                         _logger.Error("Player shop " + shop.ShopId + " locked: a write was refused, or its character was quarantined before it was stored");
-                    if (shop.RecoverFromStorage && !shop.HasPendingWrites)
+                    if (shop.RecoverFromStorage && !shop.HasPendingWrites && MayReadBack(ref readBackStarted))
                         changed |= Recover(playfield, shop);
                     changed |= LapseUnpaid(playfield, shop, now);
                     if (changed)
@@ -601,13 +617,30 @@ namespace ZoneEngine_New.Core.PlayerShops
                 foreach (PlayerShop shop in lapsed.Values)
                 {
                     bool changed = shop.HasPendingWrites && shop.Settle();
-                    if (shop.RecoverFromStorage && !shop.HasPendingWrites)
+                    if (shop.RecoverFromStorage && !shop.HasPendingWrites && MayReadBack(ref readBackStarted))
                         changed |= Recover(playfield, shop);
                     if (changed)
                         RefreshShop(playfield, shop);
                     Publish(shop);
                 }
             }
+        }
+
+        /// <summary>
+        /// How long one tick may spend reading shops back. A full market copy reads each of its shops (63 took 176 ms) when
+        /// it is built; a shop still waiting answers Busy, as it does before its first tick, and nothing is done at it.
+        /// </summary>
+        internal TimeSpan ReadBackBudget { get; set; } = TimeSpan.FromMilliseconds(8);
+
+        /// <summary>Whether this tick may read another shop back: always one, so every shop gets its turn, then while the budget lasts.</summary>
+        bool MayReadBack(ref long started)
+        {
+            if (started == 0)
+            {
+                started = System.Diagnostics.Stopwatch.GetTimestamp();
+                return true;
+            }
+            return System.Diagnostics.Stopwatch.GetElapsedTime(started) < ReadBackBudget;
         }
 
         /// <summary>
@@ -618,7 +651,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         bool LapseUnpaid(ZoneEngine_New.Core.Playfield.Playfield playfield, PlayerShop shop, long now)
         {
             if (_rules.RentCost <= 0 || now < shop.PaidUntil || shop.IsLapsed || shop.Lapsing || shop.Opening || shop.Closing || shop.Locked
-                || shop.RecoverFromStorage || shop.HasPendingWrites || !PlayerMarkets.IsMarketCopy(shop.PlayfieldId))
+                || shop.AwaitsStorage || shop.HasPendingWrites || !PlayerMarkets.IsMarketCopy(shop.PlayfieldId))
                 return false;
 
             var lapse = new PlayerShopRentWrite(PlayerShopRentWriteKind.Lapse, shop.ShopId, shop.PlayfieldId, shop.TerminalInstance, shop.PaidUntil);
@@ -775,9 +808,10 @@ namespace ZoneEngine_New.Core.PlayerShops
                 }
                 return true;
             }
-            if (shop.HasPendingWrites || shop.RecoverFromStorage)
+            if (shop.HasPendingWrites || shop.AwaitsStorage)
                 return false;
             shop.PruneViewers(_ => true);
+            shop.RecoverFromStorage = true;
             Recover(playfield, shop);
             if (!shop.IsLapsed || !_byId.TryGetValue(shop.ShopId, out PlayerShop? kept) || !ReferenceEquals(kept, shop))
                 return false;
@@ -1331,7 +1365,10 @@ namespace ZoneEngine_New.Core.PlayerShops
         {
             if (Usable(player, shop) is PlayerShopResult refused)
                 return refused;
-            if (Owns(player, shop!))
+            // The lapse was stored just now, by the settle this action began with.
+            if (shop!.IsLapsed)
+                return Refuse(player, PlayerShopResult.Busy, "The shop is closing for unpaid rent.");
+            if (Owns(player, shop))
                 return Refuse(player, PlayerShopResult.NotOwner, "You cannot buy from your own account's shop; take the item back instead.");
             if (!shop.TryGetListing(slot, itemInstance, out PlayerShopListing listing) || listing.Pending || listing.Price != shownPrice)
                 return Refuse(player, PlayerShopResult.Changed, "The shop was altered by the owner. Trade aborted.");
@@ -1432,7 +1469,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             if (shop.Locked)
                 return Refuse(player, PlayerShopResult.Locked,
                     "This shopping booth has been locked down and can not be used until it has been unlocked or reset. Please try another booth.");
-            if (shop.Opening || shop.RecoverFromStorage)
+            if (shop.Opening || shop.AwaitsStorage)
                 return Refuse(player, PlayerShopResult.Busy, "The shop is still being set up; try again in a moment.");
             if (shop.Lapsing)
                 return Refuse(player, PlayerShopResult.Busy, "The shop is closing for unpaid rent.");
@@ -1873,7 +1910,7 @@ namespace ZoneEngine_New.Core.PlayerShops
 
         /// <summary>Open, set up, not locked and not closing or lapsing: its listings show in a market search.</summary>
         static bool Searchable(PlayerShop shop)
-            => !shop.IsLapsed && !shop.Lapsing && !shop.Opening && !shop.Closing && !shop.Locked && !shop.RecoverFromStorage;
+            => !shop.IsLapsed && !shop.Lapsing && !shop.Opening && !shop.Closing && !shop.Locked && !shop.AwaitsStorage;
 
         /// <summary>
         /// On the shop's own tick, when it changed: what a market search sees of it, a fresh array (searches on other

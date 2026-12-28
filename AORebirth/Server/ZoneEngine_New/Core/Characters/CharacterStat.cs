@@ -1400,6 +1400,12 @@ namespace ZoneEngine_New.Core.Characters
         /// </summary>
         PrivacyFlags = 0x00002715,
 
+        /// <summary>
+        /// AORebirth server-only: seconds the character has been in the world, over all its sessions, up to the last save
+        /// (<see cref="Entities.Player.PlayedSeconds"/> adds the time since). Never sent to the client as a stat.
+        /// </summary>
+        PlayedSeconds = 0x00002716,
+
         /// <summary>Sentinel for missing / unset stat and item attribute values.</summary>
         Unset = 1234567890,
     }

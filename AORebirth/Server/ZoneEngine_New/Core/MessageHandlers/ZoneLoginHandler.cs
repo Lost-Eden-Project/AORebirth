@@ -34,6 +34,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
         private readonly Quests.Dungeons.Static.StaticDungeonService? _staticDungeons;
 
         private readonly Configuration.GameplaySettings? _settings;
+        private readonly PlayerHydrator? _hydrator;
 
         public ZoneLoginHandler(
             ICharacterHydrationService hydration,
@@ -46,8 +47,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
             ICharacterRepository? characters = null,
             ZoneLoginThrottle? throttle = null,
             Quests.Dungeons.Static.StaticDungeonService? staticDungeons = null,
-            Configuration.GameplaySettings? settings = null)
+            Configuration.GameplaySettings? settings = null,
+            PlayerHydrator? hydrator = null)
         {
+            _hydrator = hydrator;
             _settings = settings;
             _staticDungeons = staticDungeons;
             _throttle = throttle ?? new ZoneLoginThrottle();
@@ -385,7 +388,13 @@ namespace ZoneEngine_New.Core.MessageHandlers
             CharacterHydrationResult? hydration;
             try
             {
-                hydration = await Task.Run(() => _hydration.LoadForLogin(characterId)).ConfigureAwait(false);
+                hydration = await Task.Run(() =>
+                {
+                    CharacterHydrationResult? loaded = _hydration.LoadForLogin(characterId);
+                    if (loaded is { IsSpawnReady: true })
+                        _hydrator?.PrepareDefinitions(loaded);
+                    return loaded;
+                }).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

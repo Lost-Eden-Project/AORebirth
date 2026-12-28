@@ -146,6 +146,77 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0, rig.Logger.Warnings.Count);
         }
 
+        /// <summary>
+        /// A route search that runs to its limit costs the most a search can (about 7 ms) and finds nothing. Live, one NPC
+        /// ran it on every think. It now waits, longer each time, and searches at once when its destination has moved.
+        /// </summary>
+        [TestMethod]
+        [Timeout(10000)]
+        public void ARouteSearchThatRanToItsLimitIsNotRunAgainOnEveryThink()
+        {
+            using var rig = new Rig("[ { \"SetStat\": { \"Stat\": \"Level\", \"Value\": 61 } } ]");
+            try
+            {
+                _finder!.SearchLimit = 1;
+                rig.Brain.PathTo(FloorFar);
+                Assert.AreEqual(PathSearchOutcome.IterationCap, _finder.LastOutcome, "The search gave up at its limit.");
+                Assert.IsFalse(rig.Npc.Motor.HasPath);
+                DateTime firstRetry = rig.Brain.CappedRouteRetryUtc;
+                Assert.IsTrue(firstRetry > DateTime.UtcNow, "The next search waits.");
+
+                for (int i = 0; i < 20; i++)
+                    rig.Brain.PathTo(FloorFar);
+                Assert.AreEqual(firstRetry, rig.Brain.CappedRouteRetryUtc, "Twenty more thinks search nothing.");
+
+                rig.Brain.CappedRouteRetryUtc = DateTime.UtcNow.AddMilliseconds(-1);
+                rig.Brain.PathTo(FloorFar);
+                Assert.IsTrue(rig.Brain.CappedRouteRetryUtc > DateTime.UtcNow.AddSeconds(1.5), "The second wait is longer.");
+                for (int i = 0; i < 12; i++)
+                {
+                    rig.Brain.CappedRouteRetryUtc = DateTime.UtcNow.AddMilliseconds(-1);
+                    rig.Brain.PathTo(FloorFar);
+                }
+                Assert.IsTrue(rig.Brain.CappedRouteRetryUtc <= DateTime.UtcNow.AddSeconds(NpcAiRules.CappedRouteMaxWaitSeconds), "But never past the maximum.");
+
+                // A fight that begins during the long wait, or is under way, does not leave it standing.
+                rig.Brain.Hate.Add(new Identity { Type = IdentityType.SimpleChar, Instance = 77 }, 1);
+                rig.Brain.PathTo(FloorFar);
+                Assert.IsTrue(rig.Brain.CappedRouteRetryUtc <= DateTime.UtcNow.AddSeconds(NpcAiRules.CappedRouteMaxWaitInCombatSeconds));
+
+                // A destination that moved is a new question, asked at once; and the NPC walks.
+                _finder.SearchLimit = NavMeshPathfinder.SearchIterationCap;
+                rig.Brain.PathTo(new Vector3(30, 0, 30));
+                Assert.IsTrue(rig.Npc.Motor.HasPath, "It walks to where the destination is now.");
+            }
+            finally
+            {
+                _finder!.SearchLimit = NavMeshPathfinder.SearchIterationCap;
+            }
+        }
+
+        /// <summary>After the wait the same destination is searched again, and a route that exists by then is walked.</summary>
+        [TestMethod]
+        [Timeout(10000)]
+        public void ACappedRouteIsWalkedOnceASearchFindsIt()
+        {
+            using var rig = new Rig("[ { \"SetStat\": { \"Stat\": \"Level\", \"Value\": 61 } } ]");
+            try
+            {
+                _finder!.SearchLimit = 1;
+                rig.Brain.PathTo(FloorFar);
+                _finder.SearchLimit = NavMeshPathfinder.SearchIterationCap;
+                rig.Brain.PathTo(FloorFar);
+                Assert.IsFalse(rig.Npc.Motor.HasPath, "Still waiting.");
+                rig.Brain.CappedRouteRetryUtc = DateTime.UtcNow.AddMilliseconds(-1);
+                rig.Brain.PathTo(FloorFar);
+                Assert.IsTrue(rig.Npc.Motor.HasPath);
+            }
+            finally
+            {
+                _finder!.SearchLimit = NavMeshPathfinder.SearchIterationCap;
+            }
+        }
+
         /// <summary>A 40x40 floor at y 0 with a 6x6 plateau 5 m high in its middle (x,z 17..23): two islands.</summary>
         static PlayfieldCollisionSet Scene()
         {

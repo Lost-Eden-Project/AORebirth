@@ -104,6 +104,7 @@
     <Compile Include="LevelingArmorSaveTests.cs" />
     <Compile Include="ItemChargeAndExpiryTests.cs" />
     <Compile Include="InspectPrivacyTests.cs" />
+    <Compile Include="PlayedTimeTests.cs" />
     <Compile Include="ChestNeedGreedTests*.cs" />
     <Compile Include="FindPersonObjectiveKillTests.cs" />
     <Compile Include="CityRaidShipBossCloseTests.cs" />

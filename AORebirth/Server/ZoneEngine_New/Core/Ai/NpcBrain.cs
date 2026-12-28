@@ -2673,7 +2673,8 @@ namespace ZoneEngine_New.Core.Ai
                 // With a navmesh, no route means no walk: a straight line ran NPCs into walls and off ledges.
                 var start = new System.Numerics.Vector3((float)startPos.x, (float)startPos.y, (float)startPos.z);
                 var end = new System.Numerics.Vector3((float)destination.x, (float)destination.y, (float)destination.z);
-                if (PathDiag.TryFindPath(finder, start, end, _planScratch, PathDiag.Route) && _planScratch.Count > 0
+                if ((via is null ? TryFindRoute(finder, start, end) : PathDiag.TryFindPath(finder, start, end, _planScratch, PathDiag.Route))
+                    && _planScratch.Count > 0
                     // The search may snap an off-mesh start onto another island; only a route that begins at the
                     // chained point carries on from it.
                     && (via is null || PathEndsUnderNpc(start, _planScratch[0])))
@@ -2690,7 +2691,7 @@ namespace ZoneEngine_New.Core.Ai
                 {
                     Vector3 feetPos = HeightfieldOrSelf(feet);
                     start = new System.Numerics.Vector3((float)feetPos.x, (float)feetPos.y, (float)feetPos.z);
-                    if (PathDiag.TryFindPath(finder, start, end, _planScratch, PathDiag.Route) && _planScratch.Count > 0)
+                    if (TryFindRoute(finder, start, end) && _planScratch.Count > 0)
                         AppendRoute(_planScratch);
                 }
 
@@ -2699,6 +2700,56 @@ namespace ZoneEngine_New.Core.Ai
 
             // A playfield without a navmesh has nothing to route over: the straight line is all there is.
             _routeScratch.Add(new Vector3(destination.x, destination.y, destination.z));
+        }
+
+        System.Numerics.Vector3 _cappedStart;
+        System.Numerics.Vector3 _cappedEnd;
+        int _cappedSearches;
+
+        /// <summary>When the next route search between the ends that ran to the search limit may run (default: any time).</summary>
+        internal DateTime CappedRouteRetryUtc { get; set; }
+
+        /// <summary>
+        /// The route from the body into <see cref="_planScratch"/>. A search that ran to its limit found nothing at the
+        /// highest price there is (about 7 ms), and running it again between the same places gives the same answer: one
+        /// NPC with such a target did so on every think. It waits 1, 2, 4, then 8 seconds (2 at most in a fight), or until either end has moved
+        /// <see cref="NpcAiRules.CappedRouteForgetMeters"/>. Any other failure is cheap and is tried again at once.
+        /// </summary>
+        bool TryFindRoute(NavMeshPathfinder finder, System.Numerics.Vector3 start, System.Numerics.Vector3 end)
+        {
+            DateTime now = DateTime.UtcNow;
+            const float forget = NpcAiRules.CappedRouteForgetMeters * NpcAiRules.CappedRouteForgetMeters;
+            bool samePlaces = _cappedSearches > 0
+                && System.Numerics.Vector3.DistanceSquared(start, _cappedStart) < forget
+                && System.Numerics.Vector3.DistanceSquared(end, _cappedEnd) < forget;
+            // Whoever it fights may have stepped to where a route exists, or the fight began during a long wait.
+            double maxWait = Hate.IsEmpty ? NpcAiRules.CappedRouteMaxWaitSeconds : NpcAiRules.CappedRouteMaxWaitInCombatSeconds;
+            if (CappedRouteRetryUtc > now.AddSeconds(maxWait))
+                CappedRouteRetryUtc = now.AddSeconds(maxWait);
+            if (samePlaces && now < CappedRouteRetryUtc)
+            {
+                _planScratch.Clear();
+                PathDiag.CacheHit(PathDiag.Route);
+                return false;
+            }
+
+            if (PathDiag.TryFindPath(finder, start, end, _planScratch, PathDiag.Route))
+            {
+                _cappedSearches = 0;
+                return true;
+            }
+
+            if (finder.LastOutcome != PathSearchOutcome.IterationCap)
+            {
+                _cappedSearches = 0;
+                return false;
+            }
+
+            _cappedSearches = samePlaces ? _cappedSearches + 1 : 1;
+            _cappedStart = start;
+            _cappedEnd = end;
+            CappedRouteRetryUtc = now.AddSeconds(Math.Min(maxWait, 1 << Math.Min(_cappedSearches - 1, 10)));
+            return false;
         }
 
         void AppendRoute(List<System.Numerics.Vector3> points)

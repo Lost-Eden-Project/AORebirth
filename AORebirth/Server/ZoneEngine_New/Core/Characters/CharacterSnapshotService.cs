@@ -36,6 +36,12 @@ namespace ZoneEngine_New.Core.Characters
         /// <summary>Upper bound on progress lost to a crash for changes nobody marked dirty.</summary>
         public const int CheckpointIntervalMilliseconds = 60000;
 
+        /// <summary>
+        /// Played time joins an online checkpoint only this often, so an idle player does not cost a write a minute. A
+        /// logout or transfer always stores it; a crash loses at most this and one checkpoint interval.
+        /// </summary>
+        public const int PlayedTimeCheckpointSeconds = 300;
+
         private readonly ICharacterRepository _characters;
         private readonly IStatRepository _stats;
         private readonly IZoneLogger _logger;
@@ -116,6 +122,7 @@ namespace ZoneEngine_New.Core.Characters
                     HeadingY = heading.yf,
                     HeadingZ = heading.zf
                 };
+                player.StorePlayedTime(Environment.TickCount64);
                 List<StatRecord> stats = CaptureBaseStats(player);
                 try
                 {
@@ -280,6 +287,7 @@ namespace ZoneEngine_New.Core.Characters
             }
 
             CharacterRecord record = CaptureLocation(player, characterId, playfieldId, position);
+            player.StorePlayedTime(Environment.TickCount64);
             List<StatRecord> stats = CaptureBaseStats(player);
             _characters.SaveSnapshot(record, online: 0, stats);
 
@@ -342,6 +350,7 @@ namespace ZoneEngine_New.Core.Characters
         {
             if (player.IsPersistenceQuarantined)
                 return;
+            player.StorePlayedTime(Environment.TickCount64, PlayedTimeCheckpointSeconds);
             var checkpoint = new PendingCheckpoint(
                 player.SaveState.NextSequence(),
                 CaptureResumableLocation(player),
@@ -625,7 +634,8 @@ namespace ZoneEngine_New.Core.Characters
                 or CharacterStat.PercentRemainingNano or CharacterStat.CurrentNCU
                 or CharacterStat.NumberOfFightingOpponents or CharacterStat.SelectedTargetType
                 or CharacterStat.CurrentMovementMode or CharacterStat.State or CharacterStat.CurrentState
-                or CharacterStat.ActionCategory or CharacterStat.DeadTimer => true,
+                or CharacterStat.ActionCategory or CharacterStat.DeadTimer
+                or CharacterStat.PlayedSeconds => true,
             _ => false,
         };
 

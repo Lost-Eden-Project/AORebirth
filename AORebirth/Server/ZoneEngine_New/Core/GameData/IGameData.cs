@@ -197,6 +197,12 @@ namespace ZoneEngine_New.Core.GameData
         PlayfieldGeometryData GetPlayfieldGeometry(int playfieldId);
 
         /// <summary>
+        /// Whether <see cref="GetPlayfieldGeometry"/> answers from memory; false means it reads and parses files (tens of
+        /// milliseconds), which a playfield tick should leave to another thread.
+        /// </summary>
+        bool IsPlayfieldGeometryLoaded(int playfieldId) => true;
+
+        /// <summary>
         /// One placed dynel of a playfield's Dynels.dat by its complete identity (instances repeat across types), for
         /// catalog loads that need a single placement without the playfield's geometry. Null when the file or the
         /// dynel is missing.

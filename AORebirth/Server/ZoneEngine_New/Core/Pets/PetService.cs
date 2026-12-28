@@ -698,21 +698,34 @@ namespace ZoneEngine_New.Core.Pets
         /// <summary>
         /// /pet report: one plain-text feedback line per pet. Live (capture 2026-10-07T02:52:27Z) sends it as
         /// FormatFeedback 110/707 with one string, "Anger Manifestation: Health: 100% Nano: 100% NCU: 0/9 Position: 935,756".
+        /// The current/maximum numbers after each percentage are our addition.
         /// TBD: pet MaxNCU. Pet templates carry no MaxNCU (181), so this reports 0 where live reported 9; the live
         /// source of a pet's NCU is not known yet.
         /// </summary>
         static void Report(Player owner, NpcCharacter pet)
         {
-            string line = string.Format(
+            int health = Math.Max(0, pet.Stats.GetOrZero(CharacterStat.Health));
+            int maxHealth = pet.Stats.GetOrZero(CharacterStat.MaxHealth);
+            int nano = Math.Max(0, pet.Stats.GetOrZero(CharacterStat.CurrentNano));
+            int maxNano = pet.Stats.GetOrZero(CharacterStat.MaxNanoEnergy);
+            string state = string.Format(
                 CultureInfo.InvariantCulture,
-                "{0}: Health: {1}% Nano: {2}% NCU: {3}/{4} Position: {5},{6}",
-                pet.Name ?? string.Empty,
-                Percent(pet.Stats.GetOrZero(CharacterStat.Health), pet.Stats.GetOrZero(CharacterStat.MaxHealth)),
-                Percent(pet.Stats.GetOrZero(CharacterStat.CurrentNano), pet.Stats.GetOrZero(CharacterStat.MaxNanoEnergy)),
+                ": Health: {0}% ({1}/{2}) Nano: {3}% ({4}/{5}) NCU: {6}/{7} Position: {8},{9}",
+                Percent(health, maxHealth),
+                health,
+                maxHealth,
+                Percent(nano, maxNano),
+                nano,
+                maxNano,
                 pet.UsedNcu,
                 pet.MaxNcu,
                 (int)pet.Position.x,
                 (int)pet.Position.z);
+
+            // The client takes a limited length: a long name gives way, so the position is never cut off.
+            string name = pet.Name ?? string.Empty;
+            int room = Math.Max(0, Helpers.ClientFeedback.MaxTextArgumentLength - state.Length);
+            string line = (name.Length > room ? name[..room] : name) + state;
             Helpers.ClientFeedback.SendFormatted(owner, Helpers.ClientFeedback.PlainText, line);
         }
 

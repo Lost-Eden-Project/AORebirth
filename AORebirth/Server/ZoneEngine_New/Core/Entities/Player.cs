@@ -3593,6 +3593,32 @@ namespace ZoneEngine_New.Core.Entities
                 LinkDeadUntilUtc = null;
                 Session = session;
             }
+
+            // A reconnect to a character still in the world carries on; its time already runs.
+            _playedSinceMs ??= Environment.TickCount64;
+        }
+
+        /// <summary>When the time not yet in <see cref="CharacterStat.PlayedSeconds"/> began (tick count); null before the first spawn.</summary>
+        long? _playedSinceMs;
+
+        /// <summary>Seconds this character has been in the world over all its sessions, up to now (/played).</summary>
+        internal int PlayedSeconds(long nowMs)
+            => (int)Math.Min(int.MaxValue,
+                Math.Max(0, Stats.GetOrZero(CharacterStat.PlayedSeconds, StatDetail.Base)) + UnstoredPlayedSeconds(nowMs));
+
+        long UnstoredPlayedSeconds(long nowMs) => _playedSinceMs is long since ? Math.Max(0, nowMs - since) / 1000 : 0;
+
+        /// <summary>
+        /// Moves the time played since the last call into the stored stat, once at least <paramref name="minimumSeconds"/>
+        /// have passed. The start moves on by exactly the whole seconds stored, so none is counted twice or dropped.
+        /// </summary>
+        internal void StorePlayedTime(long nowMs, int minimumSeconds = 1)
+        {
+            long seconds = UnstoredPlayedSeconds(nowMs);
+            if (seconds < Math.Max(1, minimumSeconds))
+                return;
+            Stats.Set(CharacterStat.PlayedSeconds, PlayedSeconds(nowMs), StatDetail.Base);
+            _playedSinceMs += seconds * 1000;
         }
 
         internal static readonly CharacterStat[] FullCharacterStats1 =

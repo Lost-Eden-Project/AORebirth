@@ -146,6 +146,34 @@ public sealed class ItemDefinitionCacheTests
         Assert.AreEqual(1, builder.CachedDefinitionCount);
     }
 
+    /// <summary>
+    /// A login builds its items' definitions before the playfield's tick applies them: the tick finds every one ready and
+    /// gives the character exactly what it would have. An item nothing knows does not fail the login.
+    /// </summary>
+    [TestMethod]
+    public void ALoginsItemDefinitionsAreReadyBeforeTheTickNeedsThem()
+    {
+        var builder = new ItemBuilder(Catalog(), new SilentLogger());
+        var hydrator = new PlayerHydrator(builder, new ZoneEngine_New.Core.GameData.GameDataStore(new SilentLogger()));
+        static ItemInstanceRecord Row(int instance, int low, int high) => new() { InstanceId = instance, LowId = low, HighId = high, Quality = 100, StackCount = 1 };
+        ItemInstanceRecord sword = Row(7, LowId, HighId);
+        var hydration = new CharacterHydrationResult
+        {
+            Items = [sword, Row(8, LowId, HighId), Row(9, 555555, 555555)],
+            ActiveNanos = [new ActiveNanoRecord { NanoId = LowId }],
+        };
+
+        hydrator.PrepareDefinitions(hydration);
+        int prepared = builder.CachedDefinitionCount;
+        Assert.AreEqual(3, prepared, "one per different item and nano");
+
+        foreach (ItemInstanceRecord row in hydration.Items)
+            Assert.IsTrue(builder.TryFromInstanceRecord(row, out Item _));
+        Assert.IsTrue(builder.TryFromInstanceRecord(sword, out Item item));
+        Assert.AreEqual((7, 1, 60), (item.InstanceId, item.StackCount, item.Definition.Stats[CharacterStat.Value]));
+        Assert.AreEqual(prepared, builder.CachedDefinitionCount, "the tick builds none");
+    }
+
     static ReloadableCatalog Catalog()
         => new ReloadableCatalog()
             .Replace(LowId, Template(LowId, 1, value: 10))

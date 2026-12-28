@@ -130,6 +130,28 @@ namespace ZoneEngine_New.Core.PlayerShops
         /// </summary>
         public bool RecoverFromStorage { get; internal set; }
 
+        int _readingBack;
+
+        /// <summary>
+        /// Not usable yet: it waits to be read back, or is being read back. While a market copy is rebuilt in place its old
+        /// and new playfield both tick its shops; one of them reads a shop, and neither uses it until all of it is there.
+        /// </summary>
+        internal bool AwaitsStorage => RecoverFromStorage || System.Threading.Volatile.Read(ref _readingBack) != 0;
+
+        /// <summary>Claims the read-back for the calling tick; false while another has it, or when none is due.</summary>
+        internal bool TryBeginReadBack()
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref _readingBack, 1, 0) != 0)
+                return false;
+            // The other playfield may have finished it since the caller looked.
+            if (RecoverFromStorage && !HasPendingWrites)
+                return true;
+            EndReadBack();
+            return false;
+        }
+
+        internal void EndReadBack() => System.Threading.Volatile.Write(ref _readingBack, 0);
+
         public IReadOnlyDictionary<int, PlayerShopListing> Listings => _listings;
 
         public int Count => _listings.Count;

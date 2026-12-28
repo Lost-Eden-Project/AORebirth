@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using AORebirth.Enums;
 using AORebirth.Interfaces.Persistence.Missions;
 using AORebirth.World.Collision;
@@ -241,8 +242,11 @@ public sealed class MissionChestPopulation
     }
 
     /// <summary>
-    /// Records a chest of this run that was opened and emptied (<see cref="Chest.DespawnedEmpty"/>). A write that fails
-    /// is logged; the chest then comes back, empty, on a later build.
+    /// Records a chest of this run that was opened and emptied (<see cref="Chest.DespawnedEmpty"/>). Called on the tick,
+    /// so the write is queued, behind the run's earlier ones; a later build waits for it (<see cref="ReadEmptied"/>). A
+    /// write that fails is logged; the chest then comes back, empty, on a later build. What a chest holds never depends on
+    /// this record: only its stored item rows say that. A Shadow Rift does (its blessing is no item), so a dungeon that
+    /// stops waits for its writes.
     /// </summary>
     internal void MarkEmptied(Chest chest)
     {
@@ -250,6 +254,40 @@ public sealed class MissionChestPopulation
         if (_retired)
             return;
         int container = chest.Identity.Instance;
+        var run = (_dao, _ownerId, _questId, _assigned);
+        lock (EmptiedWrites)
+        {
+            EmptiedWrites.TryGetValue(run, out Task? earlier);
+            Task write = (earlier ?? Task.CompletedTask).ContinueWith(_ => StoreEmptied(container), TaskScheduler.Default);
+            EmptiedWrites[run] = write;
+            write.ContinueWith(done =>
+            {
+                lock (EmptiedWrites)
+                    if (EmptiedWrites.TryGetValue(run, out Task? last) && ReferenceEquals(last, done))
+                        EmptiedWrites.Remove(run);
+            }, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>
+    /// The last queued emptied-chest write of each run that has one. Across instances, because every build of a dungeon
+    /// makes its own population for the same run.
+    /// </summary>
+    static readonly Dictionary<(IMissionDao Dao, int Owner, string Quest, long Assigned), Task> EmptiedWrites = new();
+
+    /// <summary>Returns once every emptied-chest write queued for this run has finished. Not on a tick.</summary>
+    internal void WaitForEmptiedWrites()
+    {
+        Task? last;
+        lock (EmptiedWrites)
+            EmptiedWrites.TryGetValue((_dao, _ownerId, _questId, _assigned), out last);
+        last?.Wait();
+    }
+
+    void StoreEmptied(int container)
+    {
+        // Written even when this build of the dungeon is gone by now: the mission may still run, and its next build needs it.
+        // An ended mission has no stored population left and gets nothing.
         try
         {
             _dao.Execute(_ownerId, transaction =>
@@ -290,6 +328,7 @@ public sealed class MissionChestPopulation
     /// <summary>The run's chests that were opened and emptied on an earlier build.</summary>
     internal IReadOnlySet<int> ReadEmptied()
     {
+        WaitForEmptiedWrites();
         string? value = _dao.Execute(_ownerId, transaction =>
             transaction.GetFlag(new MissionKeyData(_ownerId, _questId), MissionChestPopulationFlags.EmptiedKey(_assigned))?.Value);
         return value == null ? new HashSet<int>() : new HashSet<int>(ParseIds(value));

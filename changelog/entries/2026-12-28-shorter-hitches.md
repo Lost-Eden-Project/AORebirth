@@ -1,0 +1,2 @@
+- Fixed: Fewer short freezes when a player market opens, when someone leaves the Grid for a city or tower field nobody is in, when a mission chest is emptied and when a character logs in.
+- Fixed: A player shop that is closing for unpaid rent can no longer sell an item at the very moment it closes.

@@ -143,6 +143,69 @@ public sealed partial class CityPlotTests
         Assert.AreEqual(0, rig.Member.Stats.GetOrZero(CharacterStat.ExternalDoorInstance));
     }
 
+    /// <summary>
+    /// Nobody has entered the city's playfield yet, so its terrain is not in memory. Reading it took 58 ms of the Grid's
+    /// tick for everybody in it; now it is read on another thread and the member goes when it is there, once.
+    /// </summary>
+    [TestMethod]
+    [Timeout(20000)]
+    public void AGridChoiceToAPlayfieldNotInMemoryReadsItOffTheTickAndThenTakesTheMemberOnce()
+    {
+        using var rig = new Rig(grid: GridWithDoor());
+        BuildGridHouse(rig);
+        using var scene = new GridScene(rig, rig.Member);
+        GridDestinationSelectMessage window = scene.StepIn();
+        rig.GeometryLoaded = false;
+
+        scene.Answer(Choice(window, 0));
+        scene.Answer(Choice(window, 0));
+        Assert.AreEqual(0, scene.Transfers.Count, "nothing moves until the terrain is read");
+        scene.DrainWhenQueued();
+
+        Assert.AreEqual(1, scene.Transfers.Count, "one choice, one move. " + rig.Log.Problems);
+        Assert.AreEqual(InFrontOfGridDoor.x, scene.Transfers[0].Landing.x, 0.001);
+        Assert.AreEqual(1, rig.GeometryReads.Count);
+        Assert.AreNotEqual(Environment.CurrentManagedThreadId, rig.GeometryReads.Single(), "the tick does not read files");
+    }
+
+    /// <summary>What may have changed while the terrain was read is checked again: the place, the organization, a move.</summary>
+    [TestMethod]
+    [Timeout(20000)]
+    [DataRow("walked off")]
+    [DataRow("left the organization")]
+    [DataRow("is moving")]
+    [DataRow("left the Grid")]
+    public void AGridChoiceIsCheckedAgainOnceItsPlayfieldIsRead(string change)
+    {
+        using var rig = new Rig(grid: GridWithDoor());
+        BuildGridHouse(rig);
+        using var scene = new GridScene(rig, rig.Member);
+        GridDestinationSelectMessage window = scene.StepIn();
+        rig.GeometryLoaded = false;
+        scene.Answer(Choice(window, 0));
+
+        switch (change)
+        {
+            case "walked off":
+                rig.Member.Position = new Vector3(AtExitToController.x - CityService.GridSelectRange - 1, AtExitToController.y, AtExitToController.z);
+                break;
+            case "left the organization":
+                rig.RemoveFromOrganization(rig.Member);
+                rig.Member.Organization = null;
+                break;
+            case "is moving":
+                ((Session)rig.Member.Session!).State = SessionState.Connected;
+                break;
+            case "left the Grid":
+                rig.Member.Playfield = rig.Field;
+                break;
+        }
+
+        scene.DrainWhenQueued();
+        rig.Member.Playfield = scene.Grid;
+        Assert.AreEqual(0, scene.Transfers.Count, "a member who " + change + " is not taken anywhere");
+    }
+
     [TestMethod]
     public void AnAnswerThatIsNotTheWindowAsOfferedMovesNoOne()
     {
@@ -395,6 +458,18 @@ public sealed partial class CityPlotTests
             List<GridDestinationSelectMessage> windows = Windows;
             Assert.AreEqual(before + 1, windows.Count, "stepping into the Grid beam opens one window. " + _rig.Log.Problems);
             return windows[^1];
+        }
+
+        /// <summary>The Grid's next tick, once something from another thread is queued for it.</summary>
+        internal void DrainWhenQueued()
+        {
+            var queue = (PlayfieldInboundQueue)typeof(ZoneEngine_New.Core.Playfield.Playfield)
+                .GetField("_inbound", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(Grid)!;
+            var sync = (Lock)typeof(ZoneEngine_New.Core.Playfield.Playfield)
+                .GetField("_tickSync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(Grid)!;
+            Assert.IsTrue(SpinWait.SpinUntil(() => queue.HasPendingItems, TimeSpan.FromSeconds(10)), "the answer comes back to the tick. " + _rig.Log.Problems);
+            lock (sync)
+                queue.Drain(null!, null!, Grid);
         }
 
         /// <summary>The client's answer, through the engine's handler for it.</summary>

@@ -801,7 +801,10 @@ public sealed partial class PlayerShopTests
         internal readonly HashSet<int> Offline = new();
 
         internal PlayerShopService NewService()
-            => new(_actions, _trades, new SnapshotRepository(Db), _items, _ids, _settings,
+            => NewService(new SnapshotRepository(Db));
+
+        internal PlayerShopService NewService(IPlayerShopRepository repository)
+            => new(_actions, _trades, repository, _items, _ids, _settings,
                 Fake<IGameData>((method, _) => method.Name == "get_RootPath" ? GameDataRoot : throw new AssertFailedException("Unexpected call " + method.Name)),
                 Names, Log)
             {
@@ -1291,7 +1294,17 @@ public sealed partial class PlayerShopTests
     /// <summary>The repository the engine starts from, read from the memory database.</summary>
     sealed class SnapshotRepository(MemoryDb db) : IPlayerShopRepository
     {
+        /// <summary>Runs after storage was read and before the reader has the answer.</summary>
+        internal Action? AfterRead;
+
         public PlayerShopSnapshot LoadAll()
+        {
+            PlayerShopSnapshot read = Read();
+            AfterRead?.Invoke();
+            return read;
+        }
+
+        PlayerShopSnapshot Read()
         {
             PlayerShopRecord[] shops = db.Shops.Select(pair => new PlayerShopRecord(pair.Key, pair.Value.PlayfieldId, pair.Value.TerminalInstance,
                 pair.Value.OwnerId, "Owner", pair.Value.Name, pair.Value.Balance, pair.Value.PaidUntil, pair.Value.Account)).ToArray();

@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Tests
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
     using System.Reflection;
     using System.Runtime.CompilerServices;
 
@@ -11,6 +12,8 @@ namespace ZoneEngine_New.Tests
     using AORebirth.Enums;
 
     using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -20,8 +23,10 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
+    using ZoneEngine_New.Core.Helpers;
     using ZoneEngine_New.Core.Inventory;
     using ZoneEngine_New.Core.Logging;
+    using ZoneEngine_New.Core.Network;
     using ZoneEngine_New.Core.Pets;
     using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Playfield.Locality;
@@ -111,6 +116,47 @@ namespace ZoneEngine_New.Tests
                     hash + ": only the owner hears it");
                 CollectionAssert.AreEqual(VicinityChatRelay.PetAnswerBlob, blob, hash + ": sent as a pet answer");
             }
+        }
+
+        [TestMethod]
+        public void PetReportShowsTheNumbersBehindThePercentages()
+            => Assert.AreEqual(
+                "Predator M-30: Health: 50% (2500/5000) Nano: 25% (300/1200) NCU: 0/137 Position: 3230,866",
+                ReportOf("Predator M-30", 2500, 5000, 300, 1200));
+
+        [TestMethod]
+        public void PetReportOfALongNameKeepsItsPosition()
+        {
+            string line = ReportOf(new string('N', 80), 1234567, 1234567, 123456, 123456);
+
+            StringAssert.StartsWith(line, "NNN");
+            StringAssert.EndsWith(line, " Position: 3230,866");
+            Assert.AreEqual(ClientFeedback.MaxTextArgumentLength, line.Length);
+        }
+
+        /// <summary>The line the owner is sent for /pet report.</summary>
+        static string ReportOf(string name, int health, int maxHealth, int nano, int maxNano)
+        {
+            using var world = new PetWorld();
+            world.Pet(EngineerPet);
+            NpcCharacter pet = world.Owner.OwnedPets.All.Single();
+            pet.Name = name;
+            pet.Position = new Vector3(3230.7, 0, 866.2);
+            pet.Stats.Set(CharacterStat.MaxHealth, maxHealth);
+            pet.Stats.Set(CharacterStat.Health, health);
+            pet.Stats.Set(CharacterStat.MaxNanoEnergy, maxNano);
+            pet.Stats.Set(CharacterStat.CurrentNano, nano);
+            pet.Stats.Set(CharacterStat.MaxNCU, 137);
+            var session = new Session();
+            world.Owner.Session = session;
+
+            world.Pets.Command(world.Owner, PetCommandCode.Report, []);
+
+            string message = session.Sent.OfType<FormatFeedbackMessage>().Single().Message;
+            string prefix = ClientFeedback.FormatText(ClientFeedback.PlainText);
+            // The empty message is prefix + its terminator; the argument adds 's' and a length byte before the text.
+            int start = message.IndexOf('s', prefix.Length - 1) + 2;
+            return message.Substring(start, message[start - 1] - 1);
         }
 
         [TestMethod]
@@ -276,6 +322,21 @@ namespace ZoneEngine_New.Tests
                 => targetMethod?.Name == "get_RootPath"
                     ? _root
                     : throw new NotSupportedException(targetMethod?.Name);
+        }
+
+        sealed class Session : IZoneSession
+        {
+            public List<MessageBody> Sent { get; } = [];
+            public SessionState State { get; set; } = SessionState.InPlay;
+            public Player? Player { get; private set; }
+            public void BindPlayer(Player player) => Player = player;
+            public void UnbindPlayer() => Player = null;
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing) => false;
+            public void Send(byte[] packet) { }
+            public void Send(MessageBody body) => Sent.Add(body);
+            public void Send(MessageBody body, int sender, int receiver) => Sent.Add(body);
+            public void SendInitiateCompression() { }
+            public void Close() => State = SessionState.Closed;
         }
 
         sealed class Logger : IZoneLogger

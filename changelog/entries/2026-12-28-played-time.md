@@ -1,0 +1,1 @@
+- Fixed: /played now shows how long your character has been played. Time is counted from this update on.

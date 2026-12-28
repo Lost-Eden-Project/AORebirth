@@ -152,6 +152,9 @@ namespace AORebirth.World.Pathfinding
 
         public static int SearchIterationCap => MaxSearchIters;
 
+        /// <summary>Where this finder's corridor search gives up; <see cref="SearchIterationCap"/> outside tests.</summary>
+        internal int SearchLimit { get; set; } = MaxSearchIters;
+
         /// <summary>What the tile window holds right now.</summary>
         public NavMeshResidency Residency => new(
             _streamer.Index.Count,
@@ -669,7 +672,7 @@ namespace AORebirth.World.Pathfinding
                 return false;
             }
 
-            DtStatus update = _query.UpdateSlicedFindPath(MaxSearchIters, out int iterations);
+            DtStatus update = _query.UpdateSlicedFindPath(SearchLimit, out int iterations);
             LastIterations = iterations;
             if (update.InProgress())
             {

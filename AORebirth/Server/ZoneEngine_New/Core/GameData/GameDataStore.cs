@@ -69,7 +69,9 @@ namespace ZoneEngine_New.Core.GameData
         private readonly Dictionary<int, PlayfieldMetaData?> _playfieldMetaData = new();
         private readonly Dictionary<int, PlayfieldSpawnsData> _playfieldSpawns = new();
         private readonly Dictionary<int, PlayfieldNpcContentCatalog> _playfieldNpcs = new();
-        private readonly Dictionary<int, PlayfieldGeometryData> _playfieldGeometry = new();
+        private readonly Dictionary<int, Lazy<PlayfieldGeometryData>> _playfieldGeometry = new();
+        // One geometry read at a time. Never taken under _playfieldSync, which every tick asking for cached files takes.
+        private readonly object _geometryReadSync = new();
         private readonly Dictionary<int, uint?> _playfieldCharacterAppearanceOverrides = new();
         private readonly Dictionary<int, int[]?> _exitProxyDoorAllowLists = new();
         private readonly Dictionary<int, int[]?> _dungeonExitDoors = new();
@@ -382,16 +384,47 @@ namespace ZoneEngine_New.Core.GameData
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(playfieldId);
 
+            Lazy<PlayfieldGeometryData>? geometry;
             lock (_playfieldSync)
             {
-                if (_playfieldGeometry.TryGetValue(playfieldId, out PlayfieldGeometryData? cached))
-                    return cached;
+                if (!_playfieldGeometry.TryGetValue(playfieldId, out geometry))
+                    _playfieldGeometry[playfieldId] = geometry = new Lazy<PlayfieldGeometryData>(() =>
+                    {
+                        lock (_geometryReadSync)
+                            return ReadPlayfieldGeometry(playfieldId);
+                    });
+            }
 
-                PlayfieldGeometryData loaded = ReadPlayfieldGeometry(playfieldId);
-                _playfieldGeometry[playfieldId] = loaded;
-                return loaded;
+            // Read outside the lock: it takes tens of milliseconds, and every tick that asks for any playfield's cached
+            // files takes that lock. Callers of the same playfield wait for the one read.
+            try
+            {
+                return geometry.Value;
+            }
+            catch
+            {
+                // A failed read is tried again by the next caller.
+                lock (_playfieldSync)
+                {
+                    if (_playfieldGeometry.TryGetValue(playfieldId, out Lazy<PlayfieldGeometryData>? failed) && ReferenceEquals(failed, geometry))
+                        _playfieldGeometry.Remove(playfieldId);
+                }
+
+                throw;
             }
         }
+
+        public bool IsPlayfieldGeometryLoaded(int playfieldId)
+        {
+            lock (_playfieldSync)
+                return LoadedGeometry(playfieldId) != null;
+        }
+
+        /// <summary>The playfield's geometry when it has been read, without waiting for a read under way. Under the lock.</summary>
+        PlayfieldGeometryData? LoadedGeometry(int playfieldId)
+            => _playfieldGeometry.TryGetValue(playfieldId, out Lazy<PlayfieldGeometryData>? geometry) && geometry.IsValueCreated
+                ? geometry.Value
+                : null;
 
         /// <summary>From the cached geometry when the playfield has been built, else from Dynels.dat alone (not cached).</summary>
         public PlayfieldDynel? FindPlacedDynel(int playfieldId, int identityType, int identityInstance)
@@ -399,7 +432,7 @@ namespace ZoneEngine_New.Core.GameData
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(playfieldId);
             PlayfieldDynels? dynels;
             lock (_playfieldSync)
-                dynels = _playfieldGeometry.TryGetValue(playfieldId, out PlayfieldGeometryData? cached) ? cached.Dynels : null;
+                dynels = LoadedGeometry(playfieldId)?.Dynels;
             dynels ??= ReadPlayfieldDynels(playfieldId);
             foreach (PlayfieldDynel dynel in dynels?.Dynels ?? [])
                 if (dynel.IdentityType == identityType && dynel.IdentityInstance == identityInstance)
@@ -530,9 +563,19 @@ namespace ZoneEngine_New.Core.GameData
 
             foreach (IGrouping<int, (int Playfield, int Type, uint Instance)> playfield in changed.GroupBy(key => key.Playfield))
             {
-                PlayfieldDynels? cached;
+                Lazy<PlayfieldGeometryData>? geometry;
                 lock (_playfieldSync)
-                    cached = _playfieldGeometry.TryGetValue(playfield.Key, out PlayfieldGeometryData? geometry) ? geometry.Dynels : null;
+                    _playfieldGeometry.TryGetValue(playfield.Key, out geometry);
+                PlayfieldDynels? cached;
+                try
+                {
+                    // A read under way may have applied the routes from before the reload: it is waited for, then redone.
+                    cached = geometry?.Value.Dynels;
+                }
+                catch (Exception)
+                {
+                    continue; // Whoever asked for it reports the failed read; the next one applies the current routes.
+                }
                 if (cached?.Dynels == null)
                     continue;
 

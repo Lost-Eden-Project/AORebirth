@@ -13,14 +13,14 @@ namespace ZoneEngine_New.Core.Playfield
 
     /// <summary>
     /// Dedicated-thread playfield clock. Targets <c>PlayfieldTickRate</c> with a Stopwatch
-    /// cadence and hybrid sleep/spin wait so ticks do not share the thread pool with timers.
+    /// cadence so ticks do not share the thread pool with timers.
     /// </summary>
     internal sealed class PlayfieldHeartbeat : IDisposable
     {
         private readonly Identity _playfieldIdentity;
         private readonly Action<double> _tick;
         private readonly Thread _thread;
-        private readonly ManualResetEventSlim _stopEvent = new ManualResetEventSlim(false);
+        private readonly ManualResetEventSlim _stopEvent = new ManualResetEventSlim(false, spinCount: 0);
         private readonly double _targetIntervalSeconds;
         private readonly long _targetIntervalTicks;
         private bool _disposed;
@@ -147,17 +147,16 @@ namespace ZoneEngine_New.Core.Playfield
                     return;
                 }
 
-                double remainingMs = remainingTicks * 1000.0 / Stopwatch.Frequency;
-
-                // Sleep the coarse remainder; spin the last ~1.5ms for tighter cadence.
-                if (remainingMs > 1.5)
-                {
-                    _stopEvent.Wait(Math.Max(1, (int)(remainingMs - 1.0)));
-                    continue;
-                }
-
-                Thread.SpinWait(64);
+                _stopEvent.Wait(WaitMilliseconds(remainingTicks));
             }
         }
+
+        /// <summary>
+        /// The whole wait is a sleep, rounded up, so a tick starts up to a millisecond late and the next due time makes up
+        /// for it. Spinning the last 1-2 ms instead kept each of 50 playfield threads busy for 4% of a core, more than
+        /// their ticks used.
+        /// </summary>
+        internal static int WaitMilliseconds(long remainingTicks)
+            => Math.Max(1, (int)Math.Ceiling(remainingTicks * 1000.0 / Stopwatch.Frequency));
     }
 }

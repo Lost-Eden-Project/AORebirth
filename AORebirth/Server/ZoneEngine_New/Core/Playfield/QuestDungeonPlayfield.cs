@@ -736,6 +736,8 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         if (Kills != null)
             KillsCheckpoint?.Invoke(Kills);
         ChestPopulation?.Retire();
+        // The process may be stopping; a chest despawned a moment ago is recorded first.
+        ChestPopulation?.WaitForEmptiedWrites();
         base.OnDispose();
     }
 }

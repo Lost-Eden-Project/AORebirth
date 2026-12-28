@@ -151,6 +151,37 @@ namespace ZoneEngine_New.Core.Cities
                 return;
             }
 
+            // Where it lands needs the destination's terrain. A playfield nobody has entered yet reads it from disk, which
+            // is not for a tick: the answer goes on once it is there, checked again.
+            PlayfieldInstance from = window.Playfield;
+            if (!_gameData.IsPlayfieldGeometryLoaded(row.PlayfieldId))
+            {
+                LoadGeometryThen(row.PlayfieldId, () => from.DispatchPlayerProjection(player, () => GoToGridDestination(player, window, row)));
+                return;
+            }
+
+            GoToGridDestination(player, window, row);
+        }
+
+        /// <summary>Reads the playfield's geometry on another thread, then runs <paramref name="then"/> there; a failed read is logged and ends it.</summary>
+        void LoadGeometryThen(int playfieldId, Action then)
+            => System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    _gameData.GetPlayfieldGeometry(playfieldId);
+                    then();
+                }
+                catch (Exception exception)
+                {
+                    _logger.Error(exception, "Grid destination playfield " + playfieldId + " could not be read; the character stays put");
+                }
+            });
+
+        /// <summary>Takes the character to the chosen <paramref name="row"/>, on its playfield's tick, if it still may go and the row still stands.</summary>
+        void GoToGridDestination(Player player, GridWindow window, GridRow row)
+        {
+            int id = player.Identity.Instance;
             // Still standing at the Exit to Controller: an open window is no way out of another playfield or a fight.
             if (player.Session is not { IsTransferring: false } || player.IsDead
                 || !ReferenceEquals(player.Playfield, window.Playfield) || Distance(player.Position, window.OpenedAt) > GridSelectRange)

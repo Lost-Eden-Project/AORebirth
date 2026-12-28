@@ -1,0 +1,1 @@
+- Changed: /pet report now shows your pet's current and maximum health and nano next to the percentages.
