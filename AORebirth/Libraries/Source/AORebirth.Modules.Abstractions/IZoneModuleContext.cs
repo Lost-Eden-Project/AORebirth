@@ -47,6 +47,12 @@ namespace AORebirth.Modules
         Staff.IStaffRoles StaffRoles => throw new System.NotSupportedException("The GM roles need a module API 1.25 host.");
 
         /// <summary>
+        /// The Notum Wars tower sites, their Control Towers and their timers (module API 1.27). A host older than 1.27 throws
+        /// <see cref="System.NotSupportedException"/>.
+        /// </summary>
+        ITowerSites TowerSites => throw new System.NotSupportedException("The tower sites need a module API 1.27 host.");
+
+        /// <summary>
         /// Whether this zone instance is the primary one (module API 1.19): the one World gives the world-wide jobs. While
         /// a zone swap runs two instances side by side, only the primary should hold anything there is one of: fixed
         /// listener ports, files only one process may write, timers that act on the whole world. It turns true shortly

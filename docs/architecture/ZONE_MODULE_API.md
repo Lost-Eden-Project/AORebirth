@@ -4,7 +4,7 @@ ZoneEngine_New loads external modules: trusted .NET assemblies that run in the z
 against `AORebirth.Modules.Abstractions` (`AORebirth/Libraries/Source/AORebirth.Modules.Abstractions`). That
 assembly is the whole contract. It holds primitives, strings and small records only, and no ZoneEngine type.
 
-The current version is **1.26**.
+The current version is **1.27**.
 
 ## Loading
 
@@ -58,6 +58,7 @@ The current version is **1.26**.
 | 1.24 | `SessionInfo.ClientVersion`: the version string the character's client sent at login |
 | 1.25 | `StaffRoles` (`IStaffRoles`): read and replace the GM role definitions, refresh an account's roles, list the GM commands and the other permissions; `ModuleGmCommand.Permissions`; the `read-gm-roles` and `manage-gm-roles` capabilities |
 | 1.26 | `HealthResolved` and `AbsorbSpent` (every hit, miss, heal and spent absorb, see Health); `PlayerLeaving`; `PlayfieldPulse`; `World.ReadFighters`; `Actions.SendNow` |
+| 1.27 | `TowerSites` (`ITowerSites`): the Notum Wars tower sites, their Control Towers and their timers; the `read-tower-sites` capability |
 
 ## Context members
 
@@ -74,6 +75,7 @@ The current version is **1.26**.
 | `RegisterReloadable` | Makes the module's own data reloadable while the zone runs, as `<module id>/<name>` (1.13). Only during `Initialize`; needs no capability (see GameData reloads). |
 | `Database` | The module's own tables: `TablePrefix`, `Table(name)`, `OpenAsync()` (1.14, see Module database). |
 | `StaffRoles` | The GM role definitions and what they can grant (1.25, see GM roles). |
+| `TowerSites` | The Notum Wars tower sites, planet-wide (1.27, see Tower sites). |
 | `Clock` | The clock every timestamp is on (1.6, see below). |
 | `Events` | Gameplay events (see below). |
 | `Knubot` | `Check(id, json)`, `Reload()`, `OverrideDirectory` (the `AO_REBIRTH_KNUBOT_PATH` folder). |
@@ -184,6 +186,23 @@ the folder `AO_REBIRTH_SESSION_OWNERSHIP_DIR` names (on Windows, without either,
 the `Config/GmRoles.json` shipped with the build, which is only used until something is saved. To go back to the shipped
 roles, stop the engines and delete the saved file. Keep it out of GameData: whoever can replace it is an administrator.
 
+## Tower sites
+
+`TowerSites.Read(playfieldId)` (1.27) returns every Notum Wars tower site, or one playfield's. It is safe from any thread,
+but not during `Initialize`. It reads memory only, so an HTTP endpoint may call it on every request. Unlike `World` it covers
+**every playfield**, whichever instance runs it; another instance's change is seen within about ten seconds.
+
+- The snapshot has `LandControlEnabled` (false with no sites while land control is off, or for
+  the first seconds of a zone start, before it has loaded) and `AsOfUtc`, the server's clock.
+  Count timers down from `AsOfUtc`, not from the reader's own clock.
+- A site has its playfield, number, name, QL range, centre, timing group and `Open` (false: switched off by the server).
+- `ControlTower` is null unless a Control Tower stands. It has the QL and field type, the organization and side, its
+  position, `OtherTowers`, `PlantedAtUtc`, `ShieldDown` and the gas: `GasPercent` (75, 25 or 5), `NextGasPercent` and
+  `NextGasChangeUtc`. `AttackPenaltyUntilUtc` is set while the owners' own attack elsewhere holds the site at 25% or lower.
+- `Vacancy` is set for a free site that was held before: when it was freed, and from when others and everyone may plant.
+
+Who planted a tower is not included. Sides are 0 neutral, 1 clan, 2 omni.
+
 ## Capabilities
 
 The `Capabilities` entry in Modules.json is optional.
@@ -217,6 +236,7 @@ The `Capabilities` entry in Modules.json is optional.
 | `database` | `Database.OpenAsync`, and shipping migrations at all (1.14) |
 | `read-gm-roles` | `StaffRoles.Read`, `Commands` and `Actions` (1.25) |
 | `manage-gm-roles` | `StaffRoles.Replace` and `Refresh` (1.25) |
+| `read-tower-sites` | `TowerSites.Read` (1.27) |
 | an operation's name | `Actions.Invoke` of that operation (1.5), for example `player.teleport` |
 
 The operations that replace older actions are also granted by the older name: `refresh-npc` grants `npc.refresh`,

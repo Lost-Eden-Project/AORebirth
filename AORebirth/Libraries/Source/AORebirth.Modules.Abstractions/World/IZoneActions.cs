@@ -148,5 +148,8 @@ namespace AORebirth.Modules.World
 
         /// <summary><see cref="Staff.IStaffRoles.Replace"/> and Refresh (module API 1.25).</summary>
         public const string ManageGmRoles = "manage-gm-roles";
+
+        /// <summary><see cref="ITowerSites.Read"/> (module API 1.27).</summary>
+        public const string ReadTowerSites = "read-tower-sites";
     }
 }

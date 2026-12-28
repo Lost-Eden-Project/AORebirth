@@ -1309,6 +1309,114 @@ public sealed partial class CityPlotTests
         Assert.AreEqual((0, 0, 0, -1, 2740f, 4260f), (freed.ControllerQl, freed.OrgId, freed.Gas, freed.SecondsToChange, freed.X, freed.Z));
     }
 
+    [TestMethod]
+    public void AModuleReadsEveryTowerSiteWithItsControlTowerAndTimers()
+    {
+        using var rig = new LandRig(SiteTiming.Dynamic, loaded: PlanetCatalog());
+        rig.ShadowlandsPlayfields.Add(ShadowlandsPlayfield);
+        // The rig's site two hours into its 75%, with a standing turret and one still being planted; the far site 20 hours
+        // in (25%), held by others; the Shadowlands site lost to an attack a minute ago.
+        DateTime now = DateTime.UtcNow;
+        DateTime planted = now.AddHours(-2);
+        rig.Store.Put(Planted(LcSite, 150, planted,
+        [
+            new(100, TowerTypes.Controller, ControllerItem, ControllerItem, 150, 90, 10, 95, LcLeaderId, false, planted),
+            new(101, TowerTypes.Turret, TurretItem, TurretItem, 100, 120, 10, 100, LcMemberId, false, planted),
+            new(102, TowerTypes.Turret, TurretItem, TurretItem, 100, 140, 10, 100, LcMemberId, true, planted),
+        ], version: 10));
+        rig.Store.Put(PlantedElsewhere(OtherRkPlayfield, now.AddHours(-20), version: 11));
+        rig.Store.Put(new LandControlSiteState(ShadowlandsPlayfield, 1) { Version = 12, LostAtUtc = now.AddMinutes(-1), LoserOrganizationId = 777, LoserSide = 2 });
+        rig.LandControl.SyncNow();
+        rig.Settle();
+
+        AORebirth.Modules.World.ITowerSites sites = new ZoneEngine_New.Core.Modules.ModuleTowerSites(() => rig.LandControl);
+        AORebirth.Modules.World.TowerSiteSnapshot read = sites.Read();
+        Assert.IsTrue(read.LandControlEnabled);
+        Assert.AreEqual(DateTimeKind.Utc, read.AsOfUtc.Kind);
+        Assert.AreEqual(3, read.Sites.Count, "every playfield's sites, this instance's or not");
+
+        AORebirth.Modules.World.TowerSiteInfo own = read.Sites.Single(s => s.PlayfieldId == LcPlayfield);
+        Assert.AreEqual((LcSite, "Test Field", 10, 300, 100f, 100f, true, false), (own.Site, own.Name, own.MinQl, own.MaxQl, own.X, own.Z, own.Open, own.Shadowlands));
+        AORebirth.Modules.World.ControlTowerInfo tower = own.ControlTower!;
+        Assert.AreEqual((150, 4, LcOrganization, "Notum Holders", 90f, 95f, 1), (tower.Ql, tower.FieldType, tower.OrgId, tower.OrgName, tower.X, tower.Z, tower.OtherTowers),
+            "a tower still being planted is not counted");
+        Assert.AreEqual((75, (int?)25, false, (DateTime?)null), (tower.GasPercent, tower.NextGasPercent, tower.ShieldDown, tower.AttackPenaltyUntilUtc));
+        Assert.AreEqual(planted, tower.PlantedAtUtc);
+        AssertAbout(planted.AddHours(18), tower.NextGasChangeUtc);
+        Assert.IsNull(own.Vacancy);
+
+        AORebirth.Modules.World.TowerSiteInfo far = sites.Read(OtherRkPlayfield).Sites.Single();
+        Assert.AreEqual(("Far Field", 60, "Rivals", 2, 25, (int?)5), (far.Name, far.ControlTower!.Ql, far.ControlTower.OrgName, far.ControlTower.Side, far.ControlTower.GasPercent, far.ControlTower.NextGasPercent));
+        AssertAbout(now.AddHours(3), far.ControlTower.NextGasChangeUtc);
+
+        AORebirth.Modules.World.TowerSiteInfo lost = read.Sites.Single(s => s.Shadowlands);
+        Assert.IsNull(lost.ControlTower);
+        Assert.AreEqual((false, (int?)777, 2), (lost.Vacancy!.Terminated, lost.Vacancy.LastOrgId, lost.Vacancy.LastSide));
+        // The times planting itself is held to.
+        LandControlSiteState state = rig.LandControl.CachedSite(ShadowlandsPlayfield, 1);
+        Assert.AreEqual(TowerPlacement.ReplantBlockedUntil(state, 5, 1, LcRules), lost.Vacancy.OthersMayPlantAtUtc);
+        Assert.AreEqual(TowerPlacement.ReplantBlockedUntil(state, 777, 2, LcRules), lost.Vacancy.EveryoneMayPlantAtUtc);
+        Assert.AreEqual(0, sites.Read(1).Sites.Count, "a playfield without sites");
+    }
+
+    static void AssertAbout(DateTime expected, DateTime? actual)
+        => Assert.IsTrue(actual is { } at && Math.Abs((at - expected).TotalSeconds) <= 1, "expected about " + expected.ToString("O") + ", got " + actual?.ToString("O"));
+
+    [TestMethod]
+    public void AModuleSeesAPenaltyATerminatedSiteAndTheNextRealGasChange()
+    {
+        using var rig = new LandRig(SiteTiming.Dynamic, loaded: PlanetCatalog());
+        // 17 h 50 min into the cycle the owners attacked elsewhere: 25% now by the penalty and 25% by the cycle in ten
+        // minutes, before the penalty ends. The next change a reader can see is the 5%, 23 hours after the plant.
+        DateTime planted = Utc(1, 0, 0, 0);
+        DateTime now = Utc(2, 17, 50, 0);
+        rig.Store.Put(new LandControlSiteState(LcPlayfield, LcSite)
+        {
+            Version = 10, OrganizationId = LcOrganization, OrganizationName = "Notum Holders", ControllerQuality = 150, PlantedAtUtc = planted, LastOrgAttackUtc = now,
+            Towers = [new(100, TowerTypes.Controller, ControllerItem, ControllerItem, 150, 100, 10, 100, LcLeaderId, false, planted)],
+        });
+        rig.Store.Put(new LandControlSiteState(OtherRkPlayfield, 1) { Version = 11, LostAtUtc = now, LostTerminated = true, LoserOrganizationId = 777, LoserSide = 2 });
+        rig.LandControl.SyncNow();
+        rig.Settle();
+
+        AORebirth.Modules.World.ControlTowerInfo tower = rig.LandControl.ReadSites(LcPlayfield, now).Sites.Single().ControlTower!;
+        Assert.AreEqual((25, (int?)5, (DateTime?)Utc(2, 23, 0, 0)), (tower.GasPercent, tower.NextGasPercent, tower.NextGasChangeUtc));
+        Assert.AreEqual(Utc(2, 19, 0, 0), tower.AttackPenaltyUntilUtc);
+        Assert.IsNull(rig.LandControl.ReadSites(LcPlayfield, Utc(2, 19, 0, 0)).Sites.Single().ControlTower!.AttackPenaltyUntilUtc, "a penalty that ended is not shown");
+
+        // A terminated site: other sides at once, everyone after the terminator's two hours.
+        AORebirth.Modules.World.TowerSiteVacancy vacancy = rig.LandControl.ReadSites(OtherRkPlayfield, now).Sites.Single().Vacancy!;
+        Assert.AreEqual((true, now, now.AddHours(2)), (vacancy.Terminated, vacancy.OthersMayPlantAtUtc, vacancy.EveryoneMayPlantAtUtc));
+    }
+
+    [TestMethod]
+    public void AModuleSeesAClosedSiteAsClosedAndNeedsItsCapability()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "lc-module-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            WriteSites(root, rigSiteOpen: true, farSiteOpen: false);
+            using var rig = new LandRig(loaded: new LandControlCatalog(root));
+            rig.Store.Put(PlantedElsewhere(OtherRkPlayfield, DateTime.UtcNow.AddHours(-20), version: 21));
+            rig.LandControl.SyncNow();
+            rig.Settle();
+            AORebirth.Modules.World.TowerSiteInfo closed = rig.LandControl.ReadSites(OtherRkPlayfield, DateTime.UtcNow).Sites.Single();
+            Assert.AreEqual((false, true, true), (closed.Open, closed.ControlTower == null, closed.Vacancy == null));
+
+            // Through a module's own gate, with the grants Modules.json gives it.
+            var sites = new ZoneEngine_New.Core.Modules.ModuleTowerSites(() => rig.LandControl);
+            AORebirth.Modules.World.ITowerSites Gated(string grant) => new ZoneEngine_New.Core.Modules.GatedTowerSites(sites,
+                new ZoneEngine_New.Core.Modules.CapabilityGate("Example", [grant], rig.Log));
+            Assert.AreEqual(2, Gated(AORebirth.Modules.World.ModuleCapabilities.ReadTowerSites).Read().Sites.Count);
+            Assert.ThrowsExactly<UnauthorizedAccessException>(() => Gated(AORebirth.Modules.World.ModuleCapabilities.ReadWorld).Read());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     /// <summary>LandControl.json with the rig's site and the far Rubi-Ka site, each open or closed (Enabled).</summary>
     static void WriteSites(string root, bool rigSiteOpen, bool farSiteOpen) => File.WriteAllText(Path.Combine(root, GameDataPaths.LandControlFileName),
         "{\"Enabled\":true,\"Sites\":["

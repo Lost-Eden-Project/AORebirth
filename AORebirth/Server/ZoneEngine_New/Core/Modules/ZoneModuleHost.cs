@@ -40,6 +40,7 @@ namespace ZoneEngine_New.Core.Modules
         private readonly ModuleReloadables _reloadables;
         private readonly string? _databaseConnection;
         private readonly ModuleStaffRoles _staffRoles;
+        private readonly ModuleTowerSites _towerSites;
         private Dictionary<string, List<string>> _capabilities = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<(string ModuleId, ModuleGmCommand Command)> _gmCommands = new();
         private readonly HashSet<string> _required = new(StringComparer.OrdinalIgnoreCase);
@@ -54,8 +55,9 @@ namespace ZoneEngine_New.Core.Modules
         private ZoneModuleHost(IZoneLogger logger, IKnubotScripts knubot, IZoneGameData gameData,
             Func<Playfield.PlayfieldManager> playfields, Func<ZoneEngine_New.Core.Accounts.AccountSanctionService>? accounts,
             string? gameDataRoot, Func<ZoneEngine_New.Core.Lifecycle.ShutdownScheduler>? shutdown,
-            ModuleReloadables reloadables, string? databaseConnection, ModuleStaffRoles staffRoles)
+            ModuleReloadables reloadables, string? databaseConnection, ModuleStaffRoles staffRoles, ModuleTowerSites towerSites)
         {
+            _towerSites = towerSites;
             _staffRoles = staffRoles;
             _logger = logger;
             _playfields = playfields;
@@ -109,7 +111,8 @@ namespace ZoneEngine_New.Core.Modules
             ModuleReloadables? reloadables = null,
             string? databaseConnection = null,
             Func<ZoneEngine_New.Core.Accounts.AccountRoleService>? roles = null,
-            Func<ZoneEngine_New.Core.Commands.GmCommandDispatcher>? commands = null)
+            Func<ZoneEngine_New.Core.Commands.GmCommandDispatcher>? commands = null,
+            Func<ZoneEngine_New.Core.LandControl.LandControlService>? landControl = null)
         {
             ArgumentNullException.ThrowIfNull(logger);
             ArgumentNullException.ThrowIfNull(knubot);
@@ -118,7 +121,7 @@ namespace ZoneEngine_New.Core.Modules
             var host = new ZoneModuleHost(logger, new ModuleKnubotScripts(knubot),
                 new ModuleGameData(gameData ?? (() => new ZoneEngine_New.Core.GameData.GameDataReloadRegistry([], reloadables))),
                 playfields, accounts, gameDataRoot, shutdown, reloadables, databaseConnection,
-                new ModuleStaffRoles(roles, commands));
+                new ModuleStaffRoles(roles, commands), new ModuleTowerSites(landControl));
             string? settingsPath = ModulesSettings.ResolvePath(gameDataRoot);
             if (settingsPath == null)
             {
@@ -471,7 +474,8 @@ namespace ZoneEngine_New.Core.Modules
                 ModuleCapabilities.ReadSessions, ModuleCapabilities.ObserveActions, ModuleCapabilities.ObserveVisibility,
                 ModuleCapabilities.ObserveChat, ModuleCapabilities.ReadChatText, ModuleCapabilities.ReadSanctions,
                 ModuleCapabilities.RollMissions, ModuleCapabilities.HandleMessages, ModuleCapabilities.SendRawMessages,
-                ModuleCapabilities.Database, ModuleCapabilities.ReadGmRoles, ModuleCapabilities.ManageGmRoles
+                ModuleCapabilities.Database, ModuleCapabilities.ReadGmRoles, ModuleCapabilities.ManageGmRoles,
+                ModuleCapabilities.ReadTowerSites
             });
             known.UnionWith(operations);
             var capabilities = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -643,9 +647,12 @@ namespace ZoneEngine_New.Core.Modules
                 GameData = new GatedGameData(host._gameData, gate);
                 Database = new ModuleDatabase(moduleId, gate, host._databaseConnection);
                 StaffRoles = new GatedStaffRoles(host._staffRoles, gate);
+                TowerSites = new GatedTowerSites(host._towerSites, gate);
             }
 
             public AORebirth.Modules.Staff.IStaffRoles StaffRoles { get; }
+
+            public ITowerSites TowerSites { get; }
 
             public AORebirth.Modules.Data.IModuleDatabase Database { get; }
 

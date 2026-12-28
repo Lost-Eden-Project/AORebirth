@@ -371,7 +371,8 @@ namespace ZoneEngine_New
                 provider.GetRequiredService<ZoneEngine_New.Core.Modules.ModuleReloadables>(),
                 MySqlConnectionSettings.GetRequiredConnectionString(),
                 () => provider.GetRequiredService<ZoneEngine_New.Core.Accounts.AccountRoleService>(),
-                () => provider.GetRequiredService<GmCommandDispatcher>()));
+                () => provider.GetRequiredService<GmCommandDispatcher>(),
+                () => provider.GetRequiredService<ZoneEngine_New.Core.LandControl.LandControlService>()));
             services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountSanctionRepository, ZoneEngine_New.Core.Accounts.MySqlAccountSanctionRepository>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.AccountSanctionService>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountRoleRepository, ZoneEngine_New.Core.Accounts.MySqlAccountRoleRepository>();
