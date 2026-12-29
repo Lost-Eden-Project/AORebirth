@@ -447,7 +447,8 @@ namespace ZoneEngine_New.Core.Trade
                     Item.CloseBackpack(player, contents, item.Identity);
             }
 
-            if (TradeRules.IsNoDrop(item))
+            // Another player takes a temporary item with its clock; a shop never does.
+            if (session.Kind == TradeKind.Player ? TradeRules.HasNoDropFlag(item) : TradeRules.IsNoDrop(item))
             {
                 ClientFeedback.Send(player, "Feedback_NoDropItemCantBeTraded");
                 return;
@@ -482,7 +483,22 @@ namespace ZoneEngine_New.Core.Trade
 
             Player? other = session.Other(player);
             if (other?.Session != null)
+            {
                 SendItemRender(other, item, source);
+                // EXPLOIT guard: the trade window shows no time left, so an item about to vanish could be sold as a lasting one.
+                if (item.ExpiresAtUtc is DateTime expires)
+                    Tell(other, item.Name + " is temporary: it lasts another " + TimeLeftText(expires - DateTime.UtcNow) + ".");
+            }
+        }
+
+        /// <summary>A temporary item's time left, as "1h 5m 3s".</summary>
+        static string TimeLeftText(TimeSpan left)
+        {
+            long seconds = Math.Max(0, (long)left.TotalSeconds);
+            string text = (seconds % 60).ToString(CultureInfo.InvariantCulture) + "s";
+            if (seconds >= 60)
+                text = (seconds / 60 % 60).ToString(CultureInfo.InvariantCulture) + "m " + text;
+            return seconds >= 3600 ? (seconds / 3600).ToString(CultureInfo.InvariantCulture) + "h " + text : text;
         }
 
         /// <summary>
@@ -712,8 +728,12 @@ namespace ZoneEngine_New.Core.Trade
 
             foreach (Item item in given.Items.Values)
             {
-                if (TradeRules.IsNoDrop(item))
+                if (TradeRules.HasNoDropFlag(item))
                     return item.Name + " cannot be traded.";
+                // EXPLOIT guard: nothing expires on the table, so an item whose time ran out there would be paid for and
+                // vanish at the receiver's next check.
+                if (item.HasExpired(DateTime.UtcNow))
+                    return item.Name + " has run out of time.";
 
                 // A traded bag's contents come from the giver's page, loaded when it was offered.
                 if (InventoryMoveService.IsBagItem(item))

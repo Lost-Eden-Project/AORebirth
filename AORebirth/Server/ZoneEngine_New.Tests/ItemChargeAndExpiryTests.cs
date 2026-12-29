@@ -248,7 +248,8 @@ public sealed class ItemChargeAndExpiryTests
         Item pass = rig.Carried().Single(item => item.LowId == PassId);
         Assert.IsNotNull(pass.ExpiresAtUtc, "the pass is temporary");
         Assert.IsTrue(pass.ExpiresAtUtc >= before.AddSeconds(60) && pass.ExpiresAtUtc <= DateTime.UtcNow.AddSeconds(60));
-        Assert.IsTrue(TradeRules.IsNoDrop(pass), "a temporary item is not traded, sold or put in a shop");
+        Assert.IsTrue(TradeRules.IsNoDrop(pass), "a temporary item is not sold, mailed or put in a shop");
+        Assert.IsFalse(TradeRules.HasNoDropFlag(pass), "another player may take it");
         Assert.AreEqual(pass.ExpiresAtUtc!.Value.Ticks, pass.ToRecord(rig.Player.Inventory.Inventory.Identity, 65, 1).ExpiresAtUtcTicks,
             "the clock is stored with the row");
     }

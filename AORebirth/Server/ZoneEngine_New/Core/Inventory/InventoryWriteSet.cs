@@ -95,7 +95,9 @@ namespace ZoneEngine_New.Core.Inventory
                 if (!newerFolded)
                 {
                     _inserts.Remove(id);
-                    _locations[id] = new ItemLocationUpdate(id, (int)container.Type, container.Instance, placement, count);
+                    // With its clock: a traded item's giver may still have had this login's deadline waiting to be stored.
+                    _locations[id] = new ItemLocationUpdate(id, (int)container.Type, container.Instance, placement, count,
+                        item.StoredExpiryTicks);
                 }
                 return;
             }
