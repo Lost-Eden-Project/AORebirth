@@ -62,6 +62,8 @@ namespace ZoneEngine_New.Core.Loot
             public required List<int> Rollers { get; init; }
             /// <summary>Each roller's name when the roll opened, for the [Rolls] page after some may have left.</summary>
             public required Dictionary<int, string> RollerNames { get; init; }
+            /// <summary>The rollers whose client was sent the roll's start, and so shows the item locked until its result.</summary>
+            public required HashSet<int> Shown { get; init; }
             public Dictionary<int, (LootRollChoice Choice, int Value)> Answers { get; } = new();
         }
 
@@ -71,6 +73,13 @@ namespace ZoneEngine_New.Core.Loot
         readonly IZoneLogger _logger;
         readonly Dictionary<int, Roll> _rolls = new();
         readonly List<Roll> _due = new();
+
+        /// <summary>
+        /// Results of rolls that closed while a roller was off this playfield (dead, zoned). The client shows an item locked
+        /// from its roll's start until its result, so the result waits here for the roller's return while the corpse or
+        /// chest still stands (<see cref="SendMissedResults"/>).
+        /// </summary>
+        readonly List<(LootableDynel Source, LootRollResultMessage Result)> _missed = new();
 
         public LootRollService(ZoneEngine_New.Core.Playfield.Playfield playfield, DynelRegistry registry, InventoryFlushService flush, IZoneLogger logger)
         {
@@ -147,6 +156,11 @@ namespace ZoneEngine_New.Core.Loot
             foreach (Player member in present)
                 names[member.Identity.Instance] = member.Name ?? string.Empty;
 
+            var shown = new HashSet<int>();
+            foreach (Player member in present)
+                if (member.SpeaksExtendedMessages)
+                    shown.Add(member.Identity.Instance);
+
             DateTime closes = DateTime.UtcNow.AddSeconds(settings.NeedGreedRollSeconds);
             int opened = 0;
             foreach (Item item in source.Loot.Content.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToArray())
@@ -163,13 +177,14 @@ namespace ZoneEngine_New.Core.Loot
                     ItemName = string.IsNullOrEmpty(item.Name) ? "an item" : item.Name,
                     ClosesAtUtc = closes,
                     Rollers = rollers,
-                    RollerNames = names
+                    RollerNames = names,
+                    Shown = shown
                 };
                 _rolls[roll.Id] = roll;
                 opened++;
 
                 foreach (Player member in present)
-                    if (member.SpeaksExtendedMessages)
+                    if (shown.Contains(member.Identity.Instance))
                         member.Session?.Send(new LootRollStartMessage
                     {
                         Identity = member.Identity,
@@ -269,16 +284,17 @@ namespace ZoneEngine_New.Core.Loot
                 Close(roll);
         }
 
-        /// <summary>Closes rolls whose time ran out or whose corpse is gone.</summary>
+        /// <summary>Closes rolls whose time ran out or whose corpse is gone, and sends returned rollers the results they missed.</summary>
         public void Tick()
         {
+            SendMissedResults();
             if (_rolls.Count == 0)
                 return;
             DateTime now = DateTime.UtcNow;
             _due.Clear();
             foreach (Roll roll in _rolls.Values)
             {
-                if (now >= roll.ClosesAtUtc || !SourcePresent(roll))
+                if (now >= roll.ClosesAtUtc || !SourcePresent(roll.Source))
                     _due.Add(roll);
             }
             foreach (Roll roll in _due)
@@ -291,7 +307,7 @@ namespace ZoneEngine_New.Core.Loot
             if (!_rolls.Remove(roll.Id))
                 return;
 
-            bool inCorpse = SourcePresent(roll) && TryFindHeld(roll, out _, out _);
+            bool inCorpse = SourcePresent(roll.Source) && TryFindHeld(roll, out _, out _);
             var entries = roll.Rollers
                 .Select(id => roll.Answers.TryGetValue(id, out var answer)
                     ? new LootRollEntry(id, answer.Choice, answer.Value)
@@ -341,22 +357,20 @@ namespace ZoneEngine_New.Core.Loot
                         string.Join(", ", couldNotTake), roll.ItemName);
             }
 
-            var result = new LootRollResultMessage
+            foreach (int id in roll.Shown)
             {
-                RollId = roll.Id,
-                Winner = winner?.Identity.Instance ?? 0,
-                WinnerChoice = winner != null ? won.Choice : LootRollChoice.Pass,
-                WinnerRoll = winner != null ? won.Roll : 0,
-                WinnerName = winner?.Name ?? string.Empty,
-                Entries = entries
-            };
-            foreach (int id in roll.Rollers)
-            {
-                if (TryGetLocalPlayer(id, out Player member) && member.SpeaksExtendedMessages)
+                var result = new LootRollResultMessage
                 {
-                    result.Identity = member.Identity;
-                    member.Session?.Send(result);
-                }
+                    Identity = new Identity { Type = IdentityType.SimpleChar, Instance = id },
+                    RollId = roll.Id,
+                    Winner = winner?.Identity.Instance ?? 0,
+                    WinnerChoice = winner != null ? won.Choice : LootRollChoice.Pass,
+                    WinnerRoll = winner != null ? won.Roll : 0,
+                    WinnerName = winner?.Name ?? string.Empty,
+                    Entries = entries
+                };
+                if (!TrySendResult(result) && SourcePresent(roll.Source))
+                    _missed.Add((roll.Source, result));
             }
             Tell(roll.Rollers, text, RollsLink(roll, entries, winner != null ? won.CharacterId : 0));
             _logger.Info(string.Format(CultureInfo.InvariantCulture,
@@ -430,10 +444,29 @@ namespace ZoneEngine_New.Core.Loot
         }
 
         /// <summary>The corpse or chest is still on this playfield (a chest also still registered as itself).</summary>
-        bool SourcePresent(Roll roll)
-            => ReferenceEquals(roll.Source.Playfield, _playfield)
-                && (roll.Source is not Chest chest
-                    || (_registry.TryGet(chest.Identity, out Dynel? registered) && ReferenceEquals(registered, chest)));
+        bool SourcePresent(LootableDynel source)
+            => ReferenceEquals(source.Playfield, _playfield)
+                && (source is not Chest
+                    || (_registry.TryGet(source.Identity, out Dynel? registered) && ReferenceEquals(registered, source)));
+
+        /// <summary>
+        /// False while the roller is not in play on this playfield, or this connection has not said hello yet: after a zone
+        /// change the client says it again once it has loaded, and a result sent before that could be lost.
+        /// </summary>
+        bool TrySendResult(LootRollResultMessage result)
+        {
+            if (!TryGetLocalPlayer(result.Identity.Instance, out Player member)
+                || member.Session is not { State: SessionState.InPlay } session || !member.HasHelloFrom(session))
+                return false;
+            session.Send(result);
+            return true;
+        }
+
+        void SendMissedResults()
+        {
+            if (_missed.Count > 0)
+                _missed.RemoveAll(missed => !SourcePresent(missed.Source) || TrySendResult(missed.Result));
+        }
 
         bool TryAward(Roll roll, int characterId, out Player receiver)
         {

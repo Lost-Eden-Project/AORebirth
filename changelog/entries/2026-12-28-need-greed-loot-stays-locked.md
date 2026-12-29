@@ -1,0 +1,1 @@
+- Fixed: Loot from a Need or Greed roll no longer stays locked for team members who died or left the area before the roll ended. It unlocks when they come back.
