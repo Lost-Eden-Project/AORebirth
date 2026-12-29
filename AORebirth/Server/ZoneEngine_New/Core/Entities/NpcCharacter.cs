@@ -295,7 +295,12 @@ namespace ZoneEngine_New.Core.Entities
             ArgumentNullException.ThrowIfNull(player);
 
             if (Scripts is { } scripts && !IsDead && player.Playfield == Playfield && GetEdgeDistanceTo(player) <= LootableDynel.OpenRange)
+            {
+                // A script that answers the use gives a sneaking user away, though the use itself opens nothing.
+                if (scripts.Subscribes(NpcScripts.NpcScriptTrigger.Used))
+                    player.BreakSneak();
                 scripts.Raise(NpcScripts.NpcScriptTrigger.Used);
+            }
 
             VendingMachine? shop = Shop;
             if (shop == null || IsDead || Playfield == null || player.Playfield == null)

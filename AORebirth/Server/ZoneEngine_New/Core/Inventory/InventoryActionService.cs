@@ -188,6 +188,8 @@ namespace ZoneEngine_New.Core.Inventory
                 // A deleted or dropped bag loses its name (a dropped bag picked up again is a new item).
                 if (loot == null && InventoryMoveService.IsBagItem(item) && player.BagNames.Remove(item.InstanceId)
                     && player.SpeaksExtendedMessages)
+                if (loot != null)
+                    player.BreakSneak();
                     player.Session?.Send(new BagNameMessage { Identity = player.Identity, Bag = item.Identity, Name = string.Empty });
             }
             if (result && page.Identity.Type.IsWearPage())

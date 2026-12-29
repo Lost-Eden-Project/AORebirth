@@ -146,7 +146,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         {
                             // Retail action 5 acknowledges the original source slot and exact target unchanged.
                             if (committed)
+                            {
+                                player.BreakSneak();
                                 Acknowledge(session, message, Identity.None);
+                            }
                             else if (!player.IsPersistenceQuarantined && session.State == SessionState.InPlay)
                                 Deny(session, message, player, "accepted mission item/target is not eligible");
                             break;
@@ -158,7 +161,11 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         // success text of its own) and the ack; a failed pick (0x65, "Lockpicking failed.") is refused.
                         // Every lock, door or chest, is a Breaking and Entry contest; the pick only has to be in hand.
                         int rating = player.Stats.GetOrZero(CharacterStat.BreakingEntry);
-                        switch (lockable.TryBreakAndEnter(player, rating))
+                        BreakAndEnterResult picked = lockable.TryBreakAndEnter(player, rating);
+                        // Working on a lock gives a sneaker away, whether it opens or not.
+                        if (picked is BreakAndEnterResult.Unlocked or BreakAndEnterResult.Failed)
+                            player.BreakSneak();
+                        switch (picked)
                         {
                             case BreakAndEnterResult.Unlocked:
                                 ClientFeedback.Send(player, ClientFeedback.LockpickingSuccessful);
@@ -185,9 +192,17 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     else if (message.Target.Type == IdentityType.CityController
                              && playfield.GetService<Cities.CityService>() is { } cities
                              && cities.TryRecharge(player, playfield, source, message.Target))
+                    {
+                        player.BreakSneak();
                         Acknowledge(session, message, message.Target);
+                    }
                     else if (TryUseItemOnItem(player, playfield, source, message.Target, out IReadOnlyList<UnmetRequirement>? unmet))
+                    {
+                        // An item used on a world object gives a sneaker away; one used on another carried item does not.
+                        if (message.Target.Type is not (IdentityType.Inventory or IdentityType.Backpack) && !IsWearPage(message.Target.Type))
+                            player.BreakSneak();
                         Acknowledge(session, message, message.Target);
+                    }
                     else if (_tradeskills != null
                         && _tradeskills.TryCombineDrag(player, source, message.Target) is var combine
                         && combine != Tradeskills.TradeskillService.CombineOutcome.NoRecipe)
@@ -213,7 +228,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     if (message.Source is not { } itemSlot)
                         Deny(session, message, player, "missing item slot or target character");
                     else if (TryUseItemOnCharacter(player, playfield, itemSlot, message.Target, out string refusal))
+                    {
+                        player.BreakSneak();
                         Acknowledge(session, message, Identity.None);
+                    }
                     else
                         Deny(session, message, player, refusal);
                     break;
@@ -431,6 +449,9 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return;
             }
 
+            // EXPLOIT guard: using anything in the world (a chest, a corpse, a door, a terminal, a vendor) gives a sneaker
+            // away, or a dungeon could be looted past its monsters unseen. Closing one's own open loot does not.
+            bool closesLoot = usable is LootableDynel { IsOpen: true };
             if (!usable.TryUse(player))
             {
                 Deny(
@@ -441,6 +462,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 return;
             }
 
+            if (!closesLoot)
+                player.BreakSneak();
             Acknowledge(session, message, dynel.Identity);
 
             // Live shows a corpse opener's Use to everyone nearby (capture 2026-10-27T14:09:34Z: another player's two

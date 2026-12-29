@@ -238,7 +238,9 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     break;
 
                 case CharacterActionType.StartSneak: //TODO: Wire in hiding when sneaking
-                    if (player.IsBeingFought)
+                    // Attacking counts as much as being attacked: a target that does not fight back (a player, a
+                    // held monster) otherwise let the attacker hide between two swings.
+                    if (player.IsBeingFought || (player.FightingTarget.Instance != 0 && !player.IsPacified))
                     {
                         ClientFeedback.Send(player, ClientFeedback.FailedToHideWhileFighting);
                         break;

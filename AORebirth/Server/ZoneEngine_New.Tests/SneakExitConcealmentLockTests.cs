@@ -209,6 +209,20 @@ public sealed class SneakExitConcealmentLockTests
         Assert.IsFalse(rig.Player.SkillLocks.IsLocked(Concealment, DateTime.UtcNow), "staying in sneak locks nothing");
     }
 
+    [TestMethod]
+    public void StartSneakIsRefusedWhileAttackingATargetThatDoesNotFightBack()
+    {
+        var rig = new Rig();
+        typeof(Character).GetProperty(nameof(Character.FightingTarget))!.SetValue(rig.Player, rig.Observer.Identity);
+        Assert.IsFalse(rig.Player.IsBeingFought, "nobody attacks the player");
+
+        rig.StartSneak();
+
+        Assert.AreEqual(MovementState.Run, rig.Player.Motor.State, "no hiding between two swings");
+        Assert.IsFalse(rig.Session.Sent.OfType<CharacterActionMessage>()
+            .Any(a => a.Action == CharacterActionType.StartedSneaking));
+    }
+
     sealed class Rig
     {
         internal readonly Session Session = new();

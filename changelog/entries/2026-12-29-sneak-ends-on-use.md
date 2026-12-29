@@ -1,0 +1,1 @@
+- Fixed: Opening chests and corpses, picking locks, picking things up and using doors, terminals, vendors or other objects now ends sneak, as does taking loot from something you already had open. You also can no longer start sneaking while you are attacking.

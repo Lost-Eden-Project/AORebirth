@@ -124,6 +124,7 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 if (!AutoConsumedItems.TryConsume(player, consumed))
                     return false;
+                player.BreakSneak();
                 DespawnPickedUp(playfield, worldItem);
                 logger?.Info("World item auto-consumed by char=" + player.Identity.Instance + " item=" + worldItem.Identity.Instance
                     + " template=" + worldItem.LowId + " count=" + consumed.StackCount);
@@ -154,6 +155,8 @@ namespace ZoneEngine_New.Core.Inventory
             if (!committed)
                 return false;
 
+            // Taking something from the world gives a sneaker away, as using it does.
+            player.BreakSneak();
             ModuleHooks.ItemMoved(player, item, ModuleHooks.Place(ItemPlaceKind.World, worldItem.Identity),
                 ModuleHooks.Place(ItemPlaceKind.Inventory));
 

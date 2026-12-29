@@ -56,6 +56,8 @@ public sealed class MissionObjectiveItem : WorldItem
                 return false;
 
             _pending = true;
+            // Taking the item gives a sneaker away, as using any world object does.
+            player.BreakSneak();
             return true;
         }
     }
@@ -134,6 +136,8 @@ public sealed class MissionObjectiveItem : WorldItem
                 return false;
 
             _pending = true;
+            // Finding it takes it out of the world: that gives a sneaker away as picking it up does.
+            player.BreakSneak();
             return true;
         }
     }

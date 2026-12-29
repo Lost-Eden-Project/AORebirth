@@ -1181,7 +1181,11 @@ namespace ZoneEngine_New.Core.Inventory
             {
                 lootSource?.NotifyLootChanged();
                 if (lootSource != null)
+                {
+                    // EXPLOIT guard: sneaking again with the loot still open does not allow taking from it unseen.
+                    player.BreakSneak();
                     player.Playfield?.GetService<Chat.VicinityChatRelay>()?.AnnounceLoot(player, lootSource, item);
+                }
                 if (Modules.ModuleHooks.WantsItemMoves(player.Playfield))
                 {
                     ItemPlaces.Moved(player, item, ItemPlaces.Of(sourcePage, lootSource), ItemPlaces.Of(destPage));
@@ -1353,6 +1357,8 @@ namespace ZoneEngine_New.Core.Inventory
             _flush.NotifyDirty(player);
 
             lootSource.NotifyLootChanged();
+            // EXPLOIT guard: sneaking again with the loot still open does not allow taking from it unseen.
+            player.BreakSneak();
             player.Playfield?.GetService<Chat.VicinityChatRelay>()?.AnnounceLoot(player, lootSource, item);
             if (Modules.ModuleHooks.WantsItemMoves(player.Playfield))
                 ItemPlaces.Moved(player, item, ItemPlaces.Of(sourcePage, lootSource), ItemPlaces.Of(inventory));

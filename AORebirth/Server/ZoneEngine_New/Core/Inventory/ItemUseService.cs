@@ -313,6 +313,8 @@ namespace ZoneEngine_New.Core.Inventory
                 Kind = PlayerActionKind.Other, AbilityId = templateId, Target = dynel.Identity, Request = ModuleHooks.RequestNow,
                 Source = dynel
             };
+            // Using a world object gives a sneaking user away, before its functions can move them elsewhere.
+            player.BreakSneak();
             return Enqueue(pending);
         }
 
@@ -622,6 +624,9 @@ namespace ZoneEngine_New.Core.Inventory
             Player player = pending.Player;
             string? failure = RevalidatePlayer(player) ?? pending.Revalidate();
             int lockNotices = player.SkillLockNotices;
+            // EXPLOIT guard: sneak can start again while a use waits or winds up, so the use going off ends it too.
+            if (failure == null)
+                player.BreakSneak();
             if (failure == null && pending.Execute())
             {
                 Resolved(pending, executed: true, failure: null, lockNotices);
