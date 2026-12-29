@@ -1,0 +1,1 @@
+- Fixed: The Health and Nano Rechargers new characters start with now stack with the ones sold in shops.
