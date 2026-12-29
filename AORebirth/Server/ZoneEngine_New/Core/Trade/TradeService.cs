@@ -1860,7 +1860,8 @@ namespace ZoneEngine_New.Core.Trade
                     player.Identity.Instance, reason));
                 return;
             }
-            var returned = new List<KnuBotRejectedItem>(offer.Count);
+            int kept = 0;
+            var returned = new List<KnuBotRejectedItem>(offer.Count * 2);
             var overflowed = new List<(Item Item, Container Page)>();
             ItemPlace table = ModuleHooks.Place(ItemPlaceKind.Trade, session.Npc?.Identity ?? Identity.None);
             foreach (int tradeSlot in offer.Items.Keys.OrderBy(x => x).ToArray())
@@ -1869,7 +1870,8 @@ namespace ZoneEngine_New.Core.Trade
                 if (TryPlaceMain(player, item, out Container page, out int slot))
                 {
                     player.Inventory.MarkDirty(item, page, slot);
-                    returned.Add(RejectedItem(item));
+                    AddRejected(returned, item);
+                    kept++;
                     ModuleHooks.ItemMoved(player, item, table, ModuleHooks.Place(ItemPlaceKind.Inventory));
                 }
                 else if (player.Inventory.TryPlace(item, out page, out slot))
@@ -1897,7 +1899,7 @@ namespace ZoneEngine_New.Core.Trade
             OverflowGrants.Trim(player);
 
             _logger.Info(string.Format(CultureInfo.InvariantCulture, "Knubot trade closed player={0} returned={1} overflow={2} reason={3}",
-                player.Identity.Instance, returned.Count, overflowed.Count, reason));
+                player.Identity.Instance, kept, overflowed.Count, reason));
         }
 
         /// <summary>
@@ -1940,13 +1942,30 @@ namespace ZoneEngine_New.Core.Trade
         }
 
         /// <summary>
-        /// How the client finds the item in its window: by template ids and QL, with the unset-stat sentinel last, for
-        /// every item. Live returned a refused item that way (Professor Dedlock refusing item 300674 QL 200, capture
-        /// 2026-10-30T02:53:14Z). The identity form (LowId = type, HighId = instance, QL -1) left a refused Dedlock book
-        /// unmatched: the client dropped its copy until the next zone.
+        /// Lists a returned item so the client finds it in its window; a slot no entry matches is deleted there until the
+        /// next zone. The client (Gamecode 10128719) matches a slot it knows by template on template ids and QL, as live
+        /// returned item 300674 QL 200 (Professor Dedlock, capture 2026-10-30T02:53:14Z), and a slot it was sent as an
+        /// object only on that object's identity with QL -1 (bugs 694, 1296, 1297): the fresh one of a weapon equipped since
+        /// zoning in, or the item's own for temporary and mission items. Which of these a slot is can change without the
+        /// server knowing (a bag sent again lists templates), so every form is listed: no test accepts another's entry,
+        /// each slot uses up one entry, and entries left over are ignored.
         /// </summary>
-        static KnuBotRejectedItem RejectedItem(Item item)
-            => new() { LowId = item.LowId, HighId = item.HighId, Quality = item.Quality, Unknown = (int)CharacterStat.Unset };
+        static void AddRejected(List<KnuBotRejectedItem> returned, Item item)
+        {
+            void AddObject(Identity known) => returned.Add(new KnuBotRejectedItem
+            {
+                LowId = (int)known.Type, HighId = known.Instance, Quality = -1, Unknown = (int)CharacterStat.Unset
+            });
+
+            if (item.OwnerClientIdentity is Identity fresh)
+                AddObject(fresh);
+            if (item.Identity.Type != IdentityType.None && item.Identity.Instance > 0 && item.OwnerClientIdentity != item.Identity)
+                AddObject(item.Identity);
+            returned.Add(new KnuBotRejectedItem
+            {
+                LowId = item.LowId, HighId = item.HighId, Quality = item.Quality, Unknown = (int)CharacterStat.Unset
+            });
+        }
 
         static KnuBotRejectedItemsMessage RejectedItemsFrame(Player player, NpcCharacter npc, KnuBotRejectedItem[] items, int credits)
             => new()

@@ -126,6 +126,14 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         public Identity? WeaponInstanceIdentity { get; internal set; }
 
+        /// <summary>
+        /// The fresh object identity, not <see cref="Identity"/>, this item's owner was last sent it under in the middle of a
+        /// session (a weapon put in a hand). From then until its list of slots is sent again, the owner's client knows the slot by
+        /// this identity alone and not by template (Gamecode 10047b5c sets the slot flags to 0x02), so a returned item must
+        /// name it (<see cref="Trade.TradeService"/>). Null when never sent that way. Runtime only.
+        /// </summary>
+        internal Identity? OwnerClientIdentity { get; set; }
+
         /// <summary>The playfield instance <see cref="WeaponInstanceIdentity"/> was allocated on.</summary>
         public int WeaponInstancePlayfield { get; internal set; }
 

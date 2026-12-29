@@ -1,0 +1,1 @@
+- Fixed: When an NPC turns down what you hand over, a weapon you had equipped earlier now comes back to your inventory with the rest. Before, it looked gone until you zoned (for example with Adri Afeli on the starter island).
