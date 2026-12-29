@@ -549,12 +549,18 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         internal bool TakingTicks { get; set; }
 
+        /// <summary>
+        /// This pet is taking its share of a hit on its owner (<see cref="Character.DivertToPets"/>): nobody attacked the
+        /// pet, so it does not turn on the attacker. A pet told to follow stays with an owner under an hours-long buff.
+        /// </summary>
+        internal bool TakingOwnersDamage { get; set; }
+
         protected override void OnDamaged(Character attacker, int hpRemoved, HitType hitType)
         {
             // A player's pet draws threat like its owner does, so a mob turns on the pet that hits it, and its owner
             // takes a share (NpcBrain.AddThreatFrom). Another NPC's hit counts the same way: the victim fights back and
             // calls its kind for help (Gameplay.json socialAggro.npcVsNpcDefaultRadius) as it would against a player.
-            if ((attacker.IsPlayer || attacker is NpcCharacter) && !ReferenceEquals(attacker, this))
+            if (!TakingOwnersDamage && (attacker.IsPlayer || attacker is NpcCharacter) && !ReferenceEquals(attacker, this))
             {
                 Brain?.AddThreatFrom(attacker, hpRemoved, fromDamage: true);
                 if (!TakingTicks)

@@ -134,6 +134,86 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(350, Hit(pet, mob, Weapon(100)), "AR 1000, unboosted");
         }
 
+        /// <summary>
+        /// Abmouth's Infectors are his pets (NpcPetSummons): their bar stays at the template's 100 however many they fight,
+        /// and gives no boost (the page's "adds with a fixed bar").
+        /// </summary>
+        [TestMethod]
+        public void AMonstersSummonedAddKeepsItsFixedBarAndGetsNoBoost()
+        {
+            using var world = new World();
+            NpcCharacter boss = world.Npc(1001, level: 30, martialArts: 0);
+            NpcCharacter add = world.Pet(boss, 2001, martialArts: 1000);
+            add.Stats.Set(CharacterStat.AggDef, 100);
+            Player tank = world.Player(101, level: 20);
+            add.Brain!.AddThreatFrom(tank, 100f, fromDamage: true);
+            for (int i = 0; i < 5; i++)
+                add.Brain.AddThreatFrom(world.Player(102 + i, level: 20), 10f, fromDamage: true);
+
+            Assert.IsNull(add.Brain.FightAggDef);
+            Assert.AreEqual(100, add.Stats.Get(CharacterStat.AggDef));
+            Assert.AreEqual(350, Hit(add, tank, Weapon(100)), "AR 1000, unboosted");
+        }
+
+        /// <summary>Deflect: 1% of a monster's hits per 300 glance, up to 10%, for half damage, and a glance never crits.</summary>
+        [TestMethod]
+        public void DeflectMakesAMonstersHitsGlanceForHalf()
+        {
+            var rule = new GameplayMonsterAttack();
+            Assert.AreEqual(0.0, rule.GlancePercent(0));
+            Assert.AreEqual(5.0, rule.GlancePercent(1500));
+            Assert.AreEqual(10.0, rule.GlancePercent(3000));
+            Assert.AreEqual(10.0, rule.GlancePercent(9000), "held at 10%");
+
+            using var world = new World();
+            NpcCharacter mob = world.Npc(1001, level: 200, martialArts: 0);
+            Player tank = world.Player(101);
+            Assert.AreEqual(0, Glances(mob, tank, Weapon(830), 830), "no Deflect, no glance");
+
+            // The page's own hit: 830 with a 37 damage debuff glances for 396. 10% of 20000 is 2000, give or take 42.
+            tank.Stats.Set(CharacterStat.Parry, 3000);
+            mob.Stats.Set(CharacterStat.MeleeDamageModifier, -37);
+            int glances = Glances(mob, tank, Weapon(830), 793, 396);
+            Assert.IsTrue(glances is > 1700 and < 2300, glances + " of 20000 glanced");
+
+            // Against a monster that always crits, what glances is not a crit.
+            tank.Stats.Set(CharacterStat.CritialResistance, 0);
+            mob.Stats.Set(CharacterStat.CriticalIncrease, 1000);
+            int critGlances = Glances(mob, tank, Weapon(830, critBonus: 100), 893, 396);
+            Assert.IsTrue(critGlances is > 1700 and < 2300, critGlances + " of 20000 glanced");
+
+            // Halved before the soft cap: 24000 -> 12000 -> 11000, not 14500 / 2.
+            mob.Stats.Set(CharacterStat.CriticalIncrease, 0);
+            tank.Stats.Set(CharacterStat.CritialResistance, 1000);
+            mob.Stats.Set(CharacterStat.MeleeDamageModifier, 0);
+            Assert.IsTrue(Glances(mob, tank, Weapon(24000), 14250, 11000) > 1700);
+        }
+
+        [TestMethod]
+        public void APlayersHitsDoNotGlanceOffAMonstersDeflect()
+        {
+            using var world = new World();
+            NpcCharacter mob = world.Npc(1001, level: 200, martialArts: 0);
+            Player player = world.Player(101);
+            mob.Stats.Set(CharacterStat.Parry, 3000);
+            Assert.AreEqual(0, Glances(player, mob, Weapon(100), 100));
+        }
+
+        /// <summary>Glancing hits in 20000 that land; every one does <paramref name="glance"/>, every other <paramref name="full"/>.</summary>
+        static int Glances(Character attacker, Character target, Item weapon, int full, int glance = 0)
+        {
+            int glances = 0;
+            for (int i = 0; i < 20000; i++)
+            {
+                DamageCalculator.DamageResult result = DamageCalculator.CalculateFromWeapon(attacker, target, weapon, alwaysHits: true);
+                bool glanced = result.HitType == HitType.Glancing;
+                Assert.AreEqual(glanced ? glance : full, result.Damage);
+                glances += glanced ? 1 : 0;
+            }
+
+            return glances;
+        }
+
         static int Hit(Character attacker, Character target, Item weapon)
         {
             DamageCalculator.DamageResult result = DamageCalculator.CalculateFromWeapon(attacker, target, weapon);
@@ -224,11 +304,13 @@ namespace ZoneEngine_New.Tests
                 return npc;
             }
 
-            internal NpcCharacter Pet(Player owner, int instance, int martialArts)
+            internal NpcCharacter Pet(Character owner, int instance, int martialArts)
             {
                 NpcCharacter pet = Npc(instance, level: 200, martialArts: martialArts, hash: "SPET");
                 pet.Position = new Vector3(1.5f, 0, 0);
-                pet.BindPet(new PetController(owner, PetTypes.Attack, "synthetic-pet", 200, expiresUtc: null));
+                var controller = new PetController(owner, PetTypes.Attack, "synthetic-pet", 200, expiresUtc: null);
+                pet.BindPet(controller);
+                NpcBrain.CreatePet(pet, controller);
                 return pet;
             }
 

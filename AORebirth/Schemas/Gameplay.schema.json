@@ -688,6 +688,12 @@
             "type": "integer"
           }
         },
+        "deflectPerGlancePercent": {
+          "type": "integer"
+        },
+        "maxGlancePercent": {
+          "type": "integer"
+        },
         "isValid": {
           "type": "boolean"
         }

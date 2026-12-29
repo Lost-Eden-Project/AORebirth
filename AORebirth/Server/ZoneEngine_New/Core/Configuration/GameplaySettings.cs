@@ -332,7 +332,7 @@ namespace ZoneEngine_New.Core.Configuration
                     + ", and topTargetSettleSeconds of 0 or more.");
             if (MonsterAttack == null || !MonsterAttack.IsValid)
                 throw new InvalidDataException(path + ": monsterAttack needs aggDefPerBoostPercent of 1 or more, maxBoostPercent from 0 to "
-                    + GameplayMonsterAttack.MaxBoostPercentLimit + ", damageArCap of 0 (none) or more, and damageSoftCapSteps of rising damage above 0.");
+                    + GameplayMonsterAttack.MaxBoostPercentLimit + ", deflectPerGlancePercent of 1 or more, maxGlancePercent from 0 to 100, damageArCap of 0 (none) or more, and damageSoftCapSteps of rising damage above 0.");
             if (PlayerShops == null || !PlayerShops.IsValid)
                 throw new InvalidDataException(path + ": playerShops needs rentCost 0 or more, rentPeriodDays from 1 to "
                     + GameplayPlayerShops.MaxRentPeriodDaysLimit + ", maxPrepaidPeriods from 1 to " + GameplayPlayerShops.MaxPrepaidPeriodsLimit
@@ -465,11 +465,21 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Damage past each step counts half as much as below it; empty: no soft cap.</summary>
         public int[] DamageSoftCapSteps { get; init; } = [10000, 13000];
 
+        /// <summary>A player's Deflect (stat 145) for every percent of a monster's hits that glance for half damage.</summary>
+        public int DeflectPerGlancePercent { get; init; } = 300;
+
+        /// <summary>The largest share of a monster's hits that glance, in percent; 0: none do.</summary>
+        public int MaxGlancePercent { get; init; } = 10;
+
         public bool IsValid => AggDefPerBoostPercent >= 1 && MaxBoostPercent is >= 0 and <= MaxBoostPercentLimit && DamageArCap >= 0
+            && DeflectPerGlancePercent >= 1 && MaxGlancePercent is >= 0 and <= 100
             && DamageSoftCapSteps != null && StepsRise(DamageSoftCapSteps);
 
         /// <summary>The weapon skill boost in percent at fight agg/def <paramref name="aggDef"/>.</summary>
         public int BoostPercent(int aggDef) => Math.Clamp(aggDef / AggDefPerBoostPercent, 0, MaxBoostPercent);
+
+        /// <summary>The percent of a monster's hits that glance off a player with <paramref name="deflect"/> Deflect.</summary>
+        public double GlancePercent(int deflect) => Math.Clamp((double)deflect / DeflectPerGlancePercent, 0, MaxGlancePercent);
 
         static bool StepsRise(int[] steps)
         {

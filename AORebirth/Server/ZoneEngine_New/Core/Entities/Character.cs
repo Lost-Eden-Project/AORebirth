@@ -2875,7 +2875,7 @@ namespace ZoneEngine_New.Core.Entities
                 this,
                 target,
                 characterWeapon.DamageItem,
-                damageTypeSource: characterWeapon.DamageTypeItem);
+                heldWeapon: characterWeapon.VisualHand);
             int attackInfoSlot = AttackInfoRules.ResolveWeaponSlot(
                 characterWeapon,
                 characterWeapon.LogicalSlot,
@@ -2940,6 +2940,7 @@ namespace ZoneEngine_New.Core.Entities
             // The target's absorb layer and the PvP hit cap take theirs before the hit is shown: the shown number is
             // the damage taken.
             damage = target.TakeOffShields(this, damage, damageType, out int absorbed);
+            damage = target.DivertToPets(this, damage, new Modules.HealthHit(HealthSource.Weapon, WeaponSourceId(weapon), 0, damageType, HealthResult.Hit));
             bool killingHit = damage >= Math.Max(0, target.Stats.GetOrZero(CharacterStat.Health));
             Cell?.Announce(
                 new AttackInfoMessage
@@ -2962,7 +2963,10 @@ namespace ZoneEngine_New.Core.Entities
                 WeaponSourceId(weapon), attackInfoSlot, damageType, ResultOf(result.HitType), absorbed, returned.TurnedAway));
             if (weapon != null && !target.IsDead)
                 ApplyOnHitProcs(target, weapon);
-            Nanos.ProcRules.OnWeaponHit(this, target, weapon);
+            // The weapon in a monster's hand procs on the swing shown as it, beside the monster weapon's own proc.
+            if (characterWeapon.VisualHand is Item held && !target.IsDead && !IsDead)
+                ApplyOnHitProcs(target, held);
+            Nanos.ProcRules.OnWeaponHit(this, target, weapon, characterWeapon.VisualHand);
             DamageReturn.Apply(this, target, returned);
             OnSwingShown(characterWeapon);
         }
@@ -3131,6 +3135,77 @@ namespace ZoneEngine_New.Core.Entities
             if (damage <= 0)
                 return 0;
             return Playfield?.GetService<Configuration.GameplaySettings>()?.Pvp.CapHit(attacker, this, damage) ?? damage;
+        }
+
+        /// <summary>
+        /// Damage to Pet (stat 35: Sacrificial Bond 300505 25%, Sacrificial Shielding 267281 100%): that percent of what
+        /// got past reflect and the absorb layers goes to this character's pets, split evenly, whatever their kind. The
+        /// pets take it raised by the Damage To Pet Damage Multiplier (39) percent, straight off their health. Returns what
+        /// is left for this character. Before the hit is shown: the shown number is what is left.
+        /// <para>Every step rounds down, as live (ao-universe.com, Damage to Pet explained: 1126 on three pets, 25% / 75:
+        /// 163 each and 847 left; 100% / 90: 713 each and 1 left). A pet with less health than its share takes what it has
+        /// and keeps only that, less the multiplier, off its owner (a 20 health pet: 10).</para>
+        /// EXPLOIT guard: a pet keeps damage off its owner only when it really lost health for it. One the attacker may
+        /// not hurt, dead, elsewhere or held for a logged-out owner has no share.
+        /// </summary>
+        /// <param name="hit">What it was, for the pets' module events.</param>
+        internal int DivertToPets(Character attacker, int damage, in Modules.HealthHit hit)
+        {
+            int percent = Math.Clamp(StatCollection.Normalize(Stats.GetOrZero(CharacterStat.DamageToPet)), 0, 100);
+            // A hit ApplyDamage would refuse must not hurt the pets either; self-inflicted damage is no attack.
+            if (percent == 0 || damage <= 0 || OwnedPets.Count == 0 || IsEvading || !CombatRules.CanAttack(attacker, this))
+                return damage;
+
+            // A copy: a pet that dies of it leaves OwnedPets.
+            var pets = new List<NpcCharacter>(OwnedPets.Count);
+            foreach (NpcCharacter pet in OwnedPets.All)
+            {
+                if (!pet.IsDead && !pet.IsEvading && pet.Pet is { IsAwaitingOwner: false } && ReferenceEquals(pet.Playfield, Playfield)
+                    && pet.Stats.GetOrZero(CharacterStat.Health) > 0 && CombatRules.CanAttack(attacker, pet))
+                    pets.Add(pet);
+            }
+
+            if (pets.Count == 0)
+                return damage;
+
+            int raised = 100 + Math.Max(0, StatCollection.Normalize(Stats.GetOrZero(CharacterStat.DamageToPetMultiplier)));
+            long diverted = (long)damage * percent / 100;
+            int keptOffPerPet = (int)(diverted / pets.Count);
+            int share = (int)Math.Min(int.MaxValue, diverted * raised / 100 / pets.Count);
+            if (keptOffPerPet <= 0)
+                return damage;
+
+            var petHit = new Modules.HealthHit(hit.Source, hit.SourceId, 0, hit.DamageType, HealthResult.Hit);
+            int keptOff = 0;
+            foreach (NpcCharacter pet in pets)
+            {
+                int before = pet.Stats.GetOrZero(CharacterStat.Health);
+                int taken = Math.Min(share, before);
+                if (taken <= 0)
+                    continue;
+
+                pet.TakingOwnersDamage = true;
+                bool killed;
+                try
+                {
+                    killed = pet.ApplyDamage(attacker, taken, HitType.Normal, returnedHit: false, petHit);
+                }
+                finally
+                {
+                    pet.TakingOwnersDamage = false;
+                }
+
+                int after = killed ? 0 : Math.Max(0, pet.Stats.GetOrZero(CharacterStat.Health));
+                if (after >= before)
+                    continue;
+
+                keptOff += share > before ? (int)Math.Min(keptOffPerPet, before * 100L / raised) : keptOffPerPet;
+                // HealthDamage carries the health left; no second line from the stat flush.
+                pet.Stats.ClearDirty(CharacterStat.Health);
+                pet.AnnounceHealthDamage(attacker, after, after - before, hit.DamageType);
+            }
+
+            return damage - keptOff;
         }
 
         /// <summary>

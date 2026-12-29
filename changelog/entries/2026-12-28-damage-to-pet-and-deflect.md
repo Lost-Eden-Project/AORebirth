@@ -1,0 +1,3 @@
+- Fixed: Sacrificial Bond and Sacrificial Shielding now work: part of the damage you take goes to your pets, split evenly between them.
+- Fixed: Deflect now works against monsters: up to 10% of their weapon hits glance for half damage, 1% for every 300 Deflect.
+- Changed: Monsters that hold a weapon now use that weapon's damage cap and can trigger its special effects.

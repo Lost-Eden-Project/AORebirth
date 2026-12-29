@@ -69,8 +69,9 @@ namespace ZoneEngine_New.Core.Entities
         public int WireSlot { get; set; } = -1;
 
         /// <summary>
-        /// NPC visual right-hand weapon: only how the swing is shown (the right-hand AttackInfo slot instead of the
-        /// monster weapon's SAW tag). Damage, timing and procs stay with the monster weapon <see cref="Item"/>.
+        /// NPC right-hand weapon: how the swing is shown (the right-hand AttackInfo slot instead of the monster weapon's
+        /// SAW tag), and its damage type, MBS and procs. Damage range, attack skill and timing stay with the monster
+        /// weapon <see cref="Item"/>, whose own procs still run.
         /// </summary>
         public Item? VisualHand { get; set; }
 

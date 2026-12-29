@@ -605,6 +605,7 @@ namespace ZoneEngine_New.Core.Inventory
                 DamageReturn.Announce(caster, target, returned);
                 damage = target.TakeOffShields(caster, damage, acStat, out int absorbed);
                 Modules.HitOrigin from = HealthOrigin(origin);
+                damage = target.DivertToPets(caster, damage, new Modules.HealthHit(from.Source, from.Id, 0, acStat, HealthResult.Hit));
                 // An evading NPC takes nothing (ApplyDamage drops it).
                 Modules.ModuleHooks.CombatResolved(caster, target, origin.Source, origin.Id,
                     target.IsEvading ? CombatResult.Evaded : CombatResult.Hit, target.IsEvading ? 0 : damage, acStat);

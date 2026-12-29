@@ -400,6 +400,7 @@ namespace ZoneEngine_New.Core.Helpers
             DamageReturn.Announce(attacker, target, returned);
             // The shown number is the damage taken: what the target's absorb layer and the PvP hit cap leave.
             damage = target.TakeOffShields(attacker, damage, damageType, out int absorbed);
+            damage = target.DivertToPets(attacker, damage, new HealthHit(HealthSource.Special, (int)special, 0, damageType, HealthResult.Hit));
             target.ApplyDamage(attacker, damage, result.HitType, returnedHit: false, new HealthHit(HealthSource.Special, (int)special,
                 0, damageType, Character.ResultOf(result.HitType), absorbed, returned.TurnedAway));
             if (damage == 0 || target.Stats.GetOrZero(CharacterStat.Health) < healthBefore)

@@ -26,19 +26,20 @@ namespace ZoneEngine_New.Core.Nanos
     internal static class ProcRules
     {
         /// <summary>A connecting weapon hit: the attacker's offensive procs, then the defender's defensive ones.</summary>
-        public static void OnWeaponHit(Character attacker, Character defender, Item? weapon)
+        /// <param name="heldWeapon">The weapon in a monster's hand the hit was shown as; its offensive procs roll too.</param>
+        public static void OnWeaponHit(Character attacker, Character defender, Item? weapon, Item? heldWeapon = null)
         {
             ArgumentNullException.ThrowIfNull(attacker);
             ArgumentNullException.ThrowIfNull(defender);
             if (attacker.IsDead || defender.IsDead || ReferenceEquals(attacker, defender))
                 return;
 
-            Fire(attacker, defender, Collect(attacker, FunctionType.AddOffProc, weapon));
+            Fire(attacker, defender, Collect(attacker, FunctionType.AddOffProc, weapon, heldWeapon));
             if (!attacker.IsDead && !defender.IsDead)
                 Fire(defender, attacker, Collect(defender, FunctionType.AddDefProc, weapon: null));
         }
 
-        static List<(int Chance, int NanoId)>? Collect(Character holder, FunctionType kind, Item? weapon)
+        static List<(int Chance, int NanoId)>? Collect(Character holder, FunctionType kind, Item? weapon, Item? heldWeapon = null)
         {
             List<(int Chance, int NanoId)>? procs = null;
             IReadOnlyList<Buff> buffs = holder.Buffs;
@@ -67,7 +68,7 @@ namespace ZoneEngine_New.Core.Nanos
             {
                 foreach (Item item in npc.Equipment.Content.Values)
                 {
-                    if (kind == FunctionType.AddDefProc || ReferenceEquals(item, weapon))
+                    if (kind == FunctionType.AddDefProc || ReferenceEquals(item, weapon) || ReferenceEquals(item, heldWeapon))
                         Add(item.SpellList, EventType.OnWear, kind, ref procs);
                 }
             }

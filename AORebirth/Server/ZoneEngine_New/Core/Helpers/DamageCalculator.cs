@@ -46,7 +46,7 @@ namespace ZoneEngine_New.Core.Helpers
             bool alwaysHits = false,
             bool canCrit = true,
             int? attackSkillOverride = null,
-            Item? damageTypeSource = null)
+            Item? heldWeapon = null)
         {
             ArgumentNullException.ThrowIfNull(attacker);
             ArgumentNullException.ThrowIfNull(target);
@@ -63,13 +63,16 @@ namespace ZoneEngine_New.Core.Helpers
                 weaponMin = NormalizeStat(weapon.GetStat(CharacterStat.MinDamage));
                 weaponMax = Math.Max(weaponMin, NormalizeStat(weapon.GetStat(CharacterStat.MaxDamage)));
                 weaponCritBonus = NormalizeStat(weapon.GetStat(CharacterStat.DamageBonus));
-                // The type comes from the weapon the hit is shown as (CharacterWeapon.DamageTypeItem) when that differs.
-                rawDamageType = NormalizeStat((damageTypeSource ?? weapon).GetStat(CharacterStat.DamageType));
+                // A weapon in a monster's hand (CharacterWeapon.VisualHand) gives the hit its type and its MBS; the damage
+                // range stays the monster weapon's (anarchaeology.github.io/theory/mob-damage.html).
+                rawDamageType = NormalizeStat((heldWeapon ?? weapon).GetStat(CharacterStat.DamageType));
                 // Fists, Martial Arts and Brawl items carry no DamageType: they hit as melee like any melee weapon, so
                 // melee damage modifiers and Melee AC apply.
                 if (rawDamageType == 0)
                     rawDamageType = MeleeDamageType;
-                amsCap = NormalizeStat(weapon.GetStat(CharacterStat.AMSCap));
+                amsCap = NormalizeStat(heldWeapon?.GetStat(CharacterStat.AMSCap) ?? 0);
+                if (amsCap <= 0)
+                    amsCap = NormalizeStat(weapon.GetStat(CharacterStat.AMSCap));
                 attackDefendSource = weapon.Definition;
 
                 // Fist / incomplete templates often lack min/max. Fall back to natural damage so
@@ -185,7 +188,16 @@ namespace ZoneEngine_New.Core.Helpers
                 .ScaleCritChance(attacker, target, critChance) ?? critChance;
             // The target's Critical Decrease (stat 391, CritialResistance here) takes points off the chance.
             critChance -= NormalizeStat(target.Stats.GetOrZero(CharacterStat.CritialResistance));
-            if (canCrit && !isBurst && NextDouble() * 100 < critChance)
+            // The target's Deflect may turn a monster's hit into a glancing one, rolled before the crit: it never crits and
+            // does half damage (anarchaeology.github.io/theory/mob-damage.html). A player's own hits do not glance: no
+            // measurement of a mob's Deflect against them.
+            bool glances = monsterAttack != null && target is Player
+                && NextDouble() * 100 < monsterAttack.GlancePercent(NormalizeStat(target.Stats.GetOrZero(CharacterStat.Parry)));
+            if (glances)
+            {
+                hitType = HitType.Glancing;
+            }
+            else if (canCrit && !isBurst && NextDouble() * 100 < critChance)
             {
                 hitType = HitType.Critical;
                 // The weapon's crit bonus scales with the same attack rating multiplier as its damage, on top of the
@@ -200,6 +212,10 @@ namespace ZoneEngine_New.Core.Helpers
             int damage = minDamage >= rolledMaximum
                 ? minDamage
                 : NextInt(minDamage, rolledMaximum + 1);
+
+            // Halved with the Add Damage in it, before the soft cap (live: 830 less a 37 debuff glances for 396).
+            if (glances)
+                damage /= 2;
 
             // A monster's hit past 10000 after armour counts half, past 13000 a quarter, as player Full Auto.
             if (monsterAttack != null)
