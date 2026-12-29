@@ -184,15 +184,17 @@ namespace ZoneEngine_New.Core.Helpers
             double critChance = NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.CriticalIncrease))
                 + (Math.Max(0, hitChance - 1) * 100 / 6);
             // PvP rules (Gameplay.json pvp.critChancePercent) scale the chance against a player.
-            critChance = attacker.Playfield?.GetService<Configuration.GameplaySettings>()?.Pvp
-                .ScaleCritChance(attacker, target, critChance) ?? critChance;
+            Configuration.GameplayPvp pvp = attacker.Playfield?.GetService<Configuration.GameplaySettings>()?.Pvp ?? DefaultPvp;
+            critChance = pvp.ScaleCritChance(attacker, target, critChance);
             // The target's Critical Decrease (stat 391, CritialResistance here) takes points off the chance.
             critChance -= NormalizeStat(target.Stats.GetOrZero(CharacterStat.CritialResistance));
-            // The target's Deflect may turn a monster's hit into a glancing one, rolled before the crit: it never crits and
-            // does half damage (anarchaeology.github.io/theory/mob-damage.html). A player's own hits do not glance: no
+            // A player's Deflect may turn a hit into a glancing one, rolled before the crit: it never crits and does half
+            // damage (anarchaeology.github.io/theory/mob-damage.html). Monsters and pets by monsterAttack, players by pvp;
+            // specials too, each bullet of a Burst or Full Auto on its own. A player's hits on a monster do not glance: no
             // measurement of a mob's Deflect against them.
-            bool glances = monsterAttack != null && target is Player
-                && NextDouble() * 100 < monsterAttack.GlancePercent(NormalizeStat(target.Stats.GetOrZero(CharacterStat.Parry)));
+            int deflect = target is Player ? NormalizeStat(target.Stats.GetOrZero(CharacterStat.Parry)) : 0;
+            bool glances = deflect > 0
+                && NextDouble() * 100 < (monsterAttack?.GlancePercent(deflect) ?? (attacker is Player ? pvp.GlancePercent(deflect) : 0));
             if (glances)
             {
                 hitType = HitType.Glancing;
@@ -213,7 +215,8 @@ namespace ZoneEngine_New.Core.Helpers
                 ? minDamage
                 : NextInt(minDamage, rolledMaximum + 1);
 
-            // Halved with the Add Damage in it, before the soft cap (live: 830 less a 37 debuff glances for 396).
+            // Halved with the Add Damage in it, before the soft cap (live: 830 less a 37 debuff glances for 396), so also
+            // before a special's multiplier and cap and the PvP damage percent and hit cap.
             if (glances)
                 damage /= 2;
 
@@ -231,6 +234,8 @@ namespace ZoneEngine_New.Core.Helpers
         }
 
         static readonly Configuration.GameplayMonsterAttack DefaultMonsterAttack = new();
+
+        static readonly Configuration.GameplayPvp DefaultPvp = new();
 
         /// <summary>Rounds a scaled damage up, ignoring floating-point dust (100 x 3.5 stays 350).</summary>
         static int RoundUp(double value) => (int)Math.Ceiling(value - 1e-9);

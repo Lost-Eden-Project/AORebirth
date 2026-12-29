@@ -189,6 +189,26 @@ namespace ZoneEngine_New.Tests
             Assert.IsTrue(Glances(mob, tank, Weapon(24000), 14250, 11000) > 1700);
         }
 
+        /// <summary>Between players Deflect works as against monsters, by its own numbers in Gameplay.json pvp.</summary>
+        [TestMethod]
+        public void DeflectMakesAPlayersHitsOnAPlayerGlanceForHalf()
+        {
+            using var world = new World();
+            Player attacker = world.Player(101);
+            Player target = world.Player(102);
+            Assert.AreEqual(0, Glances(attacker, target, Weapon(830), 830), "no Deflect, no glance");
+
+            target.Stats.Set(CharacterStat.Parry, 3000);
+            int glances = Glances(attacker, target, Weapon(830), 830, 415);
+            Assert.IsTrue(glances is > 1700 and < 2300, glances + " of 20000 glanced");
+
+            // Rolled before the crit of a player who always crits.
+            target.Stats.Set(CharacterStat.CritialResistance, 0);
+            attacker.Stats.Set(CharacterStat.CriticalIncrease, 1000);
+            int critGlances = Glances(attacker, target, Weapon(830, critBonus: 100), 930, 415);
+            Assert.IsTrue(critGlances is > 1700 and < 2300, critGlances + " of 20000 glanced");
+        }
+
         [TestMethod]
         public void APlayersHitsDoNotGlanceOffAMonstersDeflect()
         {
