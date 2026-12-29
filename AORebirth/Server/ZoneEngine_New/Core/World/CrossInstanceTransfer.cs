@@ -175,7 +175,7 @@ namespace ZoneEngine_New.Core.World
                 source.GetRequiredService<SpawnService>().DepartToInstance(player);
 
             // The client reconnects to the destination by itself; drop this socket once it has had time to.
-            _ = Task.Delay(TimeSpan.FromSeconds(10)).ContinueWith(_ => session.Close(), TaskScheduler.Default);
+            session.CloseAfterRedirect();
             _logger.Info(string.Format(CultureInfo.InvariantCulture,
                 "Cross-instance transfer character={0} handed to {1} ({2}:{3})", characterId, reply.TargetInstance,
                 reply.Target.Address, reply.Target.Port));

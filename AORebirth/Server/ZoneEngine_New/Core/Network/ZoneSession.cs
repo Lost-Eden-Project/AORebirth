@@ -637,6 +637,16 @@ namespace ZoneEngine_New.Core.Network
             }
         }
 
+        /// <summary>How long a redirected client has to read the redirect before its old connection is closed.</summary>
+        internal static TimeSpan RedirectedCloseDelay { get; set; } = TimeSpan.FromSeconds(10);
+
+        /// <summary>
+        /// The client was sent to a new connection and this one is over. It normally closes its side itself; one that
+        /// does not (or whose close never arrives) must not keep counting against its address in ZoneNetworkHost.
+        /// </summary>
+        internal void CloseAfterRedirect() =>
+            _ = Task.Delay(RedirectedCloseDelay).ContinueWith(_ => Close(), TaskScheduler.Default);
+
         private void CloseCore()
         {
             if (_closed)

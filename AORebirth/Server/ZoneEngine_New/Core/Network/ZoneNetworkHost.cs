@@ -148,14 +148,13 @@ namespace ZoneEngine_New.Core.Network
                     if (!HasCapacityFor(socket))
                     {
                         // Refused before a session and its buffers exist.
+                        ReportRefused(socket);
                         try { socket.Close(0); }
                         catch { }
                         continue;
                     }
 
-                    // Small packets go out at once instead of waiting for the client to confirm the ones before them.
-                    try { socket.NoDelay = true; }
-                    catch (SocketException) { } // Closed again already: the session finds out as it reads.
+                    ConfigureAccepted(socket);
 
                     Guid sessionId = Guid.NewGuid();
                     if (!TryCreateConnectionFilter(sessionId, socket, out IConnectionFilter? filter))
@@ -235,6 +234,45 @@ namespace ZoneEngine_New.Core.Network
                 _sessions.TryRemove(session.Id, out _);
                 _acceptedAt.TryRemove(session.Id, out _);
             }
+        }
+
+        internal static void ConfigureAccepted(Socket socket)
+        {
+            try
+            {
+                // Small packets go out at once instead of waiting for the client to confirm the ones before them.
+                socket.NoDelay = true;
+                // A client that vanished without closing (power loss, a router that dropped the connection) is noticed
+                // in about two minutes. A running client's system answers these by itself, however idle the player is.
+                socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 60);
+                socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 10);
+                socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 6);
+            }
+            catch (SocketException) { } // Closed again already: the session finds out as it reads.
+            catch (ObjectDisposedException) { }
+        }
+
+        private static readonly TimeSpan RefusedReportInterval = TimeSpan.FromSeconds(5);
+        private long _refusedReportedAt = long.MinValue;
+        private int _refusedUnreported;
+
+        /// <summary>Says who was refused, at most once per interval so a flood cannot fill the log. Accept loop only.</summary>
+        private void ReportRefused(Socket socket)
+        {
+            _refusedUnreported++;
+            long now = Environment.TickCount64;
+            if (_refusedReportedAt != long.MinValue && now - _refusedReportedAt < (long)RefusedReportInterval.TotalMilliseconds)
+                return;
+
+            string remote;
+            try { remote = socket.RemoteEndPoint?.ToString() ?? "unknown"; }
+            catch (Exception) { remote = "unknown"; }
+            _logger.Warn(string.Format(CultureInfo.InvariantCulture,
+                "Zone connection refused from {0}: connection limit reached (perAddress={1} total={2}/{3} refusedSinceLastReport={4})",
+                remote, MaxSessionsPerAddress, _sessions.Count, MaxSessions, _refusedUnreported));
+            _refusedReportedAt = now;
+            _refusedUnreported = 0;
         }
 
         private bool HasCapacityFor(Socket socket)

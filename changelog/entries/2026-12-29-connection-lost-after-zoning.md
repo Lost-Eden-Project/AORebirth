@@ -1,0 +1,1 @@
+- Fixed: Changing zones many times in one day could leave you unable to log in on any character, with "Connection lost. Reconnecting" repeating.

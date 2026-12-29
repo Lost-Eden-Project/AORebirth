@@ -116,6 +116,7 @@ namespace ZoneEngine_New.Core.Playfield
                     Player.EnterLinkDead(PlayfieldManager.ResolveLinkDeadTimeout());
                     Session.UnbindPlayer();
                     Finish(Phase.Arrived);
+                    Session.CloseAfterRedirect();
                 }
                 catch (Exception exception)
                 {
