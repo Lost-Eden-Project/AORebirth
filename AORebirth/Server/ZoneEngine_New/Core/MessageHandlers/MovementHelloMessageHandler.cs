@@ -9,8 +9,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
     using ZoneEngine_New.Core.Network;
 
     /// <summary>
-    /// The client speaks the movement messages (docs/architecture/MOVEMENT_NETCODE.md): the answer says how movement works
-    /// here and where its character begins. A client that never says so moves as stock's does.
+    /// GOES BEFORE THE RELEASE, with its message: the client's test builds still say by it what a ClientHello of
+    /// <see cref="ClientHelloMessage.MovementVersion"/> says.
     /// </summary>
     public sealed class MovementHelloMessageHandler : IMessageHandler<MovementHelloMessage>
     {
@@ -23,10 +23,9 @@ namespace ZoneEngine_New.Core.MessageHandlers
             ArgumentNullException.ThrowIfNull(message);
             ArgumentNullException.ThrowIfNull(session);
             if (session.State != SessionState.InPlay || session.Player is not Player player || !ReferenceEquals(player.Session, session)
-                || message.Identity != player.Identity || player.Playfield?.Movement is not { } movement
-                || !player.MovementHelloLimit.TryTake())
+                || message.Identity != player.Identity || message.Version != LostEden.Protocol.Netcode.MovementNetcode.Version)
                 return;
-            movement.OnHello(player, session, message);
+            ClientHelloMessageHandler.StartMovement(player, session);
         }
     }
 }

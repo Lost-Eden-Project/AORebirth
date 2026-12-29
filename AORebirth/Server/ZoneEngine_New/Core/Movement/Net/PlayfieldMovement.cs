@@ -81,18 +81,13 @@ namespace ZoneEngine_New.Core.Movement.Net
         }
 
         /// <summary>
-        /// The client speaks the movement messages: it is told how movement works here and where its character is to begin.
+        /// The client has the new movement: it is told how movement works here and where its character is to begin.
         /// Said again on the same connection (a respawn rebuilds the client's character) everything starts over.
         /// </summary>
-        internal void OnHello(Player player, IZoneSession session, MovementHelloMessage hello)
+        internal void OnHello(Player player, IZoneSession session)
         {
-            bool speaks = hello.Version == MovementNetcode.Version;
-            MovementFeatures features = FeaturesFor(hello);
             player.Movement?.End();
-            var link = new MovementLink(player, session, this, speaks ? Mode : MovementMode.Legacy,
-                speaks ? features : MovementFeatures.None, speaks);
-            if (speaks && (hello.Features & MovementFeatures.Datagrams) != 0)
-                link.Datagrams = _service.Datagrams?.Open(player, session);
+            var link = new MovementLink(player, session, this, Mode, Features) { Datagrams = _service.Datagrams?.Open(player, session) };
             player.Movement = link;
             HasViewers |= link.DrawsSnapshots;
             session.Send(BuildSetup(link));
@@ -100,14 +95,9 @@ namespace ZoneEngine_New.Core.Movement.Net
                 link.SendFirstState();
         }
 
-        MovementFeatures FeaturesFor(MovementHelloMessage hello)
-        {
-            // A client that walks NPCs by itself checks them against its snapshots: the one needs the other.
-            if (!_service.Settings.Snapshots || (hello.Features & MovementFeatures.Snapshots) == 0)
-                return MovementFeatures.None;
-            return MovementFeatures.Snapshots
-                | (_service.Settings.TimedNpcPaths ? hello.Features & MovementFeatures.TimedPaths : MovementFeatures.None);
-        }
+        // A client that walks NPCs by itself checks them against its snapshots: the one needs the other.
+        MovementFeatures Features => !_service.Settings.Snapshots ? MovementFeatures.None
+            : MovementFeatures.Snapshots | (_service.Settings.TimedNpcPaths ? MovementFeatures.TimedPaths : MovementFeatures.None);
 
         internal MovementSetupMessage BuildSetup(MovementLink link)
         {
@@ -151,8 +141,7 @@ namespace ZoneEngine_New.Core.Movement.Net
                 viewers |= link.DrawsSnapshots;
                 try
                 {
-                    if (link.Speaks)
-                        link.SetMode(mode);
+                    link.SetMode(mode);
                     link.Tick();
                     if (link.Mode != MovementMode.Legacy || link.DrawsSnapshots)
                         SendSnapshot(player, link, now);

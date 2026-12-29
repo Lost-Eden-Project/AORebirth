@@ -88,7 +88,7 @@ public sealed class MovementSnapshotTests
     }
 
     /// <summary>
-    /// While old and new clients play together: a player whose client never said hello runs by the stock moves it always
+    /// While old and new clients play together: a player with an old client runs by the stock moves it always
     /// sent, and one with the new movement draws it where it goes.
     /// </summary>
     [TestMethod]
@@ -96,7 +96,7 @@ public sealed class MovementSnapshotTests
     {
         using var net = new MovementNetWorld();
         Player old = net.AddPlayer(100, 75, 50);
-        MovementNetWorld.Client stock = net.Connect(old, hello: false);
+        MovementNetWorld.Client stock = net.Connect(old, old: true);
         MovementNetWorld.Client viewer = net.Connect(net.AddPlayer(101, 80, 55), new MovementNetWorld.Network { DelayMs = 90, JitterMs = 40 });
         net.Run(2);
         Assert.IsNull(old.Movement);
@@ -202,7 +202,7 @@ public sealed class MovementSnapshotTests
         MovementNetWorld.Client viewer = net.Connect(net.AddPlayer(1000, 50, 50));
         for (int i = 0; i < 60; i++)
         {
-            MovementNetWorld.Client mover = net.Connect(net.AddPlayer(100 + i, 30 + (i % 20) * 2, 40 + (i / 20) * 5), features: MovementFeatures.None);
+            MovementNetWorld.Client mover = net.Connect(net.AddPlayer(100 + i, 30 + (i % 20) * 2, 40 + (i / 20) * 5));
             mover.BeforeStep = () => { mover.Keys = new MoveAxes(1); mover.Yaw += 0.03f; };
         }
 
@@ -223,7 +223,7 @@ public sealed class MovementSnapshotTests
         using var net = new MovementNetWorld();
         MovementNetWorld.Client runner = net.Connect(net.AddPlayer(100, 50, 50));
         MovementNetWorld.Client modern = net.Connect(net.AddPlayer(101, 52, 50));
-        MovementNetWorld.Client stock = net.Connect(net.AddPlayer(102, 54, 50), features: MovementFeatures.None);
+        MovementNetWorld.Client stock = net.Connect(net.AddPlayer(102, 54, 50), old: true);
         net.Run(1);
         modern.Legacy.Clear();
         stock.Legacy.Clear();
@@ -351,8 +351,8 @@ public sealed class MovementSnapshotTests
     [TestMethod]
     public void AClientWithoutSnapshotsIsStillToldWhereTheServerTakesItsCharacter()
     {
-        using var net = new MovementNetWorld();
-        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), features: MovementFeatures.None);
+        using var net = new MovementNetWorld(settings: new GameplayMovement { Mode = GameplayMovementMode.Authoritative, Snapshots = false });
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20));
         Player leader = net.AddPlayer(200, 50, 60);
         net.Run(1);
         client.Of.Motor.BeginFollow(leader);

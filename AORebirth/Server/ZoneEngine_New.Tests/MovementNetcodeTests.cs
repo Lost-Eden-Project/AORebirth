@@ -331,6 +331,77 @@ public sealed class MovementNetcodeTests
         AssertTogether(net, client, "after three minutes");
     }
 
+    /// <summary>What a ClientHello's version is worth: the new movement, and no other for one this server does not know.</summary>
+    [TestMethod]
+    [DataRow(1, false, DisplayName = "today's client")]
+    [DataRow(2, true, DisplayName = "one with the new movement")]
+    [DataRow(3, false, DisplayName = "one from the future")]
+    [DataRow(0, false)]
+    [DataRow(-1, false)]
+    [DataRow(int.MaxValue, false)]
+    public void TheClientsHelloSaysWhetherItHasTheNewMovement(int version, bool has)
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), old: true);
+        net.Run(1);
+        Assert.IsNull(client.Setup, "nothing is sent that it did not ask for");
+        client.Of.EnterOnline(client);
+        client.Hello(version);
+        net.Run(1);
+        Assert.AreEqual(has, client.Setup != null);
+        Assert.AreEqual(has, client.Of.Movement is { Decides: true });
+        Assert.AreEqual(has, client.Snapshots.Count > 0);
+
+        if (!has)
+        {
+            client.Move(MovementAction.ForwardStart, 50, 0, 20);
+            net.Run(1);
+            Assert.IsTrue(client.Of.Position.z > 21, "it runs by its own moves as before");
+        }
+    }
+
+    /// <summary>A respawn rebuilds the client's character on the same connection: it says hello again and begins again.</summary>
+    [TestMethod]
+    public void AClientThatSaysHelloAgainStartsOver()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20));
+        net.Run(1);
+        client.Keys = new MoveAxes(1);
+        net.Run(1);
+        MovementSetupMessage first = client.Setup!;
+        MovementPredictor predictor = client.Predictor!;
+        client.Hello(ClientHelloMessage.MovementVersion);
+        net.Run(2);
+        Assert.AreNotSame(first, client.Setup);
+        Assert.AreNotSame(predictor, client.Predictor);
+        double before = client.Of.Position.z;
+        net.Run(1);
+        Assert.IsTrue(client.Of.Position.z > before + 2, "and runs on");
+        AssertTogether(net, client, "after the second hello");
+
+        // Nobody leaves the server's movement by saying they are an old client after all.
+        client.Hello(ClientHelloMessage.FirstVersion);
+        net.Run(1);
+        Assert.IsTrue(client.Of.Movement is { Decides: true });
+    }
+
+    /// <summary>Goes with MovementHelloMessage: the client's test builds still say it that way.</summary>
+    [TestMethod]
+    public void TheTestBuildsMovementHelloStillStartsTheNewMovement()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), old: true);
+        net.Run(1);
+        new ZoneEngine_New.Core.MessageHandlers.MovementHelloMessageHandler().Handle(
+            new MovementHelloMessage { Identity = client.Of.Identity, Features = MovementFeatures.Snapshots | MovementFeatures.TimedPaths }, client);
+        net.Run(1);
+        Assert.IsTrue(client.Of.Movement is { Decides: true });
+        client.Keys = new MoveAxes(1);
+        net.Run(2);
+        AssertTogether(net, client, "by the old hello");
+    }
+
     [TestMethod]
     public void TheModeCanBeChangedWhilePeoplePlay()
     {

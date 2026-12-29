@@ -245,9 +245,8 @@ internal sealed class MovementNetWorld : IDisposable
         _locality.RegisterDynel(character);
     }
 
-    /// <summary>Connects a client for the player and lets it say hello.</summary>
-    internal Client Connect(Player player, Network? network = null,
-        MovementFeatures features = MovementFeatures.Snapshots | MovementFeatures.TimedPaths, bool hello = true)
+    /// <summary>Connects a client for the player and lets it say hello: with the new movement, or an <paramref name="old"/> one's.</summary>
+    internal Client Connect(Player player, Network? network = null, bool old = false)
     {
         var client = new Client(this, player, network ?? new Network());
         player.EnterOnline(client);
@@ -255,8 +254,7 @@ internal sealed class MovementNetWorld : IDisposable
         player.MarkClientInPlay(DateTime.UtcNow);
         _clients.Add(client);
         _locality.ActivatePlayerVisibility(player);
-        if (hello)
-            client.Hello(features);
+        client.Hello(old ? ClientHelloMessage.FirstVersion : ClientHelloMessage.MovementVersion);
         return client;
     }
 
@@ -333,6 +331,7 @@ internal sealed class MovementNetWorld : IDisposable
         readonly Network _network;
         readonly CommandPacer _pacer = new();
         readonly MovementCommandsMessageHandler _commands = new();
+        readonly ClientHelloMessageHandler _hello = new(new ZoneEngine_New.Core.Teams.TeamService());
         double _upMs;
         double _downMs;
         double _frameMs;
@@ -395,9 +394,8 @@ internal sealed class MovementNetWorld : IDisposable
         /// <summary>The program hangs until then: no frames, and what comes in is only taken by the network.</summary>
         internal double FrozenUntilMs { get; set; }
 
-        internal void Hello(MovementFeatures features)
-            => Up(() => new MovementHelloMessageHandler().Handle(new MovementHelloMessage { Identity = Of.Identity, Features = features }, this),
-                datagram: false);
+        internal void Hello(int version)
+            => Up(() => _hello.Handle(new ClientHelloMessage { Identity = Of.Identity, Version = version }, this), datagram: false);
 
         /// <summary>To the server.</summary>
         void Up(Action arrive, bool datagram)

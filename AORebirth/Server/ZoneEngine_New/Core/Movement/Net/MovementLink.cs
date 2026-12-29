@@ -110,14 +110,13 @@ namespace ZoneEngine_New.Core.Movement.Net
         double _announcedMs;
 
         internal MovementLink(Player player, IZoneSession session, PlayfieldMovement playfield, MovementMode mode,
-            MovementFeatures features, bool speaks = true)
+            MovementFeatures features)
         {
             _player = player;
             Session = session;
             _playfield = playfield;
             Mode = mode;
             Features = features;
-            Speaks = speaks;
             // What the client still has on its way was made for the link before this one.
             _placement = player.LastMovementPlacement;
             Start();
@@ -139,12 +138,9 @@ namespace ZoneEngine_New.Core.Movement.Net
         /// <summary>The client draws other characters from snapshots: moves about them would only pull at them.</summary>
         internal bool DrawsSnapshots => (Features & MovementFeatures.Snapshots) != 0;
 
-        /// <summary>False for a client of another version of the messages: it stays with stock's.</summary>
-        internal bool Speaks { get; }
-
         internal bool DrawsTimedPaths => (Features & MovementFeatures.TimedPaths) != 0;
 
-        /// <summary>The way packets go beside the TCP connection; null when the server has no UDP port or the client no use for it.</summary>
+        /// <summary>The way packets go beside the TCP connection; null when the server has no UDP port. A client without UDP is never heard there.</summary>
         internal MovementDatagramPeer? Datagrams { get; set; }
 
         /// <summary>What the snapshots have told this client of each character.</summary>

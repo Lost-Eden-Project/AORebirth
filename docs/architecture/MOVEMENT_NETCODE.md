@@ -28,7 +28,7 @@ A client that never says it speaks these messages moves as before, by `CharDCMov
 
 | Message | Way | What it says |
 |---|---|---|
-| `MovementHello` | client, after every ClientHello | version and features (snapshots, timed paths, datagrams) |
+| `ClientHello` | client, after every FullCharacter | version 2: the client has everything below; UDP is up to it |
 | `MovementSetup` | server | the mode, the rates, the server's clock, the UDP port and key |
 | `MovementCommands` | client, 16 a second and at once on a change | every command not yet acknowledged, where the last one left the client's body, clocks |
 | `MovementState` | server | the player's whole body after a command: placed, corrected, changed, speed changed, server moves, player moves |
@@ -116,16 +116,19 @@ for players whose client draws snapshots. NPCs get none.
 
 ## Old and new clients together
 
-Which movement a player gets is settled for each connection by `MovementHello`, not by a version number. A client that
-does not send it moves by `CharDCMove` and its checks, and sees everyone by stock moves. A client that sends it sees
-everyone in snapshots, players with old clients too. A server without this netcode ignores the hello, and the client then
-stays with the old movement because no `MovementSetup` comes.
+Which movement a player gets is settled for each connection by the version in its `ClientHello`. A client of version 1,
+or of a version the server does not know, moves by `CharDCMove` and its checks, and sees everyone by stock moves. A client
+of version 2 sees everyone in snapshots, players with old clients too. A server without this netcode takes no notice of
+the version, and the client then stays with the old movement because no `MovementSetup` comes.
 
 `.movement mode legacy all` puts every client back on the old movement until the zone restarts, `"mode": "Legacy"` in
 Gameplay.json for good.
 
-As long as old clients may play, anyone can choose the old movement by not saying hello. Its checks have to stay as they
-are until it is taken out.
+As long as old clients may play, anyone can choose the old movement by saying version 1. Its checks have to stay as they
+are until it is taken out. After that a client below version 2 is refused.
+
+`MovementHello` says the same as version 2. Only the client's first test builds send it; it goes, with its handler, once
+they have changed over, and before any release.
 
 ## UDP
 
