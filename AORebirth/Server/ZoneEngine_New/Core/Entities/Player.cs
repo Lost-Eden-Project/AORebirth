@@ -2138,6 +2138,55 @@ namespace ZoneEngine_New.Core.Entities
             set => System.Threading.Volatile.Write(ref _access, value ?? AORebirth.Core.Security.StaffAccess.None);
         }
 
+        string? _staffUnlockedLogin;
+
+        /// <summary>The login (<see cref="IZoneSession.LoginKey"/>) that entered the account's GM PIN; null when none did.</summary>
+        internal string? StaffUnlockedLogin
+        {
+            get => System.Threading.Volatile.Read(ref _staffUnlockedLogin);
+            set => System.Threading.Volatile.Write(ref _staffUnlockedLogin, value);
+        }
+
+        /// <summary>Whether the login playing the character now entered the account's GM PIN.</summary>
+        internal bool IsStaffUnlocked => StaffUnlockedLogin is { Length: > 0 } key && Session is { } session
+            && string.Equals(key, session.LoginKey, StringComparison.Ordinal);
+
+        /// <summary>Whether GM roles must give this character nothing now: a PIN is needed and this login has not entered it.</summary>
+        internal bool StaffRolesLocked => AORebirth.Core.Security.StaffPin.Required && !IsStaffUnlocked;
+
+        /// <summary>
+        /// EXPLOIT guard: a login taking over a character still in play got the GM roles the login before it had unlocked,
+        /// with nothing but the password. Another login starts locked, before anything is sent to it.
+        /// </summary>
+        void LockStaffRolesForNewLogin()
+        {
+            if (IsStaffUnlocked)
+                return;
+            StaffUnlockedLogin = null;
+            if (!StaffRolesLocked || Access.Roles.Count == 0 || Access.Catalog is not { } catalog)
+                return;
+            Access = catalog.Resolve(Access.Held, locked: true);
+            Stats.Set(CharacterStat.GmLevel, Access.GmLevel, StatDetail.Base, dirty: true);
+        }
+
+        /// <summary>Shows or hides a character hidden with <c>.visibility off</c> after its roles were locked or unlocked.</summary>
+        internal void ReconcileHidden()
+        {
+            if (IsHiddenCharacter(Identity.Instance) && Playfield is ZoneEngine_New.Core.Playfield.Playfield playfield)
+                playfield.GetRequiredService<PlayfieldLocality>().ReconcileVisibility(this);
+        }
+
+        /// <summary>Staff who entered with locked roles: seen again if they were hidden, and told how to unlock.</summary>
+        internal void SendStaffLockNotice()
+        {
+            if (!Access.Locked)
+                return;
+            ReconcileHidden();
+            if (Session is { } session)
+                ZoneEngine_New.Core.Commands.GmCommandFeedback.Send(session, this,
+                    "Your GM roles are locked. Type .pin and your PIN; in a tell or a chat channel it unlocks chat too.");
+        }
+
         /// <summary>Characters (by id) hidden with <c>.visibility off</c>; kept per character until the engine restarts.</summary>
         static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> HiddenCharacters = new();
 
@@ -2150,7 +2199,9 @@ namespace ZoneEngine_New.Core.Entities
 
         public bool HiddenFromPlayers
         {
-            get => HiddenCharacters.ContainsKey(Identity.Instance);
+            // EXPLOIT guard: not while the GM roles that hid it are locked, or a stolen password alone played a character
+            // no player sees and no NPC attacks.
+            get => HiddenCharacters.ContainsKey(Identity.Instance) && !Access.Locked;
             set
             {
                 if (value)
@@ -3286,7 +3337,10 @@ namespace ZoneEngine_New.Core.Entities
                 var fresh = new Identity { Type = IdentityType.WeaponInstance, Instance = Playfield.AllocateWeaponInstanceId() };
                 WeaponItemFullUpdateMessage? own = TryBuildWeaponItemFullUpdate(item, slot.Placement, carriedIdentity: fresh);
                 if (own != null)
+                {
                     Session.Send(own);
+                    item.OwnerClientIdentity = own.Identity;
+                }
             }
         }
 
@@ -3552,7 +3606,10 @@ namespace ZoneEngine_New.Core.Entities
             if (Playfield == null)
                 return null;
             var instance = new Identity { Type = IdentityType.WeaponInstance, Instance = Playfield.AllocateWeaponInstanceId() };
-            return TryBuildWeaponItemFullUpdate(item, socialSlot, carriedIdentity: instance);
+            WeaponItemFullUpdateMessage? message = TryBuildWeaponItemFullUpdate(item, socialSlot, carriedIdentity: instance);
+            if (message != null)
+                item.OwnerClientIdentity = message.Identity;
+            return message;
         }
 
         static int NormalizeVisualValue(int value)
@@ -3593,6 +3650,8 @@ namespace ZoneEngine_New.Core.Entities
                 LinkDeadUntilUtc = null;
                 Session = session;
             }
+
+            LockStaffRolesForNewLogin();
 
             // A reconnect to a character still in the world carries on; its time already runs.
             _playedSinceMs ??= Environment.TickCount64;

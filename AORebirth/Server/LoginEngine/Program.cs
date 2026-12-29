@@ -577,6 +577,9 @@ namespace LoginEngine
             consoleCommands.AddEntry("roles", ShowRoles);
             consoleCommands.AddEntry("grantrole", GrantRole);
             consoleCommands.AddEntry("revokerole", RevokeRole);
+            consoleCommands.AddEntry("setpin", SetPin);
+            consoleCommands.AddEntry("clearpin", ClearPin);
+            consoleCommands.AddEntry("pins", ShowPins);
             consoleCommands.AddEntry("setexp", SetExpansions);
             consoleCommands.AddEntry("logoffchars", LogoffCharacters);
             consoleCommands.AddEntry("setpass", SetPassword);
@@ -876,6 +879,80 @@ namespace LoginEngine
             catch (Exception exception)
             {
                 WriteLine(ConsoleColor.Red, command + " failed: " + exception.Message);
+            }
+        }
+
+        private static AORebirth.Core.Security.StaffPins GmPins()
+        {
+            return new AORebirth.Core.Security.StaffPins(
+                new AORebirth.Core.Security.SqlStaffPinStore(AORebirth.Database.Connector.GetConnection));
+        }
+
+        /// <summary>
+        /// setpin username pin: sets an account's GM PIN (the way in for the first administrator, and for a forgotten PIN).
+        /// The PIN is not repeated.
+        /// </summary>
+        private static void SetPin(string[] obj)
+        {
+            if (obj.Length != 3)
+            {
+                WriteLine(ConsoleColor.Red, "Syntax: setpin <username> <pin>");
+                return;
+            }
+
+            try
+            {
+                string problem = GmPins().Set(obj[1], obj[2], "console:LoginEngine");
+                if (problem != null)
+                {
+                    WriteLine(ConsoleColor.Red, problem);
+                    return;
+                }
+
+                WriteLine(ConsoleColor.Green, "GM PIN of " + obj[1]
+                    + " set. Whoever is in play with the old one is locked within about ten seconds.");
+            }
+            catch (Exception exception)
+            {
+                WriteLine(ConsoleColor.Red, "setpin failed: " + exception.Message);
+            }
+        }
+
+        /// <summary>clearpin username: removes an account's GM PIN; its GM roles stay locked until another is set.</summary>
+        private static void ClearPin(string[] obj)
+        {
+            if (obj.Length != 2)
+            {
+                WriteLine(ConsoleColor.Red, "Syntax: clearpin <username>");
+                return;
+            }
+
+            try
+            {
+                bool cleared = GmPins().Clear(obj[1]);
+                WriteLine(cleared ? ConsoleColor.Green : ConsoleColor.Yellow,
+                    cleared ? "GM PIN of " + obj[1] + " removed." : obj[1] + " has no GM PIN.");
+            }
+            catch (Exception exception)
+            {
+                WriteLine(ConsoleColor.Red, "clearpin failed: " + exception.Message);
+            }
+        }
+
+        /// <summary>pins: every account with a GM role, and whether it has a PIN.</summary>
+        private static void ShowPins(string[] obj)
+        {
+            try
+            {
+                foreach (KeyValuePair<string, bool> account in GmPins().StaffAccounts())
+                {
+                    WriteLine(account.Value ? ConsoleColor.Green : ConsoleColor.Yellow,
+                        "  " + account.Key + ": " + (account.Value ? "PIN set" : "NO PIN"));
+                }
+            }
+            catch (Exception exception)
+            {
+                WriteLine(ConsoleColor.Red, "pins failed: " + exception.Message);
             }
         }
 

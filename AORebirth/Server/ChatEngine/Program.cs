@@ -646,6 +646,7 @@ namespace ChatEngine
                 return;
             }
 
+            LogUtil.Debug(DebugInfoDetail.Engine, "GM PIN required=" + AORebirth.Core.Security.StaffPin.Required);
             chatServer.StartRoleSweep();
             chatServer.Start(TcpEnable, UdpEnable);
             chatServer.StartSanctionSweep();

@@ -896,6 +896,14 @@ namespace ChatEngine.CoreServer
         /// </summary>
         internal void SweepRoles()
         {
+            this.SweepRolesAndPins(checkPins: System.Threading.Interlocked.Increment(ref this.roleSweeps) % 5 == 0);
+        }
+
+        private int roleSweeps;
+
+        /// <param name="checkPins">Also locks each connection whose GM PIN was replaced since it entered it (one read each).</param>
+        private void SweepRolesAndPins(bool checkPins)
+        {
             if (System.Threading.Interlocked.Exchange(ref this.sweepingRoles, 1) != 0)
             {
                 return;
@@ -918,14 +926,26 @@ namespace ChatEngine.CoreServer
                 foreach (Client client in this.ConnectedClients.Values)
                 {
                     AORebirth.Core.Security.StaffAccess access = client.Character?.ResolvedAccess;
-                    if (access == null || ReferenceEquals(access.Catalog, catalog))
+                    if (access == null)
                     {
                         continue;
                     }
 
                     try
                     {
-                        this.RefreshAccess(client, catalog);
+                        string pinHash = client.StaffPinHash;
+                        bool replaced = checkPins && pinHash != null && !StaffPinEntry.IsCurrent(client.AccountName, pinHash);
+                        if (replaced)
+                        {
+                            client.StaffPinHash = null;
+                        }
+
+                        if (!replaced && ReferenceEquals(access.Catalog, catalog))
+                        {
+                            continue;
+                        }
+
+                        this.RefreshAccess(client, catalog, access.Held);
                     }
                     catch (Exception exception)
                     {
@@ -945,15 +965,15 @@ namespace ChatEngine.CoreServer
         }
 
         /// <summary>
-        /// Resolves the roles <paramref name="client"/> holds against <paramref name="catalog"/>, and has it leave the
+        /// Resolves the <paramref name="held"/> roles of <paramref name="client"/> against <paramref name="catalog"/>, and has it leave the
         /// channels it was only in through a permission it lost and join those a new permission opens.
         /// </summary>
-        private void RefreshAccess(Client client, AORebirth.Core.Security.StaffRoleCatalog catalog)
+        internal void RefreshAccess(Client client, AORebirth.Core.Security.StaffRoleCatalog catalog, IEnumerable<string> held)
         {
             lock (client.Channels)
             {
                 AORebirth.Core.Security.StaffAccess before = client.Character.Access;
-                AORebirth.Core.Security.StaffAccess now = catalog.Resolve(before.Held);
+                AORebirth.Core.Security.StaffAccess now = catalog.Resolve(held, client.StaffRolesLocked);
 
                 // First, so that a failure below leaves no permission standing.
                 client.Character.Access = now;
@@ -1218,6 +1238,20 @@ namespace ChatEngine.CoreServer
         /// <summary>A command for the zone instance that runs <paramref name="characterId"/> (World routes it).</summary>
         internal static void SendToZone(int characterId, string command)
         {
+            SendToZone(characterId, command, false);
+        }
+
+        /// <summary>
+        /// A line <paramref name="client"/> typed, for the zone instance that runs its character, with whether this
+        /// connection entered the account's GM PIN.
+        /// </summary>
+        internal static void SendToZone(Client client, string command)
+        {
+            SendToZone((int)client.Character.CharacterId, command, client.StaffUnlocked);
+        }
+
+        private static void SendToZone(int characterId, string command, bool staffUnlocked)
+        {
             AORebirth.World.Contracts.WorldServiceLink world = World;
             if (world == null || !world.IsConnected || string.IsNullOrWhiteSpace(command))
             {
@@ -1226,7 +1260,10 @@ namespace ChatEngine.CoreServer
 
             var chat = new AORebirth.World.Contracts.V1.ChatEvent
             {
-                ToCharacter = new AORebirth.World.Contracts.V1.CharacterChatCommand { CharacterId = characterId, Command = command }
+                ToCharacter = new AORebirth.World.Contracts.V1.CharacterChatCommand
+                {
+                    CharacterId = characterId, Command = command, StaffUnlocked = staffUnlocked
+                }
             };
             // On the registry stream: commands for a character reach its zone in the order they were sent.
             if (!world.Publish(chat))

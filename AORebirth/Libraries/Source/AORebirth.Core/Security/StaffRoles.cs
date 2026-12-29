@@ -158,12 +158,13 @@ namespace AORebirth.Core.Security
     public sealed class StaffAccess
     {
         /// <summary>No roles and no permissions: what an account has when no catalog is loaded.</summary>
-        public static readonly StaffAccess None = new StaffAccess(new string[0], 0, new string[0], new string[0], null);
+        public static readonly StaffAccess None = new StaffAccess(new string[0], 0, new string[0], new string[0], null, false);
 
         readonly string[] permissions;
 
-        internal StaffAccess(string[] roles, int gmLevel, string[] permissions, string[] held, StaffRoleCatalog catalog)
+        internal StaffAccess(string[] roles, int gmLevel, string[] permissions, string[] held, StaffRoleCatalog catalog, bool locked)
         {
+            this.Locked = locked;
             this.Held = Array.AsReadOnly(held);
             this.Catalog = catalog;
             this.Roles = Array.AsReadOnly(roles);
@@ -178,6 +179,12 @@ namespace AORebirth.Core.Security
         /// </summary>
         public IReadOnlyList<string> Held { get; private set; }
 
+        /// <summary>
+        /// The account holds GM roles, but its PIN was not entered (<see cref="StaffPin"/>): only what every account has is
+        /// given, and <see cref="Roles"/> is empty.
+        /// </summary>
+        public bool Locked { get; private set; }
+
         /// <summary>The definitions this was resolved against; null for <see cref="None"/>.</summary>
         public StaffRoleCatalog Catalog { get; private set; }
 
@@ -186,6 +193,7 @@ namespace AORebirth.Core.Security
         {
             return ReferenceEquals(this, other)
                 || (other != null
+                    && this.Locked == other.Locked
                     && this.GmLevel == other.GmLevel
                     && this.Roles.SequenceEqual(other.Roles, StringComparer.Ordinal)
                     && new HashSet<string>(this.permissions, StringComparer.OrdinalIgnoreCase).SetEquals(other.permissions));
@@ -295,6 +303,15 @@ namespace AORebirth.Core.Security
         /// </summary>
         public StaffAccess Resolve(IEnumerable<string> heldRoles)
         {
+            return this.Resolve(heldRoles, false);
+        }
+
+        /// <summary>
+        /// As <see cref="Resolve(IEnumerable{string})"/>; with <paramref name="locked"/> the held roles give nothing until the
+        /// account's PIN is entered. An account whose roles give nothing anyway is not locked.
+        /// </summary>
+        public StaffAccess Resolve(IEnumerable<string> heldRoles, bool locked)
+        {
             string[] held = heldRoles == null ? new string[0] : heldRoles.ToArray();
             var names = new SortedSet<string>(StringComparer.Ordinal);
             var permissions = new List<string>();
@@ -305,6 +322,7 @@ namespace AORebirth.Core.Security
                 AddPermissions(permissions, everyone.EffectivePermissions);
             }
 
+            string[] everyonesPermissions = permissions.ToArray();
             foreach (string name in held)
             {
                 StaffRole role;
@@ -318,7 +336,12 @@ namespace AORebirth.Core.Security
                 AddPermissions(permissions, role.EffectivePermissions);
             }
 
-            return new StaffAccess(names.ToArray(), gmLevel, permissions.ToArray(), held, this);
+            if (locked && names.Count > 0)
+            {
+                return new StaffAccess(new string[0], 0, everyonesPermissions, held, this, true);
+            }
+
+            return new StaffAccess(names.ToArray(), gmLevel, permissions.ToArray(), held, this, false);
         }
 
         /// <summary>The names in a comma-separated list (a GROUP_CONCAT of account_gm_roles.Role); empty for null.</summary>

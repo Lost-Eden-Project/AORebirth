@@ -185,7 +185,7 @@ namespace ZoneEngine_New.Core.Chat
             {
                 // A ".command" typed in a chat-server channel or tell: run it as if said in vicinity chat.
                 if (command.Command.StartsWith('.'))
-                    RunGmCommand(command.CharacterId, command.Command);
+                    RunGmCommand(command.CharacterId, command.Command, lockedChat: !command.StaffUnlocked);
                 else
                     _teams.Value.TryHandleInboundChatCommand(command.CharacterId, command.Command);
             }
@@ -199,7 +199,7 @@ namespace ZoneEngine_New.Core.Chat
         /// Runs a relayed GM command on the player's own tick, with the same session and GM level checks as one typed in
         /// vicinity chat. Dropped when this instance no longer runs the character or it is not in play.
         /// </summary>
-        void RunGmCommand(int characterId, string text)
+        void RunGmCommand(int characterId, string text, bool lockedChat)
         {
             if (!_playfields.Value.FindPlayer(characterId, out Entities.Player player)
                 || player.Playfield is not Playfield.Playfield at)
@@ -210,7 +210,7 @@ namespace ZoneEngine_New.Core.Chat
                 if (player.Session is not Network.IZoneSession session || session.State != Network.SessionState.InPlay
                     || !ReferenceEquals(player.Playfield, at) || player.IsPersistenceQuarantined)
                     return;
-                _gmCommands.Value.TryExecuteText(session, player, text);
+                _gmCommands.Value.TryExecuteText(session, player, text, lockedChat);
             });
         }
 

@@ -132,6 +132,18 @@ The target is an account or character name; use `account:NAME` or `char:NAME` wh
 - `.role grant <target> <role>` / `.role revoke <target> <role>` — Give or take a role (needs `role.grant`, and every permission and the GM level of that role).
 - LoginEngine console: `roles [username]`, `grantrole <username> <role>`, `revokerole <username> <role>` (the way to make the first administrator).
 
+## GM PIN
+
+- `.pin <PIN>` — Unlock your GM roles until you log out. In say it unlocks the game; in a tell or a chat channel it unlocks chat and the game. Nobody else sees it, and it is not logged.
+- `.pin change <old PIN> <new PIN>` — Replace your own PIN.
+- `.pin set <target> <PIN>` — Set another account's PIN (needs your own PIN entered in this login, `role.grant`, and every role that account holds).
+- LoginEngine console: `setpin <username> <PIN>` (the first PIN, or a forgotten one), `clearpin <username>`, `pins` (which staff accounts have one).
+- Off by default. `AO_REBIRTH_GM_PIN_REQUIRED=1` in the environment of ZoneEngine_New and ChatEngine turns it on at their next start. Set it on both. Give every staff account a PIN first (`pins`): without one its roles stay locked. `.pin` works while it is off, to try a PIN.
+- While locked, an account has only what `everyone` has, its GM level is 0, and it is in no GM chat channel. Zoning and a zone swap keep the unlock; logging in again does not. Each chat connection is unlocked on its own, bots too: a bot on a staff account sends `.pin <PIN>` in a tell.
+- A PIN is 6 to 12 digits. After 5 wrong ones in a row the account waits 15 minutes, wherever they were typed; the engines log each one without the PIN.
+- Table `account_gm_pins`. Whoever else sets a PIN (the website) writes `PinHash` in the format of `login.Password` (`sha256:<iterations>:<salt>:<hash>`), `SetAtUtc`, `SetBy`, `Failures` 0, and NULL in `LastFailedAtUtc`, `LockedUntilUtc`, `UnlockedLogin` and `UnlockedAtUtc`, in one statement. Whoever used the old PIN, in game or in chat, is locked within about ten seconds.
+- `.visibility off` is kept per character: a GM who logged out hidden is seen while locked, and hidden again once unlocked.
+
 ## Permissions
 
 - GM commands are authorized by **roles**, not GM levels. Roles are defined in `Config/GmRoles.json` (beside the GameData tree, else beside the process); which account holds which role is the `account_gm_roles` table. Definitions saved while the server runs (module API `StaffRoles`) are kept in a file of their own and replace the shipped ones; see "GM roles" in docs/architecture/ZONE_MODULE_API.md.

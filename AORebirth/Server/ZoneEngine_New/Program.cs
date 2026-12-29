@@ -359,6 +359,7 @@ namespace ZoneEngine_New
                     log.Warn($"No GM roles: {path} is missing or empty, so no account can run GM commands.");
                 else
                     log.Info($"GM roles {string.Join(",", System.Linq.Enumerable.OrderBy(roles.Roles.Keys, x => x, StringComparer.Ordinal))} from {path}");
+                log.Info("GM PIN required=" + AORebirth.Core.Security.StaffPin.Required + " (" + AORebirth.Core.Security.StaffPin.RequiredVariable + ")");
                 return source;
             });
             services.AddSingleton(provider => ZoneEngine_New.Core.Modules.ZoneModuleHost.Load(
@@ -376,6 +377,13 @@ namespace ZoneEngine_New
             services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountSanctionRepository, ZoneEngine_New.Core.Accounts.MySqlAccountSanctionRepository>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.AccountSanctionService>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.IAccountRoleRepository, ZoneEngine_New.Core.Accounts.MySqlAccountRoleRepository>();
+            services.AddSingleton(_ => new AORebirth.Core.Security.StaffPins(new AORebirth.Core.Security.SqlStaffPinStore(() =>
+            {
+                var connection = new MySqlConnector.MySqlConnection(MySqlConnectionSettings.GetRequiredConnectionString());
+                connection.Open();
+                return connection;
+            })));
+            services.AddSingleton<ZoneEngine_New.Core.Accounts.AccountPinService>();
             services.AddSingleton<ZoneEngine_New.Core.Accounts.AccountRoleService>();
             services.AddSingleton<ZoneEngine_New.Core.Teams.SummonService>();
             services.AddSingleton<ZoneEngine_New.Core.Characters.StuckService>();
@@ -545,6 +553,7 @@ namespace ZoneEngine_New
             services.AddSingleton<IGmCommand, ShutdownCommand>();
             services.AddSingleton<IGmCommand, AccountCommand>();
             services.AddSingleton<IGmCommand, RoleCommand>();
+            services.AddSingleton<IGmCommand, PinCommand>();
             services.AddSingleton<GmCommandDispatcher>();
             services.AddSingleton(provider => new Lazy<GmCommandDispatcher>(provider.GetRequiredService<GmCommandDispatcher>));
             services.AddSingleton<ZoneLoginHandler>();

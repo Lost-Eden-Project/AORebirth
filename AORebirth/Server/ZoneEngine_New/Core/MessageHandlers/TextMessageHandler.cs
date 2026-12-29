@@ -45,8 +45,19 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (string.IsNullOrEmpty(text))
                 return;
 
-            if (!_commands.TryExecuteText(session, player, text))
-                _vicinity.Relay(player, message);
+            bool pin = AORebirth.Core.Security.StaffPin.TryReadCommand(text, out _);
+            // A PIN typed without its dot, or misspelt, is not said to everyone nearby.
+            if (!pin && (player.Access.Locked || player.Access.Roles.Count > 0) && AORebirth.Core.Security.StaffPin.LooksLikePin(text))
+            {
+                GmCommandFeedback.SendError(session, player, "Not said: that looked like your PIN. Type .pin and your PIN.");
+                return;
+            }
+
+            // A .pin line runs with a space before it too; any other such line is speech.
+            if (_commands.TryExecuteText(session, player, pin ? text.TrimStart() : text))
+                return;
+
+            _vicinity.Relay(player, message);
         }
     }
 }

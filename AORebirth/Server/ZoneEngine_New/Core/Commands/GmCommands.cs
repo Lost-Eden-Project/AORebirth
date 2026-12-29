@@ -364,9 +364,10 @@ namespace ZoneEngine_New.Core.Commands
 
         /// <summary>
         /// Runs <paramref name="text"/> when it is a ".name args" command line (vicinity chat, or a chat-server channel
-        /// or tell relayed through World). False when it is not a command.
+        /// or tell relayed through World). False when it is not a command. <paramref name="lockedChat"/>: it came through a
+        /// chat connection that has not entered the account's GM PIN.
         /// </summary>
-        public bool TryExecuteText(IZoneSession session, Player player, string? text)
+        public bool TryExecuteText(IZoneSession session, Player player, string? text, bool lockedChat = false)
         {
             if (string.IsNullOrEmpty(text) || text[0] != '.')
                 return false;
@@ -376,7 +377,19 @@ namespace ZoneEngine_New.Core.Commands
             if (parts.Length == 0)
                 return true;
 
-            TryExecute(session, player, parts[0], parts.Length > 1 ? parts[1..] : Array.Empty<string>());
+            string[] args = parts.Length > 1 ? parts[1..] : Array.Empty<string>();
+            // EXPLOIT guard: chat needs only the account's password, so a stolen one could connect to chat as a GM in play
+            // and have the commands it relayed run with the roles that GM had unlocked.
+            // With the PIN not required yet it still changes and sets none.
+            bool pin = string.Equals(parts[0], StaffPin.CommandName, StringComparison.OrdinalIgnoreCase);
+            if (lockedChat && player.Access.Roles.Count > 0 && !(pin && PinCommand.IsEntry(args)) && (StaffPin.Required || pin))
+            {
+                GmCommandFeedback.SendError(session, player,
+                    "This chat connection has not entered your PIN. Type .pin and your PIN here first, or use the command in say.");
+                return true;
+            }
+
+            TryExecute(session, player, parts[0], args);
             return true;
         }
 
@@ -401,7 +414,7 @@ namespace ZoneEngine_New.Core.Commands
                     return;
                 }
             }
-            else if (!commands.TryGetValue(name, out command))
+            else if (!commands.TryGetValue(name, out command) || command is IGmSecretCommand hidden && !hidden.ExistsFor(player))
             {
                 GmCommandFeedback.SendError(session, player, "Unknown command: ." + name);
                 GmCommandFeedback.Send(session, player, GmCommandHelpAoml.BuildIndexLink(commands.Values, access));
@@ -411,7 +424,8 @@ namespace ZoneEngine_New.Core.Commands
             // A command the issuer's roles do not grant answers the same as an unknown one would not: it is named, so
             // a GM can ask for the right role, but nothing about it runs or is shown.
             string permission = PermissionOf(command);
-            if (!access.Has(permission))
+            var secret = command as IGmSecretCommand;
+            if (secret == null && !access.Has(permission))
             {
                 GmCommandFeedback.SendError(session, player, "You do not have the " + permission + " permission.");
                 return;
@@ -430,6 +444,8 @@ namespace ZoneEngine_New.Core.Commands
                 return;
             }
 
+            // What logs and the audit event are given.
+            string[] shown = secret == null ? args : secret.AuditArgs(args);
             int gmLevel = access.GmLevel;
             Playfield? issuedOn = player.Playfield;
             // Every executed command is logged with what it cost the tick it ran on: a 270 ms, 725 MB text command on
@@ -444,15 +460,15 @@ namespace ZoneEngine_New.Core.Commands
             }
             catch (Exception exception)
             {
-                LogExecuted(player, command.Name, args, startedAt, allocatedBefore, "failed: " + exception.Message);
+                LogExecuted(player, command.Name, shown, startedAt, allocatedBefore, "failed: " + exception.Message);
                 context.SendUsage(string.Format(CultureInfo.InvariantCulture, "Command failed: {0}", exception.Message));
                 return;
             }
 
-            LogExecuted(player, command.Name, args, startedAt, allocatedBefore, "ok");
+            LogExecuted(player, command.Name, shown, startedAt, allocatedBefore, "ok");
 
             // Only a command that ran is audited; a refusal for permission or a throw raises nothing.
-            Modules.ModuleHooks.GmCommandUsed(issuedOn, player, command.Name, args, gmLevel, permission, access.Roles,
+            Modules.ModuleHooks.GmCommandUsed(issuedOn, player, command.Name, shown, gmLevel, permission, access.Roles,
                 AORebirth.Modules.Events.GmCommandOutcome.Executed);
         }
 

@@ -889,6 +889,9 @@ message CharacterChatCommand {
   int32 character_id = 1;
   string command = 2;
   repeated string arguments = 3;
+  // From ChatEngine: this chat connection entered the account's GM PIN. A zone that needs the PIN runs no GM command of a
+  // staff account without it.
+  bool staff_unlocked = 4;
 }
 
 message PresenceChanged {

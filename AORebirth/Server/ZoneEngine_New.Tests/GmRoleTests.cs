@@ -31,7 +31,7 @@ namespace ZoneEngine_New.Tests
     /// only by someone holding all of it, a revoke stops the very next command, and zone-in resolves the account's roles.
     /// </summary>
     [TestClass]
-    public sealed class GmRoleTests
+    public sealed partial class GmRoleTests
     {
         /// <summary>The GM level each command needed before roles (built-in levels and Config/GmPermissions.json).</summary>
         static readonly Dictionary<string, int> OldCommandLevels = new(StringComparer.OrdinalIgnoreCase)
@@ -741,6 +741,10 @@ namespace ZoneEngine_New.Tests
         sealed class GmWorld : IDisposable
         {
             readonly ServiceProvider _services;
+
+            /// <summary>The module events of the playfield.</summary>
+            public ZoneEngine_New.Core.Modules.ZoneModuleEvents Events { get; } = new(new StubLogger());
+
             readonly DynelRegistry _registry = new();
             readonly Playfield _playfield;
 
@@ -749,6 +753,7 @@ namespace ZoneEngine_New.Tests
                 _playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
                 _services = new ServiceCollection()
                     .AddSingleton(_registry)
+                    .AddSingleton(Events)
                     .AddSingleton(new PlayfieldLocality(1, null))
                     .BuildServiceProvider();
                 Set("_serviceProvider", _services);
@@ -800,11 +805,15 @@ namespace ZoneEngine_New.Tests
         }
 
         /// <summary>A session of a named account, recording the chat lines sent to it.</summary>
-        sealed class AccountSession(string account) : ZoneEngine_New.Core.Network.IZoneSession
+        sealed class AccountSession(string account, string loginKey = "") : ZoneEngine_New.Core.Network.IZoneSession
         {
             readonly List<string> _texts = [];
 
             public string AccountName => account;
+
+            public string LoginKey => loginKey;
+
+            public IReadOnlyList<string> AllTexts => _texts;
 
             public int Texts => _texts.Count;
 

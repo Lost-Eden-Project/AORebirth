@@ -42,6 +42,9 @@ namespace ZoneEngine_New.Core.Data
         /// </summary>
         public AORebirth.Core.Security.StaffAccess Access { get; init; } = AORebirth.Core.Security.StaffAccess.None;
 
+        /// <summary>The login (<c>IZoneSession.LoginKey</c>) that entered the account's GM PIN, when it is this one; else null.</summary>
+        public string? StaffUnlockedLogin { get; init; }
+
         /// <summary>The highest GM level among the account's roles; the character's GmLevel stat.</summary>
         public int GmLevel => Access.GmLevel;
     }

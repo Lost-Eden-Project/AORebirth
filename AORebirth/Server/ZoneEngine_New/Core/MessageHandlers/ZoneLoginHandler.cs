@@ -35,6 +35,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
         private readonly Configuration.GameplaySettings? _settings;
         private readonly PlayerHydrator? _hydrator;
+        private readonly ZoneEngine_New.Core.Accounts.AccountPinService? _pins;
 
         public ZoneLoginHandler(
             ICharacterHydrationService hydration,
@@ -48,8 +49,10 @@ namespace ZoneEngine_New.Core.MessageHandlers
             ZoneLoginThrottle? throttle = null,
             Quests.Dungeons.Static.StaticDungeonService? staticDungeons = null,
             Configuration.GameplaySettings? settings = null,
-            PlayerHydrator? hydrator = null)
+            PlayerHydrator? hydrator = null,
+            ZoneEngine_New.Core.Accounts.AccountPinService? pins = null)
         {
+            _pins = pins;
             _hydrator = hydrator;
             _settings = settings;
             _staticDungeons = staticDungeons;
@@ -391,6 +394,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
                 hydration = await Task.Run(() =>
                 {
                     CharacterHydrationResult? loaded = _hydration.LoadForLogin(characterId);
+                    if (loaded != null && _pins != null)
+                        loaded = _pins.Restore(loaded, session.AccountName, session.LoginKey);
                     if (loaded is { IsSpawnReady: true })
                         _hydrator?.PrepareDefinitions(loaded);
                     return loaded;

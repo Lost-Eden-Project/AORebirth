@@ -20,7 +20,7 @@ namespace ZoneEngine_New.Tests;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("ChatNetwork")]
-public sealed class ChatNetworkTests
+public sealed partial class ChatNetworkTests
 {
     const uint SenderId = 91001;
     const uint RecipientId = 91002;

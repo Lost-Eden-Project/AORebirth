@@ -150,10 +150,15 @@ namespace ZoneEngine_New.Core.Accounts
         readonly ZoneEngine_New.Core.World.WorldCommands? _commands;
         readonly StaffRoleSource _definitions;
         Timer? _sweep;
+        /// <summary>How soon a PIN changed outside the game locks whoever used the old one.</summary>
+        const long PinCheckIntervalMs = 10_000;
+
+        readonly StaffPins? _pins;
+        long _pinsCheckedMs = -PinCheckIntervalMs;
         int _sweeping;
 
         public AccountRoleService(IAccountRoleRepository repository, StaffRoleSource definitions, Lazy<PlayfieldManager> playfields,
-            IZoneLogger logger, ZoneEngine_New.Core.World.WorldCommands? commands = null)
+            IZoneLogger logger, ZoneEngine_New.Core.World.WorldCommands? commands = null, StaffPins? pins = null)
         {
             ArgumentNullException.ThrowIfNull(repository);
             ArgumentNullException.ThrowIfNull(definitions);
@@ -164,6 +169,7 @@ namespace ZoneEngine_New.Core.Accounts
             _playfields = playfields;
             _logger = logger;
             _commands = commands;
+            _pins = pins;
             _commands?.Register(RolesChangedCommand, command =>
             {
                 if (command.Arguments.Count == 0 || string.IsNullOrWhiteSpace(command.Arguments[0]))
@@ -203,10 +209,15 @@ namespace ZoneEngine_New.Core.Accounts
                 else if (error != null)
                     _logger.Error("The saved GM role definitions were not taken up; the previous ones stay in force: " + error);
                 ApplyDefinitions();
+                if (Environment.TickCount64 - _pinsCheckedMs >= PinCheckIntervalMs)
+                {
+                    _pinsCheckedMs = Environment.TickCount64;
+                    DropReplacedUnlocks();
+                }
             }
             catch (Exception exception)
             {
-                _logger.Error(exception, "GM role definitions could not be applied; they are tried again.");
+                _logger.Error(exception, "GM role definitions or GM PINs could not be applied; they are tried again.");
             }
             finally
             {
@@ -259,7 +270,7 @@ namespace ZoneEngine_New.Core.Accounts
                 StaffAccess access = player.Access;
                 if (ReferenceEquals(access.Catalog, catalog))
                     continue;
-                if (!access.Gives(catalog.Resolve(access.Held)))
+                if (!access.Gives(catalog.Resolve(access.Held, player.StaffRolesLocked)))
                     changed++;
                 playfield.DispatchPlayerProjection(player, () => ApplyHeld(player, player.Access.Held));
             }
@@ -269,12 +280,13 @@ namespace ZoneEngine_New.Core.Accounts
 
         /// <summary>
         /// On the player's tick: what <paramref name="held"/> give under the definitions in force at this moment, so that
-        /// changes queued in any order end on the newest ones. A player is only told when something changed for them.
+        /// changes queued in any order end on the newest ones. Nothing while the account's PIN is needed and this login has
+        /// not entered it. A player is only told when something changed for them.
         /// </summary>
-        void ApplyHeld(Player player, IReadOnlyList<string> held)
+        internal void ApplyHeld(Player player, IReadOnlyList<string> held)
         {
             StaffAccess before = player.Access;
-            StaffAccess now = Catalog.Resolve(held);
+            StaffAccess now = Catalog.Resolve(held, player.StaffRolesLocked);
             if (before.Gives(now))
                 player.Access = now;
             else
@@ -385,8 +397,32 @@ namespace ZoneEngine_New.Core.Accounts
             var roles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (string name in accounts)
                 roles[name] = stored.TryGetValue(name, out IReadOnlyList<string>? held) ? held : Array.Empty<string>();
+            DropReplacedUnlocks();
             (int characters, int changed) = Apply(roles);
             return new RoleRefreshResult(accounts.Count, characters, changed);
+        }
+
+        /// <summary>
+        /// A PIN set or removed since (in game, on the website, at the LoginEngine console) ends the unlock made with the old
+        /// one: the characters it unlocked are locked, on their own ticks. One read for each unlocked character.
+        /// </summary>
+        void DropReplacedUnlocks()
+        {
+            if (_pins == null)
+                return;
+            foreach (Player player in _playfields.Value.SnapshotPlayers())
+            {
+                if (player.StaffUnlockedLogin is not { Length: > 0 } key || player.Session is not { } session
+                    || player.Playfield is not Playfield playfield || _pins.IsUnlocked(session.AccountName, key))
+                    continue;
+                playfield.DispatchPlayerProjection(player, () =>
+                {
+                    if (!string.Equals(player.StaffUnlockedLogin, key, StringComparison.Ordinal))
+                        return;
+                    player.StaffUnlockedLogin = null;
+                    ApplyHeld(player, player.Access.Held);
+                });
+            }
         }
 
         /// <summary>
@@ -405,7 +441,7 @@ namespace ZoneEngine_New.Core.Accounts
                     continue;
 
                 characters++;
-                if (!player.Access.Gives(catalog.Resolve(held)))
+                if (!player.Access.Gives(catalog.Resolve(held, player.StaffRolesLocked)))
                     changed++;
                 playfield.DispatchPlayerProjection(player, () => ApplyHeld(player, held));
             }
@@ -423,6 +459,8 @@ namespace ZoneEngine_New.Core.Accounts
             player.Access = access;
             if (player.Stats.GetOrZero(CharacterStat.GmLevel) != access.GmLevel)
                 player.Stats.Set(CharacterStat.GmLevel, access.GmLevel, StatDetail.Base, dirty: true);
+            if (before.Locked != access.Locked)
+                player.ReconcileHidden();
             // What every account may do can change too; a player without a role is not told about roles.
             if (before.Roles.Count == 0 && access.Roles.Count == 0)
                 return;

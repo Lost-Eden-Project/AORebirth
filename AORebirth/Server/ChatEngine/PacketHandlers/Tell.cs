@@ -72,6 +72,12 @@ namespace ChatEngine.PacketHandlers
                 return;
             }
 
+            // Before a bot or anyone else could be told it.
+            if (ChatEngine.CoreServer.StaffPinEntry.TryHandle(client, message))
+            {
+                return;
+            }
+
             if (client.ChatServer().BotRouter != null
                 && client.ChatServer().BotRouter.TryPublishTell(
                     playerId,
@@ -85,7 +91,7 @@ namespace ChatEngine.PacketHandlers
             // A GM command typed in a tell window runs on the sender's zone, as from vicinity chat; it is not told.
             if (message != null && message.StartsWith("."))
             {
-                ChatEngine.CoreServer.ChatServer.SendToZone((int)client.Character.CharacterId, message);
+                ChatEngine.CoreServer.ChatServer.SendToZone(client, message);
                 return;
             }
 

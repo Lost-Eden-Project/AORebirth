@@ -1115,6 +1115,7 @@ namespace ZoneEngine_New.Core.Playfield
             session.State = SessionState.InPlay;
             player.SendPerkActions();
             player.SendGrantedGlobalResearch();
+            player.SendStaffLockNotice();
             player.RespawnIfLoggedOutDead();
 
             Metrics.TickStallWatch.Stage("arrive.teams", characterId);
@@ -1246,7 +1247,10 @@ namespace ZoneEngine_New.Core.Playfield
             _playfield.GetRequiredService<PlayfieldLocality>().ActivatePlayerVisibility(player);
             TryRestorePostSpawnContent(player);
             if (freshClient)
+            {
                 OverflowGrants.Resend(player);
+                player.SendStaffLockNotice();
+            }
             else
                 // The client finished a transfer into this playfield: that is an entry. A plain reconnect is not.
                 PlayfieldEntryItems.Run(player, _logger);

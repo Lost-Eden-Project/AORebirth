@@ -86,6 +86,7 @@ namespace ZoneEngine_New.Core.Characters
             // The account also owns its GM roles (account_gm_roles) and the GmLevel they give: refreshed on every zone-in,
             // so a promotion or demotion applies at the next login instead of only to characters created afterwards.
             player.Access = character.Access;
+            player.StaffUnlockedLogin = character.StaffUnlockedLogin;
             player.Stats.Set(CharacterStat.GmLevel, character.GmLevel, StatDetail.Base);
 
             ApplyXpThresholds(player);

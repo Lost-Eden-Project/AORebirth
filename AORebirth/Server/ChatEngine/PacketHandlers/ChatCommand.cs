@@ -78,10 +78,8 @@ namespace ChatEngine.PacketHandlers
             this.value = reader.ReadString();
             client.Server.Debug(
                 client,
-                "{0} >> ChatCommand: Command: {1} Value: {2}",
-                client.Character.characterName,
-                this.command,
-                this.value);
+                "{0} >> ChatCommand",
+                client.Character.characterName);
             reader.Finish();
         }
 

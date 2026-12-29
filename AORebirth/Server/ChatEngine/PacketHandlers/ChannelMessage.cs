@@ -87,6 +87,12 @@ namespace ChatEngine.PacketHandlers
                 return;
             }
 
+            // Before the line is logged or relayed.
+            if (ChatEngine.CoreServer.StaffPinEntry.TryHandle(client, text))
+            {
+                return;
+            }
+
             string channelName = channel.ChannelName;
             string logSender = client.Character.characterName;
             ChatModuleHost modules = client.ChatServer().Modules;
@@ -191,7 +197,8 @@ namespace ChatEngine.PacketHandlers
                     shown);
             }
 
-            ChatLogger.WriteString(channelName, text, logSender);
+            // A command is not logged: a misspelt .pin carries the PIN.
+            ChatLogger.WriteString(channelName, text.StartsWith(".") || text.StartsWith("/") ? "(command)" : text, logSender);
         }
 
         #endregion
@@ -287,7 +294,7 @@ namespace ChatEngine.PacketHandlers
         {
             if (text.StartsWith(".") || text.StartsWith("/"))
             {
-                ChatEngine.CoreServer.ChatServer.SendToZone((int)client.Character.CharacterId, text);
+                ChatEngine.CoreServer.ChatServer.SendToZone(client, text);
                 return true;
             }
 

@@ -80,7 +80,8 @@ namespace ZoneEngine_New.Core.Characters
 
             // GM roles are resolved here, at every zone-in, so a role granted or revoked meanwhile (or a role changed in
             // GmRoles.json) applies at the next login even when no refresh reached this zone.
-            character = character with { Access = _roles.Catalog.Resolve(character.Roles) };
+            // Locked while a PIN is needed; AccountPinService.Restore unlocks them for a login that already entered it.
+            character = character with { Access = _roles.Catalog.Resolve(character.Roles, AORebirth.Core.Security.StaffPin.Required) };
 
             var stats = RestoreLegacyDefaults(_stats.GetForCharacter(characterId));
 

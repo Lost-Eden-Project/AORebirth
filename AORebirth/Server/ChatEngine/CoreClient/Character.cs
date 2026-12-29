@@ -94,7 +94,7 @@ namespace ChatEngine.CoreClient
         /// <summary>
         /// The account's GM roles (account_gm_roles) resolved against <see cref="RoleCatalog"/>: read once per chat login,
         /// so a role granted or revoked meanwhile applies to chat at the next login. Changed role definitions apply at once:
-        /// ChatServer replaces this.
+        /// ChatServer replaces this. While the account's PIN is needed and this connection has not entered it, they give nothing.
         /// </summary>
         public AORebirth.Core.Security.StaffAccess Access
         {
@@ -103,7 +103,8 @@ namespace ChatEngine.CoreClient
                 AORebirth.Core.Security.StaffAccess current = System.Threading.Volatile.Read(ref this.access);
                 if (current == null)
                 {
-                    current = RoleCatalog.Resolve(LoginDataDao.Instance.GetRolesByCharacterId((int)this.CharacterId));
+                    current = RoleCatalog.Resolve(LoginDataDao.Instance.GetRolesByCharacterId((int)this.CharacterId),
+                        this.Client == null ? AORebirth.Core.Security.StaffPin.Required : this.Client.StaffRolesLocked);
                     System.Threading.Volatile.Write(ref this.access, current);
                 }
 

@@ -75,6 +75,11 @@ namespace ChatEngine.PacketHandlers
             reader.ReadUInt16(); // Data length
             this.playerid = reader.ReadUInt32();
             this.message = reader.ReadString();
+            if (ChatEngine.CoreServer.StaffPinEntry.TryHandle(client, this.message))
+            {
+                return;
+            }
+
             client.Server.Debug(
                 client,
                 "{0} >> PrivGrpMessage: PlayerId: {1} Message: {2}",

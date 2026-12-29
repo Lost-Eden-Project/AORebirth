@@ -54,7 +54,8 @@ public static class SchemaContract
         "20261223_clear_sql_shop_inventories.sql",
         // After the Dec 23 one, which reached databases first: a ledger may not skip an entry.
         "20261221_offline_tells.sql",
-        "20261223_unique_character_names.sql"
+        "20261223_unique_character_names.sql",
+        "20261228_account_gm_pins.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -77,7 +78,7 @@ public static class SchemaContract
         "generatedmissionbindings", "generatedmissionobservations", "generatedmissionartifacts", "generatedmissionobjects",
         "characterskilllocks", "characterquests", "generatedquests", "questdungeonkeys",
         "characterperklocks", "characterresearch", "characternanolinelocks", "characterpetnames", "characterbagnames", "dailyloginclaims",
-        "account_sanctions", "account_gm_roles",
+        "account_sanctions", "account_gm_roles", "account_gm_pins",
         "org_organizations", "org_members", "org_votes", "org_vote_ballots",
         "module_schema_migrations", "staticdungeoninstances",
         "city_plots", "city_houses",
@@ -110,7 +111,7 @@ public static class SchemaContract
         ("characterbagnames", "CharacterId,BagInstanceId"),
         ("staticdungeoninstances", "PlayfieldId"), ("staticdungeoninstances", "EntranceType,EntranceInstance,OwnerKind,OwnerId"),
         ("dailyloginclaims", "Id"), ("dailyloginclaims", "ClaimToken"), ("dailyloginclaims", "CharacterId,ClaimDateUtc"),
-        ("account_sanctions", "SanctionId"), ("account_gm_roles", "AccountId,Role"),
+        ("account_sanctions", "SanctionId"), ("account_gm_roles", "AccountId,Role"), ("account_gm_pins", "AccountId"),
         ("org_organizations", "OrganizationId"), ("org_organizations", "Name"), ("org_members", "CharacterId"),
         ("org_votes", "VoteId"), ("org_vote_ballots", "VoteId,CharacterId"),
         ("module_schema_migrations", "ModuleId,MigrationName"),
@@ -228,6 +229,10 @@ public static class SchemaContract
         Add("account_gm_roles", "int", "AccountId", false);
         Add("account_gm_roles", "varchar", "Role GrantedBy", false);
         Add("account_gm_roles", "datetime", "GrantedAtUtc", false);
+        Add("account_gm_pins", "int", "AccountId Failures", false);
+        Add("account_gm_pins", "varchar", "PinHash SetBy", false);
+        Add("account_gm_pins", "char", "UnlockedLogin");
+        Add("account_gm_pins", "datetime", "SetAtUtc LastFailedAtUtc LockedUntilUtc UnlockedAtUtc");
         Add("org_organizations", "int", "OrganizationId GoverningForm LeaderId", false);
         Add("org_organizations", "varchar", "Name Description Objective History");
         Add("org_organizations", "bigint", "Bank Version", false);

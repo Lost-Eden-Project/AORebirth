@@ -61,6 +61,23 @@ namespace ChatEngine.CoreClient
         public bool IsBot = false;
 
         /// <summary>
+        /// The stored hash of the account's GM PIN this connection entered (<see cref="ChatEngine.CoreServer.StaffPinEntry"/>);
+        /// null while it has not, or since that PIN was replaced.
+        /// </summary>
+        internal volatile string StaffPinHash;
+
+        internal bool StaffUnlocked
+        {
+            get { return this.StaffPinHash != null; }
+        }
+
+        /// <summary>Whether GM roles give this connection nothing now: a PIN is needed and it has not entered it.</summary>
+        internal bool StaffRolesLocked
+        {
+            get { return AORebirth.Core.Security.StaffPin.Required && !this.StaffUnlocked; }
+        }
+
+        /// <summary>
         /// Private known clients collection
         /// </summary>
         private readonly List<uint> knownClients;
@@ -432,8 +449,10 @@ namespace ChatEngine.CoreClient
                     return true;
                 }
 
-                // Login requests carry the encrypted password; never write them to a log.
-                if (messageNumber != 0 && messageNumber != 2 && LogUtil.HasDetail(DebugInfoDetail.Network))
+                // Login requests carry the encrypted password, and typed lines (tell, private group, channel, command) can
+                // carry a GM PIN; never write them to a log.
+                if (messageNumber != 0 && messageNumber != 2 && messageNumber != 30 && messageNumber != 57
+                    && messageNumber != 65 && messageNumber != 120 && LogUtil.HasDetail(DebugInfoDetail.Network))
                 {
                     LogUtil.Debug(DebugInfoDetail.Network, "\r\nReceived:\r\n" + HexOutput.Output(packet));
                 }

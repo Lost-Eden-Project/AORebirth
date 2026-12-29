@@ -100,6 +100,7 @@ namespace ZoneEngine_New.Core.Network
         private uint _handoffCookie1;
         private uint _handoffCookie2;
         private string _account = string.Empty;
+        private string _loginKey = string.Empty;
         private int _state;
 
         public ZoneSession(
@@ -186,6 +187,8 @@ namespace ZoneEngine_New.Core.Network
         /// <summary>The account that owns the handed-off character, or empty before the handoff (or when World did not say).</summary>
         public string AccountName => Volatile.Read(ref _account);
 
+        public string LoginKey => Volatile.Read(ref _loginKey);
+
         public SessionState State
         {
             get => (SessionState)Volatile.Read(ref _state);
@@ -216,6 +219,7 @@ namespace ZoneEngine_New.Core.Network
                 _handoffCookie2 = cookie2;
                 _handoffAuthority = authority;
                 Volatile.Write(ref _account, account ?? string.Empty);
+                Volatile.Write(ref _loginKey, AORebirth.Core.Security.StaffPin.LoginKey(character, cookie1, cookie2));
             }
         }
         public bool IsClosed => _closed;

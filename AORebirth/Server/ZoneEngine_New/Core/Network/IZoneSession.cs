@@ -16,6 +16,12 @@ namespace ZoneEngine_New.Core.Network
         /// <summary>Account established by the authenticated zone handoff; browser fields are never authority.</summary>
         string AccountName => string.Empty;
 
+        /// <summary>
+        /// Names this login (<see cref="AORebirth.Core.Security.StaffPin.LoginKey"/>): the same through every zone change, on every
+        /// zone instance, and different at the next login. Empty before the handoff.
+        /// </summary>
+        string LoginKey => string.Empty;
+
         bool IsClosed => State == SessionState.Closed;
 
         void BindPlayer(Player player);
