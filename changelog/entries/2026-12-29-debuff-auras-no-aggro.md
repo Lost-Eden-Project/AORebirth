@@ -1,0 +1,1 @@
+- Changed: Debuff auras that pulse around you, such as Disruptive Void Projector and Null Space Disruptor, no longer make monsters attack you. Debuffs you cast directly still do, and so does damage.

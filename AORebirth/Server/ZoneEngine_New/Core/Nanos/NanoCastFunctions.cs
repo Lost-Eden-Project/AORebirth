@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.Nanos
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
 
     using AORebirth.Enums;
@@ -24,12 +25,21 @@ namespace ZoneEngine_New.Core.Nanos
 
         static readonly AsyncLocal<int> Depth = new();
 
+        static readonly AsyncLocal<bool> AuraPulse = new();
+
+        /// <summary>
+        /// True while an aura (<see cref="IsAura"/>) is landing its child on the characters around its owner, and for every
+        /// nano that landing casts in turn.
+        /// </summary>
+        internal static bool IsAuraPulse => AuraPulse.Value;
+
         public static bool TryExecute(
             Character target,
             Character? source,
             ItemSpell spell,
             IItemBuilder items,
-            IInventoryRepository inventory)
+            IInventoryRepository inventory,
+            ItemTemplate? carrier = null)
         {
             ArgumentNullException.ThrowIfNull(target);
             ArgumentNullException.ThrowIfNull(spell);
@@ -52,7 +62,7 @@ namespace ZoneEngine_New.Core.Nanos
                     FunctionType.NpcCastNanoIfPossible => CastNanoIfPossible(caster, target, spell, items, inventory, nowUtc),
                     FunctionType.CastNanoIfPossibleOnFightTarget => CastNanoOnFightTarget(caster, spell, items, inventory, nowUtc),
                     FunctionType.NpcCastNanoIfPossibleOnFightTarget => CastNanoOnFightTarget(caster, spell, items, inventory, nowUtc),
-                    FunctionType.AreaCastNano => AreaCastNano(caster, target, spell, items, inventory, nowUtc),
+                    FunctionType.AreaCastNano => AreaCastNano(caster, target, spell, items, inventory, nowUtc, carrier),
                     FunctionType.TeamCastNano => TeamCastNano(caster, target, spell, items, inventory, nowUtc),
                     FunctionType.PlayfieldNano => PlayfieldNano(caster, spell, items, inventory, nowUtc),
                     FunctionType.CastOnPets => CastOnPets(caster, spell, items, inventory, nowUtc),
@@ -141,7 +151,60 @@ namespace ZoneEngine_New.Core.Nanos
             return true;
         }
 
+        /// <summary>
+        /// An aura: an area cast around its owner that repeats while its carrier runs. Disruptive Void Projector 154715 and
+        /// Null Space Disruptor 154725 carry their child twice, one AreaCastNano for the land (TickCount 1, no interval) and
+        /// one repeating (720 ticks of 20 s), so the land's pulse is known by the repeating one beside it. An area cast that
+        /// runs once (Active Distributed Entanglement 85222) or is centred on a target is a direct debuff.
+        /// </summary>
+        static bool IsAura(ItemSpell spell, int childId, ItemTemplate? carrier)
+        {
+            if (spell.Target == (int)ItemTarget.Target)
+                return false;
+            if (Repeats(spell))
+                return true;
+            if (carrier == null || !carrier.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells))
+                return false;
+
+            foreach (ItemSpell other in spells)
+            {
+                if (other.Is(FunctionType.AreaCastNano) && other.Target != (int)ItemTarget.Target && Repeats(other)
+                    && other.TryReadInt(0, out int otherChild) && otherChild == childId)
+                    return true;
+            }
+
+            return false;
+
+            // A negative count repeats for good (a perk's pulse).
+            static bool Repeats(ItemSpell candidate)
+                => candidate.TickInterval > 0 && candidate.TickCount is (> 1 or < 0);
+        }
+
         static bool AreaCastNano(
+            Character caster,
+            Character target,
+            ItemSpell spell,
+            IItemBuilder items,
+            IInventoryRepository inventory,
+            DateTime nowUtc,
+            ItemTemplate? carrier)
+        {
+            if (!spell.TryReadInt(0, out int childId))
+                return false;
+
+            bool outer = AuraPulse.Value;
+            AuraPulse.Value = outer || IsAura(spell, childId, carrier);
+            try
+            {
+                return SpreadArea(caster, target, spell, items, inventory, nowUtc);
+            }
+            finally
+            {
+                AuraPulse.Value = outer;
+            }
+        }
+
+        static bool SpreadArea(
             Character caster,
             Character target,
             ItemSpell spell,

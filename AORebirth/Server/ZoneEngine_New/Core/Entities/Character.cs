@@ -4061,9 +4061,10 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>
         /// Rolls each running buff's break chance for <paramref name="cause"/> and strips the ones that
         /// break: a connecting weapon strike, a hostile nano hit, or a debuff landing (not <paramref name="except"/>).
-        /// Breaking anything puts <paramref name="aggressor"/> straight on an NPC's hate list.
+        /// Breaking anything puts <paramref name="aggressor"/> straight on an NPC's hate list, unless
+        /// <paramref name="addThreat"/> is false (an aura's debuff, which draws no aggro).
         /// </summary>
-        public void RollBuffBreaks(BuffBreakCause cause, Character aggressor, Buff? except = null)
+        public void RollBuffBreaks(BuffBreakCause cause, Character aggressor, Buff? except = null, bool addThreat = true)
         {
             if (_buffs.Count == 0)
                 return;
@@ -4093,7 +4094,7 @@ namespace ZoneEngine_New.Core.Entities
             for (int i = 0; i < broken.Count; i++)
                 NanoRuntime.TryStripNano(this, broken[i]);
 
-            if (this is NpcCharacter npc && !ReferenceEquals(aggressor, this) && !aggressor.IsDead)
+            if (addThreat && this is NpcCharacter npc && !ReferenceEquals(aggressor, this) && !aggressor.IsDead)
                 npc.Brain?.AddThreatFrom(aggressor, Ai.NpcAiRules.ProximityHate);
         }
 

@@ -114,7 +114,7 @@ namespace ZoneEngine_New.Core.Inventory
                 case FunctionType.TeamCastNano:
                 case FunctionType.PlayfieldNano:
                 case FunctionType.CastOnPets:
-                    return NanoCastFunctions.TryExecute(target, source, spell, items, inventoryRepository);
+                    return NanoCastFunctions.TryExecute(target, source, spell, items, inventoryRepository, sourceTemplate);
                 // A door the door editor disabled (TeleportRoutes.json "Disabled") takes nobody anywhere when used.
                 case FunctionType.Teleport:
                     return target is Player teleportPlayer && !UsesDisabledStatel(teleportPlayer, criteria)
@@ -153,7 +153,7 @@ namespace ZoneEngine_New.Core.Inventory
                 case FunctionType.NpcCastNanoIfPossible:
                 case FunctionType.CastNanoIfPossibleOnFightTarget:
                 case FunctionType.NpcCastNanoIfPossibleOnFightTarget:
-                    return NanoCastFunctions.TryExecute(target, source, spell, items, inventoryRepository);
+                    return NanoCastFunctions.TryExecute(target, source, spell, items, inventoryRepository, sourceTemplate);
                 case FunctionType.CastChance:
                     return CastChance(target, source, spell, items, inventoryRepository, criteria);
                 case FunctionType.AddOffProc:
@@ -197,7 +197,7 @@ namespace ZoneEngine_New.Core.Inventory
                 case FunctionType.NpcWipeHateList:
                     return NpcWipeHateList(target);
                 case FunctionType.TauntNpc:
-                    return TauntNpc(target, source, spell);
+                    return TauntNpc(target, source, spell, sourceTemplate);
                 case FunctionType.AreaTrigger:
                 case FunctionType.RemoteAreaTrigger:
                 {
@@ -1141,9 +1141,13 @@ namespace ZoneEngine_New.Core.Inventory
         /// break as a nano attack does (ChanceOfBreakOnSpellAttack), not as a debuff landing (bug #776: Mongo never broke
         /// a calm). Empowered Sleep 224133 and Contemplation 155577 never break on a debuff (0) but always on a nano
         /// attack (100), and players expect Mongo to break them.
+        /// The taunt inside a debuff an aura pulses (Null Space Disruptor 154725's child 154711: 315) is not delivered:
+        /// debuff auras draw no aggro. An aura that only taunts (Mongo Rampage! 204199) still does.
         /// </summary>
-        static bool TauntNpc(Character target, Character? source, ItemSpell spell)
+        static bool TauntNpc(Character target, Character? source, ItemSpell spell, ItemTemplate? carrier)
         {
+            if (NanoCastFunctions.IsAuraPulse && carrier is NanoSpell { IsHostile: true, IsBuff: true })
+                return true;
             if (target is not NpcCharacter npc || npc.Brain == null || source == null || ReferenceEquals(source, npc))
                 return false;
             if (!source.IsPlayer && source is not NpcCharacter { PetOwner: Player })

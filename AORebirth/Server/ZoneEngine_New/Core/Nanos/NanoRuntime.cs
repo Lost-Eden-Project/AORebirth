@@ -1462,7 +1462,8 @@ namespace ZoneEngine_New.Core.Nanos
         /// A debuff landing can break crowd control already on the target, and a player's debuff
         /// always puts the player on an NPC's hate list, so debuffing an idle mob pulls it.
         /// A pacified NPC still ignores that threat. <paramref name="addThreat"/> is false when the
-        /// finished cast already added it.
+        /// finished cast already added it. A debuff an aura pulses onto the NPCs around its owner
+        /// (<see cref="NanoCastFunctions.IsAuraPulse"/>) draws no aggro; damage it deals still does.
         /// </summary>
         static void OnDebuffLanded(Character caster, Character recipient, Buff applied, bool addThreat = true)
         {
@@ -1471,8 +1472,9 @@ namespace ZoneEngine_New.Core.Nanos
             if (ReferenceEquals(caster, recipient))
                 return;
 
-            recipient.RollBuffBreaks(BuffBreakCause.Debuff, caster, except: applied);
-            if (addThreat)
+            bool auraPulse = NanoCastFunctions.IsAuraPulse;
+            recipient.RollBuffBreaks(BuffBreakCause.Debuff, caster, except: applied, addThreat: !auraPulse);
+            if (addThreat && !auraPulse)
                 AddHostileThreat(caster, recipient);
         }
 
