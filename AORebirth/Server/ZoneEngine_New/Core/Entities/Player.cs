@@ -607,7 +607,7 @@ namespace ZoneEngine_New.Core.Entities
             }
         }
 
-        static void StopFollowForEveryone(Player follower, PlayfieldLocality locality)
+        internal static void StopFollowForEveryone(Player follower, PlayfieldLocality locality)
         {
             follower.Motor.EndFollow();
             var at = new LostEden.Protocol.GameData.Vector3

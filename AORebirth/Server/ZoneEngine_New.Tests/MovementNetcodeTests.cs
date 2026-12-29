@@ -8,6 +8,7 @@ using AORebirth.Enums;
 using LostEden.Protocol.Messages.N3Messages;
 using LostEden.Protocol.Netcode;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ZoneEngine_New.Core.Characters;
@@ -17,6 +18,7 @@ using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Movement;
 using ZoneEngine_New.Core.Movement.Net;
 using ZoneEngine_New.Core.Playfield;
+using ZoneEngine_New.Core.Playfield.Locality;
 
 using MovementAction = ZoneEngine_New.Core.Movement.MovementAction;
 using Vector3 = AORebirth.Core.Vector.Vector3;
@@ -276,6 +278,59 @@ public sealed class MovementNetcodeTests
         Assert.IsNull(client.Of.Motor.FollowTarget, "pressing one does");
         Assert.IsFalse(client.Predictor.ServerMoves);
         AssertTogether(net, client, "after the follow");
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+    }
+
+    /// <summary>
+    /// A follower whose client no longer shows the one it follows does not run or turn after it: not when that one is out
+    /// of range, not when it hid.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, DisplayName = "it outran the follower")]
+    [DataRow(true, DisplayName = "it went out of sight on the spot")]
+    public void AFollowEndsWhenItsTargetIsGoneFromTheFollowersClient(bool hides)
+    {
+        using var net = new MovementNetWorld(edges: true);
+        MovementNetWorld.Client leader = net.Connect(net.AddPlayer(200, 30, 20, runSpeed: 2500));
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 30, 12, runSpeed: 0), new MovementNetWorld.Network { DelayMs = 60 });
+        MovementNetWorld.Client watcher = net.Connect(net.AddPlayer(101, 33, 14), old: true);
+        MovementNetWorld.Client oldFollower = net.Connect(net.AddPlayer(102, 27, 12, runSpeed: 0), old: true);
+        PlayfieldLocality locality = net.Playfield.GetRequiredService<PlayfieldLocality>();
+        net.Run(1);
+        client.Of.Motor.BeginFollow(leader.Of);
+        oldFollower.Of.Motor.BeginFollow(leader.Of);
+        leader.Keys = new MoveAxes(1);
+        net.Run(1);
+        Assert.IsNotNull(client.Of.Motor.FollowTarget, "it is still in sight");
+        Assert.IsNotNull(oldFollower.Of.Motor.FollowTarget);
+        Assert.IsTrue(client.Predictor!.ServerMoves);
+
+        if (hides)
+            locality.DespawnForObservers(leader.Of);
+        for (int i = 0; i < 400 && locality.IsVisibleTo(leader.Of, client.Of); i++)
+            net.Run(0.05);
+        Assert.IsFalse(locality.IsVisibleTo(leader.Of, client.Of), "fixture: it is gone from the follower's client");
+        net.Run(0.5);
+        Assert.IsNull(client.Of.Motor.FollowTarget);
+        Assert.IsFalse(client.Predictor.ServerMoves, "the player has the character back");
+        Assert.IsTrue(watcher.Legacy.OfType<FollowTargetMessage>().Any(stop => stop.Unknown1 == 21 && stop.Identity.Instance == 100),
+            "and clients that walk the follower themselves hear that it stopped");
+        Assert.IsNull(oldFollower.Of.Motor.FollowTarget, "a client with the old movement stops too");
+        Assert.IsTrue(oldFollower.Legacy.OfType<FollowTargetMessage>().Any(stop => stop.Unknown1 == 21 && stop.Identity.Instance == 102),
+            "and is told so");
+        double z = client.Of.Position.z, x = client.Of.Position.x;
+        AORebirth.Core.Vector.Quaternion facing = client.Of.Rotation;
+        leader.Yaw = 1.5f;
+        net.Run(2);
+        Assert.AreEqual(z, client.Of.Position.z, 0.001, "it stands");
+        Assert.AreEqual(x, client.Of.Position.x, 0.001);
+        Assert.AreEqual(facing.yf, client.Of.Rotation.yf, 0.001, "and does not turn after it");
+
+        client.Keys = new MoveAxes(1);
+        net.Run(1);
+        client.Keys = default;
+        net.Run(1);
+        AssertTogether(net, client, "it plays on");
         Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
     }
 

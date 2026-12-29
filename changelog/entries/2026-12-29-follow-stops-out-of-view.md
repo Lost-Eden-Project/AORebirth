@@ -1,0 +1,1 @@
+- Fixed: Following someone now stops when they go out of your view. You no longer keep running or turning after a player you can't see.

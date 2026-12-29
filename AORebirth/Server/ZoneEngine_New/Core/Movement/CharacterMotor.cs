@@ -519,7 +519,8 @@ namespace ZoneEngine_New.Core.Movement
         /// Before each step of the follow, as the client's vehicle does (N3CharVehicle.BeginStep, Character.TickFollow):
         /// the followed character's position for the follow channel, and whether the follower may walk (rooted or
         /// stunned: the client's Features lack 0x4, 10070503). Ends when the target is gone, dead or on another
-        /// playfield, or the follower died.
+        /// playfield, or the follower died, and when the follower's client no longer shows the target (out of range, or
+        /// hidden from it): the server would steer after someone the player cannot see.
         /// </summary>
         void SteerFollow()
         {
@@ -527,6 +528,13 @@ namespace ZoneEngine_New.Core.Movement
             if (_character.IsDead || target.IsDead || !ReferenceEquals(target.Playfield, _character.Playfield))
             {
                 EndFollow();
+                return;
+            }
+
+            if (_character is Player follower && _character.Playfield?.GetService<PlayfieldLocality>() is { } locality
+                && !locality.IsVisibleTo(target, follower))
+            {
+                Player.StopFollowForEveryone(follower, locality);
                 return;
             }
 

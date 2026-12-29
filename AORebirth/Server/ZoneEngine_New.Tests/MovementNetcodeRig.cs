@@ -212,6 +212,8 @@ internal sealed class MovementNetWorld : IDisposable
         player.Position = new Vector3(x, y, z);
         Prepare(player, runSpeed);
         _players.Add(player);
+        // Whoever is connected and near is shown the arrival, as ActivatePlayerVisibility does for one with a client.
+        _locality.ReconcileVisibility(player);
         return player;
     }
 
