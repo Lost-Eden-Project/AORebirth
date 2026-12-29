@@ -233,20 +233,94 @@ namespace ZoneEngine_New.Tests
             var pins = new StaffPins(store);
             pins.Set("boss", Pin, "test");
             StaffPinResult[] results = new StaffPinResult[12];
-            Parallel.For(0, results.Length, i => results[i] = pins.Enter("boss", WrongPin, "login-a"));
+            Parallel.For(0, results.Length, i => results[i] = pins.Enter("boss", WrongPin, "login-a", "test"));
             Assert.AreEqual(StaffPin.MaxFailures, results.Count(result => result.Outcome == StaffPinOutcome.Wrong));
             Assert.AreEqual(results.Length - StaffPin.MaxFailures, results.Count(result => result.Outcome == StaffPinOutcome.LockedOut));
         }
 
         [TestMethod]
         [DoNotParallelize]
-        public void AnAccountWithoutAPinStaysLocked()
+        [DataRow(true)]
+        [DataRow(false)]
+        public void AnAccountWithoutAPinChoosesItWithItsFirstEntry(bool required)
+        {
+            using var test = new PinWorld(required);
+            Player gm = test.LogIn(1, "helper", "login-a", out AccountSession session);
+            foreach (string line in new[] { ".pin", ".pin 123", ".pin abcdef", ".pin change 111222 " + Pin })
+            {
+                test.Type(gm, line);
+                StringAssert.Contains(session.LastText, "You have no GM PIN yet", line);
+                Assert.IsNull(test.Store.HashOf("helper"), line);
+                Assert.AreEqual(required, gm.Access.Locked, line);
+            }
+
+            test.Type(gm, ".pin " + Pin);
+            Assert.IsTrue(session.AllTexts.Any(text => text.StartsWith("New GM PIN set", StringComparison.Ordinal)));
+            Assert.IsFalse(gm.Access.Locked);
+            Assert.IsTrue(gm.IsStaffUnlocked);
+            Assert.AreEqual("gm:" + gm.Name, test.Store.SetByOf("helper"));
+            Assert.AreEqual(1, test.Log.Lines.Count(line => line.StartsWith("GM PIN first set by its own account=helper character=1 ", StringComparison.Ordinal)));
+            Assert.IsFalse(string.Join("\n", test.Log.Lines.Concat(session.AllTexts)).Contains(Pin, StringComparison.Ordinal));
+
+            // From now on it is checked, and a bare .pin gives the usage.
+            Player again = test.LogIn(2, "helper", "login-b", out session);
+            test.Type(again, ".pin");
+            StringAssert.Contains(session.LastText, "Usage: .pin (PIN)");
+            test.Type(again, ".pin " + WrongPin);
+            StringAssert.Contains(session.LastText, "Wrong PIN (1 of 5)");
+            Assert.AreEqual(required, again.Access.Locked);
+            test.Type(again, ".pin " + Pin);
+            Assert.IsTrue(again.IsStaffUnlocked);
+
+            // After clearpin the owner chooses again.
+            Assert.IsTrue(new StaffPins(test.Store).Clear("helper"));
+            Player cleared = test.LogIn(3, "helper", "login-c", out session);
+            test.Type(cleared, ".pin 777888");
+            Assert.IsTrue(session.AllTexts.Any(text => text.StartsWith("New GM PIN set", StringComparison.Ordinal)));
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void AnAccountWithoutGmRolesChoosesNoPin()
         {
             using var test = new PinWorld();
-            Player gm = test.LogIn(1, "helper", "login-a", out AccountSession session);
-            test.Type(gm, ".pin " + Pin);
-            StringAssert.Contains(session.LastText, "no GM PIN");
-            Assert.IsTrue(gm.Access.Locked);
+            Player plain = test.LogIn(1, "plain", "login-a", out _);
+            test.Type(plain, ".pin " + Pin);
+            Assert.IsNull(test.Store.HashOf("plain"));
+        }
+
+        /// <summary>EXPLOIT guard: of first PINs chosen at the same moment one is kept, and only its login is unlocked.</summary>
+        [TestMethod]
+        public void FirstPinsChosenAtTheSameMomentKeepOne()
+        {
+            var store = new PinStore { AtFirst = new Barrier(6) };
+            var pins = new StaffPins(store);
+            var results = new StaffPinResult[6];
+            Thread[] logins = [.. Enumerable.Range(0, results.Length).Select(i => new Thread(() =>
+                results[i] = pins.Enter("helper", "48291" + i, "login-" + i, "gm:" + i)))];
+            foreach (Thread login in logins)
+                login.Start();
+            foreach (Thread login in logins)
+                login.Join();
+            int winner = Array.FindIndex(results, result => result.Outcome == StaffPinOutcome.Correct);
+            Assert.AreEqual(results.Length - 1, results.Count(result => result.Outcome == StaffPinOutcome.SetMeanwhile));
+            Assert.AreEqual("gm:" + winner, store.SetByOf("helper"));
+            for (int i = 0; i < results.Length; i++)
+                Assert.AreEqual(i == winner, pins.IsUnlocked("helper", "login-" + i));
+        }
+
+        /// <summary>EXPLOIT guard: a PIN an administrator sets while a first one is being chosen stays the administrator's.</summary>
+        [TestMethod]
+        public void AFirstPinDoesNotReplaceTheOneAnAdministratorJustSet()
+        {
+            var store = new PinStore();
+            var pins = new StaffPins(store);
+            store.BeforeFirst = () => pins.Set("helper", "999888", "admin");
+            StaffPinResult result = pins.Enter("helper", Pin, "login-a", "gm:Helper");
+            Assert.AreEqual(StaffPinOutcome.SetMeanwhile, result.Outcome);
+            StringAssert.Contains(result.Message, "was not set");
+            Assert.IsFalse(pins.IsUnlocked("helper", "login-a"));
+            Assert.AreEqual(StaffPinOutcome.Correct, pins.Enter("helper", "999888", "login-a", "gm:Helper").Outcome);
         }
 
         /// <summary>EXPLOIT guard: the module audit event and the logs keep command arguments, which here are a PIN.</summary>
@@ -540,6 +614,7 @@ namespace ZoneEngine_New.Tests
                 public int Failures;
                 public DateTime LockedUntil;
                 public string? Login;
+                public string? SetBy;
             }
 
             readonly Dictionary<string, Row> _rows = new(StringComparer.OrdinalIgnoreCase);
@@ -551,6 +626,33 @@ namespace ZoneEngine_New.Tests
             public int Charges;
 
             public string? HashOf(string account) => Find(account)?.Hash;
+
+            public string? SetByOf(string account) => Find(account)?.SetBy;
+
+            /// <summary>Where first PINs wait for each other.</summary>
+            public Barrier? AtFirst;
+
+            /// <summary>What happens just before a first PIN is stored.</summary>
+            public Action? BeforeFirst;
+
+            public bool HasPin(string account)
+            {
+                lock (_rows)
+                    return Find(account) != null;
+            }
+
+            public bool SetFirst(string account, string pinHash, string setBy, string loginKey)
+            {
+                AtFirst?.SignalAndWait();
+                BeforeFirst?.Invoke();
+                lock (_rows)
+                {
+                    if (Find(account) != null)
+                        return false;
+                    _rows[account] = new Row { Hash = pinHash, Login = loginKey, SetBy = setBy };
+                    return true;
+                }
+            }
 
             Row? Find(string account)
             {

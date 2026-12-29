@@ -51,8 +51,8 @@ namespace ZoneEngine_New.Core.Accounts
         }
 
         /// <summary>
-        /// Checks <paramref name="pin"/> for the player's account and unlocks its roles for this login. The answer goes to the
-        /// player on their own tick.
+        /// Checks <paramref name="pin"/> for the player's account, or makes it the account's first PIN, and unlocks its roles
+        /// for this login. The answer goes to the player on their own tick.
         /// </summary>
         public Task Enter(Player player, IZoneSession session, string pin)
         {
@@ -60,20 +60,31 @@ namespace ZoneEngine_New.Core.Accounts
             ArgumentNullException.ThrowIfNull(session);
             string account = session.AccountName;
             string key = session.LoginKey;
+            string by = NameOf(player);
             return Run(player, session, () =>
             {
                 if (account.Length == 0 || key.Length == 0)
                     return ("This login has no account; log in again.", null);
-                StaffPinResult result = pins.Enter(account, pin, key);
+                StaffPinResult result = pins.Enter(account, pin, key, by);
                 Log(player, account, result);
                 if (result.Outcome != StaffPinOutcome.Correct)
                     return (result.Message, null);
-                return (StaffPin.Required ? "PIN accepted." : "PIN accepted. GM roles do not need it on this server yet.", () =>
+                string text = result.IsFirst ? result.Message : "PIN accepted.";
+                return (StaffPin.Required ? text : text + " GM roles do not need it on this server yet.", () =>
                 {
                     player.StaffUnlockedLogin = key;
                     roles.ApplyHeld(player, player.Access.Held);
                 });
             });
+        }
+
+        /// <summary>A bare <c>.pin</c>: asks an account without a PIN to choose one, and gives any other <paramref name="usage"/>.</summary>
+        public Task Ask(Player player, IZoneSession session, string usage)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            ArgumentNullException.ThrowIfNull(session);
+            string account = session.AccountName;
+            return Run(player, session, () => (account.Length == 0 || pins.HasPin(account) ? usage : StaffPin.ChooseText, null));
         }
 
         /// <summary>Replaces the player's own PIN, checking the old one as <see cref="Enter"/> does.</summary>
@@ -106,7 +117,7 @@ namespace ZoneEngine_New.Core.Accounts
         /// <summary>
         /// Sets another account's PIN. Only for someone whose own PIN was entered in this login, whatever
         /// <see cref="StaffPin.Required"/> says, and who could grant every role the account holds: a stolen password must not
-        /// be able to choose a PIN, nor a lesser GM an administrator's.
+        /// be able to replace a PIN, nor a lesser GM an administrator's.
         /// </summary>
         public Task Set(Player player, IZoneSession session, Func<Task<(string? Account, string Error)>> resolve, string pin)
         {
@@ -148,6 +159,14 @@ namespace ZoneEngine_New.Core.Accounts
 
         void Log(Player player, string account, StaffPinResult result)
         {
+            if (result.IsFirst)
+            {
+                // A warning, so one nobody expected is noticed: whoever has the password of an account without a PIN can choose it.
+                logger.Warn(string.Format(CultureInfo.InvariantCulture, "GM PIN first set by its own account={0} character={1} by={2}",
+                    account, player.Identity.Instance, NameOf(player)));
+                return;
+            }
+
             string line = string.Format(CultureInfo.InvariantCulture, "GM PIN {0} account={1} character={2} failures={3} waitSeconds={4}",
                 result.Outcome, account, player.Identity.Instance, result.Failures, result.WaitSeconds);
             if (result.Outcome == StaffPinOutcome.Correct)
@@ -192,7 +211,8 @@ namespace ZoneEngine_New.Core.Accounts
                 if (player.Session is not { } now || !ReferenceEquals(now, session)
                     && (now.LoginKey.Length == 0 || !string.Equals(now.LoginKey, session.LoginKey, StringComparison.Ordinal)))
                     return;
-                GmCommandFeedback.Send(now, player, text);
+                // The client reads angle brackets as markup and shows nothing of them.
+                GmCommandFeedback.Send(now, player, text.Replace('<', '(').Replace('>', ')'));
                 apply?.Invoke();
             });
             return Task.CompletedTask;

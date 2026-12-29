@@ -2184,7 +2184,8 @@ namespace ZoneEngine_New.Core.Entities
             ReconcileHidden();
             if (Session is { } session)
                 ZoneEngine_New.Core.Commands.GmCommandFeedback.Send(session, this,
-                    "Your GM roles are locked. Type .pin and your PIN; in a tell or a chat channel it unlocks chat too.");
+                    "Your GM roles are locked. Type .pin and your PIN; in a tell or a chat channel it unlocks chat too. "
+                    + "If you have no PIN yet, the one you type becomes yours.");
         }
 
         /// <summary>Characters (by id) hidden with <c>.visibility off</c>; kept per character until the engine restarts.</summary>

@@ -19,9 +19,13 @@ namespace ChatEngine.CoreServer
     /// </summary>
     internal static class StaffPinEntry
     {
-        /// <summary>Checks an account's PIN; a test names its own.</summary>
-        internal static Func<string, string, StaffPinResult> Check = (account, pin) =>
-            new StaffPins(new SqlStaffPinStore(Connector.GetConnection)).Enter(account, pin, null);
+        /// <summary>Checks an account's PIN, or makes it its first, set by the third argument; a test names its own.</summary>
+        internal static Func<string, string, string, StaffPinResult> Check = (account, pin, setBy) =>
+            new StaffPins(new SqlStaffPinStore(Connector.GetConnection)).Enter(account, pin, null, setBy);
+
+        /// <summary>Whether the account has a PIN; a test names its own.</summary>
+        internal static Func<string, bool> HasPin = account =>
+            new StaffPins(new SqlStaffPinStore(Connector.GetConnection)).HasPin(account);
 
         /// <summary>Whether the PIN with this stored hash is still the account's; a test names its own.</summary>
         internal static Func<string, string, bool> IsCurrent = (account, pinHash) =>
@@ -72,6 +76,12 @@ namespace ChatEngine.CoreServer
                 return true;
             }
 
+            if (args.Length == 0)
+            {
+                Task.Run(() => Ask(client, text));
+                return true;
+            }
+
             if (args.Length != 1)
             {
                 // Changing or setting a PIN is the zone's, which refuses it from a connection still locked.
@@ -84,12 +94,41 @@ namespace ChatEngine.CoreServer
             return true;
         }
 
+        /// <summary>A bare .pin: asks an account without a PIN to choose one; for any other the zone gives the usage.</summary>
+        private static void Ask(Client client, string text)
+        {
+            try
+            {
+                if (HasPin(client.AccountName))
+                {
+                    ChatServer.SendToZone(client, text.TrimStart());
+                }
+                else
+                {
+                    Tell(client, StaffPin.ChooseText);
+                }
+            }
+            catch (Exception exception)
+            {
+                LogUtil.ErrorException(exception);
+                Tell(client, "The PIN could not be checked. Try again.");
+            }
+        }
+
         /// <summary>Off the network thread: the hash is slow on purpose.</summary>
         internal static void Enter(Client client, StaffAccess access, string pin)
         {
             try
             {
-                StaffPinResult result = Check(client.AccountName, pin);
+                string by = "gm:" + client.Character.characterName + " (chat)";
+                StaffPinResult result = Check(client.AccountName, pin, by);
+                if (result.IsFirst)
+                {
+                    // A warning, so one nobody expected is noticed.
+                    client.Server.Warning(client, "GM PIN first set by its own account={0} character={1} by={2}",
+                        client.AccountName, client.Character.CharacterId, by);
+                }
+
                 client.Server.Info(client, "GM PIN {0} on chat account={1} character={2} failures={3} waitSeconds={4}",
                     result.Outcome, client.AccountName, client.Character.CharacterId, result.Failures, result.WaitSeconds);
                 if (result.Outcome != StaffPinOutcome.Correct)
@@ -100,7 +139,7 @@ namespace ChatEngine.CoreServer
 
                 client.StaffPinHash = result.PinHash;
                 client.ChatServer().RefreshAccess(client, Character.RoleCatalog, access.Held);
-                Tell(client, "PIN accepted: your GM roles are unlocked in chat.");
+                Tell(client, (result.IsFirst ? result.Message : "PIN accepted.") + " Your GM roles are unlocked in chat.");
 
                 // The same line unlocks the character in play. The zone checks the PIN itself.
                 ChatServer.SendToZone(client, "." + StaffPin.CommandName + " " + pin);

@@ -55,6 +55,27 @@ public sealed partial class ChatNetworkTests
         Assert.IsTrue((bool)locked.GetValue(next)!);
     }
 
+    [TestMethod]
+    public void AnAccountWithoutAPinChoosesItInChat()
+    {
+        using var pin = new PinnedChat(held: ["gm"]) { HasPin = false };
+        CapturingClient sender = pin.World.Sender;
+        bool Told(string text) => SpinWait.SpinUntil(
+            () => sender.Sent.ToArray().Any(packet => Encoding.UTF8.GetString(packet).Contains(text, StringComparison.Ordinal)), 5000);
+
+        sender.Feed(TellFrame(RecipientId, ".pin"));
+        Assert.IsTrue(Told("You have no GM PIN yet"));
+        Assert.AreEqual(0, pin.Checks);
+        Assert.IsTrue(sender.Character.Access.Locked);
+
+        sender.Feed(TellFrame(RecipientId, ".pin 482913"));
+        Assert.IsTrue(Told("New GM PIN set"));
+        Assert.IsFalse(sender.Character.Access.Locked);
+        StringAssert.StartsWith(pin.SetBy, "gm:");
+        Assert.AreEqual(0, pin.World.Recipient.Sent.Count);
+        Assert.IsFalse(Encoding.UTF8.GetString(sender.Sent.SelectMany(packet => packet).ToArray()).Contains("482913", StringComparison.Ordinal));
+    }
+
     /// <summary>EXPLOIT guard: a PIN replaced because someone knew it ends that someone's chat unlock too.</summary>
     [TestMethod]
     public void AReplacedPinLocksTheChatConnectionThatUsedTheOldOne()
@@ -100,6 +121,11 @@ public sealed partial class ChatNetworkTests
         readonly object _check;
         readonly object _roles;
         readonly object _isCurrent;
+        readonly object _hasPin;
+
+        public bool HasPin { get; set; } = true;
+
+        public string? SetBy { get; private set; }
 
         public string CurrentHash { get; set; } = "hash";
 
@@ -110,11 +136,20 @@ public sealed partial class ChatNetworkTests
             StaffPin.Required = true;
             _check = Field("Check").GetValue(null)!;
             _roles = Field("RolesOf").GetValue(null)!;
-            Field("Check").SetValue(null, (Func<string, string, StaffPinResult>)((account, typed) =>
+            Field("Check").SetValue(null, (Func<string, string, string, StaffPinResult>)((account, typed, by) =>
             {
                 Interlocked.Increment(ref _checks);
+                if (!HasPin)
+                {
+                    HasPin = true;
+                    SetBy = by;
+                    return new StaffPinResult(StaffPinOutcome.Correct, 0, 0, "hash", isFirst: true);
+                }
+
                 return typed == "482913" ? new StaffPinResult(StaffPinOutcome.Correct, 0, 0, "hash") : new StaffPinResult(StaffPinOutcome.Wrong, 1, 0);
             }));
+            _hasPin = Field("HasPin").GetValue(null)!;
+            Field("HasPin").SetValue(null, (Func<string, bool>)(_ => HasPin));
             _isCurrent = Field("IsCurrent").GetValue(null)!;
             Field("IsCurrent").SetValue(null, (Func<string, string, bool>)((_, hash) => hash == CurrentHash));
             Field("RolesOf").SetValue(null, (Func<int, IReadOnlyList<string>>)(_ => held));
@@ -142,6 +177,7 @@ public sealed partial class ChatNetworkTests
             Field("Check").SetValue(null, _check);
             Field("RolesOf").SetValue(null, _roles);
             Field("IsCurrent").SetValue(null, _isCurrent);
+            Field("HasPin").SetValue(null, _hasPin);
             StaffPin.Required = _required;
             ChatEngine.CoreClient.Character.RoleCatalog = _catalog;
         }

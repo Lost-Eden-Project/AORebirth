@@ -34,6 +34,10 @@ namespace AORebirth.Core.Security
         /// <summary>The wait, and how long a wrong PIN counts.</summary>
         public const int LockoutSeconds = 15 * 60;
 
+        /// <summary>What someone whose account has no PIN is told. No angle brackets: the client reads them as markup.</summary>
+        public static readonly string ChooseText = "You have no GM PIN yet. To choose it, type .pin and the PIN you want, "
+            + MinLength + " to " + MaxLength + " digits.";
+
         /// <summary>Whether GM roles are locked until the PIN is entered.</summary>
         public static bool Required { get; set; } = IsOn(Environment.GetEnvironmentVariable(RequiredVariable));
 
@@ -165,8 +169,11 @@ namespace AORebirth.Core.Security
         Correct,
         Wrong,
 
-        /// <summary>The account has no PIN: its roles stay locked until one is set for it.</summary>
+        /// <summary>The account has no PIN, and what was typed cannot be its first: its roles stay locked until one is chosen or set.</summary>
         NotSet,
+
+        /// <summary>The account had no PIN, but got one while this one was being made its first. Nothing was checked or changed.</summary>
+        SetMeanwhile,
 
         /// <summary>Too many wrong PINs: nothing was checked.</summary>
         LockedOut
@@ -175,8 +182,9 @@ namespace AORebirth.Core.Security
     /// <summary>What entering a PIN did.</summary>
     public sealed class StaffPinResult
     {
-        public StaffPinResult(StaffPinOutcome outcome, int failures, int waitSeconds, string pinHash = null)
+        public StaffPinResult(StaffPinOutcome outcome, int failures, int waitSeconds, string pinHash = null, bool isFirst = false)
         {
+            this.IsFirst = isFirst;
             this.PinHash = pinHash;
             this.Outcome = outcome;
             this.Failures = failures;
@@ -188,13 +196,16 @@ namespace AORebirth.Core.Security
         /// <summary>The stored hash the PIN matched, for <see cref="StaffPins.IsCurrent"/>; null unless it was right.</summary>
         public string PinHash { get; private set; }
 
+        /// <summary>The account had no PIN and this one is now its PIN.</summary>
+        public bool IsFirst { get; private set; }
+
         /// <summary>Wrong PINs in a row, this one included.</summary>
         public int Failures { get; private set; }
 
         /// <summary>Seconds until another PIN is accepted; 0 when one is now.</summary>
         public int WaitSeconds { get; private set; }
 
-        /// <summary>The line for the one who typed it; empty when it was right.</summary>
+        /// <summary>The line for the one who typed it; empty when it was the account's PIN already.</summary>
         public string Message
         {
             get
@@ -202,9 +213,13 @@ namespace AORebirth.Core.Security
                 switch (this.Outcome)
                 {
                     case StaffPinOutcome.Correct:
-                        return string.Empty;
+                        return this.IsFirst
+                            ? "New GM PIN set: the one you just typed is now this account's PIN. If you mistyped it, ask an administrator to reset it."
+                            : string.Empty;
                     case StaffPinOutcome.NotSet:
-                        return "This account has no GM PIN. Ask an administrator to set one.";
+                        return StaffPin.ChooseText;
+                    case StaffPinOutcome.SetMeanwhile:
+                        return "Your PIN was not set: this account was given a GM PIN a moment ago. Type .pin and that PIN.";
                     case StaffPinOutcome.LockedOut:
                         return "Too many wrong PINs. Try again in " + Minutes(this.WaitSeconds) + ".";
                     default:
@@ -257,6 +272,15 @@ namespace AORebirth.Core.Security
         bool Set(string account, string pinHash, string setBy);
 
         /// <summary>
+        /// Gives an account that holds a GM role and has no PIN its first one, unlocked for <paramref name="loginKey"/> when
+        /// that is not null, in one write. False, and nothing changed, when it has a PIN already.
+        /// </summary>
+        bool SetFirst(string account, string pinHash, string setBy, string loginKey);
+
+        /// <summary>Whether the account has a PIN.</summary>
+        bool HasPin(string account);
+
+        /// <summary>
         /// Puts <paramref name="newHash"/> in place of <paramref name="oldHash"/>, unlocked for <paramref name="loginKey"/>, in one
         /// write. False, and nothing changed, when the PIN is no longer <paramref name="oldHash"/>.
         /// </summary>
@@ -265,7 +289,7 @@ namespace AORebirth.Core.Security
         /// <summary>Whether the account's PIN is still <paramref name="pinHash"/>.</summary>
         bool IsCurrent(string account, string pinHash);
 
-        /// <summary>Removes the PIN: the account's roles stay locked. False when it had none.</summary>
+        /// <summary>Removes the PIN: the next one entered for the account becomes its PIN. False when it had none.</summary>
         bool Clear(string account);
 
         /// <summary>Every account holding a GM role, and whether it has a PIN.</summary>
@@ -289,12 +313,31 @@ namespace AORebirth.Core.Security
 
         /// <summary>
         /// Checks <paramref name="pin"/>. When it is right, <paramref name="loginKey"/> is the login the account is unlocked
-        /// for; null (a chat connection keeps its own unlock) leaves the recorded one alone.
+        /// for; null (a chat connection keeps its own unlock) leaves the recorded one alone. For an account with GM roles and no
+        /// PIN it becomes the PIN, set by <paramref name="setBy"/>.
         /// </summary>
-        public StaffPinResult Enter(string account, string pin, string loginKey)
+        public StaffPinResult Enter(string account, string pin, string loginKey, string setBy)
         {
             string ignored;
-            return this.Enter(account, pin, loginKey, out ignored);
+            StaffPinResult result = this.Enter(account, pin, loginKey, out ignored);
+            if (result.Outcome != StaffPinOutcome.NotSet || StaffPin.Problem(pin) != null)
+            {
+                return result;
+            }
+
+            string hash = PasswordHash.CreateHash(pin);
+            // EXPLOIT guard: another login, or an administrator, may have set one since; that one stays.
+            if (this.store.SetFirst(account, hash, setBy, loginKey))
+            {
+                return new StaffPinResult(StaffPinOutcome.Correct, 0, 0, hash, true);
+            }
+
+            return this.store.HasPin(account) ? new StaffPinResult(StaffPinOutcome.SetMeanwhile, 0, 0) : result;
+        }
+
+        public bool HasPin(string account)
+        {
+            return this.store.HasPin(account);
         }
 
         StaffPinResult Enter(string account, string pin, string loginKey, out string pinHash)
@@ -491,6 +534,37 @@ namespace AORebirth.Core.Security
                 }
 
                 return IsCurrent(connection, account, pinHash);
+            }
+        }
+
+        public bool SetFirst(string account, string pinHash, string setBy, string loginKey)
+        {
+            using (IDbConnection connection = this.open())
+            {
+                using (IDbCommand write = Command(connection, null,
+                    "INSERT INTO account_gm_pins (AccountId, PinHash, SetAtUtc, SetBy"
+                    + (loginKey == null ? string.Empty : ", UnlockedLogin, UnlockedAtUtc") + ") "
+                    + "SELECT l.Id, @hash, UTC_TIMESTAMP(6), @by" + (loginKey == null ? string.Empty : ", @key, UTC_TIMESTAMP(6)")
+                    + " FROM login l WHERE l.Username=@account AND EXISTS (SELECT 1 FROM account_gm_roles r WHERE r.AccountId=l.Id) LIMIT 1 "
+                    // A PIN already there is left as it is.
+                    + "ON DUPLICATE KEY UPDATE PinHash=account_gm_pins.PinHash",
+                    "@hash", pinHash, "@by", Shorten(setBy), "@key", loginKey, "@account", account))
+                {
+                    write.ExecuteNonQuery();
+                }
+
+                // The hash is salted, so it is there only when this write put it there.
+                return IsCurrent(connection, account, pinHash);
+            }
+        }
+
+        public bool HasPin(string account)
+        {
+            using (IDbConnection connection = this.open())
+            {
+                return Count(connection,
+                    "SELECT COUNT(*) FROM account_gm_pins p INNER JOIN login l ON l.Id=p.AccountId WHERE l.Username=@account",
+                    "@account", account) == 1;
             }
         }
 
