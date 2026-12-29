@@ -366,6 +366,41 @@ public sealed class MovementSnapshotTests
     }
 
     /// <summary>
+    /// The one it follows stops, and so does the follower. Its own client draws it from the snapshots meanwhile: up to where
+    /// it stops and no further, or it slides back.
+    /// </summary>
+    [TestMethod]
+    [DataRow(8.0, 0.0, 0)]
+    [DataRow(8.0, 0.0, 900)]
+    [DataRow(30.0, 40.0, 900)]
+    [DataRow(100.0, 40.0, 0)]
+    public void AFollowerIsNotDrawnPastWhereItStops(double delay, double jitter, int runSpeed)
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client leader = net.Connect(net.AddPlayer(200, 50, 30, runSpeed: runSpeed));
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 24, runSpeed: runSpeed),
+            new MovementNetWorld.Network { DelayMs = delay, JitterMs = jitter });
+        net.Run(1);
+        client.Of.Motor.BeginFollow(leader.Of);
+        for (int stop = 0; stop < 4; stop++)
+        {
+            leader.Keys = new MoveAxes(1);
+            net.Run(2.1);
+            leader.Keys = default;
+            double furthest = double.MinValue, back = 0;
+            net.Run(2, () =>
+            {
+                Assert.IsTrue(client.Others[100].TrySample(client.ViewTime, client.Setup!.ExtrapolationMs, out CharacterPose pose));
+                furthest = Math.Max(furthest, pose.Position.Z);
+                back = Math.Max(back, furthest - pose.Position.Z);
+            });
+            Assert.IsTrue(client.Predictor!.ServerMoves);
+            Assert.AreEqual(client.Of.Position.z, furthest, 0.03, "it stands where the server has it");
+            Assert.IsTrue(back < 0.03, "stop " + stop + ": it slid back " + back + " m");
+        }
+    }
+
+    /// <summary>
     /// Shadow counts what the server's authority would have corrected. What the server itself does to a character (a run
     /// buff, a root, a teleport) reaches a client that keeps its own way later than the shadow: that is no difference
     /// between the two bodies, and counted as one it would hide the real ones.

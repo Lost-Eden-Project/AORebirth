@@ -254,6 +254,10 @@ namespace ZoneEngine_New.Core.Movement.Net
                 }
                 else if (shown.Repeats >= MostRepeats)
                     continue;
+                else if (entry.Own && shown.Repeats == 0)
+                    // Its client carries it on along its last way until a second word that it stands: without this one it
+                    // is drawn past the place and slides back.
+                    interval = SnapshotIntervalMs;
                 else
                     interval = shown.Repeats < QuickRepeats ? 250.0 : 1000.0;
 
