@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
+using AORebirth.Core.GameData;
 using AORebirth.Enums;
 using AORebirth.World.Collision;
 
@@ -51,7 +52,7 @@ internal sealed class MovementNetWorld : IDisposable
     const double TickMs = 1000.0 / 32.0;
 
     readonly DynelRegistry _registry = new();
-    readonly PlayfieldLocality _locality = new(PlayfieldId, null);
+    readonly PlayfieldLocality _locality;
     readonly PlayfieldWorldSimulation _world;
     readonly ServiceProvider _services;
     readonly List<Player> _players = new();
@@ -60,8 +61,15 @@ internal sealed class MovementNetWorld : IDisposable
     double _nextTickMs;
     long _order;
 
-    internal MovementNetWorld(GameplayMovementMode mode = GameplayMovementMode.Authoritative, GameplayMovement? settings = null)
+    internal MovementNetWorld(GameplayMovementMode mode = GameplayMovementMode.Authoritative, GameplayMovement? settings = null, bool edges = false)
     {
+        // Outdoors, so one may fly; with edges the playfield also ends where its floor does.
+        var outdoors = new PlayfieldMetaData
+        {
+            SchemaVersion = 1, PlayfieldId = PlayfieldId, TilemapFormat = PlayfieldMetaData.ChunkedGroundFormat, TilemapResource = 1,
+            Width = 50, Height = 50, TileSize = 4f
+        };
+        _locality = new PlayfieldLocality(PlayfieldId, edges ? outdoors : null);
         var data = new GameDataStore(new StubLogger());
         DestinationsCatalog.Instance.ConfigureRoot(data.RootPath);
         _world = PlayfieldWorldSimulation.Create(PlayfieldId, new PlayfieldGeometryData { Collision = Scene() }, null,
@@ -77,6 +85,7 @@ internal sealed class MovementNetWorld : IDisposable
             .AddSingleton<IInventoryRepository>(new StubInventoryRepository())
             .BuildServiceProvider();
         Playfield = BarePlayfield.Create(PlayfieldId, _services);
+        typeof(Playfield).GetField("<MetaData>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Playfield, outdoors);
         Service = new MovementService(settings ?? new GameplayMovement { Mode = mode }, () => NowMs);
         Movement = new PlayfieldMovement(Playfield, Service);
         typeof(Playfield).GetField("<Movement>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Playfield, Movement);
@@ -149,6 +158,9 @@ internal sealed class MovementNetWorld : IDisposable
 
     internal IReadOnlyList<Client> Clients => _clients;
 
+    /// <summary>Counts what the players' own loggers write.</summary>
+    internal CountingLogger Log { get; } = new();
+
     /// <summary>Runs on every server tick, before the characters move.</summary>
     internal Action? OnTick { get; set; }
 
@@ -194,7 +206,7 @@ internal sealed class MovementNetWorld : IDisposable
     internal Player AddPlayer(int id, float x, float z, int runSpeed = 500, float y = 0f)
     {
         var items = new StubItemBuilder();
-        var player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = id }, new StubLogger(), items) { FirstName = "Runner" + id, LastName = "Test", Name = "Runner" + id };
+        var player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = id }, Log, items) { FirstName = "Runner" + id, LastName = "Test", Name = "Runner" + id };
         player.Inventory.Apply(new CharacterHydrationResult(), id, items);
         player.Playfield = Playfield;
         player.Position = new Vector3(x, y, z);
@@ -235,7 +247,7 @@ internal sealed class MovementNetWorld : IDisposable
 
     /// <summary>Connects a client for the player and lets it say hello.</summary>
     internal Client Connect(Player player, Network? network = null,
-        MovementFeatures features = MovementFeatures.Snapshots | MovementFeatures.TimedPaths)
+        MovementFeatures features = MovementFeatures.Snapshots | MovementFeatures.TimedPaths, bool hello = true)
     {
         var client = new Client(this, player, network ?? new Network());
         player.EnterOnline(client);
@@ -243,7 +255,8 @@ internal sealed class MovementNetWorld : IDisposable
         player.MarkClientInPlay(DateTime.UtcNow);
         _clients.Add(client);
         _locality.ActivatePlayerVisibility(player);
-        client.Hello(features);
+        if (hello)
+            client.Hello(features);
         return client;
     }
 
@@ -282,8 +295,7 @@ internal sealed class MovementNetWorld : IDisposable
     void Tick()
     {
         OnTick?.Invoke();
-        foreach (Player player in _players)
-            player.Motor.Tick(TickMs / 1000.0);
+        // Steps every character, players too, as the playfield's own tick does.
         _locality.Tick(TickMs / 1000.0);
         Movement.Tick(_players);
     }
@@ -380,6 +392,9 @@ internal sealed class MovementNetWorld : IDisposable
         uint _snapshotTime;
         double _snapshotAtMs;
 
+        /// <summary>The program hangs until then: no frames, and what comes in is only taken by the network.</summary>
+        internal double FrozenUntilMs { get; set; }
+
         internal void Hello(MovementFeatures features)
             => Up(() => new MovementHelloMessageHandler().Handle(new MovementHelloMessage { Identity = Of.Identity, Features = features }, this),
                 datagram: false);
@@ -425,15 +440,20 @@ internal sealed class MovementNetWorld : IDisposable
             _net.Post(at, arrive);
         }
 
+        /// <summary>Every message to this client fails.</summary>
+        internal bool Broken { get; set; }
+
         public override void Send(MessageBody body)
         {
+            if (Broken)
+                throw new InvalidOperationException("broken");
             switch (body)
             {
                 case MovementSetupMessage setup:
                     Down(() =>
                     {
                         Setup = setup;
-                        Predictor = new MovementPredictor(Body);
+                        Predictor = new MovementPredictor(Body, setup.Mode);
                         Clock.Observe(setup.ServerTime, _net.NowMs);
                     }, datagram: false);
                     break;
@@ -508,6 +528,8 @@ internal sealed class MovementNetWorld : IDisposable
         /// <summary>One frame, here once a millisecond.</summary>
         internal void Frame()
         {
+            if (_net.NowMs < FrozenUntilMs)
+                return;
             double passed = _net.NowMs - _frameMs;
             _frameMs = _net.NowMs;
             if (Predictor is not { Ready: true } || Setup!.Mode == MovementMode.Legacy)
@@ -617,11 +639,25 @@ internal sealed class MovementNetWorld : IDisposable
             _overVoid = false;
         }
 
+        public void TakeValues(in MovementValues values) => _move.SetStats(MovementBody.ToStats(values));
+
         public bool StopsStep(Vec3 from, Vec3 to) => !net._locality.ContainsWorldPosition(to.X, to.Z);
 
         public bool HasGroundBelow(Vec3 feet)
             => net._world.TryRaycastDown(new Vector3(feet.X, feet.Y + MovementConfig.VoidProbeLift, feet.Z), MovementConfig.VoidProbeDepth, out _);
     }
+}
+
+/// <summary>How many lines were logged.</summary>
+internal sealed class CountingLogger : ZoneEngine_New.Core.Logging.IZoneLogger
+{
+    internal int Lines { get; private set; }
+    public void Debug(string message) { }
+    public void Info(string message) => Lines++;
+    public void Warn(string message) => Lines++;
+    public void Error(string message) => Lines++;
+    public void Error(Exception exception, string message) => Lines++;
+    public ZoneEngine_New.Core.Logging.IZoneLogger CreateForPlayfield(int playfieldId) => this;
 }
 
 /// <summary>The parts of a session no movement test uses.</summary>

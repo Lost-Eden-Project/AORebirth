@@ -30,11 +30,23 @@ namespace ZoneEngine_New.Core.Movement.Net
         /// <summary>The same while fighting another player, where holding back and jumping ahead would decide the fight.</summary>
         internal const double PvpCreditSeconds = 0.5;
 
-        /// <summary>Commands ahead of real time wait, up to this many; the oldest beyond them get no time.</summary>
+        /// <summary>Commands ahead of real time wait, up to this many; the oldest beyond them are left out.</summary>
         const int MostWaiting = 8;
 
-        /// <summary>A silent client's character in the air falls on by itself after this long.</summary>
-        const double QuietMs = 500.0;
+        /// <summary>A character whose fall is this far behind real time falls on without its client's commands.</summary>
+        const double FallBehindMs = 500.0;
+
+        /// <summary>
+        /// Shadow: how long after the server did something to the character the two bodies are not compared. The client goes
+        /// its own way and hears of it later than the shadow, so they differ by what was on its way; a jump is over by then.
+        /// </summary>
+        const double ShadowSettleMs = 2000.0;
+
+        /// <summary>For a moment the shadow may be in another posture than the character (they hear of a change by different messages).</summary>
+        const double ShadowModeMs = 500.0;
+
+        /// <summary>The most a body is taken to be behind the present: jitter, not a client that leaves out numbers to look older.</summary>
+        const int OldestBodyMs = 250;
 
         /// <summary>A state the client has not confirmed for this long is taken as lost with whatever carried it.</summary>
         const double StateLostMs = 5000.0;
@@ -53,8 +65,11 @@ namespace ZoneEngine_New.Core.Movement.Net
         uint _newest;
         double _credit;
         double _creditMs;
-        double _heardMs;
-        double _unaskedMs;
+        // How far the body's fall is behind real time, and when that was last worked out.
+        double _fallBehindMs;
+        double _fallMs;
+        // It fell without the client's commands, and the client has not been told.
+        bool _fellAlone;
 
         byte _placement;
         int _motorPlacements;
@@ -76,6 +91,9 @@ namespace ZoneEngine_New.Core.Movement.Net
         MsgVector3 _claim;
 
         ServerClock _commandClock = new();
+        // Since when, and by how much at least, every command came later than the clock expects.
+        double _commandsLateMs;
+        double _commandsLateSinceMs;
         uint _clientTime;
         double _clientTimeMs;
         uint _viewTime;
@@ -84,7 +102,7 @@ namespace ZoneEngine_New.Core.Movement.Net
         double _lateLoggedMs = double.NegativeInfinity;
         int _lateSinceLog;
         ShadowBody? _shadow;
-        bool _shadowIsNew;
+        double _shadowSettledMs;
         double _shadowModeMs;
         double _missLoggedMs = double.NegativeInfinity;
 
@@ -179,9 +197,10 @@ namespace ZoneEngine_New.Core.Movement.Net
             _hasClaim = false;
             // The client starts its count again with every setup.
             _taken = _newest = 0;
-            _commandClock = new ServerClock();
-            _creditMs = _heardMs = _unaskedMs = Now;
-            _credit = 0.0;
+            StartCommandClock();
+            _creditMs = _fallMs = Now;
+            _credit = _fallBehindMs = 0.0;
+            _fellAlone = false;
             _shadow = null;
             if (Decides)
                 _player.Motor.BeginCommands();
@@ -202,7 +221,6 @@ namespace ZoneEngine_New.Core.Movement.Net
             double now = Now;
             if (Mode == MovementMode.Legacy || !_packets.TryTake((long)now))
                 return;
-            _heardMs = now;
             NoteTimes(packet, now);
             if (_stateOpen && packet.StateApplied == _state)
                 _stateOpen = false;
@@ -242,7 +260,7 @@ namespace ZoneEngine_New.Core.Movement.Net
                     _claimState = packet.StateApplied;
                 }
 
-                _commandClock.Observe(TimeOf(_newest), now);
+                ObserveCommandClock(now);
             }
 
             TakeWaiting();
@@ -251,37 +269,40 @@ namespace ZoneEngine_New.Core.Movement.Net
         /// <summary>Each tick, where the motor would otherwise step the body.</summary>
         internal void TickBody()
         {
-            double now = Now;
+            NoteServerChanges();
             if (_waiting.Count > 0)
-            {
-                _unaskedMs = now;
                 TakeWaiting();
+            if (_serverMoves)
                 return;
-            }
 
-            if (now - _heardMs < QuietMs || !_player.Motor.Vehicle.Airborne)
-            {
-                _unaskedMs = now;
+            // EXPLOIT guard: it falls in real time whatever the client sends or does not send. Packets with nothing in them
+            // kept a character in the air for as long as its player liked.
+            double now = Now;
+            NoteFall(now);
+            if (_fallBehindMs < FallBehindMs)
                 return;
-            }
-
             // Time spent falling here is not there to be run again when the client's commands come after all.
             Accrue(now);
-            bool stepped = false;
-            for (; now - _unaskedMs >= MovementNetcode.TickMilliseconds && _player.Motor.Vehicle.Airborne;
-                 _unaskedMs += MovementNetcode.TickMilliseconds)
+            CharacterMotor motor = _player.Motor;
+            for (; _fallBehindMs >= FallBehindMs && motor.IsFalling; _fallBehindMs -= MovementNetcode.TickMilliseconds)
             {
                 _credit = Math.Max(0.0, _credit - MovementNetcode.TickSeconds);
-                _player.Motor.StepUnasked();
+                motor.StepUnasked();
                 _playfield.Metrics.UnaskedStep();
-                stepped = true;
             }
 
-            if (stepped)
-            {
-                _player.Motor.NotePlace();
-                Remember();
-            }
+            motor.NotePlace();
+            Remember();
+            _fellAlone = true;
+            if (!motor.IsFalling)
+                Send(MovementStateReason.Changed);
+        }
+
+        /// <summary>Real time a falling body has passed; every step it takes is subtracted.</summary>
+        void NoteFall(double now)
+        {
+            _fallBehindMs = _player.Motor.IsFalling ? _fallBehindMs + Math.Clamp(now - _fallMs, 0.0, FallBehindMs) : 0.0;
+            _fallMs = now;
         }
 
         /// <summary>
@@ -292,6 +313,8 @@ namespace ZoneEngine_New.Core.Movement.Net
         {
             if (Mode == MovementMode.Legacy)
                 return;
+            if (!_player.AcceptsClientMoves(DateTime.UtcNow))
+                SpendLoadingTime();
             NoteServerChanges();
             if (Decides)
                 Announce();
@@ -305,24 +328,35 @@ namespace ZoneEngine_New.Core.Movement.Net
             }
         }
 
+        /// <remarks>EXPLOIT guard: the time a client loads is not time to run once it is in play, whether it sent commands or not.</remarks>
+        void SpendLoadingTime()
+        {
+            _credit = 0.0;
+            _creditMs = Now;
+        }
+
         void TakeWaiting()
         {
             // Until the client says it is in play the character keeps still, protected as it is (InZoneInGrace).
             if (!_player.AcceptsClientMoves(DateTime.UtcNow))
             {
-                while (_waiting.Count > MovementNetcode.MaxCommandsPerPacket)
+                while (_waiting.Count > MostWaiting)
                     _taken = _waiting.Dequeue().Number;
-
+                SpendLoadingTime();
                 return;
             }
 
             Accrue(Now);
+            NoteFall(Now);
             if (Mode == MovementMode.Shadow)
             {
                 TakeBesideTheClient();
                 return;
             }
 
+            // Its commands go on from where the body has fallen to.
+            if (_fellAlone && _waiting.Count > 0)
+                Send(MovementStateReason.Changed);
             int took = 0;
             bool mispredicted = false;
             CharacterMotor motor = _player.Motor;
@@ -347,15 +381,28 @@ namespace ZoneEngine_New.Core.Movement.Net
                 if (_held)
                     command = command.WhenHeld();
                 bool still = command.Axes.Bits == 0 && !command.IsOnce && motor.IsStill;
-                bool step = still || _credit >= MovementNetcode.TickSeconds;
-                if (!step && _waiting.Count <= MostWaiting)
-                    break;
+                if (_credit < MovementNetcode.TickSeconds)
+                {
+                    if (_waiting.Count > MostWaiting)
+                    {
+                        // Left out whole. Keys and heading come with every command after it; a jump or a change of mode
+                        // does not, and the client has made it.
+                        _waiting.Dequeue();
+                        _taken = number;
+                        if (!still)
+                            NoteLate();
+                        mispredicted |= command.IsOnce;
+                        continue;
+                    }
+
+                    if (!still)
+                        break;
+                }
+
                 _waiting.Dequeue();
-                if (step)
-                    _credit = Math.Max(0.0, _credit - MovementNetcode.TickSeconds);
-                else
-                    NoteLate();
-                motor.TakeCommand(command, step);
+                _credit = Math.Max(0.0, _credit - MovementNetcode.TickSeconds);
+                _fallBehindMs = Math.Max(0.0, _fallBehindMs - MovementNetcode.TickMilliseconds);
+                motor.TakeCommand(command);
                 _taken = number;
                 took++;
                 if (motor.TakeMisprediction())
@@ -367,17 +414,19 @@ namespace ZoneEngine_New.Core.Movement.Net
                     JudgeClaim(motor);
             }
 
-            if (took == 0)
-                return;
-            _playfield.Metrics.Commands(took);
-            motor.NotePlace(BodyAgeMs(Now));
-            if (motor.Placements != _motorPlacements)
+            if (took > 0)
             {
-                NoteServerChanges();
-                return;
+                _playfield.Metrics.Commands(took);
+                motor.NotePlace(BodyAgeMs(Now));
+                if (motor.Placements != _motorPlacements)
+                {
+                    NoteServerChanges();
+                    return;
+                }
+
+                Remember();
             }
 
-            Remember();
             if (mispredicted)
                 Send(MovementStateReason.Changed);
         }
@@ -439,24 +488,37 @@ namespace ZoneEngine_New.Core.Movement.Net
             // The two hear of a change of posture by different messages: for a moment they may differ.
             if (_shadow == null || (byte)motor.State == _shadow.Mode)
                 _shadowModeMs = now;
-            if (_shadow == null || now - _shadowModeMs > QuietMs)
+            if (_shadow == null || now - _shadowModeMs > ShadowModeMs)
                 FollowWithShadow();
             ShadowBody shadow = _shadow!;
 
             int commands = 0;
             while (_waiting.Count > 0)
             {
+                // Its steps cost real time too, or a flood of commands would be a flood of physics.
+                bool hasTime = _credit >= MovementNetcode.TickSeconds;
+                if (!hasTime && !_serverMoves && _waiting.Count <= MostWaiting)
+                    break;
                 (_taken, MoveCommand command) = _waiting.Dequeue();
-                commands++;
                 if (_serverMoves)
                     continue;
+                if (!hasTime)
+                {
+                    NoteLate();
+                    SettleShadow();
+                    continue;
+                }
+
+                _credit -= MovementNetcode.TickSeconds;
+                commands++;
                 shadow.Step(_held ? command.WhenHeld() : command, motor);
                 if (!_hasClaim || _taken != _claimCommand)
                     continue;
                 _hasClaim = false;
-                if (_shadowIsNew || _stateOpen || _claimState != _state)
+                if (_stateOpen || _claimState != _state)
+                    SettleShadow();
+                if (now < _shadowSettledMs)
                 {
-                    _shadowIsNew = false;
                     shadow.MoveTo(_claim);
                     continue;
                 }
@@ -476,14 +538,16 @@ namespace ZoneEngine_New.Core.Movement.Net
                 _playfield.Metrics.Commands(commands);
         }
 
-        /// <summary>From the character as it is; the client's own place, at its next word of it, is where they are compared from.</summary>
+        /// <summary>From the character as it is; the client's own places from here on are where the shadow is put until it has settled.</summary>
         void FollowWithShadow()
         {
             _shadow ??= new ShadowBody();
             _shadow.Follow(_player.Motor);
-            _shadowIsNew = true;
             _shadowModeMs = Now;
+            SettleShadow();
         }
+
+        void SettleShadow() => _shadowSettledMs = Now + ShadowSettleMs;
 
         /// <summary>The server pulled a client back that still decides its position: the shadow starts again from there.</summary>
         internal void ClientPulledBack()
@@ -519,9 +583,20 @@ namespace ZoneEngine_New.Core.Movement.Net
         }
 
         /// <summary>Real time that passed is time the client's commands may use.</summary>
+        /// <remarks>
+        /// EXPLOIT guard: not while the server moves the character, or that time would be run a second time after it; and held
+        /// in place only the shorter bank fills, or the end of every root would be worth two seconds at once.
+        /// </remarks>
         void Accrue(double now)
         {
-            double most = _player.IsFightingPlayer(DateTime.UtcNow) ? PvpCreditSeconds : LongestCreditSeconds;
+            if (_serverMoves)
+            {
+                _credit = 0.0;
+                _creditMs = now;
+                return;
+            }
+
+            double most = _held || _player.IsFightingPlayer(DateTime.UtcNow) ? PvpCreditSeconds : LongestCreditSeconds;
             _credit = Math.Min(most, _credit + (Math.Max(0.0, now - _creditMs) / 1000.0));
             _creditMs = now;
         }
@@ -563,8 +638,35 @@ namespace ZoneEngine_New.Core.Movement.Net
         /// </summary>
         internal int BodyAgeMs(double nowMs)
             => _commandClock.Known
-                ? Math.Clamp(MovementNetcode.Difference(_commandClock.Now(nowMs), TimeOf(_taken)), 0, 1000)
+                ? Math.Clamp(MovementNetcode.Difference(_commandClock.Now(nowMs), TimeOf(_taken)), 0, OldestBodyMs)
                 : 0;
+
+        void StartCommandClock()
+        {
+            _commandClock = new ServerClock();
+            _commandsLateMs = double.PositiveInfinity;
+            _commandsLateSinceMs = Now;
+        }
+
+        /// <summary>
+        /// The clock gives way slowly to commands that come later, for that is jitter. A client that hung for a moment never
+        /// makes up the commands of that time and is late for good: after a second in which none came in time it starts anew.
+        /// </summary>
+        void ObserveCommandClock(double now)
+        {
+            uint time = TimeOf(_newest);
+            _commandClock.Observe(time, now);
+            _commandsLateMs = Math.Min(_commandsLateMs, MovementNetcode.Difference(_commandClock.Now(now), time));
+            if (now - _commandsLateSinceMs < 1000.0)
+                return;
+            bool late = _commandsLateMs > 100.0;
+            _commandsLateMs = double.PositiveInfinity;
+            _commandsLateSinceMs = now;
+            if (!late)
+                return;
+            StartCommandClock();
+            _commandClock.Observe(time, now);
+        }
 
         /// <summary>
         /// Compares the body with the one the last command left. Whatever is different, the server did: the client cannot
@@ -578,6 +680,11 @@ namespace ZoneEngine_New.Core.Movement.Net
             bool serverMoves = motor.ServerMoves;
             bool held = _player.IsRooted || _player.IsDead;
             MovementStateReason reason;
+            // The time up to here was spent as it was then.
+            if (held != _held || serverMoves != _serverMoves)
+                Accrue(Now);
+            if (serverMoves && !_serverMoves)
+                NoteFall(Now);
             if (placed)
             {
                 reason = MovementStateReason.Placed;
@@ -595,7 +702,16 @@ namespace ZoneEngine_New.Core.Movement.Net
             else
                 return;
 
+            bool servers = serverMoves || _serverMoves;
             Remember();
+            if (servers)
+            {
+                // No time to run is left from a way the server took it. EXPLOIT guard: a fall from before it still is, or a
+                // /follow begun and ended again and again would hold a character in the air.
+                _credit = 0.0;
+                _creditMs = _fallMs = Now;
+            }
+
             if (_shadow != null)
                 FollowWithShadow();
             Send(reason);
@@ -628,6 +744,7 @@ namespace ZoneEngine_New.Core.Movement.Net
             _player.LastMovementPlacement = _placement;
             _state++;
             _stateOpen = true;
+            _fellAlone = false;
             _stateReason = reason;
             _stateMs = _stateSentMs = Now;
             MovementStateMessage state = BuildState();

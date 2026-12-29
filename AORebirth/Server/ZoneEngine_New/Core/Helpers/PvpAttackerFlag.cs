@@ -34,8 +34,12 @@ namespace ZoneEngine_New.Core.Helpers
             if (!ReferenceEquals(attacker, target))
                 attacker.SuppressionGas.EndGrace();
 
-            if (OtherPlayerSide(attacker, target) is not null)
+            if (OtherPlayerSide(attacker, target) is Player other)
+            {
+                attacker.NotePlayerFight();
+                other.NotePlayerFight();
                 Flag(attacker);
+            }
         }
 
         /// <summary><paramref name="helper"/> lands or starts a friendly effect on <paramref name="target"/>.</summary>

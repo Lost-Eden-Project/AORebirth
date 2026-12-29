@@ -198,6 +198,35 @@ public sealed class IdleMovementTests
         Assert.AreEqual(100, rig.Player.Position.x, 0.01);
     }
 
+    /// <summary>
+    /// EXPLOIT guard: a key held while the zone loads runs from the moment the client is in play. The time it took to load
+    /// was worth six seconds of running at once, straight out of the protection a player lands with.
+    /// </summary>
+    [TestMethod]
+    public void ALongLoadIsNotTimeToRun()
+    {
+        var rig = new Rig();
+        rig.Load();
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Elapse(10);
+        rig.Player.MarkClientInPlay(DateTime.UtcNow);
+        double speed = rig.Player.Motor.Vehicle.MaxVel;
+        rig.Send(MovementAction.Update, speed * 3);
+        Assert.AreEqual(1, rig.Session.Teleports.Count);
+        Assert.IsTrue(rig.Player.Position.x < 101, "x " + rig.Player.Position.x);
+
+        // Held on for real: the client says nothing more for five seconds.
+        rig = new Rig();
+        rig.Load();
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Elapse(10);
+        rig.Player.MarkClientInPlay(DateTime.UtcNow);
+        rig.Elapse(5);
+        rig.Send(MovementAction.Update, speed * 5);
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
+        Assert.AreEqual(100 + (speed * 5), rig.Player.Position.x, 0.01);
+    }
+
     [TestMethod]
     public void AFollowersReportsAreTaken()
     {

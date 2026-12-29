@@ -1594,7 +1594,7 @@ namespace ZoneEngine_New.Core.Nanos
         {
             if (caster.Stats.GetOrZero(CharacterStat.MechData) != 0)
                 return NanoCastRefusal.CasterInVehicle;
-            if (caster.Motor.IsMoving)
+            if (caster.Motor.HoldsCast)
                 return NanoCastRefusal.MustStandStill;
 
             switch ((MovementState)caster.Stats.GetOrZero(CharacterStat.CurrentMovementMode))

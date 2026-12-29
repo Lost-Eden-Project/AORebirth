@@ -706,7 +706,7 @@ namespace ZoneEngine_New.Core.Movement
             EndFollow();
             ForgetLiquid();
             _heldKeys = MovementFlags.None;
-            _catchUpDue = _ranWhileLoading = false;
+            _catchUpDue = _ranWhileLoading = _loading = false;
             // A full status, no transition: standing still in the current mode, or a swimmer standing in its walk/run.
             RulesStatus.Fields fields = RulesStatus.Fields.Default;
             fields.Mode = _move.State == (int)MovementState.Swim ? DryMode : _move.State;
@@ -810,6 +810,8 @@ namespace ZoneEngine_New.Core.Movement
             CorrectionRefusal = ClientMoveRefusal.None;
             RootCorrectionDue = false;
             BoundsRefusalDue = false;
+            // Still due when the client never said it was in play and its moves are taken all the same.
+            EndLoading(DateTime.UtcNow);
             HoldPlacement(message);
             // Fear and Mind Control move the body on the server's path: what the client says about it is neither taken nor passed
             // on. Its first free move afterwards is measured from where the server left it (<see cref="ReturnControls"/>).
@@ -1079,12 +1081,29 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         internal void NoteMoveWhileLoading(MovementAction action)
         {
+            _loading = true;
             MovementFlags before = _heldKeys;
             NoteHeldKeys(action);
             _ranWhileLoading |= before != MovementFlags.None && _heldKeys == MovementFlags.None;
             if (before == MovementFlags.None && _heldKeys != MovementFlags.None && _character is Player player)
                 player.Logger.Info("Movement key held while loading character="
                     + _character.Identity.Instance.ToString(CultureInfo.InvariantCulture) + " action=" + action);
+        }
+
+        /// <summary>Moves were noted while the client loaded, and the time it loaded is not settled yet.</summary>
+        bool _loading;
+
+        /// <summary>
+        /// The client is in play and its moves are taken from here on. EXPLOIT guard: the time it loaded is worth what
+        /// standing is, not time to run.
+        /// </summary>
+        internal void EndLoading(DateTime now)
+        {
+            if (!_loading)
+                return;
+            _loading = false;
+            float rate = AccrueMoveBudget(now);
+            _moveBudget = Math.Min(_moveBudget, rate * MovementConfig.ClientMoveIdleSeconds);
         }
 
         void NoteHeldKeys(MovementAction action)
@@ -1989,7 +2008,7 @@ namespace ZoneEngine_New.Core.Movement
                 if (IsPlayer)
                 {
                     // The client's ApplyStatusAction: only what the status accepts, without the controls' gates.
-                    if (!_move.Status.Accepts((int)action))
+                    if (!Net.MovementBody.TakesLiquidChange(_move, entered))
                         continue;
                     _move.Apply((int)action);
                     SyncModeStats();
@@ -2408,16 +2427,30 @@ namespace ZoneEngine_New.Core.Movement
             player.Session.Send(move);
         }
 
+        long _refusedLoggedMs = long.MinValue / 2;
+        int _refusedUnlogged;
+
+        /// <summary>At most one line a second for each player: a flood of refused actions is a client's to send, not the log's to hold.</summary>
         void LogRefusedAction(MovementAction action, string reason)
         {
             if (_character is not Player player)
                 return;
+            long now = Environment.TickCount64;
+            if (now - _refusedLoggedMs < 1000)
+            {
+                _refusedUnlogged++;
+                return;
+            }
+
+            int unlogged = _refusedUnlogged;
+            _refusedUnlogged = 0;
+            _refusedLoggedMs = now;
 
             RulesStatus.Fields f = _move.Status.Current;
             player.Logger.Info(
                 string.Format(
                     CultureInfo.InvariantCulture,
-                    "Refused movement action={0}(0x{1:X2}) reason={2} character={3} mode={4} fwd={5}/{6} jump={7} ai={8} path={9} isVehicle={10}",
+                    "Refused movement action={0}(0x{1:X2}) reason={2} character={3} mode={4} fwd={5}/{6} jump={7} ai={8} path={9} isVehicle={10} alsoRefused={11}",
                     action,
                     (int)action,
                     reason,
@@ -2428,7 +2461,8 @@ namespace ZoneEngine_New.Core.Movement
                     f.JumpState,
                     _move.AiControlled,
                     _move.OnWaypointPath,
-                    _character.Stats.GetOrZero(CharacterStat.IsVehicle)));
+                    _character.Stats.GetOrZero(CharacterStat.IsVehicle),
+                    unlogged));
         }
 
         /// <summary>

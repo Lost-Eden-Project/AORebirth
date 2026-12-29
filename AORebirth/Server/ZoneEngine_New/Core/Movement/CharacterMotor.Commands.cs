@@ -81,15 +81,30 @@ namespace ZoneEngine_New.Core.Movement
             _clientMispredicts = false;
             _commandMoves.Clear();
             _commandAxes = MovementBody.AxesOf(_move.Status.Current);
+            // The place the client last reported may be off the floor: from there the body falls.
+            if (_sim.FallingEnabled && !StandsOnFloor())
+                _sim.BeginFalling();
         }
 
+        /// <summary>A client's height and the server's floor differ by a little even where it stands.</summary>
+        const double StandingMeters = 0.2;
+
+        bool StandsOnFloor()
+            => _character.Playfield is { } playfield && playfield.TrySnapFeetToFloor(_character.Position, out Vector3 floor)
+                && Math.Abs(_character.Position.y - floor.y) <= StandingMeters;
+
         /// <summary>Positions from the client count again: its first is measured from where the commands left the body.</summary>
-        /// <remarks>EXPLOIT guard: with nothing saved up, or going back and forth between the two would be worth some speed.</remarks>
+        /// <remarks>
+        /// EXPLOIT guard: with nothing saved up, or going back and forth between the two would be worth some speed; and with
+        /// the height it has now, not the one it had before the commands. In the air no higher than where it last stood.
+        /// </remarks>
         internal void EndCommands()
         {
             ResetMoveBudget(_character.Position, DateTime.UtcNow);
             _moveBudget = 0.0;
             _catchUpDue = false;
+            float y = _character.Position.yf;
+            NoteSupport(IsFalling && _hasSupport ? Math.Min(_supportY, y) : y);
         }
 
         /// <summary>
@@ -108,32 +123,26 @@ namespace ZoneEngine_New.Core.Movement
             return true;
         }
 
-        /// <summary>
-        /// Takes one command. <paramref name="step"/> false: its keys, heading and jump count, but it gets no time (a client
-        /// ahead of real time).
-        /// </summary>
-        internal void TakeCommand(in MoveCommand command, bool step)
+        /// <summary>Takes one command and steps the body by it.</summary>
+        internal void TakeCommand(in MoveCommand command)
         {
             MovementBody.Face(_move, command);
-            var protocolAction = (LostEden.Protocol.GameData.MovementAction)command.Action;
-            var action = (MovementAction)command.Action;
             if (command.Action != 0)
             {
                 // EXPLOIT guard: a command's action is a change of mode and nothing else, and sneak starts only through
                 // the StartSneak request, which refuses a fighter and a locked Concealment.
-                if (!MovementBody.IsModeAction(protocolAction)
-                    || (action == MovementAction.SwitchToSneak && State != MovementState.Sneak))
-                    LogRefusedAction(action, "not a command's action");
-                else
+                var action = (MovementAction)command.Action;
+                if (MovementBody.TakesAction(_move, (LostEden.Protocol.GameData.MovementAction)command.Action))
                     TakeCommandAction(action);
+                else
+                    LogRefusedAction(action, "not a command's action");
             }
 
             MovementBody.ApplyAxes(_commandAxes, command.Axes, _takeKey ??= key => TakeCommandAction((MovementAction)key));
             _commandAxes = command.Axes;
             if (command.Jump)
                 TakeCommandAction(MovementAction.JumpStart);
-            if (step)
-                StepCommand(MovementNetcode.TickSeconds);
+            StepCommand(MovementNetcode.TickSeconds);
 
             if (IsPlayerFlying)
             {
@@ -147,8 +156,8 @@ namespace ZoneEngine_New.Core.Movement
         }
 
         /// <summary>
-        /// A client that went quiet leaves its character in the air: it falls on as it was, so a cut connection cannot hang
-        /// a player out of reach.
+        /// A client that sends no commands for the time that passes leaves its character in the air: it falls on as it was,
+        /// so neither a cut connection nor a modified client can hang a player out of reach.
         /// </summary>
         internal void StepUnasked() => StepCommand(MovementNetcode.TickSeconds);
 
@@ -157,9 +166,23 @@ namespace ZoneEngine_New.Core.Movement
             CharDCMoveMessage move = CreateMove(action);
             if (!ApplyClientAction(action))
                 return false;
+            // EXPLOIT guard: of each key only the last word is told, or a flood of presses would go out to everyone near.
+            int group = GroupOf(action);
+            _commandMoves.RemoveAll(told => GroupOf((MovementAction)(byte)told.MoveType) == group);
             _commandMoves.Add(move);
             return true;
         }
+
+        /// <summary>What an action is about: one key's axis, jumping, or the mode.</summary>
+        static int GroupOf(MovementAction action) => action switch
+        {
+            >= MovementAction.ForwardStart and <= MovementAction.BackwardStop => 1,
+            >= MovementAction.StrafeRightStart and <= MovementAction.StrafeLeftStop => 2,
+            >= MovementAction.TurnRightStart and <= MovementAction.TurnLeftStop => 3,
+            MovementAction.JumpStart or MovementAction.JumpStop => 4,
+            >= MovementAction.ElevateUpStart and <= MovementAction.ElevateDownStop => 5,
+            _ => 0
+        };
 
         void StepCommand(float dt)
         {
@@ -170,6 +193,8 @@ namespace ZoneEngine_New.Core.Movement
             ApplyLiquidChanges();
             if (moved)
                 _character.Position = ToVector3(_sim.Position);
+            if (!IsFalling)
+                NoteSupport(_sim.Position.Y);
             NoteCommandTime(dt);
         }
 
@@ -192,6 +217,13 @@ namespace ZoneEngine_New.Core.Movement
             else
                 _unseenMoveSeconds = Math.Min(MovementLink.LongestCreditSeconds, _unseenMoveSeconds + dt);
         }
+
+        /// <summary>
+        /// Moving, or still working off a run that was over before a tick saw it (<see cref="NoteCommandTime"/>): a nano
+        /// waits. A stock client's cast was broken by its report itself (<see cref="NoteUnseenMove"/>).
+        /// </summary>
+        public bool HoldsCast => IsMoving
+            || (_unseenMoveSeconds > UnseenMoveSlackSeconds && _character is Player { Movement.Decides: true });
 
         // What this character looks like to snapshot viewers, once per tick whoever asks.
         SnapshotEntry _snapshotEntry;

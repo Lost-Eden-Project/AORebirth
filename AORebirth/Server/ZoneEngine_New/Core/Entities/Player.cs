@@ -159,6 +159,7 @@ namespace ZoneEngine_New.Core.Entities
                 return;
             ClientInPlay = true;
             _clientInPlaySinceUtc = nowUtc;
+            Motor.EndLoading(nowUtc);
         }
 
         bool _zoneInGraceEnded;
@@ -252,21 +253,27 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>A client says hello once per connection, and again when a respawn rebuilds its character.</summary>
         internal RateLimit MovementHelloLimit { get; } = new(5, 0.2);
 
-        /// <summary>How long after a hit from another player, or on one, two players count as fighting.</summary>
+        /// <summary>How long after a hit from another player, on one, or a hostile action at one a player counts as fighting.</summary>
         const double PlayerFightSeconds = 10.0;
 
-        DateTime _hitByPlayerUtc;
+        DateTime _playerFightUtc;
+
+        /// <summary>This player, or its pet, just did something hostile to another player or was the target of it.</summary>
+        internal void NotePlayerFight() => _playerFightUtc = DateTime.UtcNow;
 
         protected override void OnDamaged(Character attacker, int hpRemoved, HitType hitType)
         {
             base.OnDamaged(attacker, hpRemoved, hitType);
-            if (!ReferenceEquals(attacker, this) && (attacker is Player || attacker is NpcCharacter { PetOwner: Player owner } && !ReferenceEquals(owner, this)))
-                _hitByPlayerUtc = DateTime.UtcNow;
+            Player? striker = attacker is NpcCharacter { PetOwner: Player owner } ? owner : attacker as Player;
+            if (striker == null || ReferenceEquals(striker, this))
+                return;
+            NotePlayerFight();
+            striker.NotePlayerFight();
         }
 
-        /// <summary>This player attacks another player, or was hit by one or its pet a moment ago.</summary>
+        /// <summary>This player attacks another player, or one of them or its pet did something to the other a moment ago.</summary>
         internal bool IsFightingPlayer(DateTime nowUtc)
-            => (nowUtc - _hitByPlayerUtc).TotalSeconds < PlayerFightSeconds
+            => (nowUtc - _playerFightUtc).TotalSeconds < PlayerFightSeconds
                 || (FightingTarget.Instance != 0 && TryResolveFightingTarget() is Player);
 
         public PlayerConnectionPhase ConnectionPhase { get; set; } = PlayerConnectionPhase.Online;
@@ -3687,6 +3694,11 @@ namespace ZoneEngine_New.Core.Entities
             }
 
             LockStaffRolesForNewLogin();
+
+            // EXPLOIT guard: what the old connection's commands did to the travel allowance ends with it. A client that
+            // came back without saying hello was measured from where it once arrived, and could name that place again.
+            _movement?.End();
+            _movement = null;
 
             // A reconnect to a character still in the world carries on; its time already runs.
             _playedSinceMs ??= Environment.TickCount64;

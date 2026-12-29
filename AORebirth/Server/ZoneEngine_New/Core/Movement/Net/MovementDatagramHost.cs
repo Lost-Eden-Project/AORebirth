@@ -1,6 +1,7 @@
 namespace ZoneEngine_New.Core.Movement.Net
 {
     using System;
+    using System.Buffers.Binary;
     using System.Collections.Concurrent;
     using System.Globalization;
     using System.Net;
@@ -22,12 +23,14 @@ namespace ZoneEngine_New.Core.Movement.Net
     /// <summary>
     /// The UDP port beside the zone's TCP port. A lost TCP packet holds up everything sent after it until it is sent again;
     /// movement repeats itself anyway, so by UDP a lost packet costs nothing. Every datagram is sealed with a key the
-    /// client got over its own TCP connection, and nothing is ever answered to a sender that has not proven it has one:
-    /// the port cannot be used to flood somebody else or to take over a character.
+    /// client got over its own TCP connection, and nothing is ever answered to a sender that has not proven it has one. An
+    /// address is sent nothing but a few small pongs before it has named the token that went there: neither a stranger nor
+    /// a player can turn the port on somebody else.
     /// </summary>
     public sealed class MovementDatagramHost : IAsyncDisposable
     {
         const int SioUdpConnectionReset = -1744830452;
+        const double SweepIntervalMs = 5000.0;
 
         readonly ConcurrentDictionary<uint, MovementDatagramPeer> _peers = new();
         readonly CancellationTokenSource _stop = new();
@@ -36,7 +39,7 @@ namespace ZoneEngine_New.Core.Movement.Net
         readonly ushort _advertisedPort;
         readonly Socket _socket;
         readonly Task _loop;
-        long _nextSweepMs;
+        long _sweptMs;
 
         public MovementDatagramHost(IPAddress address, int port, int advertisedPort, Func<double> nowMs, IZoneLogger logger)
         {
@@ -96,11 +99,12 @@ namespace ZoneEngine_New.Core.Movement.Net
         /// <summary>A way for this connection's movement packets; its number and key go to the client in the setup.</summary>
         internal MovementDatagramPeer Open(Player player, IZoneSession session)
         {
+            Sweep();
             while (true)
             {
                 uint number = BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
                 var peer = new MovementDatagramPeer(number, RandomNumberGenerator.GetBytes(MovementSetupMessage.KeyLength),
-                    _advertisedPort, _socket, player, session);
+                    _advertisedPort, _socket, player, session, _nowMs());
                 if (number != 0 && _peers.TryAdd(number, peer))
                     return peer;
             }
@@ -145,30 +149,28 @@ namespace ZoneEngine_New.Core.Movement.Net
             double now = _nowMs();
             if (!peer.TryOpen(datagram, payload, from, now, out MovementDatagramKind kind, out int length))
                 return;
-            switch (kind)
-            {
-                case MovementDatagramKind.Ping when length == 4:
-                    peer.Pong(payload[..4], unchecked((uint)(long)now));
-                    break;
-                case MovementDatagramKind.Commands:
-                    var commands = new MovementCommandsMessage { Identity = peer.Player.Identity };
-                    var reader = new SpanReader(payload[..length]);
-                    commands.ReadPayload(ref reader);
-                    if (!reader.Failed && peer.Session.State == SessionState.InPlay && ReferenceEquals(peer.Session.Player, peer.Player))
-                        peer.Player.Playfield?.TryEnqueue(new GameplayInboundItem { Session = peer.Session, Body = commands });
-                    break;
-            }
+            if (kind != MovementDatagramKind.Commands)
+                return;
+            var commands = new MovementCommandsMessage { Identity = peer.Player.Identity };
+            var reader = new SpanReader(payload[..length]);
+            commands.ReadPayload(ref reader);
+            if (!reader.Failed && peer.Session.State == SessionState.InPlay && ReferenceEquals(peer.Session.Player, peer.Player))
+                peer.Player.Playfield?.TryEnqueue(new GameplayInboundItem { Session = peer.Session, Body = commands });
         }
 
-        /// <summary>Forgets the ways of closed connections, and of a character's earlier ones.</summary>
+        /// <summary>
+        /// Forgets the ways of closed connections, and of a character's earlier ones. From the socket's thread and from every
+        /// playfield that opens one: datagrams may never come. One just opened is not yet its player's and is left alone.
+        /// </summary>
         void Sweep()
         {
-            long now = Environment.TickCount64;
-            if (now < _nextSweepMs)
+            double now = _nowMs();
+            long swept = Interlocked.Read(ref _sweptMs);
+            if (now - swept < SweepIntervalMs || Interlocked.CompareExchange(ref _sweptMs, (long)now, swept) != swept)
                 return;
-            _nextSweepMs = now + 5000;
             foreach ((uint number, MovementDatagramPeer peer) in _peers)
-                if (peer.Session.IsClosed || peer.Player.Movement is { } link && !ReferenceEquals(link.Datagrams, peer))
+                if (peer.Session.IsClosed || peer.Session.State == SessionState.Closed
+                    || (now - peer.OpenedMs > SweepIntervalMs && !ReferenceEquals(peer.Player.Movement?.Datagrams, peer)))
                     _peers.TryRemove(number, out _);
         }
 
@@ -187,18 +189,27 @@ namespace ZoneEngine_New.Core.Movement.Net
         /// <summary>With nothing heard for this long everything goes by TCP; the client pings every second.</summary>
         const double AliveMs = 3000.0;
 
+        /// <summary>An address that has not proven itself gets a pong this often and nothing else.</summary>
+        const double ChallengeIntervalMs = 250.0;
+
         readonly MovementDatagramCodec _codec;
         readonly Socket _socket;
+        // Known to nobody: with it the token of an address is told apart from one made up.
+        readonly byte[] _secret = RandomNumberGenerator.GetBytes(32);
         readonly object _sending = new();
         readonly byte[] _datagram = new byte[MovementNetcode.MaxDatagramBytes];
         readonly PacketWriter _writer = new(MovementNetcode.MaxDatagramBytes);
         // A flood of true datagrams costs the opening and nothing more. Checked on the socket's thread only.
         readonly Helpers.RateLimit _limit = new(200, 120);
+        // The address the client has proven to be at; everything goes there.
         SocketAddress? _client;
-        long _heardMs = long.MinValue;
+        long _heardMs = long.MinValue / 2;
+        double _nextChallengeMs = double.NegativeInfinity;
 
-        internal MovementDatagramPeer(uint number, byte[] key, ushort advertisedPort, Socket socket, Player player, IZoneSession session)
+        internal MovementDatagramPeer(uint number, byte[] key, ushort advertisedPort, Socket socket, Player player, IZoneSession session,
+            double nowMs)
         {
+            OpenedMs = nowMs;
             ConnectionNumber = number;
             Key = key;
             AdvertisedPort = advertisedPort;
@@ -207,6 +218,8 @@ namespace ZoneEngine_New.Core.Movement.Net
             _socket = socket;
             _codec = new MovementDatagramCodec(number, key, isServer: true);
         }
+
+        internal double OpenedMs { get; }
 
         internal uint ConnectionNumber { get; }
 
@@ -222,33 +235,63 @@ namespace ZoneEngine_New.Core.Movement.Net
             => Volatile.Read(ref _client) != null && nowMs - Interlocked.Read(ref _heardMs) < AliveMs;
 
         /// <summary>
-        /// Opens a datagram that proves itself. The newest one also says where to send: a player's router may give the
-        /// connection another port at any time.
+        /// Opens a datagram that proves itself, and answers a ping. A player's router may give the connection another
+        /// address at any time; EXPLOIT guard: the sender's address on a datagram is anything its sender likes, so the
+        /// server sends there only once a ping from there names the token it was sent. Otherwise a player could have the
+        /// server send its snapshots to somebody else.
         /// </summary>
         internal bool TryOpen(ReadOnlySpan<byte> datagram, Span<byte> payload, SocketAddress from, double nowMs,
             out MovementDatagramKind kind, out int length)
         {
             if (!_codec.TryOpen(datagram, payload, out kind, out length, out bool newest))
                 return false;
-            Interlocked.Exchange(ref _heardMs, (long)nowMs);
-            if (newest && !from.Equals(_client))
+            bool proven = from.Equals(_client);
+            if (proven)
+                Interlocked.Exchange(ref _heardMs, (long)nowMs);
+            if (!_limit.TryTake())
+                return false;
+
+            bool ping = kind == MovementDatagramKind.Ping && length == MovementDatagramPings.PingLength;
+            if (ping && newest && !proven && BinaryPrimitives.ReadUInt32BigEndian(payload[4..]) == TokenOf(from))
             {
                 var copy = new SocketAddress(from.Family, from.Size);
                 from.Buffer.Span[..from.Size].CopyTo(copy.Buffer.Span);
+                Interlocked.Exchange(ref _heardMs, (long)nowMs);
                 Volatile.Write(ref _client, copy);
+                proven = true;
             }
 
-            return _limit.TryTake();
+            if (proven)
+            {
+                if (ping)
+                    Pong(from, BinaryPrimitives.ReadUInt32BigEndian(payload), nowMs);
+            }
+            else if (newest && nowMs >= _nextChallengeMs)
+            {
+                _nextChallengeMs = nowMs + ChallengeIntervalMs;
+                Pong(from, ping ? BinaryPrimitives.ReadUInt32BigEndian(payload) : 0, nowMs);
+            }
+
+            return true;
         }
 
-        internal void Pong(ReadOnlySpan<byte> clientTime, uint serverTime)
+        /// <summary>What a client can only know by receiving what is sent to this address. Never 0, which is a client's "none yet".</summary>
+        uint TokenOf(SocketAddress address)
+        {
+            Span<byte> hash = stackalloc byte[HMACSHA256.HashSizeInBytes];
+            HMACSHA256.HashData(_secret, address.Buffer.Span[..address.Size], hash);
+            return Math.Max(1, BinaryPrimitives.ReadUInt32BigEndian(hash));
+        }
+
+        void Pong(SocketAddress to, uint clientTime, double nowMs)
         {
             lock (_sending)
             {
                 _writer.Reset();
-                _writer.WriteBytes(clientTime);
-                _writer.WriteUInt32(serverTime);
-                SendWritten(MovementDatagramKind.Pong);
+                _writer.WriteUInt32(clientTime);
+                _writer.WriteUInt32(unchecked((uint)(long)nowMs));
+                _writer.WriteUInt32(TokenOf(to));
+                SendWritten(MovementDatagramKind.Pong, to);
             }
         }
 
@@ -259,13 +302,12 @@ namespace ZoneEngine_New.Core.Movement.Net
             {
                 _writer.Reset();
                 write(_writer);
-                return SendWritten(kind);
+                return SendWritten(kind, Volatile.Read(ref _client));
             }
         }
 
-        bool SendWritten(MovementDatagramKind kind)
+        bool SendWritten(MovementDatagramKind kind, SocketAddress? client)
         {
-            SocketAddress? client = Volatile.Read(ref _client);
             int length = client == null ? 0 : _codec.Seal(kind, _writer.WrittenSpan, _datagram);
             if (length == 0)
                 return false;

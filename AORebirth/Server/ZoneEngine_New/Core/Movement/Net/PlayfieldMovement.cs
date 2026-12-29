@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Core.Movement.Net
 {
     using System;
     using System.Collections.Generic;
+    using System.Globalization;
 
     using LostEden.Protocol.Messages.N3Messages;
     using LostEden.Protocol.Netcode;
@@ -46,6 +47,7 @@ namespace ZoneEngine_New.Core.Movement.Net
         // Reused for every snapshot: the session writes a message out before Send returns.
         readonly MovementSnapshotMessage _message = new();
         long _tick;
+        double _nextErrorMs;
 
         internal PlayfieldMovement(Playfield playfield, MovementService service)
         {
@@ -146,12 +148,24 @@ namespace ZoneEngine_New.Core.Movement.Net
                     modeKnown = true;
                 }
 
-                if (link.Speaks)
-                    link.SetMode(mode);
-                link.Tick();
                 viewers |= link.DrawsSnapshots;
-                if (link.Mode != MovementMode.Legacy || link.DrawsSnapshots)
-                    SendSnapshot(player, link, now);
+                try
+                {
+                    if (link.Speaks)
+                        link.SetMode(mode);
+                    link.Tick();
+                    if (link.Mode != MovementMode.Legacy || link.DrawsSnapshots)
+                        SendSnapshot(player, link, now);
+                }
+                catch (Exception exception)
+                {
+                    // One connection's trouble is not everyone else's on the playfield.
+                    if (now < _nextErrorMs)
+                        continue;
+                    _nextErrorMs = now + 1000.0;
+                    player.Logger.Error(exception, "Movement of character="
+                        + player.Identity.Instance.ToString(CultureInfo.InvariantCulture) + " failed.");
+                }
             }
 
             HasViewers = viewers;
@@ -168,7 +182,7 @@ namespace ZoneEngine_New.Core.Movement.Net
                 : Math.Max(viewer.NextMs + SnapshotIntervalMs, now);
 
             _due.Clear();
-            if (link.DrawsSnapshots)
+            if (link.DrawsSnapshots || link.ServerMoves)
                 CollectDue(player, link, now);
             if (_due.Count == 0 && viewer.Acknowledged == link.Taken && link.Waiting == 0 && now - viewer.SentMs < QuietIntervalMs)
                 return;
@@ -224,7 +238,9 @@ namespace ZoneEngine_New.Core.Movement.Net
             SnapshotViewer viewer = link.Viewer;
             viewer.BeginRound();
             _around.Clear();
-            _playfield.GetRequiredService<PlayfieldLocality>().CollectVisibleCharacters(player, _around);
+            if (link.DrawsSnapshots)
+                _playfield.GetRequiredService<PlayfieldLocality>().CollectVisibleCharacters(player, _around);
+            // Whoever the server moves is told where by nothing else, whatever its client draws the others from.
             if (link.ServerMoves)
                 _around.Add(player);
 

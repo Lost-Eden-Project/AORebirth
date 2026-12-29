@@ -43,7 +43,8 @@ stepped before the state that follows it.
 One command is one step of 31.25 ms, in this order, the same on both sides:
 
 1. The heading, already rounded as it goes over the wire.
-2. The change of posture, if the command carries one.
+2. The change of posture, if the command carries one the body takes (`MovementBody.TakesAction`): not to sneak, which has
+   its own request, and neither a take-off in flight nor a landing without one.
 3. The keys that differ from those of the last command the body took.
 4. The jump.
 5. The body's step. It is left out when the body is at rest.
@@ -52,7 +53,7 @@ One command is one step of 31.25 ms, in this order, the same on both sides:
 Commands hold the keys that **are** down, not what changed, so a lost packet cannot leave a key stuck.
 
 The world stops a step in three ways: the surface the body collides with; a locked, closed door or the playfield's edge,
-which undo the step whole; and a hole in the collision, over which a falling body keeps its height.
+which undo the way there, while a body in the air still rises or falls; and a hole in the collision, over which a falling body keeps its height.
 
 A rooted, stunned or dead character is **held**. Both sides then take its commands without the movement keys and the
 jump. The client still sends them as pressed, so a key held through a root runs on when it ends, on both sides at the
@@ -81,10 +82,14 @@ command before it has applied that state.
 Every command costs its 31.25 ms of real time. Time that passes is credited, so commands held up by the network are made
 up the moment they arrive, without a correction.
 
-- The credit is at most **2 seconds**, and **half a second** while the player fights another player.
+- The credit is at most **2 seconds**, and **half a second** while the player fights another player or is held in place.
+  A fight begins with a hostile action or damage, either way round, a pet's included, and counts for ten seconds.
+- No credit is earned while the client loads or while the server moves the character.
 - Up to 8 commands ahead of time wait. The snapshots say how many do, and the client's `CommandPacer` makes its ticks
-  1% longer until none are left. Beyond 8 the oldest get no step and the client is corrected.
-- A character left in the air by a silent client falls on after half a second.
+  1% longer until none are left. Beyond 8 the oldest are left out whole. The keys come with every later command; if a jump
+  or a change of posture was among them, the client gets a state.
+- A falling character falls in real time. When its client's commands are half a second behind, the server steps it without
+  them, whatever else the client sends, and tells the client with a state when it has landed or its commands go on.
 
 ## Other characters
 
@@ -100,7 +105,8 @@ NPCs are sent as paths. The client walks its own body along the path from the ti
 server has it even when the message came late. One entry a second checks it. A change of speed on the way sends the path
 again.
 
-Viewers without snapshots see players that send commands by the stock moves the server makes for them.
+Viewers without snapshots see players that send commands by the stock moves the server makes for them: of every key only
+the last word in a tick.
 
 ## Attacks
 
@@ -114,6 +120,10 @@ for players whose client draws snapshots. NPCs get none.
 sealed with it (ChaCha20-Poly1305) and counted. A datagram with a wrong seal or an old count gets no answer. UDP is used
 for a client only while it is heard from there; when it falls silent for three seconds everything goes by TCP again.
 
+An address is sent nothing but small pongs, four a second at most, until a ping from there names the token of the pong
+that went to it. That is how a client begins, and how it moves over when its router gives it another address
+(`MovementDatagramPings` does the client's half). Nobody can have the server send snapshots to somebody else.
+
 The key travels over the zone's TCP connection. On a server without connection encryption, whoever can read that
 connection can read the key as well. That gives no more than reading and changing the TCP connection already does.
 
@@ -126,6 +136,10 @@ One process can use a port. Zones run in several processes on one machine need a
 | `Legacy` | the client, as before |
 | `Shadow` | the client, as before. The server steps the client's commands on a second body and only measures how far the two are apart |
 | `Authoritative` | the server, from the commands |
+
+In `Shadow` the client runs its fixed ticks and its predictor as in `Authoritative` and still sends `CharDCMove`. Its body
+goes its own way: a state brings it new movement values only, unless it was placed. The two are not compared for two
+seconds after the server did something to the character, because the client hears of that later than the shadow.
 
 The mode is set in `Gameplay.json` for the server and for single playfields. A developer changes it while people play:
 
@@ -154,17 +168,21 @@ stays in `Legacy`, because there the server's body could not stand on anything.
 | Attempt | Why it gains nothing |
 |---|---|
 | Name a position | Positions are only compared, never taken |
-| Send commands faster | Each costs real time; the rest get no step |
+| Send commands faster | Each costs real time; the rest are left out, in `Shadow` too, and tell others nothing |
 | Hold commands back, then send them at once | At most 2 s of its own running, half a second in a fight between players |
 | Run between two ticks and shoot | Time run in one go keeps weapons and casts back for as long |
-| Hang in the air | It falls on by itself, and that time is spent |
-| Repeat, skip or replay numbers | A number counts once, and a skipped one is no step |
+| Hang in the air by sending little or nothing, or by a /follow begun and ended | It falls in real time, and that time is spent |
+| Hang on a locked door or the playfield's edge | They stop the way there, not the fall |
+| Climb by landing or taking off again and again | A mode is left only by a body that is in it; only one not in flight takes off |
+| Save up time while rooted, loading or following | Half a second, none and none |
+| Repeat, skip or replay numbers | A number counts once, and a skipped one is no step. A body is never taken to be more than 250 ms old |
 | Send commands from before a teleport | They name an older placement and are dropped |
 | Hide a movement in the action | Only changes of posture are taken; sneak only by its own request |
 | Move while rooted | Held commands have no movement keys |
 | Say it sees an old world | The look back is at most 300 ms and 3 m |
-| Switch between the ways to move | A switch leaves no travel allowance, and hellos are limited |
+| Switch between the ways to move, or reconnect without a hello | Neither leaves a travel allowance or a height, and hellos are limited |
 | Send datagrams for someone else | They need that player's key and a fresh count |
+| Name somebody else's address as its own | It gets pongs until it answers with their token |
 
 `MovementNetcodeExploitTests` tries each of these.
 

@@ -209,6 +209,33 @@ namespace ZoneEngine_New.Core.Movement.Net
                 or >= MovementAction.SwitchToSleep and <= MovementAction.LeaveLounge and not MovementAction.LeaveFrozen;
 
         /// <summary>
+        /// Whether the body takes a command's change of mode. Not to sneak: that has its own request to the server. A mode is
+        /// left only by a body that is in it, and flight begun only by one that is not: the rules lift the body at each
+        /// take-off and landing, so repeated they would be a climb.
+        /// </summary>
+        public static bool TakesAction(CharMovement move, MovementAction action) => IsModeAction(action) && action switch
+        {
+            MovementAction.SwitchToSneak => false,
+            MovementAction.SwitchToFly => move.State != RulesStatus.ModeFly,
+            MovementAction.LeaveFly => move.State == RulesStatus.ModeFly,
+            MovementAction.LeaveSwim => move.State == RulesStatus.ModeSwim && !move.Core.Vehicle.InLiquid,
+            MovementAction.LeaveSneak => move.State == RulesStatus.ModeSneak,
+            MovementAction.LeaveSit => move.State == RulesStatus.ModeSit,
+            MovementAction.LeaveCrawl => move.State == RulesStatus.ModeCrawl,
+            MovementAction.LeaveSleep => move.State == RulesStatus.ModeSleep,
+            MovementAction.LeaveLounge => move.State == RulesStatus.ModeLounge,
+            _ => true
+        };
+
+        /// <summary>
+        /// Whether the change of mode that comes with going into deep water or out of it is made. A take-off from the water
+        /// leaves it too, and stays a flight.
+        /// </summary>
+        public static bool TakesLiquidChange(CharMovement move, bool entered)
+            => (entered || move.State == RulesStatus.ModeSwim)
+                && move.Status.Accepts((int)(entered ? MovementAction.SwitchToSwim : MovementAction.LeaveSwim));
+
+        /// <summary>
         /// Nothing about the body moves, so its step is left out: no key it moves or turns by, on the ground, at rest. A
         /// flyer always steps.
         /// </summary>
@@ -246,8 +273,7 @@ namespace ZoneEngine_New.Core.Movement.Net
         {
             bool wet = move.Core.Vehicle.InLiquid;
             Face(move, command);
-            var action = (MovementAction)command.Action;
-            if (command.Action != 0 && IsModeAction(action) && action != MovementAction.SwitchToSneak)
+            if (command.Action != 0 && TakesAction(move, (MovementAction)command.Action))
                 move.Act(command.Action);
             ApplyAxes(applied, command.Axes, key => move.Act((int)key));
             applied = command.Axes;
@@ -261,9 +287,8 @@ namespace ZoneEngine_New.Core.Movement.Net
             for (int i = 0; i < 4 && sim.InLiquid != wet; i++)
             {
                 wet = sim.InLiquid;
-                var change = (int)(wet ? MovementAction.SwitchToSwim : MovementAction.LeaveSwim);
-                if (move.Status.Accepts(change))
-                    move.Apply(change);
+                if (TakesLiquidChange(move, wet))
+                    move.Apply((int)(wet ? MovementAction.SwitchToSwim : MovementAction.LeaveSwim));
             }
         }
 
@@ -278,7 +303,8 @@ namespace ZoneEngine_New.Core.Movement.Net
                 return false;
             CharVehicleSim sim = move.Core.Vehicle;
             Vec3 from = sim.Position;
-            bool falls = overVoid || (sim.Airborne && sim.FallingEnabled);
+            bool airborne = sim.Airborne && sim.FallingEnabled;
+            bool falls = overVoid || airborne;
             overVoid = falls && !world.HasGroundBelow(from);
             move.Tick(MovementNetcode.TickSeconds);
             if (overVoid)
@@ -291,8 +317,24 @@ namespace ZoneEngine_New.Core.Movement.Net
 
             Vec3 to = sim.Position;
             if ((to.X != from.X || to.Z != from.Z) && world.StopsStep(from, to))
-                sim.Position = to = from;
+            {
+                // A body in the air goes on rising or falling: a key held against a door is nothing to hang on.
+                to = new Vec3(from.X, airborne ? to.Y : from.Y, from.Z);
+                sim.Position = to;
+                // It may have landed on what is beyond.
+                if (airborne && !sim.Airborne && !HasFloor(sim))
+                    sim.BeginFalling();
+            }
+
             return to.X != from.X || to.Y != from.Y || to.Z != from.Z;
+        }
+
+        /// <summary>Ground right under the feet, as little off as a body that stands on it can be.</summary>
+        static bool HasFloor(CharVehicleSim sim)
+        {
+            Vec3 at = sim.Position;
+            return sim.Surface != null && sim.Surface.GetLineIntersection(new Vec3(at.X, at.Y + 0.5f, at.Z), new Vec3(at.X, at.Y - 0.1f, at.Z),
+                out _, out _, false, null);
         }
 
         public static MovementStats ToStats(in MovementValues v) => new()

@@ -255,6 +255,63 @@ public sealed class MovementSnapshotTests
     }
 
     [TestMethod]
+    public void AClientWithoutSnapshotsIsStillToldWhereTheServerTakesItsCharacter()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), features: MovementFeatures.None);
+        Player leader = net.AddPlayer(200, 50, 60);
+        net.Run(1);
+        client.Of.Motor.BeginFollow(leader);
+        net.Run(3);
+        Assert.IsTrue(client.Predictor!.ServerMoves);
+        Assert.AreEqual(1, client.Others.Count, "its own character and nobody else");
+        SnapshotEntry own = client.Others[100].Newest;
+        Assert.IsTrue(own.Own);
+        Assert.AreEqual(client.Of.Position.z, MovementPositions.ToMeters(own.Z), 1.0);
+        Assert.IsTrue(client.Of.Position.z > 35);
+    }
+
+    /// <summary>
+    /// Shadow counts what the server's authority would have corrected. What the server itself does to a character (a run
+    /// buff, a root, a teleport) reaches a client that keeps its own way later than the shadow: that is no difference
+    /// between the two bodies, and counted as one it would hide the real ones.
+    /// </summary>
+    [TestMethod]
+    [DataRow(30.0, 0.0)]
+    [DataRow(120.0, 50.0)]
+    public void InShadowWhatTheServerDoesToACharacterIsNotCountedAsADifference(double delay, double jitter)
+    {
+        using var net = new MovementNetWorld(GameplayMovementMode.Shadow);
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 90, 90), new MovementNetWorld.Network { DelayMs = delay, JitterMs = jitter });
+        net.Run(1);
+        var random = new Random(21);
+        client.BeforeStep = () =>
+        {
+            if (random.Next(20) != 0)
+                return;
+            client.Keys = new MoveAxes(random.Next(3) - 1, random.Next(3) - 1);
+            client.Yaw = (float)(random.NextDouble() * 6.28);
+            client.Jump = random.Next(3) == 0;
+        };
+        for (int i = 0; i < 24; i++)
+        {
+            net.Run(2.6);
+            switch (i % 4)
+            {
+                case 0: net.SetRunSpeed(client.Of, random.Next(100, 1500)); break;
+                case 1: net.Root(client.Of); break;
+                case 2: net.Unroot(client.Of); break;
+                default: client.Of.TeleportWithinPlayfield(new Vector3(random.Next(40, 160), 0, 100)); break;
+            }
+        }
+
+        net.Run(3);
+        MovementMetricsReport metrics = net.Service.Metrics.Read();
+        Assert.IsTrue(metrics.Compared > 100, "compared " + metrics.Compared);
+        Assert.AreEqual(0, metrics.Missed, string.Join(", ", metrics.MissesByMode.Select(miss => miss.Key + " " + miss.Value.Count + "x " + miss.Value.WorstMeters.ToString("F2"))));
+    }
+
+    [TestMethod]
     public void AnAttackReachesATargetWhereItsAttackerSawIt()
     {
         using var net = new MovementNetWorld();
