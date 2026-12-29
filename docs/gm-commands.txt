@@ -111,6 +111,12 @@ The target is an account or character name; use `account:NAME` or `char:NAME` wh
 - `.diag proc` — Show process information.
 - `.diag threshold <ms|auto>` — Set the slow-tick threshold or use automatic selection.
 
+## Movement netcode
+
+- `.movement [here|all]` — Show how often and how far clients and server differ, and every player with a new client.
+- `.movement mode <legacy|shadow|authoritative|default> [here|all|pfId]` — Choose who decides player positions until the zone restarts. Default: here.
+- `.movement reset` — Set the counters back to zero.
+
 ## Debug messages
 
 - `.debug` — Show debug controls.
