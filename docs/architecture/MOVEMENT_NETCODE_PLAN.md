@@ -1,7 +1,9 @@
 # Movement netcode plan
 
 Status: server and protocol built 2026-12-28 for phases 0 to 6, described in [MOVEMENT_NETCODE.md](MOVEMENT_NETCODE.md).
-Open: the client's half, shadow measurements with real players, and phase 7 (removing the old path).
+Open: the client's half, and phase 7 (removing the old path).
+Changed 2026-12-29 (Delmus): no shadow period. `Authoritative` is the default from the first client on, `Shadow` stays as a
+measuring tool, and GMs are checked like players. This replaces the shadow phases planned below.
 Scope: how movement is simulated, sent, checked and shown. That covers ZoneEngine_New, LostEden.Protocol, N3Lite and the
 Lost Eden client. Out of scope: gameplay balance, seamless zones, chat, persistence, and every non-movement message.
 

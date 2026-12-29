@@ -897,8 +897,7 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         void HoldIdlePosition(CharDCMoveMessage message)
         {
-            if (_character is not Player player || IsMoving || _followTarget != null
-                || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0)
+            if (_character is not Player player || IsMoving || _followTarget != null)
                 return;
 
             double x = _hasMoveBase ? _moveBaseX : _character.Position.x;
@@ -1045,7 +1044,23 @@ namespace ZoneEngine_New.Core.Movement
         static bool ChangesHeight(Vector3 from, Vector3 to) => Math.Abs(from.y - to.y) > PlacementHeightMeters;
 
         bool IsFromBeforePlacement(Vector3 reported)
-            => IsNearerTo(_placedFrom, reported) || IsNearerTo(_placedFromLast, reported);
+            => IsNearerTo(_placedFrom, reported) || IsNearerTo(_placedFromLast, reported)
+               || (IsBeyondReachOfLanding(reported)
+                   && Math.Min(DistanceSquared(reported, _placedFrom), DistanceSquared(reported, _placedFromLast))
+                       < DistanceSquared(reported, _placedAt));
+
+        /// <summary>
+        /// Further from the landing than the body can have run since: where the landing is no higher or lower, that tells a
+        /// message from before the placement from one of a player who ran back.
+        /// </summary>
+        bool IsBeyondReachOfLanding(Vector3 reported)
+        {
+            double dx = reported.x - _placedAt.x;
+            double dz = reported.z - _placedAt.z;
+            double reach = (Math.Max(MoveCheckTopSpeed(), _moveBudgetSpeed) * MovementConfig.ClientMoveSpeedTolerance
+                * Math.Max(0.0, (DateTime.UtcNow - _placedUtc).TotalSeconds)) + MovementConfig.ClientMoveJitterMeters;
+            return (dx * dx) + (dz * dz) > reach * reach;
+        }
 
         /// <summary>Nearer to where a placement took the body from than to where it put it, in height as well.</summary>
         bool IsNearerTo(Vector3 from, Vector3 reported)
@@ -1248,7 +1263,7 @@ namespace ZoneEngine_New.Core.Movement
         /// distance from the last accepted client position. A move the budget cannot pay for is refused and the client
         /// pulled back (<see cref="JumpCorrectionDue"/>). Packet rate earns nothing, so a client with a sped-up clock
         /// cannot outrun its top speed for more than one banked stretch. A server placement (<see cref="Warp"/>) restarts
-        /// the measure. A GM is not judged.
+        /// the measure. A GM is judged like anyone.
         /// </summary>
         bool IsPlausibleClientMove(Player player, float x, float z, DateTime now)
         {
@@ -1267,7 +1282,7 @@ namespace ZoneEngine_New.Core.Movement
             double sinceAccepted = _lastAcceptedMoveUtc == default ? 0.0 : Math.Max(0.0, (now - _lastAcceptedMoveUtc).TotalSeconds);
             LastMoveCheck = new ClientMoveCheck((float)distance, (float)allowed, MoveCheckTopSpeed(), (float)sinceAccepted);
 
-            if (distance <= allowed || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0)
+            if (distance <= allowed)
             {
                 SpendMoveBudget(distance);
                 return true;
@@ -1342,7 +1357,7 @@ namespace ZoneEngine_New.Core.Movement
         /// floor snap) is always fine and is where the next airtime starts. Off the floor it may be no higher than the jump
         /// height plus <see cref="MovementConfig.ClientHeightBufferMeters"/> above the floor under it, or above where the
         /// character last stood; after <see cref="MovementConfig.ClientAirborneGraceSeconds"/> of airtime that second
-        /// allowance shrinks at <see cref="MovementConfig.ClientAirborneCeilingDecay"/>. Not judged: a GM, a flyer or a
+        /// allowance shrinks at <see cref="MovementConfig.ClientAirborneCeilingDecay"/>. Not judged: a flyer or a
         /// character that may fly (flight authority), a swimmer (the server's body enters Swim from the playfield's water
         /// as the client's does, <see cref="ApplyLiquidChanges"/>), and a position with no collision under it at all (missing geometry, as
         /// <see cref="HoldOverVoid"/>). A refused move is pulled back like a speed refusal.
@@ -1361,7 +1376,6 @@ namespace ZoneEngine_New.Core.Movement
 
             if (_move.State == (int)MovementState.Fly
                 || _move.State == (int)MovementState.Swim
-                || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0
                 || HasFlightAuthority())
             {
                 NoteSupport(y);
@@ -1438,12 +1452,11 @@ namespace ZoneEngine_New.Core.Movement
 
         /// <summary>
         /// The floor a reported height <paramref name="y"/> would put this character on is the one the server has it on,
-        /// or nothing is known to say otherwise (no stacked floors, no floor known yet, a GM).
+        /// or nothing is known to say otherwise (no stacked floors, no floor known yet).
         /// </summary>
         bool StaysOnServerFloor(Playfield? playfield, float y)
         {
-            if (playfield is not AcgDungeonPlayfield { FloorBands: { } bands }
-                || (_character is Player gm && gm.Stats.GetOrZero(CharacterStat.GmLevel) > 0))
+            if (playfield is not AcgDungeonPlayfield { FloorBands: { } bands })
                 return true;
 
             return !TryGetServerFloor(playfield, bands, out int floor) || bands.Holds(floor, y);
@@ -1490,17 +1503,17 @@ namespace ZoneEngine_New.Core.Movement
         /// <summary>
         /// How <paramref name="position"/> is joined to the room the server last had this character in. Where two rooms' boxes
         /// overlap (a doorway, a shared wall) either one will do. <paramref name="note"/>: the character stands there, so the
-        /// room it could have walked to becomes the known one. Open outside generated dungeons and for a GM.
+        /// room it could have walked to becomes the known one. Open outside generated dungeons.
         /// </summary>
         DoorOcclusion.RoomPassage JudgeRoom(Playfield? playfield, Vector3 position, bool note)
         {
-            if (playfield == null || _character is not Player player
+            if (playfield == null || !IsPlayer
                 || playfield.WorldAccess.Instance?.Doors is not { HasRoomDoors: true } doors
                 || playfield.GetService<PlayfieldLocality>() is not { } locality)
                 return DoorOcclusion.RoomPassage.Open;
 
             locality.CollectRoomsAt(position, _roomsAt);
-            if (_roomsAt.Count == 0 || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0)
+            if (_roomsAt.Count == 0)
                 return DoorOcclusion.RoomPassage.Open;
 
             if (!ReferenceEquals(_roomPlayfield, playfield))
@@ -1561,7 +1574,7 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         bool IsInOpenRoom(Player player, Playfield? playfield, float x, float y, float z, DateTime now)
         {
-            if (playfield == null || player.Stats.GetOrZero(CharacterStat.GmLevel) > 0
+            if (playfield == null
                 || playfield.WorldAccess.Instance?.Doors is not { Count: > 0 } doors)
                 return true;
 
@@ -1798,7 +1811,7 @@ namespace ZoneEngine_New.Core.Movement
                 message.Position = corrected;
             }
 
-            if (_character is Player walker && walker.Stats.GetOrZero(CharacterStat.GmLevel) <= 0)
+            if (IsPlayer)
             {
                 double mx = x - (_hasMoveBase ? _moveBaseX : _character.Position.x);
                 double mz = z - (_hasMoveBase ? _moveBaseZ : _character.Position.z);

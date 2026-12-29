@@ -145,14 +145,18 @@ public sealed class DungeonFloorCrossingTests
     }
 
     [TestMethod]
-    public void AGameMasterIsNotJudged()
+    public void AGameMasterIsJudgedToo()
     {
         var rig = new Rig(Stacked(), LowerLanding);
         rig.Player.Stats.Set(CharacterStat.GmLevel, 1);
 
         rig.Move(UpperLanding);
 
-        AssertAt(UpperLanding, rig.Player.Position, "a GM is not judged, as by the other move checks");
+        AssertAt(LowerLanding, rig.Player.Position, "a GM is held to its floor like any player");
+
+        rig.Player.TeleportWithinPlayfield(UpperLanding);
+        rig.Move(UpperLanding);
+        AssertAt(UpperLanding, rig.Player.Position, "a teleport (.tp) takes it there");
     }
 
     [TestMethod]

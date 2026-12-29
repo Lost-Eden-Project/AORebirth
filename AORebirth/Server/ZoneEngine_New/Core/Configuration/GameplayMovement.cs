@@ -31,7 +31,7 @@ namespace ZoneEngine_New.Core.Configuration
         public const int MaxSnapshotKbitPerSecond = 2048;
 
         /// <summary>The mode on every playfield that <see cref="Playfields"/> does not name.</summary>
-        public GameplayMovementMode Mode { get; init; } = GameplayMovementMode.Shadow;
+        public GameplayMovementMode Mode { get; init; } = GameplayMovementMode.Authoritative;
 
         /// <summary>Playfield id (or the resource an instance copies) to its own mode.</summary>
         public Dictionary<int, GameplayMovementMode> Playfields { get; init; } = new();

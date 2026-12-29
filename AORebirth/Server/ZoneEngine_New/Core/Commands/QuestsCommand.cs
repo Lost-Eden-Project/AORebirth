@@ -6,7 +6,6 @@ namespace ZoneEngine_New.Core.Commands
 
     using LostEden.Protocol.GameData;
     using QuestReward = ZoneEngine_New.Core.Quests.QuestReward;
-    using MovementAction = ZoneEngine_New.Core.Movement.MovementAction;
     using LostEden.Protocol.Messages.N3Messages;
 
     using Utility.GameData.Missions;
@@ -18,8 +17,6 @@ namespace ZoneEngine_New.Core.Commands
     using ZoneEngine_New.Core.Quests;
     using ZoneEngine_New.Core.Quests.Dungeons;
 
-    using MsgQuaternion = LostEden.Protocol.GameData.Quaternion;
-    using MsgVector3 = LostEden.Protocol.GameData.Vector3;
     using Vector3 = AORebirth.Core.Vector.Vector3;
 
     /// <summary>
@@ -679,18 +676,7 @@ namespace ZoneEngine_New.Core.Commands
                 return;
             }
 
-            self.Position = landing;
-            playfield.GetRequiredService<PlayfieldLocality>().Announce(self, new CharDCMoveMessage
-            {
-                Identity = self.Identity,
-                Unknown = 0x00,
-                MoveType = (LostEden.Protocol.GameData.MovementAction)(byte)MovementAction.FullStop,
-                Heading = new MsgQuaternion { X = self.Rotation.xf, Y = self.Rotation.yf, Z = self.Rotation.zf, W = self.Rotation.wf },
-                Position = new MsgVector3 { X = self.Position.xf, Y = self.Position.yf, Z = self.Position.zf },
-                DeltaTime = 0,
-                Unknown2 = 0,
-                Unknown3 = 0
-            }, includeSelf: true);
+            self.TeleportWithinPlayfield(landing);
         }
 
         static string Remaining(PlayerQuest quest, DateTime now)

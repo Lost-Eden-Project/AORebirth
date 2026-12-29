@@ -141,6 +141,12 @@ In `Shadow` the client runs its fixed ticks and its predictor as in `Authoritati
 goes its own way: a state brings it new movement values only, unless it was placed. The two are not compared for two
 seconds after the server did something to the character, because the client hears of that later than the shadow.
 
+`Authoritative` is the default. A client that does not say it speaks the movement messages still moves as in `Legacy`,
+whatever the mode, until such clients are no longer let in.
+
+GMs get no exception in any mode: a GM's moves are checked and corrected like a player's, so what a GM feels while testing is
+what players feel. Teleports by command (`.tp`, `.quests tp`) are placements by the server and work as ever.
+
 The mode is set in `Gameplay.json` for the server and for single playfields. A developer changes it while people play:
 
 - `.movement` shows a playfield's connections, corrections and round trips.
@@ -152,8 +158,8 @@ stays in `Legacy`, because there the server's body could not stand on anything.
 
 ```json
 "movement": {
-  "mode": "Shadow",
-  "playfields": { "4582": "Authoritative" },
+  "mode": "Authoritative",
+  "playfields": { "4582": "Shadow" },
   "snapshots": true,
   "timedNpcPaths": true,
   "udpPort": 0,

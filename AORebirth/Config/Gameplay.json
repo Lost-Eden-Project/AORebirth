@@ -140,7 +140,7 @@
     "topTargetSettleSeconds": 2
   },
   "movement": {
-    "mode": "Shadow",
+    "mode": "Authoritative",
     "playfields": {},
     "snapshots": true,
     "timedNpcPaths": true,

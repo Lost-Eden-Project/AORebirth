@@ -1,0 +1,1 @@
+- Fixed: Being teleported to a spot at your own height while you move no longer snaps you back there a second time, and a key you let go of at that moment no longer stays down.

@@ -3,15 +3,20 @@ namespace ZoneEngine_New.Tests;
 using System;
 using System.Linq;
 
+using AORebirth.Enums;
+
 using LostEden.Protocol.Messages.N3Messages;
 using LostEden.Protocol.Netcode;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Commands;
 using ZoneEngine_New.Core.Entities;
+using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Movement;
 using ZoneEngine_New.Core.Movement.Net;
+using ZoneEngine_New.Core.Playfield;
 
 using MovementAction = ZoneEngine_New.Core.Movement.MovementAction;
 using Vector3 = AORebirth.Core.Vector.Vector3;
@@ -214,6 +219,37 @@ public sealed class MovementNetcodeTests
         net.Run(1.5);
         Assert.IsTrue(client.Of.Position.z > 153, "and it plays on from there");
         AssertTogether(net, client, "after the teleport");
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+    }
+
+    /// <summary>A GM moves by the server's rules like anyone, and its .tp, here into the air, puts it where it asked.</summary>
+    [TestMethod]
+    public void AGmsTeleportCommandMovesItWithoutACorrection()
+    {
+        using var net = new MovementNetWorld();
+        Player gm = net.AddPlayer(100, 50, 20);
+        gm.Stats.Set(CharacterStat.GmLevel, 1, StatDetail.Base);
+        MovementNetWorld.Client client = net.Connect(gm, new MovementNetWorld.Network { DelayMs = 200 });
+        net.Run(1.5);
+        client.Keys = new MoveAxes(1);
+        net.Run(2);
+        new TeleportCommand(
+                new Lazy<PlayfieldManager>(() => throw new InvalidOperationException("the playfield is this one")),
+                new GameDataStore(new StubLogger()))
+            .Execute(new GmCommandContext(gm.Session!, gm,
+                ["20", "15", "150", MovementNetWorld.PlayfieldId.ToString(System.Globalization.CultureInfo.InvariantCulture)]));
+        client.Keys = default;
+        net.Run(0.3);
+        Assert.AreEqual(20.0, gm.Position.x, 1e-3);
+        Assert.AreEqual(150.0, gm.Position.z, 1e-3);
+        Assert.IsTrue(gm.Position.y > 5, "in the air");
+        net.Run(4);
+        Assert.AreEqual(0.0, gm.Position.y, 0.05, "it came down");
+        client.Keys = new MoveAxes(1);
+        net.Run(1.5);
+        Assert.IsTrue(gm.Position.z > 153, "and it plays on from there");
+        AssertTogether(net, client, "after the teleport");
+        Assert.AreEqual(2, client.States.Count(state => state.Reason == MovementStateReason.Placed), "the beginning and the teleport");
         Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
     }
 

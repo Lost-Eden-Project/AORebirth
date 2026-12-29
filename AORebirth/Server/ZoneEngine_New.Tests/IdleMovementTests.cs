@@ -399,6 +399,65 @@ public sealed class IdleMovementTests
         AssertAt(Upstairs, rig.Session.Teleports[0]);
     }
 
+    static readonly Vector3 Across = new(140, 10, 100);
+
+    /// <summary>The same height at the landing (/stuck, a summon, .tp): what was on its way is as late, and no pull-back.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AMessageFromBeforeALevelTeleportIsJustLate(bool running)
+    {
+        var rig = new Rig();
+        rig.Send(running ? MovementAction.ForwardStart : MovementAction.TurnRightStart, 0);
+        rig.Player.TeleportWithinPlayfield(Across);
+        rig.Session.Teleports.Clear();
+
+        rig.Send(running ? MovementAction.Update : MovementAction.TurnRightStop, running ? 1 : 0);
+        rig.Send(MovementAction.FullStop, running ? 2 : 0);
+
+        AssertAt(Across, rig.Player.Position);
+        Assert.IsFalse(rig.Player.Motor.IsMoving, "its keys count");
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
+    }
+
+    /// <summary>EXPLOIT: ignoring a level teleport wins nothing either.</summary>
+    [TestMethod]
+    public void AClientThatIgnoresALevelTeleportIsPutBack()
+    {
+        var rig = new Rig();
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Player.TeleportWithinPlayfield(Across);
+        rig.Session.Teleports.Clear();
+        rig.ElapsePlacement(1.5);
+
+        rig.Send(MovementAction.Update, 2);
+
+        AssertAt(Across, rig.Player.Position);
+        Assert.AreEqual(1, rig.Session.Teleports.Count);
+        AssertAt(Across, rig.Session.Teleports[0]);
+    }
+
+    /// <summary>An honest player may run straight back where it came from: a way it had the time for is no late message.</summary>
+    [TestMethod]
+    public void RunningBackAfterAShortLevelTeleportIsTaken()
+    {
+        var rig = new Rig();
+        rig.Send(MovementAction.ForwardStart, 0);
+        double speed = rig.Player.Motor.Vehicle.MaxVel;
+        double away = speed * 2;
+        rig.Player.TeleportWithinPlayfield(new Vector3(Start.x + away, Start.y, Start.z));
+        rig.Session.Teleports.Clear();
+        rig.Run(1.8);
+        rig.ElapsePlacement(1.8);
+        rig.Elapse(1.8);
+
+        double back = away - (speed * 1.75);
+        rig.Send(MovementAction.Update, back);
+
+        Assert.AreEqual(Start.x + back, rig.Player.Position.x, 0.01);
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
+    }
+
     /// <summary>Two lifts before the client reports again: a message from between them undoes neither.</summary>
     [TestMethod]
     [DataRow(10.0, 0.0)]

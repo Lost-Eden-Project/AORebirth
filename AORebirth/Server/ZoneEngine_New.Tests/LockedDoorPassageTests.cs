@@ -384,6 +384,8 @@ public sealed class LockedDoorPassageTests
             foreach ((NVector3 from, NVector3 to) in new[] { (a, b), (b, a) })
             {
                 Player player = Rig.Fighter(services, playfield, 0x7000 + proven, from);
+                // Every other one is a GM: no exception for it.
+                player.Stats.Set(CharacterStat.GmLevel, proven % 2);
                 player.Motor.Warp(new AORebirth.Core.Vector.Vector3(from.X, from.Y, from.Z));
                 pair.Lock();
                 bool wayAround = rig.Route(from, to, out _);
