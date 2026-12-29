@@ -31,14 +31,24 @@ namespace ZoneEngine_New.Core.Trade
         }
 
         /// <summary>
-        /// The NoDrop flag, or a temporary item (<see cref="Item.ExpiresAtUtc"/>): neither is traded, sold to a vendor or
+        /// The NoDrop flag, or a temporary item (<see cref="Item.ExpiresAtUtc"/>): neither is sold to a vendor, mailed or
         /// put in a player shop, so a summoned item cannot be turned into credits or outlive its clock somewhere its
-        /// expiry is not watched.
+        /// expiry is not watched. A trade between players goes by <see cref="HasNoDropFlag"/>.
         /// </summary>
         public static bool IsNoDrop(Item item)
         {
             ArgumentNullException.ThrowIfNull(item);
             return (item.Flags & (int)ItemFlags.NoDrop) != 0 || item.ExpiresAtUtc != null;
+        }
+
+        /// <summary>
+        /// The item's own NoDrop flag: what a trade between players refuses. A temporary item without it (Security Pass -
+        /// Research Dome 1, 251978) changes hands with its clock, which goes on running with its new owner.
+        /// </summary>
+        public static bool HasNoDropFlag(Item item)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            return (item.Flags & (int)ItemFlags.NoDrop) != 0;
         }
 
         public static bool IsUnique(Item item)

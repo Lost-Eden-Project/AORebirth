@@ -14,8 +14,9 @@ namespace ZoneEngine_New.Core.Inventory
     /// up (bug #1036: grid armor, summoned weapons, the Inner Sanctum Pass and F-Grid's Data Receptacle never went away).
     /// The playfield tick checks each player at most once a second, over the pages a temporary item can be in: the
     /// inventory, overflow, the wear pages and a loaded bank. A temporary item cannot be put in a bag
-    /// (InventoryMoveService), traded, sold, put in a player shop or dropped (TradeRules.IsNoDrop, WorldItemTransfers), so
-    /// it cannot leave those pages; one found in a loaded bag from before swaps were refused expires there. The clock runs only while its owner is online: the row holds the deadline while the
+    /// (InventoryMoveService), sold, mailed, put in a player shop or dropped (TradeRules.IsNoDrop, WorldItemTransfers); a
+    /// trade hands it, clock and all, to another player's inventory or overflow. So it cannot leave those pages; one found
+    /// in a loaded bag from before swaps were refused expires there. The clock runs only while its owner is online: the row holds the deadline while the
     /// owner plays (a crash never gives time back), and a logout stores the time left instead
     /// (<see cref="PauseForLogout"/>), which the next login counts from then (<see cref="ResolveStored"/>), as buffs do.
     /// </summary>

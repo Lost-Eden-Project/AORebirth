@@ -483,6 +483,119 @@ public sealed class TradeQueuedInsertOrderTests
         rig.AssertStorageMatchesMemory();
     }
 
+    /// <summary>
+    /// Security Pass - Research Dome 1 (251978) is temporary but not NoDrop, and was refused as a NoDrop item. It trades
+    /// with its clock: stored with the receiver's row whichever lane runs first (the giver's own pending write of the
+    /// deadline is dropped with the item), and it still runs out there.
+    /// </summary>
+    [TestMethod]
+    [DataRow(true, true, DisplayName = "stored, giver's lane first")]
+    [DataRow(true, false, DisplayName = "stored, receiver's lane first")]
+    [DataRow(false, true, DisplayName = "never stored, giver's lane first")]
+    [DataRow(false, false, DisplayName = "never stored, receiver's lane first")]
+    public void ATemporaryItemTradesWithItsClockAndRunsOutAtTheReceiver(bool persisted, bool giverFirst)
+    {
+        using var rig = new Rig();
+        Item pass = rig.Carried(rig.Player, 51222040, persisted);
+        DateTime expires = DateTime.UtcNow.AddMinutes(10);
+        pass.ExpiresAtUtc = expires;
+        // This login's deadline still waits to be stored, as right after a login.
+        rig.Player.Inventory.MarkDirty(pass, rig.Player.Inventory.Inventory,
+            rig.Player.Inventory.Inventory.Content.Single(entry => ReferenceEquals(entry.Value, pass)).Key);
+        TradeSession trade = rig.OpenPlayerTrade();
+
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, pass), "a temporary item without the NoDrop flag is offered");
+        rig.CommitPlayerTrade(trade);
+        Assert.AreSame(rig.Partner, rig.Holder(pass));
+        rig.Flush.HardFlush(giverFirst ? rig.Player : rig.Partner);
+        rig.Flush.HardFlush(giverFirst ? rig.Partner : rig.Player);
+
+        rig.AssertHealthy();
+        rig.AssertStoredWhereHeld(rig.Partner, pass);
+        rig.AssertStorageMatchesMemory();
+        Assert.AreEqual(expires, pass.ExpiresAtUtc, "the trade gives no time back");
+        Assert.AreEqual(expires.Ticks, rig.Store.Expiry(pass.InstanceId), "the receiver's row holds the deadline");
+
+        Assert.AreEqual(1, TemporaryItems.ExpireDue(rig.Partner, rig.Actions, expires));
+        rig.Flush.HardFlush(rig.Partner);
+        rig.AssertHealthy();
+        rig.Store.AssertRetired(pass);
+    }
+
+    /// <summary>A temporary item that is NoDrop stays, a shop takes none at all, and one that ran out on the table is not handed over.</summary>
+    [TestMethod]
+    public void ATemporaryItemIsRefusedWhenNoDropOrSoldOrOutOfTime()
+    {
+        using var rig = new Rig();
+        Container carried = rig.Player.Inventory.Inventory;
+        int boundSlot = carried.FindFreeSlot();
+        Item bound = TestWorld.CreateItem(lowId: 3001, highId: 3001, flags: ItemFlags.NoDrop, instanceId: 51222041, name: "Bound");
+        Assert.IsTrue(carried.Add(boundSlot, bound));
+        rig.Store.Seed(bound, (int)carried.Identity.Type, rig.Player.Identity.Instance, boundSlot);
+        bound.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(10);
+        Item pass = rig.Carried(rig.Player, 51222042, persisted: true);
+        pass.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(10);
+        Item sold = rig.Carried(rig.Partner, 51222043, persisted: true);
+        sold.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(10);
+        Assert.IsTrue(TradeRules.HasNoDropFlag(bound), "fixture: NoDrop");
+        Assert.IsFalse(TradeRules.HasNoDropFlag(pass), "fixture: not NoDrop");
+        Assert.IsTrue(TradeRules.IsNoDrop(sold), "vendors, mail and player shops still refuse it");
+
+        TradeSession trade = rig.OpenPlayerTrade();
+        Assert.IsFalse(rig.TryOffer(rig.Player, trade, bound), "NoDrop stays with its owner");
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, pass));
+        pass.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(-1);
+        rig.CommitPlayerTrade(trade);
+        Assert.IsFalse(rig.Partner.Inventory.Inventory.Content.ContainsValue(pass), "its time ran out on the table");
+        rig.TakeBack(trade, pass);
+        Assert.AreSame(rig.Player, rig.Holder(pass));
+        rig.Flush.HardFlush(rig.Player);
+        rig.Flush.HardFlush(rig.Partner);
+        rig.AssertNoFailure();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>The trade window shows no time left, so the partner is told it before paying for an item about to vanish.</summary>
+    [TestMethod]
+    public void ThePartnerIsToldHowLongAnOfferedTemporaryItemLasts()
+    {
+        using var rig = new Rig();
+        Item lasting = rig.Carried(rig.Player, 51222045, persisted: true);
+        Item pass = rig.Carried(rig.Player, 51222046, persisted: true);
+        pass.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(3725);
+        TradeSession trade = rig.OpenPlayerTrade();
+
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, lasting));
+        Assert.IsFalse(rig.PartnerSession.Sent.OfType<ChatTextMessage>().Any(), "nothing to tell about a lasting item");
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, pass));
+        StringAssert.Contains(rig.PartnerSession.Sent.OfType<ChatTextMessage>().Single().Text, "is temporary: it lasts another 1h 2m ");
+    }
+
+    /// <summary>A bag with a temporary item in it (from before bags refused them) is not traded whole.</summary>
+    [TestMethod]
+    public void ABagHoldingATemporaryItemIsNotTraded()
+    {
+        using var rig = new Rig();
+        rig.InBag(51222047).ExpiresAtUtc = DateTime.UtcNow.AddMinutes(10);
+        TradeSession trade = rig.OpenPlayerTrade();
+
+        Assert.IsFalse(rig.TryOffer(rig.Player, trade, rig.BagItem));
+        Assert.AreSame(rig.Player, rig.Holder(rig.BagItem));
+    }
+
+    /// <summary>A shop's window refuses a temporary item, as before.</summary>
+    [TestMethod]
+    public void ATemporaryItemIsNotSoldToAShop()
+    {
+        using var rig = new Rig();
+        Item pass = rig.Carried(rig.Player, 51222044, persisted: true);
+        pass.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(10);
+        TradeSession shop = rig.OpenShop();
+
+        Assert.IsFalse(rig.TryOffer(rig.Player, shop, pass));
+        Assert.AreSame(rig.Player, rig.Holder(pass));
+    }
+
     /// <summary>An item out of a bag sells to a shop like a carried one.</summary>
     [TestMethod]
     public void ItemOfferedFromABagSellsToAShop()
@@ -2383,6 +2496,14 @@ public sealed class TradeQueuedInsertOrderTests
         readonly object _sync = new();
         readonly Dictionary<int, (int Type, int Owner, int Slot)> _rows = new();
         readonly Dictionary<int, int> _counts = new();
+        readonly Dictionary<int, long> _expiries = new();
+
+        /// <summary>The expiry the item's row holds, null for a lasting one (an update without one keeps it, as the DAO's COALESCE).</summary>
+        internal long? Expiry(int instanceId)
+        {
+            lock (_sync)
+                return _expiries.TryGetValue(instanceId, out long ticks) ? ticks : null;
+        }
         readonly Dictionary<int, List<string>> _history = new();
         int _batches;
 
@@ -2527,6 +2648,8 @@ public sealed class TradeQueuedInsertOrderTests
                 {
                     _rows[insert.InstanceId] = (insert.ContainerType, insert.ContainerInstance, insert.ContainerPlacement);
                     _counts[insert.InstanceId] = insert.StackCount;
+                    if (insert.ExpiresAtUtcTicks is long inserted)
+                        _expiries[insert.InstanceId] = inserted;
                     Note(insert.InstanceId, "#" + batch + " insert " + _rows[insert.InstanceId]);
                 }
                 foreach (ItemLocationUpdate update in updates)
@@ -2534,6 +2657,8 @@ public sealed class TradeQueuedInsertOrderTests
                     _rows[update.InstanceId] = (update.ContainerType, update.ContainerInstance, update.ContainerPlacement);
                     if (update.StackCount is int count)
                         _counts[update.InstanceId] = count;
+                    if (update.ExpiresAtUtcTicks is long updated)
+                        _expiries[update.InstanceId] = updated;
                     Note(update.InstanceId, "#" + batch + " update " + _rows[update.InstanceId]);
                 }
             }

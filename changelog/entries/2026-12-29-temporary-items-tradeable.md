@@ -1,0 +1,1 @@
+- Fixed: Temporary items that are not NoDrop, such as the Security Pass for Research Dome 1, can be traded to another player. Their remaining time keeps running for the new owner, and the other player is told how long the item lasts when it is offered.
