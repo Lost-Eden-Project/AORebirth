@@ -9,7 +9,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.Extensions.DependencyInjection;
     using AORebirth.Core.GameData;
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
@@ -20,6 +20,7 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Playfield.Locality;
     using ZoneEngine_New.Core.WorldSimulation;
+    using CharacterStat = ZoneEngine_New.Core.Characters.CharacterStat;
     using Vector3 = AORebirth.Core.Vector.Vector3;
 
     /// <summary>Real trigger/door services and two independently recorded sessions; persistence rejects every call.</summary>

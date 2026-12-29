@@ -1,8 +1,10 @@
 namespace ZoneEngine_New.Core.WorldSimulation
 {
     using System;
+    using System.Buffers.Binary;
     using System.Collections;
     using System.Collections.Generic;
+    using System.Text;
 
     using AODB.Common.RDBObjects;
     using AODB.Common.Structs;
@@ -151,8 +153,12 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 for (int i = 0; i < sets.Count; i++)
                 {
                     ItemSpell? spell = TryMapSpell((int)pair.Key, sets[i]);
-                    if (spell != null)
-                        spells.Add(spell);
+                    if (spell == null)
+                        continue;
+                    RestoreHash(spell);
+                    if (spell.Is(FunctionType.SpawnMonster2) && spell.Arguments.Count == 3)
+                        RestoreSpawnPosition(spell, dynel.Blob, SameSpawnsBefore(spells, spell));
+                    spells.Add(spell);
                 }
             }
 
@@ -191,6 +197,79 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 Requirements = MapCriteria(Get(arguments, AodbFunctionOperator.Criteria))
             };
             return spell;
+        }
+
+        /// <summary>
+        /// AODB's placed-object parser reverses the four hash characters (the Crypt of Home switch's NECR reads RCEN), so
+        /// no spawn hash on a placed object matched a template and its NPCs came up as the AAAA placeholder.
+        /// </summary>
+        static void RestoreHash(ItemSpell spell)
+        {
+            if ((FunctionType)spell.FunctionType is not (FunctionType.SpawnMonster2 or FunctionType.SpawnMonsterRot
+                    or FunctionType.SpawnItem or FunctionType.RndSpawnItem or FunctionType.DelayedSpawnNpc
+                    or FunctionType.SummonPet or FunctionType.SpawnQuest or FunctionType.SolveQuest)
+                || !spell.TryReadString(0, out string reversed))
+                return;
+
+            char[] hash = reversed.ToCharArray();
+            Array.Reverse(hash);
+            spell.Arguments[0] = new string(hash);
+        }
+
+        /// <summary>How many of <paramref name="spells"/> are the same SpawnMonster2 row but for its position.</summary>
+        static int SameSpawnsBefore(List<ItemSpell> spells, ItemSpell spell)
+        {
+            int count = 0;
+            foreach (ItemSpell other in spells)
+            {
+                if (other.Is(FunctionType.SpawnMonster2) && other.Arguments.Count >= 3 && other.TickCount == spell.TickCount
+                    && other.TickInterval == spell.TickInterval && other.Target == spell.Target
+                    && Equals(other.Arguments[0], spell.Arguments[0]) && Equals(other.Arguments[1], spell.Arguments[1])
+                    && Equals(other.Arguments[2], spell.Arguments[2]))
+                    count++;
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// AODB keeps SpawnMonster2's hash, level and lifetime and skips the rest of the row. Reads Flags and RelX/Y/Z
+        /// back from the dynel's own bytes, so a lever's monster comes up at its authored spot and not on the player who
+        /// pulled it (retail capture 2026-12-28: Necromancers at 304,34,225 and 304,34,217). The row is found by its bytes;
+        /// <paramref name="skip"/> passes over earlier rows that differ only in position.
+        /// </summary>
+        static void RestoreSpawnPosition(ItemSpell spell, byte[]? blob, int skip)
+        {
+            const int KnownBytes = 28;
+            const int PositionArguments = 4;
+            if (blob == null || !spell.TryReadString(0, out string hash) || hash.Length != 4
+                || !spell.TryReadInt(1, out int level) || !spell.TryReadInt(2, out int lifetime))
+                return;
+
+            Span<byte> row = stackalloc byte[KnownBytes];
+            BinaryPrimitives.WriteInt32BigEndian(row, spell.TickCount);
+            BinaryPrimitives.WriteUInt32BigEndian(row[4..], spell.TickInterval);
+            BinaryPrimitives.WriteInt32BigEndian(row[8..], spell.Target);
+            BinaryPrimitives.WriteInt32BigEndian(row[12..], Math.Max(0, spell.Metadata35));
+            Encoding.ASCII.GetBytes(hash, row[16..]);
+            BinaryPrimitives.WriteInt32BigEndian(row[20..], level);
+            BinaryPrimitives.WriteInt32BigEndian(row[24..], lifetime);
+
+            ReadOnlySpan<byte> rest = blob;
+            while (true)
+            {
+                int at = rest.IndexOf(row);
+                if (at < 0)
+                    return;
+                rest = rest[(at + KnownBytes)..];
+                if (skip-- == 0)
+                    break;
+            }
+
+            if (rest.Length < PositionArguments * sizeof(int))
+                return;
+            for (int i = 0; i < PositionArguments; i++)
+                spell.Arguments.Add(BinaryPrimitives.ReadInt32BigEndian(rest[(i * sizeof(int))..]));
         }
 
         static List<object> MapArguments(object? raw)

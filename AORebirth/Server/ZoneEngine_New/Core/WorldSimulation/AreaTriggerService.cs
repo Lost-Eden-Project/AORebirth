@@ -91,8 +91,26 @@ namespace ZoneEngine_New.Core.WorldSimulation
             runtime.EntryPending = true;
         }
 
+        /// <summary>
+        /// False while disabled, and from the moment a disabling signal is queued: signals are consumed on the next tick,
+        /// and several uses inside one tick would otherwise each run the control's list (one Crypt of Home sluice lever
+        /// pull is one Awakened Pit Demon, not one per packet).
+        /// </summary>
         public bool IsUseEnabled(StaticDynel owner)
-            => !_disposed && (!_objects.TryGetValue(owner, out ObjectRuntime? runtime) || runtime.UseEnabled);
+            => !_disposed && (!_objects.TryGetValue(owner, out ObjectRuntime? runtime)
+                || (runtime.UseEnabled && !HasQueuedDisable(runtime)));
+
+        bool HasQueuedDisable(ObjectRuntime runtime)
+        {
+            foreach (Signal signal in runtime.Signals)
+            {
+                if (_catalog.SignalPolicies.TryGetValue(signal.Mask & ~2, out StaticObjectSignalPolicy? policy)
+                    && policy.UseEnabled == false)
+                    return true;
+            }
+
+            return false;
+        }
 
         public bool BeginUse(StaticDynel owner, Player user)
             => BeginEvent(owner, user, EventType.OnUse);

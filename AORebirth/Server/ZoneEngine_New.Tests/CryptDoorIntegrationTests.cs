@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
@@ -22,6 +22,7 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.WorldSimulation;
 
     using Quaternion = AORebirth.Core.Vector.Quaternion;
+    using CharacterStat = ZoneEngine_New.Core.Characters.CharacterStat;
     using Vector3 = AORebirth.Core.Vector.Vector3;
 
     /// <summary>
@@ -126,10 +127,14 @@ namespace ZoneEngine_New.Tests
             Assert.IsFalse(first.TryUse(crypt.World.First), "The authored disable signal must gate another use.");
             Assert.IsFalse(second.TryUse(crypt.World.Second));
 
-            // The resource's close action is delayed by 400 centiseconds. It is visited by the odd-pulse pump,
+            // The close action's delay is content (ObjectStateMachines.json). It is visited by the odd-pulse pump,
             // so its dispatch must not precede the delay and need not occur at an exact wall-clock instant.
-            crypt.Advance(3.5);
-            Assert.IsTrue(IsOpen(door), "The delayed close must not run immediately or before four seconds.");
+            Assert.IsTrue(Assets.Value.Catalog.TryGet(200964, out StaticObjectStateMachine machine));
+            double closeSeconds = machine.States[3].EntrySpells.Single(spell => spell.Is(FunctionType.RemoteAreaTrigger)
+                && Convert.ToInt32(spell.Arguments[3]) == 80).TickInterval / 100d;
+            Assert.IsTrue(closeSeconds > 1, "The door must stay open long enough to walk through.");
+            crypt.Advance(closeSeconds - 0.5);
+            Assert.IsTrue(IsOpen(door), "The delayed close must not run before its authored delay.");
             crypt.AdvanceUntil(() => IsLocked(door), 3);
             AssertDoor(door, open: false, locked: true, unrelatedFlags);
             crypt.AssertBothSaw(door, open: false, locked: true);
@@ -176,9 +181,9 @@ namespace ZoneEngine_New.Tests
             crypt.AdvanceUntil(() => crypt.Skeleton.Stats.GetOrZero(CharacterStat.State) == 1, 3);
             AssertDoor(door, open: false, locked: true);
             Assert.IsFalse(crypt.World.FirstSession.Sent.OfType<DoorStatusUpdateMessage>()
-                .Any(message => message.Identity == door.Identity && message.Unknown3 != 0));
+                .Any(message => message.Identity == door.Identity && message.Open != 0));
             Assert.IsFalse(crypt.World.SecondSession.Sent.OfType<DoorStatusUpdateMessage>()
-                .Any(message => message.Identity == door.Identity && message.Unknown3 != 0));
+                .Any(message => message.Identity == door.Identity && message.Open != 0));
         }
 
         [TestMethod]
@@ -473,8 +478,8 @@ namespace ZoneEngine_New.Tests
                         .Where(message => message.Identity == door.Identity).ToArray();
                     Assert.IsTrue(messages.Length > 0, "A connected viewer did not receive the door state.");
                     DoorStatusUpdateMessage last = messages[^1];
-                    Assert.AreEqual((byte)(open ? 1 : 0), last.Unknown3);
-                    Assert.AreEqual((byte)(locked ? 1 : 0), last.Unknown2);
+                    Assert.AreEqual((byte)(open ? 1 : 0), last.Open);
+                    Assert.AreEqual((byte)(locked ? 1 : 0), last.FlagA);
                 }
             }
 

@@ -1,0 +1,2 @@
+- Fixed: The levers and switches in the Crypt of Home now bring in their real monsters (Necromancers, an Awakened Pit Demon and an Eclipser) in the right places, instead of a "To Be Determined" placeholder on top of you.
+- Fixed: The Slotherians that burst from the muddy ocean floor in Adonis Abyss are now real monsters and come up where they should.
