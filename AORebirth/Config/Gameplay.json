@@ -48,6 +48,8 @@
     "damagePercent": 50,
     "critChancePercent": 50,
     "maxHitPercent": 30,
+    "deflectPerGlancePercent": 300,
+    "maxGlancePercent": 10,
     "attackerFlagNano": 214879
   },
   "wander": {

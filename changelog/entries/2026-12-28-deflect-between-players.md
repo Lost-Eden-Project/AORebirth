@@ -1,0 +1,1 @@
+- Changed: Deflect now also works against other players: up to 10% of their weapon hits and special attacks glance for half damage, 1% for every 300 Deflect.

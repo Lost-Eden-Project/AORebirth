@@ -185,6 +185,12 @@
         "maxHitPercent": {
           "type": "number"
         },
+        "deflectPerGlancePercent": {
+          "type": "integer"
+        },
+        "maxGlancePercent": {
+          "type": "integer"
+        },
         "attackerFlagNano": {
           "type": "integer"
         }

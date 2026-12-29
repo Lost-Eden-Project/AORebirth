@@ -2266,6 +2266,10 @@ namespace ZoneEngine_New.Core.Movement
                     _clientMispredicts = true;
                     LogRefusedAction(action, "not in liquid");
                     return false;
+                case MovementAction.LeaveSwim or MovementAction.LeaveSneak or MovementAction.LeaveFrozen when _move.State == (int)MovementState.Fly:
+                    // EXPLOIT guard: the rules take these in flight and end it without its fall.
+                    LogRefusedAction(action, "in flight");
+                    return false;
                 case MovementAction.SwitchToWalk or MovementAction.SwitchToRun when !HasWalkRunSpecialAction():
                     _clientMispredicts = true;
                     LogRefusedAction(action, "no walk/run special action");
@@ -2538,7 +2542,16 @@ namespace ZoneEngine_New.Core.Movement
                     _move.LeaveFly();
             }
             else
+            {
+                // EXPLOIT guard: whichever way a flight ended, it ends in a fall.
+                if (IsPlayer && !flying && !_sim.FallingEnabled)
+                {
+                    _sim.EnableFalling();
+                    _sim.SetOrientationMode(_move.Stats.OrientationMode);
+                }
+
                 return;
+            }
 
             SyncModeStats();
         }

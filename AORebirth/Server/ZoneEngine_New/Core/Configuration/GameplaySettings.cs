@@ -247,6 +247,8 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": pvp.critChancePercent must be a finite, non-negative number.");
             if (!double.IsFinite(Pvp.MaxHitPercent) || Pvp.MaxHitPercent <= 0)
                 throw new InvalidDataException(path + ": pvp.maxHitPercent must be a positive number (100 for no cap).");
+            if (Pvp.DeflectPerGlancePercent < 1 || Pvp.MaxGlancePercent is < 0 or > 100)
+                throw new InvalidDataException(path + ": pvp needs deflectPerGlancePercent of 1 or more and maxGlancePercent from 0 to 100.");
             if (Pvp.AttackerFlagNano < 0)
                 throw new InvalidDataException(path + ": pvp.attackerFlagNano must be a nano id, or 0 for none.");
             if (ProximityAggro == null || !float.IsFinite(ProximityAggro.MaxWalkFactor) || ProximityAggro.MaxWalkFactor < 0)
@@ -1180,7 +1182,7 @@ namespace ZoneEngine_New.Core.Configuration
 
     /// <summary>
     /// The pvp section of Gameplay.json: a player's attack on a player, its own included (self damage counts). 100 leaves
-    /// a value as it is.
+    /// a value of the first three as it is. A pet is no player: its hits on a player follow monsterAttack.
     /// </summary>
     public sealed class GameplayPvp
     {
@@ -1195,6 +1197,15 @@ namespace ZoneEngine_New.Core.Configuration
         /// <see cref="DamagePercent"/>. 100 is no cap.
         /// </summary>
         public double MaxHitPercent { get; init; } = 100;
+
+        /// <summary>
+        /// A player's Deflect (stat 145) for every percent of another player's weapon hits that glance for half damage. The
+        /// monsterAttack number reused: no live measurement of it between players.
+        /// </summary>
+        public int DeflectPerGlancePercent { get; init; } = 300;
+
+        /// <summary>The largest share of a player's weapon hits on a player that glance, in percent; 0: none do.</summary>
+        public int MaxGlancePercent { get; init; } = 10;
 
         /// <summary>
         /// The nano a player gets for starting a fight with, or aiming a hostile action at, a player (214879, the PvP
@@ -1243,6 +1254,9 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>The percent chance to crit, <paramref name="critChance"/>, scaled in PvP.</summary>
         public double ScaleCritChance(Entities.Character source, Entities.Character target, double critChance)
             => IsPvp(source, target) ? critChance * CritChancePercent / 100 : critChance;
+
+        /// <summary>The percent of a player's hits that glance off a player with <paramref name="deflect"/> Deflect.</summary>
+        public double GlancePercent(int deflect) => Math.Clamp((double)deflect / DeflectPerGlancePercent, 0, MaxGlancePercent);
     }
 
     /// <summary>The wander section of Gameplay.json.</summary>
