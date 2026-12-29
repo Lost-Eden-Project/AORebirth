@@ -1,0 +1,181 @@
+# Movement netcode
+
+How a player's movement is simulated, sent, checked and shown for clients that speak the movement messages. The reasons
+and the measurements behind it are in [MOVEMENT_NETCODE_PLAN.md](MOVEMENT_NETCODE_PLAN.md).
+
+In one sentence: the client sends its **keys**, numbered, 32 to a second; client and server step the same N3Lite body
+with them; the client shows its own step at once and is only put right when the two bodies differ.
+
+A client that never says it speaks these messages moves as before, by `CharDCMove`. Nothing changes for it.
+
+## Code
+
+| Where | What |
+|---|---|
+| `LostEden.Protocol.Extensions/MovementMessages.cs` | The messages |
+| `LostEden.Protocol.Extensions/Netcode/` | What client and server share: commands, body state, `MovementPredictor`, `CommandPacer`, `PositionSmoother`, `SnapshotBuffer`, `ServerClock`, the datagram codec |
+| `Core/Movement/Net/MovementBody.cs` | One command on an N3Lite body. The client uses a copy of this file as it is |
+| `Core/Movement/CharacterMotor.Commands.cs` | The server's own step: the same order, with the server's refusals |
+| `Core/Movement/Net/MovementLink.cs` | One client's movement: takes commands, gives them time, sends states |
+| `Core/Movement/Net/PlayfieldMovement.cs`, `SnapshotViewer.cs` | Snapshots and NPC paths of one playfield |
+| `Core/Movement/Net/MovementService.cs` | Hello, modes, links, the server's clock |
+| `Core/Movement/Net/LagCompensation.cs`, `PositionHistory.cs` | Attacks judged by what the attacker saw |
+| `Core/Movement/Net/MovementDatagramHost.cs` | UDP |
+| `Core/Movement/Net/ShadowBody.cs` | Shadow mode's second body |
+| `Core/Movement/Net/MovementMetrics.cs`, `MovementReport.cs` | What `.movement` and the debug tools show |
+
+## Messages
+
+| Message | Way | What it says |
+|---|---|---|
+| `MovementHello` | client, after every ClientHello | version and features (snapshots, timed paths, datagrams) |
+| `MovementSetup` | server | the mode, the rates, the server's clock, the UDP port and key |
+| `MovementCommands` | client, 16 a second and at once on a change | every command not yet acknowledged, where the last one left the client's body, clocks |
+| `MovementState` | server | the player's whole body after a command: placed, corrected, changed, speed changed, server moves, player moves |
+| `MovementSnapshot` | server, up to 16 a second | the last command taken and the characters around that moved |
+| `NpcPath` | server | an NPC's whole path, its speed and when it set out |
+
+A setup is a new beginning. The client makes a new `MovementPredictor`, its commands count from 1 again, and nothing is
+stepped before the state that follows it.
+
+## The step
+
+One command is one step of 31.25 ms, in this order, the same on both sides:
+
+1. The heading, already rounded as it goes over the wire.
+2. The change of posture, if the command carries one.
+3. The keys that differ from those of the last command the body took.
+4. The jump.
+5. The body's step. It is left out when the body is at rest.
+6. Into deep water and out of it, the change to swimming and back.
+
+Commands hold the keys that **are** down, not what changed, so a lost packet cannot leave a key stuck.
+
+The world stops a step in three ways: the surface the body collides with; a locked, closed door or the playfield's edge,
+which undo the step whole; and a hole in the collision, over which a falling body keeps its height.
+
+A rooted, stunned or dead character is **held**. Both sides then take its commands without the movement keys and the
+jump. The client still sends them as pressed, so a key held through a root runs on when it ends, on both sides at the
+same command.
+
+## When the client is told
+
+The client never waits: it steps each command when it makes it and keeps it until the server has taken it. The server
+sends a state only when the client cannot have foreseen what happened:
+
+- after its command the client's body was more than 5 cm away (`Corrected`);
+- the character was put somewhere (`Placed`): commands made before it are dropped on both sides;
+- something on the server changed the body or its speed (`Changed`, `ValuesChanged`), or refused a change of posture the
+  client had made;
+- the server moves the character itself for a while (`ServerMoves`, `PlayerMoves`): fear, mind control, /follow.
+
+The client puts its body into that state and steps the commands after it again, in the same frame. What is left of the
+difference is glided over (`PositionSmoother`): up to half a metre over half a second, up to three metres in a tenth.
+
+States always go by TCP, so they arrive, and by UDP as well where there is one. While a state is on its way the server
+does not compare positions: the client's are from before it. A snapshot names the newest state, and the client gives up no
+command before it has applied that state.
+
+## Time
+
+Every command costs its 31.25 ms of real time. Time that passes is credited, so commands held up by the network are made
+up the moment they arrive, without a correction.
+
+- The credit is at most **2 seconds**, and **half a second** while the player fights another player.
+- Up to 8 commands ahead of time wait. The snapshots say how many do, and the client's `CommandPacer` makes its ticks
+  1% longer until none are left. Beyond 8 the oldest get no step and the client is corrected.
+- A character left in the air by a silent client falls on after half a second.
+
+## Other characters
+
+A viewer gets one snapshot each 62.5 ms with the characters that changed: every time within 25 m, every second time
+within 60 m, every fourth beyond. One that comes to rest is repeated a few times, against loss, and then not at all.
+Each connection has a budget (`snapshotKbitPerSecond`); past it the characters that waited longest go first.
+
+Every entry is complete in itself and carries the time the character stood there, worked out from its own command count.
+The client draws everyone 125 ms in the past, between two known places, and carries them on for 250 ms when news is
+late.
+
+NPCs are sent as paths. The client walks its own body along the path from the time the NPC set out, so it is where the
+server has it even when the message came late. One entry a second checks it. A change of speed on the way sends the path
+again.
+
+Viewers without snapshots see players that send commands by the stock moves the server makes for them.
+
+## Attacks
+
+A player's weapon, special, nano or perk that is out of range now still counts when the target was in range where the
+player's client was **drawing** it: at most 300 ms ago and 3 m away. It only ever adds to what is in reach now, and only
+for players whose client draws snapshots. NPCs get none.
+
+## UDP
+
+`udpPort` 0 means none. With a port, the setup carries a random connection number and key over TCP, and every datagram is
+sealed with it (ChaCha20-Poly1305) and counted. A datagram with a wrong seal or an old count gets no answer. UDP is used
+for a client only while it is heard from there; when it falls silent for three seconds everything goes by TCP again.
+
+The key travels over the zone's TCP connection. On a server without connection encryption, whoever can read that
+connection can read the key as well. That gives no more than reading and changing the TCP connection already does.
+
+One process can use a port. Zones run in several processes on one machine need a port each.
+
+## Modes
+
+| Mode | Who decides where the player is |
+|---|---|
+| `Legacy` | the client, as before |
+| `Shadow` | the client, as before. The server steps the client's commands on a second body and only measures how far the two are apart |
+| `Authoritative` | the server, from the commands |
+
+The mode is set in `Gameplay.json` for the server and for single playfields. A developer changes it while people play:
+
+- `.movement` shows a playfield's connections, corrections and round trips.
+- `.movement mode <legacy|shadow|authoritative|default> [here|all|playfield]` changes it until the next restart.
+- `.movement reset` starts the counters again.
+
+The debug server has the same as `movement_status`, `movement_mode` and `movement_reset`. A playfield without collision
+stays in `Legacy`, because there the server's body could not stand on anything.
+
+```json
+"movement": {
+  "mode": "Shadow",
+  "playfields": { "4582": "Authoritative" },
+  "snapshots": true,
+  "timedNpcPaths": true,
+  "udpPort": 0,
+  "udpAdvertisedPort": 0,
+  "lagCompensationMs": 300,
+  "snapshotKbitPerSecond": 128
+}
+```
+
+## What a modified client can try
+
+| Attempt | Why it gains nothing |
+|---|---|
+| Name a position | Positions are only compared, never taken |
+| Send commands faster | Each costs real time; the rest get no step |
+| Hold commands back, then send them at once | At most 2 s of its own running, half a second in a fight between players |
+| Run between two ticks and shoot | Time run in one go keeps weapons and casts back for as long |
+| Hang in the air | It falls on by itself, and that time is spent |
+| Repeat, skip or replay numbers | A number counts once, and a skipped one is no step |
+| Send commands from before a teleport | They name an older placement and are dropped |
+| Hide a movement in the action | Only changes of posture are taken; sneak only by its own request |
+| Move while rooted | Held commands have no movement keys |
+| Say it sees an old world | The look back is at most 300 ms and 3 m |
+| Switch between the ways to move | A switch leaves no travel allowance, and hellos are limited |
+| Send datagrams for someone else | They need that player's key and a fresh count |
+
+`MovementNetcodeExploitTests` tries each of these.
+
+## Tests
+
+`MovementNetcodeRig.cs` runs real clients and the real server code against each other over a made-up network with delay,
+jitter, loss and silence. `MovementNetcodeTests` plays wildly on it and expects no correction at all;
+`MovementSnapshotTests` compares what is drawn with what happened.
+
+## Not done here
+
+- Characters at the edge of view appear and disappear by the same rule as before. The plan's wider margin for leaving is
+  not built.
+- The old way stays until no client uses it.

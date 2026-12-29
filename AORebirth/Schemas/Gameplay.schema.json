@@ -670,6 +670,58 @@
       },
       "additionalProperties": false
     },
+    "movement": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "Legacy",
+            "Shadow",
+            "Authoritative"
+          ]
+        },
+        "playfields": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "Legacy",
+              "Shadow",
+              "Authoritative"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "snapshots": {
+          "type": "boolean"
+        },
+        "timedNpcPaths": {
+          "type": "boolean"
+        },
+        "udpPort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "udpAdvertisedPort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "lagCompensationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "snapshotKbitPerSecond": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 2048
+        }
+      },
+      "additionalProperties": false
+    },
     "monsterAttack": {
       "type": "object",
       "properties": {

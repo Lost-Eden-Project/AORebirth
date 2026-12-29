@@ -212,13 +212,34 @@ namespace ZoneEngine_New.Core.Playfield.Locality
             {
                 if (!_byIdentity.TryGetValue(recipientKey, out Dynel? recipientDynel)
                     || recipientDynel is not Player recipient
-                    || recipient.Session == null)
+                    || recipient.Session == null
+                    || Movement.Net.PlayfieldMovement.IsDrawnFromSnapshots(recipient, message))
                 {
                     continue;
                 }
 
                 recipient.Session.Send(message);
             }
+        }
+
+        /// <summary>Every connected player that has <paramref name="source"/> on its client, itself left out.</summary>
+        internal void ForEachObserver(Dynel source, Action<Player> visit)
+        {
+            if (!_visibleRecipientsBySource.TryGetValue(source.Identity.Long(), out HashSet<ulong>? recipientKeys))
+                return;
+            foreach (ulong key in recipientKeys)
+                if (_byIdentity.TryGetValue(key, out Dynel? dynel) && dynel is Player { Session: not null } recipient)
+                    visit(recipient);
+        }
+
+        /// <summary>The characters <paramref name="recipient"/>'s client has been shown.</summary>
+        internal void CollectVisibleCharacters(Player recipient, List<Character> into)
+        {
+            if (!_visibleSourcesByRecipient.TryGetValue(recipient.Identity.Long(), out HashSet<ulong>? sources))
+                return;
+            foreach (ulong key in sources)
+                if (_byIdentity.TryGetValue(key, out Dynel? dynel) && dynel is Character character)
+                    into.Add(character);
         }
 
         internal bool IsVisibleTo(Dynel source, Player player)
@@ -406,9 +427,12 @@ namespace ZoneEngine_New.Core.Playfield.Locality
                         Identity = source.Identity,
                         Unknown = 0x00
                     });
-                    foreach (CharDCMoveMessage move in spawnedPlayer.Motor.BuildSpawnMoves())
-                        recipient.Session.Send(move);
+                    if (recipient.Movement is not { DrawsSnapshots: true })
+                        foreach (CharDCMoveMessage move in spawnedPlayer.Motor.BuildSpawnMoves())
+                            recipient.Session.Send(move);
                 }
+
+                recipient.Playfield?.Movement?.OnShown(recipient, source);
             }
             catch
             {

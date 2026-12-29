@@ -55,8 +55,15 @@ namespace ZoneEngine_New.Core.MessageHandlers
             }
 
             // Only once the client says it is in play (CharInPlay): a client still loading a zone reports where it
-            // was, not where it landed.
+            // was, not where it landed. The keys it presses meanwhile are down all the same.
             if (!player.AcceptsClientMoves(DateTime.UtcNow))
+            {
+                player.Motor.NoteMoveWhileLoading((Movement.MovementAction)message.MoveType);
+                return;
+            }
+
+            // The server decides from the client's commands: a position the client names is nothing to go by.
+            if (player.Movement is { Decides: true })
                 return;
 
             // A rooted move is rewritten to the held position: keep what the client reported for a correction event.
@@ -68,6 +75,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if ((player.Motor.RootCorrectionDue || player.Motor.JumpCorrectionDue) && player.Playfield != null)
             {
                 session.SendIntrazoneTeleport(player.Position, player.Rotation, player.Playfield.ClientPlayfieldId);
+                player.Movement?.ClientPulledBack();
                 {
                     AORebirth.Modules.Events.MovementCorrection reason = player.Motor.RootCorrectionDue
                         ? AORebirth.Modules.Events.MovementCorrection.Rooted

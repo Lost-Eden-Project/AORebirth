@@ -75,6 +75,7 @@ namespace ZoneEngine_New.Core.DebugMcp
                 + endpoint.Port.ToString(CultureInfo.InvariantCulture));
             builder.Services.AddSingleton(zoneServices.GetRequiredService<PlayfieldManager>());
             builder.Services.AddSingleton<IPlayfieldMetricsRegistry>(zoneServices.GetRequiredService<IPlayfieldMetricsRegistry>());
+            builder.Services.AddSingleton(zoneServices.GetRequiredService<Movement.Net.MovementService>());
             builder.Services.AddSingleton(endpoint);
             builder.Services.AddSingleton(zoneServices.GetRequiredService<Quests.Dungeons.QuestDungeonService>());
             builder.Services.AddSingleton(zoneServices.GetRequiredService<Knubot.KnubotCatalog>());
@@ -82,7 +83,7 @@ namespace ZoneEngine_New.Core.DebugMcp
             builder.Services.AddSingleton(zoneServices.GetRequiredService<WorldSimulation.TeleportDestinationCatalog>());
             builder.Services.AddSingleton(zoneServices.GetRequiredService<GameData.IGameData>());
             builder.Services.AddMcpServer().WithHttpTransport().WithTools<ZoneDebugTools>().WithTools<ZoneDiagTools>().WithTools<KnubotDebugTools>()
-                .WithTools<GameDataReloadTools>().WithTools<ZoneOverviewTools>().WithTools<DoorDebugTools>();
+                .WithTools<GameDataReloadTools>().WithTools<ZoneOverviewTools>().WithTools<DoorDebugTools>().WithTools<MovementDebugTools>();
 
             WebApplication app = builder.Build();
             app.MapMcp(DebugMcpOptions.Route);

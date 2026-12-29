@@ -137,6 +137,16 @@
     "max": 150,
     "topTargetSettleSeconds": 2
   },
+  "movement": {
+    "mode": "Shadow",
+    "playfields": {},
+    "snapshots": true,
+    "timedNpcPaths": true,
+    "udpPort": 0,
+    "udpAdvertisedPort": 0,
+    "lagCompensationMs": 300,
+    "snapshotKbitPerSecond": 128
+  },
   "monsterAttack": {
     "aggDefPerBoostPercent": 8,
     "maxBoostPercent": 18,

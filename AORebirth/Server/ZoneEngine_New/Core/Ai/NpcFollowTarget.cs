@@ -65,6 +65,8 @@ namespace ZoneEngine_New.Core.Ai
             for (int i = 0; i < waypoints.Count; i++)
                 coordinates.Add(ToMsg(waypoints[i]));
 
+            character.Playfield?.Movement?.AnnounceTimedPath(character);
+
             var path = new FollowTargetMessage.PathInfo();
             path.Waypoints.AddRange(coordinates);
             character.Cell?.Announce(
@@ -81,6 +83,7 @@ namespace ZoneEngine_New.Core.Ai
         {
             ArgumentNullException.ThrowIfNull(character);
 
+            character.Playfield?.Movement?.AnnounceTimedPath(character);
             character.Cell?.Announce(
                 new FollowTargetMessage
                 {

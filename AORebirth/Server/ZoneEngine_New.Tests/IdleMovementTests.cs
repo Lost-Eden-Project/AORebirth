@@ -129,6 +129,75 @@ public sealed class IdleMovementTests
         Assert.AreEqual(101.5, rig.Player.Position.x, 0.01, "once");
     }
 
+    /// <summary>
+    /// A player holds forward while the zone still loads. The client says so once, before CharInPlay; its next message, a
+    /// few metres on, used to be taken for a standing client's and pulled it back to where it landed.
+    /// </summary>
+    [TestMethod]
+    [DataRow(MovementAction.Update)]
+    [DataRow(MovementAction.TurnRightMouse)]
+    [DataRow(MovementAction.ForwardStop)]
+    public void AKeyPressedWhileTheZoneLoadsRunsOn(MovementAction next)
+    {
+        var rig = new Rig();
+        rig.Load();
+        rig.Send(MovementAction.ForwardStart, 0);
+        Assert.IsFalse(rig.Player.Motor.IsMoving, "nothing moves before the client is in play");
+        rig.Player.MarkClientInPlay(DateTime.UtcNow);
+        rig.Elapse(1);
+
+        rig.Send(next, 3);
+
+        Assert.AreEqual(0, rig.Session.Teleports.Count, "not pulled back");
+        Assert.AreEqual(103, rig.Player.Position.x, 0.01);
+        Assert.AreEqual(next != MovementAction.ForwardStop, rig.Player.Motor.IsMoving);
+    }
+
+    [TestMethod]
+    public void AFewStepsMadeWhileTheZoneLoadsAreTakenOnce()
+    {
+        var rig = new Rig();
+        rig.Load();
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Send(MovementAction.ForwardStop, 2);
+        Assert.AreEqual(100, rig.Player.Position.x, 0.01, "a loading client's place is not taken");
+        rig.Player.MarkClientInPlay(DateTime.UtcNow);
+        rig.Elapse(1);
+
+        rig.Send(MovementAction.Update, 2);
+        Assert.AreEqual(102, rig.Player.Position.x, 0.01);
+        Assert.AreEqual(0, rig.Session.Teleports.Count);
+        Assert.IsTrue(rig.Player.Motor.HoldsFire, "steps nobody saw are made up before it shoots");
+
+        rig.Send(MovementAction.Update, 4);
+        Assert.AreEqual(102, rig.Player.Position.x, 0.01, "once");
+        Assert.AreEqual(1, rig.Session.Teleports.Count);
+    }
+
+    /// <summary>EXPLOIT guard: a key held while loading is worth the way it can have run, no more, and without one there is nothing.</summary>
+    [TestMethod]
+    public void LoadingIsNoLicenceToBeElsewhere()
+    {
+        var rig = new Rig();
+        rig.Load();
+        rig.Send(MovementAction.ForwardStart, 0);
+        rig.Player.MarkClientInPlay(DateTime.UtcNow);
+        rig.Elapse(1);
+        rig.Send(MovementAction.Update, 60);
+        Assert.AreEqual(1, rig.Session.Teleports.Count);
+        Assert.IsTrue(rig.Player.Position.x < 101, "x " + rig.Player.Position.x);
+
+        rig = new Rig();
+        rig.Load();
+        rig.Send(MovementAction.Update, 3);
+        rig.Send(MovementAction.ForwardStop, 3);
+        rig.Player.MarkClientInPlay(DateTime.UtcNow);
+        rig.Elapse(1);
+        rig.Send(MovementAction.Update, 3);
+        Assert.AreEqual(1, rig.Session.Teleports.Count);
+        Assert.AreEqual(100, rig.Player.Position.x, 0.01);
+    }
+
     [TestMethod]
     public void AFollowersReportsAreTaken()
     {
@@ -407,6 +476,13 @@ public sealed class IdleMovementTests
             registry.Register(Player);
             locality.RegisterDynel(Player);
             Player.Motor.Warp(Start);
+        }
+
+        /// <summary>The player arrives in a zone its client has yet to load.</summary>
+        internal void Load()
+        {
+            Player.Motor.ResetForPlayfieldTransfer(Start);
+            Player.MarkServerInPlay(DateTime.UtcNow);
         }
 
         /// <summary>Playfield ticks go by.</summary>

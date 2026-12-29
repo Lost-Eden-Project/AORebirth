@@ -59,6 +59,9 @@ namespace ZoneEngine_New.Core.Playfield
         private readonly PlayfieldInboundQueue _inbound = new();
         private PlayfieldHeartbeat? _heartBeat;
 
+        /// <summary>The movement netcode here: the clients that speak it and what they are sent of each other.</summary>
+        internal Movement.Net.PlayfieldMovement Movement { get; }
+
         /// <summary>Configured heartbeat rate (ticks per second); 0 before the heartbeat starts.</summary>
         internal int TickRate => _heartBeat?.TickRate ?? 0;
         private readonly Lock _tickSync = new();
@@ -134,6 +137,7 @@ namespace ZoneEngine_New.Core.Playfield
             _inventoryFlush = inventoryFlush;
             _trades = trades;
             _characterSnapshot = characterSnapshot;
+            Movement = new Movement.Net.PlayfieldMovement(this, playfieldManager.Movement);
             _metrics = metricsRegistry.GetOrCreate(playfieldIdentity.Instance);
             int id = playfieldIdentity.Instance;
             // Data comes from the resource playfield: for a proxy instance that is the interior it copies.
@@ -946,6 +950,9 @@ namespace ZoneEngine_New.Core.Playfield
 
                 ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("teamplayfield");
                 TeamPlayfieldGuard.Tick(this, _tickPlayers, DateTime.UtcNow);
+
+                ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("movement.snapshots");
+                Movement.Tick(_tickPlayers);
 
                 if (_playfieldManager.ModuleWorld is { } moduleWorld)
                 {

@@ -85,6 +85,9 @@ namespace ZoneEngine_New.Core.Playfield.Locality
                     && LocalityVisibility.IsHiddenFrom(player, concealed))
                     continue;
 
+                if (Movement.Net.PlayfieldMovement.IsDrawnFromSnapshots(player, message))
+                    continue;
+
                 player.Session.Send(message);
             }
         }

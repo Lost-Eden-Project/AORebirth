@@ -128,6 +128,9 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>How a monster's agg/def slider is set by the targets on its hate list and its level over the one it is on.</summary>
         public GameplayMonsterAggDef MonsterAggDef { get; init; } = new();
 
+        /// <summary>The movement netcode: who decides where a player is, and what clients are sent of each other.</summary>
+        public GameplayMovement Movement { get; init; } = new();
+
         /// <summary>How a monster's fight agg/def boosts its attack rating, how far its attack rating scales damage, and its damage soft cap.</summary>
         public GameplayMonsterAttack MonsterAttack { get; init; } = new();
 
@@ -301,6 +304,10 @@ namespace ZoneEngine_New.Core.Configuration
             if (Threat == null || !Threat.IsValid)
                 throw new InvalidDataException(path + ": threat.healThreatPercent must be a finite percent, 0 or more, and "
                     + "bossLowHealthPercent and bossSittingAggroPercent from 0 to 100.");
+            if (Movement == null || !Movement.IsValid)
+                throw new InvalidDataException(path + ": movement needs positive playfield ids, UDP ports of 0 (off) to 65535, "
+                    + "lagCompensationMs from 0 to " + GameplayMovement.MaxLagCompensationMs + " and snapshotKbitPerSecond from "
+                    + GameplayMovement.MinSnapshotKbitPerSecond + " to " + GameplayMovement.MaxSnapshotKbitPerSecond + ".");
             if (WorldClock == null || !WorldClock.TryGetEpoch(out _) || WorldClock.DayAtEpoch < 0
                 || WorldClock.TimeOfDayAtEpochSeconds < 0 || WorldClock.TimeOfDayAtEpochSeconds >= Network.GameClock.SecondsPerDay)
                 throw new InvalidDataException(path + ": worldClock needs an ISO 8601 epochUtc, dayAtEpoch 0 or more, and "

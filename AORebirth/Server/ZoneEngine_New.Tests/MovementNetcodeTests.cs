@@ -1,0 +1,357 @@
+namespace ZoneEngine_New.Tests;
+
+using System;
+using System.Linq;
+
+using LostEden.Protocol.Messages.N3Messages;
+using LostEden.Protocol.Netcode;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Entities;
+using ZoneEngine_New.Core.Movement;
+using ZoneEngine_New.Core.Movement.Net;
+
+using MovementAction = ZoneEngine_New.Core.Movement.MovementAction;
+using Vector3 = AORebirth.Core.Vector.Vector3;
+
+/// <summary>
+/// The server decides where a player is, from the player's keys (docs/architecture/MOVEMENT_NETCODE.md). What a player
+/// must never feel: an answer that waits for the server, a character pulled back though nobody touched it. What a
+/// modified client must never win: distance, height or reach.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class MovementNetcodeTests
+{
+    static double FlatDistance(Vector3 a, Vector3 b) => Math.Sqrt(((a.x - b.x) * (a.x - b.x)) + ((a.z - b.z) * (a.z - b.z)));
+
+    /// <summary>A minute of running, strafing, turning, jumping, walking and sitting, into walls and up the ramp.</summary>
+    static void PlayWildly(MovementNetWorld.Client client, int seed)
+    {
+        var random = new Random(seed);
+        int wait = 0;
+        client.BeforeStep = () =>
+        {
+            client.Yaw += client.Keys.Turn == 0 ? (float)(random.NextDouble() - 0.5) * 0.05f : 0f;
+            if (wait-- > 0)
+                return;
+            wait = random.Next(3, 40);
+            client.Keys = new MoveAxes(random.Next(-1, 3) switch { -1 => -1, 0 => 0, _ => 1 }, random.Next(5) - 2 > 0 ? 1 : 0, random.Next(6) == 0 ? 1 : 0);
+            client.Jump = random.Next(4) == 0;
+            if (random.Next(8) == 0)
+                client.Yaw = (float)(random.NextDouble() * Math.PI * 2.0);
+            if (random.Next(15) == 0)
+                client.Action = random.Next(2) == 0 ? MovementAction.SwitchToSit : MovementAction.LeaveSit;
+        };
+    }
+
+    [TestMethod]
+    [DataRow(30.0, 0.0, 0.0, false, DisplayName = "a good connection")]
+    [DataRow(110.0, 40.0, 2.0, false, DisplayName = "overseas by TCP, two in a hundred lost")]
+    [DataRow(110.0, 60.0, 10.0, true, DisplayName = "overseas by UDP, one in ten lost")]
+    public void NobodyIsPulledBackOnAnyConnection(double delay, double jitter, double loss, bool udp)
+    {
+        using var net = new MovementNetWorld();
+        for (int i = 0; i < 4; i++)
+        {
+            Player player = net.AddPlayer(100 + i, 75 + (i * 6), 50);
+            PlayWildly(net.Connect(player, new MovementNetWorld.Network { DelayMs = delay, JitterMs = jitter, LossPercent = loss, Udp = udp }), i);
+        }
+
+        var clients = net.Clients;
+        Vector3[] start = clients.Select(client => client.Of.Position).ToArray();
+        net.Run(60);
+        foreach (MovementNetWorld.Client client in clients)
+        {
+            client.BeforeStep = null;
+            client.Keys = default;
+        }
+
+        net.Run(4);
+        MovementMetricsReport metrics = net.Service.Metrics.Read();
+        Assert.IsTrue(metrics.Compared > 1000, "compared " + metrics.Compared);
+        Assert.AreEqual(0, metrics.Missed, "a client that plays by the rules is never corrected");
+        Assert.AreEqual(0, metrics.CommandsWithoutTime);
+        for (int i = 0; i < clients.Count; i++)
+        {
+            Assert.AreEqual(0.0, clients[i].WorstCorrection, "client " + i);
+            Assert.IsTrue(clients[i].Apart < 0.001, "client " + i + " ended " + clients[i].Apart + " m from the server");
+            Assert.IsTrue(FlatDistance(start[i], clients[i].Of.Position) > 0.5, "client " + i + " never went anywhere");
+        }
+    }
+
+    [TestMethod]
+    public void TheCharacterMovesOnTheClientBeforeTheServerHearsOfIt()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 50), new MovementNetWorld.Network { DelayMs = 150 });
+        net.Run(1);
+        float before = client.Body.Position.Z;
+        client.Keys = new MoveAxes(1);
+        net.Run(0.1);
+        Assert.IsTrue(client.Body.Position.Z - before > 0.05, "moved " + (client.Body.Position.Z - before));
+        Assert.AreEqual(50.0, client.Of.Position.z, 1e-6, "the server cannot know yet");
+        net.Run(1);
+        Assert.IsTrue(client.Of.Position.z > 53, "and then it follows");
+    }
+
+    /// <summary>Nothing is on its way any more: the two bodies are one.</summary>
+    static void AssertTogether(MovementNetWorld net, MovementNetWorld.Client client, string when)
+    {
+        client.BeforeStep = null;
+        client.Keys = default;
+        net.Run(3);
+        Assert.IsTrue(client.Apart < 0.001, when + ": " + client.Apart + " m from the server");
+        Assert.AreEqual(client.Of.Motor.State, client.Body.Mode, when);
+    }
+
+    [TestMethod]
+    public void ARootHoldsBothBodiesAtOnceAndAHeldKeyRunsOnAfterIt()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 30), new MovementNetWorld.Network { DelayMs = 110 });
+        net.Run(1);
+        client.Keys = new MoveAxes(1);
+        net.Run(2);
+
+        net.Root(client.Of);
+        Vector3 rooted = client.Of.Position;
+        net.Run(2);
+        Assert.AreEqual(0.0, FlatDistance(rooted, client.Of.Position), 1e-6, "the server's body did not move");
+        Assert.IsTrue(client.Apart < 0.001, "the client stands where it was rooted, " + client.Apart);
+        // One word from the server takes back what the client ran before it heard: its own way there and back.
+        Assert.IsTrue(client.WorstCorrection < 2.6, "taken back " + client.WorstCorrection);
+        Assert.AreEqual(1, client.States.Count(state => state.Reason == MovementStateReason.Changed));
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed, "it is told, not corrected again and again");
+
+        net.Unroot(client.Of);
+        net.Run(2);
+        Assert.IsTrue(FlatDistance(rooted, client.Of.Position) > 5.0, "the key was never let go: it runs on");
+        AssertTogether(net, client, "after the root");
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+    }
+
+    [TestMethod]
+    public void ARootInMidJumpLandsTheCharacter()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 30));
+        net.Run(1);
+        client.Jump = true;
+        net.Run(0.3);
+        Assert.IsTrue(client.Of.Position.y > 0.1);
+        net.Root(client.Of);
+        net.Run(3);
+        Assert.AreEqual(0.0, client.Of.Position.y, 0.02);
+        Assert.IsTrue(client.Apart < 0.001);
+    }
+
+    [TestMethod]
+    public void ASnareOnTheRunIsAStepBackOfCentimetresNotAFight()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20, runSpeed: 900), new MovementNetWorld.Network { DelayMs = 110, JitterMs = 30 });
+        net.Run(1);
+        client.Keys = new MoveAxes(1);
+        net.Run(2);
+        for (int i = 0; i < 6; i++)
+        {
+            net.SetRunSpeed(client.Of, i % 2 == 0 ? 100 : 900);
+            net.Run(1);
+        }
+
+        Assert.AreEqual(6, client.States.Count(state => state.Reason == MovementStateReason.ValuesChanged));
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+        AssertTogether(net, client, "after the snares");
+    }
+
+    [TestMethod]
+    public void AWildPlayerWhoseSpeedChangesAllTheTimeStillEndsWhereTheServerHasIt()
+    {
+        using var net = new MovementNetWorld();
+        var clients = Enumerable.Range(0, 3).Select(i => net.Connect(net.AddPlayer(100 + i, 75 + (i * 8), 50),
+            new MovementNetWorld.Network { DelayMs = 90, JitterMs = 50, LossPercent = 5, Udp = i != 0 })).ToList();
+        for (int i = 0; i < clients.Count; i++)
+            PlayWildly(clients[i], 40 + i);
+        var random = new Random(3);
+        for (int i = 0; i < 80; i++)
+        {
+            net.Run(0.5);
+            net.SetRunSpeed(clients[i % 3].Of, random.Next(50, 1500));
+            if (i % 13 == 0)
+                net.Root(clients[(i + 1) % 3].Of);
+            if (i % 13 == 6)
+                foreach (MovementNetWorld.Client client in clients)
+                    net.Unroot(client.Of);
+        }
+
+        foreach (MovementNetWorld.Client client in clients)
+            net.Unroot(client.Of);
+        foreach (MovementNetWorld.Client client in clients)
+            AssertTogether(net, client, "client " + client.Of.Identity.Instance);
+        MovementMetricsReport metrics = net.Service.Metrics.Read();
+        Assert.AreEqual(0, metrics.Missed, "every change was told; none had to be found out");
+    }
+
+    [TestMethod]
+    public void ATeleportIsShownOnceAndKeysPressedBeforeItDoNotMoveTheCharacterThere()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), new MovementNetWorld.Network { DelayMs = 200 });
+        net.Run(1.5);
+        client.Keys = new MoveAxes(1);
+        net.Run(2);
+        client.Of.TeleportWithinPlayfield(new Vector3(20, 0, 150));
+        client.Keys = default;
+        net.Run(0.35);
+        Assert.AreEqual(150.0, client.Of.Position.z, 1e-3, "steps made in the old place are not taken in the new one");
+        net.Run(1);
+        Assert.AreEqual(2, client.States.Count(state => state.Reason == MovementStateReason.Placed), "the beginning and the teleport");
+        Assert.IsTrue(net.Service.Metrics.Read().CommandsFromOldPlacement > 0);
+        client.Keys = new MoveAxes(1);
+        net.Run(1.5);
+        Assert.IsTrue(client.Of.Position.z > 153, "and it plays on from there");
+        AssertTogether(net, client, "after the teleport");
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+    }
+
+    [TestMethod]
+    public void AFollowIsTheServersUntilAKeyIsPressed()
+    {
+        using var net = new MovementNetWorld();
+        Player leader = net.AddPlayer(200, 50, 60);
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 30), new MovementNetWorld.Network { DelayMs = 100 });
+        client.Keys = new MoveAxes(1);
+        net.Run(1.5);
+        client.Of.Motor.BeginFollow(leader);
+        net.Run(3);
+        Assert.IsNotNull(client.Of.Motor.FollowTarget, "a key held since before does not end it");
+        Assert.IsTrue(client.Predictor!.ServerMoves);
+        Assert.IsTrue(client.Others.ContainsKey(100), "its own character comes with the snapshots meanwhile");
+        Assert.IsTrue(FlatDistance(client.Of.Position, leader.Position) < 12, "it came to the leader");
+
+        client.Keys = default;
+        net.Run(0.5);
+        Assert.IsNotNull(client.Of.Motor.FollowTarget, "letting go of a key does not end it");
+        client.Keys = new MoveAxes(-1);
+        net.Run(0.5);
+        Assert.IsNull(client.Of.Motor.FollowTarget, "pressing one does");
+        Assert.IsFalse(client.Predictor.ServerMoves);
+        AssertTogether(net, client, "after the follow");
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+    }
+
+    [TestMethod]
+    public void AChangeOfModeTheServerRefusesIsPutBackOnTheClient()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 30));
+        net.Run(1);
+        client.Action = MovementAction.SwitchToFly;
+        net.Run(1);
+        Assert.AreEqual(MovementState.Run, client.Of.Motor.State);
+        Assert.AreEqual(MovementState.Run, client.Body.Mode, "standing still it would otherwise never notice");
+    }
+
+    [TestMethod]
+    public void AShortSilenceCostsNothingAndALongOneOnlyWhatIsTooOld()
+    {
+        using var net = new MovementNetWorld();
+        var network = new MovementNetWorld.Network { DelayMs = 60 };
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), network);
+        net.Run(3);
+        client.Keys = new MoveAxes(1);
+        net.Run(1);
+        network.SilentUntilMs = net.NowMs + 1200;
+        net.Run(3);
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed, "a stall of more than a second is made up whole");
+        Assert.AreEqual(0.0, client.WorstCorrection);
+
+        network.SilentUntilMs = net.NowMs + 3500;
+        net.Run(6);
+        Assert.IsTrue(net.Service.Metrics.Read().CommandsWithoutTime > 0, "past two seconds the oldest steps are lost");
+        AssertTogether(net, client, "after the long silence");
+    }
+
+    [TestMethod]
+    public void AClientWhoseClockRunsFastIsSlowedNotPulledBack()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), new MovementNetWorld.Network { DelayMs = 40, JitterMs = 10 });
+        client.ClockRate = 1.004;
+        var random = new Random(1);
+        client.BeforeStep = () =>
+        {
+            if (random.Next(30) == 0)
+                client.Yaw = (float)(random.NextDouble() * 6.28);
+            client.Keys = new MoveAxes(1);
+        };
+        net.Run(180);
+        MovementMetricsReport metrics = net.Service.Metrics.Read();
+        Assert.AreEqual(0, metrics.Missed);
+        Assert.AreEqual(0, metrics.CommandsWithoutTime);
+        AssertTogether(net, client, "after three minutes");
+    }
+
+    [TestMethod]
+    public void TheModeCanBeChangedWhilePeoplePlay()
+    {
+        using var net = new MovementNetWorld(ZoneEngine_New.Core.Configuration.GameplayMovementMode.Legacy);
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20));
+        net.Run(1);
+        Assert.AreEqual(MovementMode.Legacy, client.Setup!.Mode);
+        Assert.IsFalse(client.Of.Movement!.Decides);
+
+        net.Service.SetMode(MovementNetWorld.PlayfieldId, MovementMode.Authoritative);
+        net.Run(1);
+        client.Keys = new MoveAxes(1);
+        net.Run(2);
+        Assert.AreEqual(MovementMode.Authoritative, client.Setup.Mode);
+        Assert.IsTrue(client.Of.Position.z > 25);
+        AssertTogether(net, client, "authoritative");
+
+        net.Service.SetMode(MovementNetWorld.PlayfieldId, null);
+        net.Run(1);
+        Assert.AreEqual(MovementMode.Legacy, client.Setup.Mode);
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+        net.Service.SetMode(0, MovementMode.Authoritative);
+        net.Run(1);
+        client.Keys = new MoveAxes(-1);
+        double before = client.Of.Position.z;
+        net.Run(2);
+        Assert.IsTrue(client.Of.Position.z < before - 3, "and back again on the same connection");
+        AssertTogether(net, client, "the second time");
+    }
+
+    [TestMethod]
+    public void AStateReadBackAndRestoredStepsOnExactlyAsTheBodyItCameFrom()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 75, 50));
+        PlayWildly(client, 77);
+        var copy = new MovementNetWorld.ClientBody(net);
+        int steps = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            net.Run(0.37);
+            copy.Restore(client.Body.Capture(), client.Of.Motor.CommandValues);
+            var original = new MovementNetWorld.ClientBody(net);
+            original.Restore(client.Body.Capture(), client.Of.Motor.CommandValues);
+            for (int n = 0; n < 40; n++, steps++)
+            {
+                var command = new MoveCommand { Axes = new MoveAxes(1, n % 3 - 1), Yaw = (ushort)(n * 900), Jump = n == 5 };
+                copy.Step(command, again: false);
+                original.Step(command, again: true);
+                if (n % 7 == 0)
+                    copy.Restore(copy.Capture(), client.Of.Motor.CommandValues);
+                Assert.AreEqual(original.Position.X, copy.Position.X);
+                Assert.AreEqual(original.Position.Y, copy.Position.Y);
+                Assert.AreEqual(original.Position.Z, copy.Position.Z);
+            }
+        }
+
+        Assert.AreEqual(1600, steps);
+    }
+}

@@ -175,7 +175,7 @@ namespace ZoneEngine_New.Core.Entities
             Character? target = wielder?.TryResolveFightingTarget();
             return wielder != null && target != null
                 && !(IsRanged() && wielder.Motor.HoldsFire)
-                && IsInRange() && wielder.HasLineOfSightTo(target);
+                && Movement.Net.LagCompensation.Reaches(wielder, target, GetAttackRange(), out _);
         }
 
         /// <summary>
@@ -198,7 +198,8 @@ namespace ZoneEngine_New.Core.Entities
             {
                 Character? wielder = Wielder;
                 Character? target = wielder?.TryResolveFightingTarget();
-                if (wielder == null || target == null || !IsInRange() || !wielder.HasLineOfSightTo(target))
+                if (wielder == null || target == null
+                    || !Movement.Net.LagCompensation.Reaches(wielder, target, GetAttackRange(), out _))
                     return false;
 
                 // Recharging before the hit lands: a proc of it that re-arms the weapons must see the recharge owed.

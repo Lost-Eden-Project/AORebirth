@@ -1626,10 +1626,8 @@ namespace ZoneEngine_New.Core.Nanos
             if (replace != NanoCastRefusal.None)
                 return replace;
 
-            if (Math.Floor(caster.GetEdgeDistanceTo(recipient)) > NanoRange(caster, spell))
-                return NanoCastRefusal.OutOfRange;
-            if (!caster.HasLineOfSightTo(recipient))
-                return NanoCastRefusal.NoLineOfSight;
+            if (!Movement.Net.LagCompensation.Reaches(caster, recipient, NanoRange(caster, spell), out bool tooFar, wholeMeters: true))
+                return tooFar ? NanoCastRefusal.OutOfRange : NanoCastRefusal.NoLineOfSight;
             return NanoCastRefusal.None;
         }
 

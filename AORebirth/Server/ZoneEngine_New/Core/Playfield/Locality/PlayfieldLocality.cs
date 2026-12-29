@@ -367,6 +367,12 @@ namespace ZoneEngine_New.Core.Playfield.Locality
             _visibility.Announce(source, message, includeSelf);
         }
 
+        /// <summary>Every connected player that has <paramref name="source"/> on its client, itself left out.</summary>
+        internal void ForEachObserver(Dynel source, Action<Player> visit) => _visibility.ForEachObserver(source, visit);
+
+        /// <summary>The characters <paramref name="viewer"/>'s client has been shown.</summary>
+        internal void CollectVisibleCharacters(Player viewer, List<Character> into) => _visibility.CollectVisibleCharacters(viewer, into);
+
         internal Player[] SnapshotObservers(Dynel source, bool includeSelf = false)
             => _visibility.SnapshotObservers(source, includeSelf);
 

@@ -153,6 +153,10 @@ namespace ZoneEngine_New.Core.Network
                         continue;
                     }
 
+                    // Small packets go out at once instead of waiting for the client to confirm the ones before them.
+                    try { socket.NoDelay = true; }
+                    catch (SocketException) { } // Closed again already: the session finds out as it reads.
+
                     Guid sessionId = Guid.NewGuid();
                     if (!TryCreateConnectionFilter(sessionId, socket, out IConnectionFilter? filter))
                         continue;

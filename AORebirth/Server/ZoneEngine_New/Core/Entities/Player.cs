@@ -233,6 +233,42 @@ namespace ZoneEngine_New.Core.Entities
 
         public IZoneSession? Session { get; set; }
 
+        Movement.Net.MovementLink? _movement;
+
+        /// <summary>
+        /// The movement netcode of this player's connection; null for a client that does not speak it, and for the time
+        /// between two connections or two playfields: the character then moves as a stock client's.
+        /// </summary>
+        internal Movement.Net.MovementLink? Movement
+        {
+            get => _movement is { } link && ReferenceEquals(link.Session, Session)
+                && ReferenceEquals(link.Playfield, Playfield?.Movement) ? link : null;
+            set => _movement = value;
+        }
+
+        /// <summary>The placement the player's last movement state named, so that no later one can be mistaken for it.</summary>
+        internal byte LastMovementPlacement { get; set; }
+
+        /// <summary>A client says hello once per connection, and again when a respawn rebuilds its character.</summary>
+        internal RateLimit MovementHelloLimit { get; } = new(5, 0.2);
+
+        /// <summary>How long after a hit from another player, or on one, two players count as fighting.</summary>
+        const double PlayerFightSeconds = 10.0;
+
+        DateTime _hitByPlayerUtc;
+
+        protected override void OnDamaged(Character attacker, int hpRemoved, HitType hitType)
+        {
+            base.OnDamaged(attacker, hpRemoved, hitType);
+            if (!ReferenceEquals(attacker, this) && (attacker is Player || attacker is NpcCharacter { PetOwner: Player owner } && !ReferenceEquals(owner, this)))
+                _hitByPlayerUtc = DateTime.UtcNow;
+        }
+
+        /// <summary>This player attacks another player, or was hit by one or its pet a moment ago.</summary>
+        internal bool IsFightingPlayer(DateTime nowUtc)
+            => (nowUtc - _hitByPlayerUtc).TotalSeconds < PlayerFightSeconds
+                || (FightingTarget.Instance != 0 && TryResolveFightingTarget() is Player);
+
         public PlayerConnectionPhase ConnectionPhase { get; set; } = PlayerConnectionPhase.Online;
 
         /// <summary>UTC deadline while <see cref="PlayerConnectionPhase.LinkDead"/>; null when Online.</summary>
@@ -532,7 +568,7 @@ namespace ZoneEngine_New.Core.Entities
             {
                 Identity = Identity,
                 Unknown = 0x00,
-                MoveType = (LostEden.Protocol.GameData.MovementAction)(byte)Movement.MovementAction.FullStop,
+                MoveType = (LostEden.Protocol.GameData.MovementAction)(byte)ZoneEngine_New.Core.Movement.MovementAction.FullStop,
                 Heading = new LostEden.Protocol.GameData.Quaternion
                 {
                     X = Rotation.xf, Y = Rotation.yf, Z = Rotation.zf, W = Rotation.wf
@@ -1681,10 +1717,8 @@ namespace ZoneEngine_New.Core.Entities
                     return NotAttackableFailure;
                 if (UseTargetRules.NeedsFightingTarget(can) && !ReferenceEquals(TryResolveFightingTarget(), use.Target))
                     return UseTargetRules.LostFightingTarget;
-                if (starting && GetEdgeDistanceTo(use.Target) > PerkActionRange(use.Template))
-                    return OutOfRangeFailure;
-                if (starting && !HasLineOfSightTo(use.Target))
-                    return NoLineOfSightFailure;
+                if (starting && !ZoneEngine_New.Core.Movement.Net.LagCompensation.Reaches(this, use.Target, PerkActionRange(use.Template), out bool tooFar))
+                    return tooFar ? OutOfRangeFailure : NoLineOfSightFailure;
             }
 
             return null;

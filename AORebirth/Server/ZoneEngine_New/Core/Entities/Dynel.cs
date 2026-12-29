@@ -123,14 +123,25 @@ namespace ZoneEngine_New.Core.Entities
             return Distance3D(other) - GetCollisionRadius() - other.GetCollisionRadius();
         }
 
+        /// <summary>The same with <paramref name="other"/> standing at <paramref name="otherAt"/>.</summary>
+        internal double GetEdgeDistanceTo(Dynel other, Vector3 otherAt)
+        {
+            Vector3 a = Position;
+            double dx = a.x - otherAt.x;
+            double dy = a.y - otherAt.y;
+            double dz = a.z - otherAt.z;
+            return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)) - GetCollisionRadius() - other.GetCollisionRadius();
+        }
+
         /// <summary>
         /// True when hard world geometry does not occlude the eye-height ray to <paramref name="other"/>.
         /// Soft zone triggers never block LOS. Missing WorldSimulation → true.
         /// </summary>
-        public bool HasLineOfSightTo(Dynel other)
+        public bool HasLineOfSightTo(Dynel other) => other != null && HasLineOfSightTo(other, other.Position);
+
+        /// <summary>The same with <paramref name="other"/> standing at <paramref name="otherAt"/>.</summary>
+        internal bool HasLineOfSightTo(Dynel other, Vector3 otherAt)
         {
-            if (other == null)
-                return false;
             if (ReferenceEquals(other, this))
                 return true;
             if (Playfield == null || other.Playfield == null
@@ -144,7 +155,7 @@ namespace ZoneEngine_New.Core.Entities
             using Metrics.TickStallWatch.StageScope scope = Metrics.TickStallWatch.Enter("los", Identity.Instance);
             const float eye = Movement.MovementConfig.LineOfSightEyeHeight;
             Vector3 a = Position;
-            Vector3 b = other.Position;
+            Vector3 b = otherAt;
             float fx = (float)a.x, fy = (float)a.y + eye, fz = (float)a.z;
             float tx = (float)b.x, ty = (float)b.y + eye, tz = (float)b.z;
             float dx = tx - fx, dy = ty - fy, dz = tz - fz;

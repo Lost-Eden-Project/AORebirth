@@ -2861,12 +2861,10 @@ namespace ZoneEngine_New.Core.Entities
             if (!CombatRules.CanAttack(this, target))
                 return;
 
-            if (!HasLineOfSightTo(target))
+            if (!Movement.Net.LagCompensation.Reaches(this, target, characterWeapon.GetAttackRange(), out _))
                 return;
 
             Item? weapon = characterWeapon.Item;
-            if (GetEdgeDistanceTo(target) > characterWeapon.GetAttackRange())
-                return;
 
             if (!HasRound(characterWeapon))
                 return;
@@ -4627,8 +4625,13 @@ namespace ZoneEngine_New.Core.Entities
                 // A root or stun ends sneak (bug #545). The client leaves Frozen for its walk/run gait, not sneak, so
                 // without this the server kept the player sneaking (hidden) after the root while the client walked.
                 BreakSneak();
-                SendSelfMove(session, MovementAction.FullStop);
             }
+
+            // A client that sends commands is told with the body's own state (MovementLink) and never leaves its mode.
+            if (this is Player { Movement.Decides: true })
+                return;
+            if (rooted)
+                SendSelfMove(session, MovementAction.FullStop);
             SendSelfMove(session, rooted ? MovementAction.SwitchToFrozen : MovementAction.LeaveFrozen);
         }
 

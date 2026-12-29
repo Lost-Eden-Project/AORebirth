@@ -210,6 +210,24 @@ JsonSchemaExporterOptions Exporter()
                 mailNode["minimum"] = min;
                 mailNode["maximum"] = max;
             }
+            // Gameplay.json movement: the ranges GameplayMovement.IsValid holds them to.
+            if (context.PropertyInfo is { } movementProperty && movementProperty.DeclaringType == typeof(GameplayMovement)
+                && node is JsonObject movementNode)
+            {
+                bool Is(string name) => string.Equals(movementProperty.Name, name, StringComparison.OrdinalIgnoreCase);
+                (int Min, int Max)? range = Is(nameof(GameplayMovement.UdpPort)) || Is(nameof(GameplayMovement.UdpAdvertisedPort)) ? (0, 65535)
+                    : Is(nameof(GameplayMovement.LagCompensationMs)) ? (0, GameplayMovement.MaxLagCompensationMs)
+                    : Is(nameof(GameplayMovement.SnapshotKbitPerSecond))
+                        ? (GameplayMovement.MinSnapshotKbitPerSecond, GameplayMovement.MaxSnapshotKbitPerSecond)
+                    : null;
+                if (range is { } limits)
+                {
+                    movementNode["minimum"] = limits.Min;
+                    movementNode["maximum"] = limits.Max;
+                }
+                else if (Is(nameof(GameplayMovement.Playfields)))
+                    movementNode["propertyNames"] = new JsonObject { ["pattern"] = "^[1-9][0-9]*$" };
+            }
             // Quests.json reward items live in QuestRewards.json, keyed by Reward.Hash; Records is not read from it.
             if (context.TypeInfo.Type == typeof(QuestReward) && node is JsonObject rewardNode
                 && rewardNode["properties"] is JsonObject rewardProperties)

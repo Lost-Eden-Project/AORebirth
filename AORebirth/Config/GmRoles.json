@@ -77,7 +77,7 @@
       "gmLevel": 1,
       "permissions": [
         "command.tp", "command.diag", "command.debug", "command.serverstats", "command.quests",
-        "command.staticdungeon", "command.features", "command.gamedata",
+        "command.staticdungeon", "command.features", "command.gamedata", "command.movement",
         "chat.channel.gm"
       ]
     }

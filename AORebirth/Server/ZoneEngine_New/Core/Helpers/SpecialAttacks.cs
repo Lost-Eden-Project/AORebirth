@@ -137,10 +137,10 @@ namespace ZoneEngine_New.Core.Helpers
                     return ClientFeedback.ActionNotAvailable;
                 if (special == CharacterStat.Backstab && !HasBackstabSkill(attacker))
                     return ClientFeedback.ActionNotAvailable;
-                if (attacker.GetEdgeDistanceTo(target) > weapon.GetAttackRange())
-                    return ClientFeedback.SpecialOutOfRange;
+                if (!Movement.Net.LagCompensation.Reaches(attacker, target, weapon.GetAttackRange(), out bool tooFar))
+                    return tooFar ? ClientFeedback.SpecialOutOfRange : ClientFeedback.SpecialNoLineOfSight;
             }
-            if (!attacker.HasLineOfSightTo(target))
+            else if (!attacker.HasLineOfSightTo(target))
                 return ClientFeedback.SpecialNoLineOfSight;
             return StealthStrikeBlocker(attacker, target, special);
         }
@@ -233,7 +233,7 @@ namespace ZoneEngine_New.Core.Helpers
                     : Dropped(attacker, target, special, requestTimestamp, ActionRefusal.Resources, "no ammo");
 
             // Same reach rules as an auto-attack swing; out of reach it stays queued and does not lock.
-            if (!attacker.HasLineOfSightTo(target) || attacker.GetEdgeDistanceTo(target) > weapon.GetAttackRange())
+            if (!Movement.Net.LagCompensation.Reaches(attacker, target, weapon.GetAttackRange(), out _))
                 return FireResult.Waiting;
 
             // Brawl and Dimach strike with a skill-tier item instead of the hand weapon's damage.

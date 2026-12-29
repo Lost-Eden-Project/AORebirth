@@ -35,17 +35,17 @@
       },
       "LostEden.Protocol": {
         "type": "Direct",
-        "requested": "[0.5.15, )",
-        "resolved": "0.5.15",
-        "contentHash": "guKIdRn1ov5EmiSDv1SUC0Dgt7ejY1Td18b/qlHQdKD8ZvH0vp70udzq4+jbVIBeb6YaLsNWwr3XkIMV05lV+A=="
+        "requested": "[0.6.0-movement.1, )",
+        "resolved": "0.6.0-movement.1",
+        "contentHash": "noEvB0CwfK/C/Lo41iAfcPxLPcZ5e2418uLqL5uENkNNgvMgTMufoTNqQRgrKadtWgaJPiy9ImnXTfMs+H0eRg=="
       },
       "LostEden.Protocol.Extensions": {
         "type": "Direct",
-        "requested": "[0.5.15, )",
-        "resolved": "0.5.15",
-        "contentHash": "ECPGMBNlDC/XJN0zdt3lsWEqH4i3LYOzOgQ6Q9HBjMdp0RF/lScXJqKo24GQBtQdJuClReIMyt1WK7jEv3m7/A==",
+        "requested": "[0.6.0-movement.1, )",
+        "resolved": "0.6.0-movement.1",
+        "contentHash": "4nhO22J8dInTy0xh4yx6xxufU8agkQNWhI1V9eef9825Y0dxdAuWVNRtzN3UiNoHdWYVcy509SrPfaJQqx0EKg==",
         "dependencies": {
-          "LostEden.Protocol": "0.5.15"
+          "LostEden.Protocol": "0.6.0-movement.1"
         }
       },
       "Microsoft.Extensions.DependencyInjection": {

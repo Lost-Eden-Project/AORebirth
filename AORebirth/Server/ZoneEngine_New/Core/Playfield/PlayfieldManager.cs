@@ -97,7 +97,8 @@ namespace ZoneEngine_New.Core.Playfield
             ZoneEngine_New.Core.LandControl.LandControlService? landControl = null,
             TeamPlayfieldCatalog? teamPlayfields = null,
             ZoneEngine_New.Core.Cities.CityRaidShipService? raidShips = null,
-            ZoneEngine_New.Core.World.ServerAnnouncements? announcements = null)
+            ZoneEngine_New.Core.World.ServerAnnouncements? announcements = null,
+            Movement.Net.MovementService? movement = null)
         {
             World = world;
             TeamPlayfields = teamPlayfields;
@@ -114,6 +115,7 @@ namespace ZoneEngine_New.Core.Playfield
             QuestDungeons = questDungeons;
             Knubot = knubot;
             Gameplay = gameplay;
+            Movement = movement ?? new Movement.Net.MovementService(gameplay?.Movement);
             ModuleEvents = modules?.Count > 0 ? modules.Events : null;
             ModuleWorld = modules?.Count > 0 ? modules.World : null;
             ArgumentNullException.ThrowIfNull(logger);
@@ -158,6 +160,9 @@ namespace ZoneEngine_New.Core.Playfield
         }
 
         public TeamService Teams { get; }
+
+        /// <summary>The movement netcode's settings, clock and figures, for every playfield.</summary>
+        internal Movement.Net.MovementService Movement { get; }
 
         /// <summary>The spawn state of playfields unloaded for being empty, until they load again.</summary>
         internal UnloadedSpawnMemory UnloadedSpawns { get; } = new();

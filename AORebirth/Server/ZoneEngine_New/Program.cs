@@ -44,6 +44,7 @@ namespace ZoneEngine_New
         private static volatile bool exited;
         private static ServiceProvider? rootServices;
         private static ZoneNetworkHost? networkHost;
+        private static ZoneEngine_New.Core.Movement.Net.MovementDatagramHost? movementDatagrams;
         private static DebugMcpHost? debugMcp;
         private static PlayfieldManager? playfieldManager;
         private static IChatEngineLink? chatEngineLink;
@@ -140,6 +141,8 @@ namespace ZoneEngine_New
                 rootServices.GetRequiredService<ZoneEngine_New.Core.PlayerShops.PlayerShopService>().Start();
                 // Hooks logins (the unread mail envelope) and other instances' deliveries; starts the empty-letter sweep.
                 rootServices.GetRequiredService<ZoneEngine_New.Core.Mail.MailService>().Start();
+                movementDatagrams = ZoneEngine_New.Core.Movement.Net.MovementDatagramHost.Start(
+                    rootServices.GetRequiredService<ZoneEngine_New.Core.Movement.Net.MovementService>(), logger);
                 networkHost = rootServices.GetRequiredService<ZoneNetworkHost>();
                 networkHost.Start();
                 try
@@ -393,6 +396,8 @@ namespace ZoneEngine_New
             services.AddSingleton<ICharacterHydrationService, CharacterHydrationService>();
             services.AddSingleton<CharacterSnapshotService>();
             services.AddSingleton<IPlayfieldMetricsRegistry, PlayfieldMetricsRegistry>();
+            services.AddSingleton(provider => new ZoneEngine_New.Core.Movement.Net.MovementService(
+                provider.GetRequiredService<ZoneEngine_New.Core.Configuration.GameplaySettings>().Movement));
             services.AddSingleton<PlayfieldManager>();
             // Explicit Lazy so TeleportCommand can break the PlayfieldManager <-> command handler cycle.
             services.AddSingleton(provider => new Lazy<PlayfieldManager>(provider.GetRequiredService<PlayfieldManager>));
@@ -533,6 +538,7 @@ namespace ZoneEngine_New
             services.AddSingleton<IGmCommand, ServerStatsCommand>();
             services.AddSingleton<IGmCommand, QuestsCommand>();
             services.AddSingleton<IGmCommand, DiagCommand>();
+            services.AddSingleton<IGmCommand, MovementCommand>();
             services.AddSingleton<IGmCommand, DebugCommand>();
             services.AddSingleton<IGmCommand, OnlineCommand>();
             services.AddSingleton<IGmCommand, GameTimeCommand>();
@@ -561,6 +567,8 @@ namespace ZoneEngine_New
 
             //Networking
             AddMessageHandler<CharDCMoveMessageHandler>(services);
+            AddMessageHandler<MovementHelloMessageHandler>(services);
+            AddMessageHandler<MovementCommandsMessageHandler>(services);
             AddMessageHandler<CharacterActionMessageHandler>(services);
             AddMessageHandler<CharInPlayMessageHandler>(services);
             AddMessageHandler<LookAtMessageHandler>(services);
@@ -670,6 +678,8 @@ namespace ZoneEngine_New
             debugMcp = null;
             Cleanup("network-host", () => networkHost?.DisposeAsync().AsTask().GetAwaiter().GetResult());
             networkHost = null;
+            Cleanup("movement-datagrams", () => movementDatagrams?.DisposeAsync().AsTask().GetAwaiter().GetResult());
+            movementDatagrams = null;
             Cleanup("quest-dungeons", () => rootServices?.GetService<ZoneEngine_New.Core.Quests.Dungeons.QuestDungeonService>()?.Dispose());
             Cleanup("playfields", () => playfieldManager?.Dispose());
             playfieldManager = null;

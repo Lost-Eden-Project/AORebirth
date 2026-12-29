@@ -1,0 +1,2 @@
+- Fixed: Holding a movement key while a zone is still loading no longer pulls you back to where you arrived.
+- Changed: Updates from the server are sent to you at once instead of being held back for a moment.

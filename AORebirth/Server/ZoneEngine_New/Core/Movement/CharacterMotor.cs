@@ -35,7 +35,7 @@ namespace ZoneEngine_New.Core.Movement
     /// observers (<see cref="CharMovement.SetFollowPath"/>), so it moves along them the way their clients move it. The
     /// client-position gates, flight authority and navmesh planning stay here.
     /// </summary>
-    public sealed class CharacterMotor
+    public sealed partial class CharacterMotor : Net.MovementBody.IWorld
     {
         const MovementFlags TranslationFlags =
             MovementFlags.Forward | MovementFlags.Backward
@@ -225,7 +225,7 @@ namespace ZoneEngine_New.Core.Movement
             return messages;
         }
 
-        CharDCMoveMessage CreateMove(MovementAction action)
+        internal CharDCMoveMessage CreateMove(MovementAction action)
         {
             Quaternion rotation = _character.Rotation;
             Vector3 position = _character.Position;
@@ -404,7 +404,7 @@ namespace ZoneEngine_New.Core.Movement
             ClearPath();
             if (IsPlayer)
             {
-                _move.Apply((int)MovementAction.FullStop);
+                FullStop();
                 CopyPlayerWaypoints(waypoints);
             }
             else
@@ -493,7 +493,7 @@ namespace ZoneEngine_New.Core.Movement
 
             ClearPath();
             NoteServerStop(_ranSinceReport);
-            _move.Apply((int)MovementAction.FullStop);
+            FullStop();
             _followTarget = target;
             _followMoving = false;
             _sim.FollowCanMove = !_character.IsRooted;
@@ -682,7 +682,7 @@ namespace ZoneEngine_New.Core.Movement
             NoteServerStop(moving || _heldKeys != MovementFlags.None);
             ClearPath();
             if (IsPlayer)
-                _move.Apply((int)MovementAction.FullStop);
+                FullStop();
             _sim.Halt();
             return moving;
         }
@@ -706,11 +706,12 @@ namespace ZoneEngine_New.Core.Movement
             EndFollow();
             ForgetLiquid();
             _heldKeys = MovementFlags.None;
-            _catchUpDue = false;
+            _catchUpDue = _ranWhileLoading = false;
             // A full status, no transition: standing still in the current mode, or a swimmer standing in its walk/run.
             RulesStatus.Fields fields = RulesStatus.Fields.Default;
             fields.Mode = _move.State == (int)MovementState.Swim ? DryMode : _move.State;
             _move.ApplyStatus(fields, _move.LastSpeedMode);
+            _commandAxes = default;
             SyncModeStats();
             Warp(position);
         }
@@ -754,6 +755,7 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         public void Warp(Vector3 position, Quaternion? rotation = null, bool resetVelocity = true)
         {
+            _placements++;
             NotePlacement(position);
             // Read before the body moves: what the way to here has left of the travel budget.
             double carriedBudget = _placementPending ? SettleMoveBudget(DateTime.UtcNow) : double.PositiveInfinity;
@@ -861,6 +863,12 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         bool _catchUpDue;
 
+        /// <summary>
+        /// The client ran a few steps and stopped before its moves were taken (<see cref="NoteMoveWhileLoading"/>): once, its next
+        /// message may be that much further on.
+        /// </summary>
+        bool _ranWhileLoading;
+
         /// <summary>The message in hand is that catch-up: the ticks saw the run it finishes.</summary>
         bool _creditedMove;
 
@@ -906,6 +914,13 @@ namespace ZoneEngine_New.Core.Movement
                 {
                     _catchUpDue = false;
                     _creditedMove = true;
+                    return;
+                }
+
+                // Judged like any other way it ran: against the time it had, and weapons and casts pay for what no tick saw.
+                if (_ranWhileLoading)
+                {
+                    _ranWhileLoading = false;
                     return;
                 }
 
@@ -1057,6 +1072,21 @@ namespace ZoneEngine_New.Core.Movement
             return IsMoving;
         }
 
+        /// <summary>
+        /// A move of a client that has not said yet that it is in play. Where it says it is counts for nothing, but a key it
+        /// presses now stays down, and it will not say so again: dropped without a word, that key made the player a standing
+        /// one here, which was pulled back to its landing as soon as it reported from further on.
+        /// </summary>
+        internal void NoteMoveWhileLoading(MovementAction action)
+        {
+            MovementFlags before = _heldKeys;
+            NoteHeldKeys(action);
+            _ranWhileLoading |= before != MovementFlags.None && _heldKeys == MovementFlags.None;
+            if (before == MovementFlags.None && _heldKeys != MovementFlags.None && _character is Player player)
+                player.Logger.Info("Movement key held while loading character="
+                    + _character.Identity.Instance.ToString(CultureInfo.InvariantCulture) + " action=" + action);
+        }
+
         void NoteHeldKeys(MovementAction action)
         {
             _heldKeys = action switch
@@ -1082,6 +1112,7 @@ namespace ZoneEngine_New.Core.Movement
         void NoteServerStop(bool ran)
         {
             _heldKeys = MovementFlags.None;
+            _ranWhileLoading = false;
             if (!ran || !IsPlayer)
                 return;
             AccrueMoveBudget(DateTime.UtcNow);
@@ -1848,6 +1879,13 @@ namespace ZoneEngine_New.Core.Movement
                     _ranSinceReport = true;
                     _movingTickSeconds += dt;
                 }
+
+                // The player's commands step the body, each for its own time; the tick only takes what still waits.
+                if (((Player)_character).Movement is { Decides: true } link && !ServerMoves)
+                {
+                    link.TickBody();
+                    return;
+                }
             }
 
             ISurface? surface = BindSurface();
@@ -1902,6 +1940,9 @@ namespace ZoneEngine_New.Core.Movement
             _character.Position = ToVector3(_sim.Position);
             PullHeading();
             BreakCastOnFollowMove();
+            NotePlace();
+            if (_npc != null)
+                RefreshTimedPath();
 
             if (_npc != null && _npc.HasFollowTarget && _npc.FollowQueue.Count == 0
                 && _sim.Speed <= VehicleSim.MovingSpeedEpsilon)
@@ -1917,14 +1958,16 @@ namespace ZoneEngine_New.Core.Movement
         void StopAtLockedDoor(Vec3 from)
         {
             Vec3 to = _sim.Position;
-            if (to.X == from.X && to.Z == from.Z)
-                return;
+            if ((to.X != from.X || to.Z != from.Z) && CrossesLockedDoor(from, to, note: true))
+                _sim.Position = from;
+        }
+
+        bool CrossesLockedDoor(Vec3 from, Vec3 to, bool note)
+        {
             DoorOcclusion? doors = _character.Playfield?.WorldAccess.Instance?.Doors;
-            if (doors == null || doors.Count == 0
-                || (!doors.BlocksStep(new System.Numerics.Vector3(from.X, from.Y, from.Z), new System.Numerics.Vector3(to.X, to.Y, to.Z))
-                    && JudgeRoom(_character.Playfield, ToVector3(to), note: true) == DoorOcclusion.RoomPassage.Open))
-                return;
-            _sim.Position = from;
+            return doors != null && doors.Count > 0
+                && (doors.BlocksStep(new System.Numerics.Vector3(from.X, from.Y, from.Z), new System.Numerics.Vector3(to.X, to.Y, to.Z))
+                    || JudgeRoom(_character.Playfield, ToVector3(to), note) != DoorOcclusion.RoomPassage.Open);
         }
 
         readonly List<bool> _liquidChanges = new();
@@ -2097,7 +2140,9 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         public void TickFightFacing(double deltaTime, Character? target, bool casting)
         {
-            if (target == null || casting || IsMoving || _character.IsDead || _character.KeepsHeading)
+            // A client that sends commands turns its own fighter and says so in their heading.
+            if (target == null || casting || IsMoving || _character.IsDead || _character.KeepsHeading
+                || _character is Player { Movement.Decides: true })
             {
                 _fightFacingTimer = 0f;
                 _fightTurnLeft = -1f;
@@ -2193,20 +2238,24 @@ namespace ZoneEngine_New.Core.Movement
             switch (action)
             {
                 case MovementAction.SwitchToFly when !HasFlightAuthority():
+                    _clientMispredicts = true;
                     LogRefusedAction(action, "no flight authority");
                     return false;
                 case MovementAction.SwitchToSwim when !_sim.InLiquid:
                     // EXPLOIT guard: swimming skips the height check. The server's own liquid detection puts a body that
                     // enters deep water into Swim (ApplyLiquidChanges); a client declaring it on dry land is refused.
+                    _clientMispredicts = true;
                     LogRefusedAction(action, "not in liquid");
                     return false;
                 case MovementAction.SwitchToWalk or MovementAction.SwitchToRun when !HasWalkRunSpecialAction():
+                    _clientMispredicts = true;
                     LogRefusedAction(action, "no walk/run special action");
                     return false;
             }
 
             if (_move.State == (int)MovementState.Crawl && LeavesCrawlByChoice(action))
             {
+                _clientMispredicts = true;
                 LogRefusedAction(action, "crawling: only LeaveCrawl leaves crawl");
                 ResyncClientCrawl();
                 return false;
@@ -2255,7 +2304,10 @@ namespace ZoneEngine_New.Core.Movement
             // Only translation and jumping keep a sneaker sneaking (bug #545). A mode switch (walk/run, fly, sit, ...)
             // already left sneak in the rules and SyncModeStats announced it; anything else the rules take in sneak breaks it.
             if (wasSneaking && _move.State == (int)MovementState.Sneak && !KeepsSneak(action))
+            {
+                _clientMispredicts = true;
                 _character.BreakSneak();
+            }
             return true;
         }
 
@@ -2348,7 +2400,7 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         void ResyncClientCrawl()
         {
-            if (_character is not Player player || player.Session == null)
+            if (_character is not Player player || player.Session == null || player.Movement is { Decides: true })
                 return;
 
             CharDCMoveMessage move = CreateMove(MovementAction.SwitchToCrawl);
@@ -2498,25 +2550,27 @@ namespace ZoneEngine_New.Core.Movement
             SyncModeStats();
         }
 
-        bool HasGeometryBelow()
+        bool HasGeometryBelow() => HasGeometryBelow(_sim.Position);
+
+        bool HasGeometryBelow(Vec3 at)
         {
             Playfield? playfield = _character.Playfield;
             if (playfield == null)
                 return false;
 
-            if (playfield.TrySnapFeetToFloor(_character.Position, out _))
+            Vector3 feet = ToVector3(at);
+            if (playfield.TrySnapFeetToFloor(feet, out _))
                 return true;
 
             PlayfieldWorldSimulation? world = playfield.WorldAccess.Instance;
             if (world == null)
                 return false;
 
-            Vector3 from = new(
-                _character.Position.x,
-                _character.Position.y + MovementConfig.VoidProbeLift,
-                _character.Position.z);
+            Vector3 from = new(feet.x, feet.y + MovementConfig.VoidProbeLift, feet.z);
             return world.TryRaycastDown(from, MovementConfig.VoidProbeDepth, out _);
         }
+
+        internal float YawRadians => GetYawRadians();
 
         float GetYawRadians()
         {
@@ -2526,7 +2580,7 @@ namespace ZoneEngine_New.Core.Movement
             return MathF.Atan2(siny, cosy);
         }
 
-        static float NormalizeRadians(float radians)
+        internal static float NormalizeRadians(float radians)
         {
             while (radians > MathF.PI)
                 radians -= 2f * MathF.PI;

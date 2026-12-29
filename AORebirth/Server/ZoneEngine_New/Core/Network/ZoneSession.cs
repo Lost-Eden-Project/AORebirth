@@ -996,7 +996,9 @@ namespace ZoneEngine_New.Core.Network
 
                     if (_outboundCompressed)
                     {
-                        WriteCompressed(packet);
+                        // Everything a tick queued goes out as one: a flush after every packet costs each of them the
+                        // stream's block ending and a segment of its own.
+                        WriteCompressed(packet, flush: !_sendQueue.Reader.TryPeek(out _));
                         continue;
                     }
 
@@ -1077,23 +1079,25 @@ namespace ZoneEngine_New.Core.Network
             _outboundCompressed = true;
         }
 
-        private void WriteCompressed(byte[] buffer)
+        private void WriteCompressed(byte[] buffer, bool flush)
         {
             ArgumentNullException.ThrowIfNull(buffer);
-            if (buffer.Length < 2)
-                return;
-
             ZLibStream? zStream = _zStream;
             if (zStream == null)
                 throw new InvalidOperationException("Outbound compression stream is not ready.");
 
             lock (_compressSync)
             {
-                byte[] packetNumberBytes = BitConverter.GetBytes(_packetNumber++);
-                buffer[0] = packetNumberBytes[1];
-                buffer[1] = packetNumberBytes[0];
-                zStream.Write(buffer, 0, buffer.Length);
-                zStream.Flush();
+                if (buffer.Length >= 2)
+                {
+                    byte[] packetNumberBytes = BitConverter.GetBytes(_packetNumber++);
+                    buffer[0] = packetNumberBytes[1];
+                    buffer[1] = packetNumberBytes[0];
+                    zStream.Write(buffer, 0, buffer.Length);
+                }
+
+                if (flush)
+                    zStream.Flush();
             }
         }
 
