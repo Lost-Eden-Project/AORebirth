@@ -87,6 +87,100 @@ public sealed class MovementSnapshotTests
         Assert.AreEqual(0, rest.Axes.Bits);
     }
 
+    /// <summary>
+    /// While old and new clients play together: a player whose client never said hello runs by the stock moves it always
+    /// sent, and one with the new movement draws it where it goes.
+    /// </summary>
+    [TestMethod]
+    public void APlayerWithAnOldClientIsDrawnSmoothlyByANewOne()
+    {
+        using var net = new MovementNetWorld();
+        Player old = net.AddPlayer(100, 75, 50);
+        MovementNetWorld.Client stock = net.Connect(old, hello: false);
+        MovementNetWorld.Client viewer = net.Connect(net.AddPlayer(101, 80, 55), new MovementNetWorld.Network { DelayMs = 90, JitterMs = 40 });
+        net.Run(2);
+        Assert.IsNull(old.Movement);
+
+        // The old client's own body, and the moves it sends: a key, a turn now and then, the key again.
+        var body = new MovementNetWorld.ClientBody(net);
+        body.Restore(old.Motor.CaptureBody(), old.Motor.CommandValues);
+        var random = new Random(5);
+        var jitter = new Random(6);
+        float yaw = 0f;
+        bool runs = false;
+        double nextStep = net.NowMs, arrives = 0;
+        void Report(byte move)
+        {
+            MsgVector3 at = body.Position;
+            float heading = yaw;
+            arrives = Math.Max(arrives, net.NowMs + 100 + (jitter.NextDouble() * 40));
+            net.Post(arrives, () => new ZoneEngine_New.Core.MessageHandlers.CharDCMoveMessageHandler().Handle(new CharDCMoveMessage
+            {
+                Identity = old.Identity,
+                MoveType = (LostEden.Protocol.GameData.MovementAction)move,
+                Position = at,
+                Heading = new LostEden.Protocol.GameData.Quaternion(0, MathF.Sin(heading / 2f), 0, MathF.Cos(heading / 2f))
+            }, stock));
+        }
+
+        var way = new List<MsgVector3>();
+        var errors = new List<double>();
+        double jump = 0, ran = 0;
+        MsgVector3? last = null;
+        // What an old client may report is checked against the real clock, so this one test runs by it.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double began = net.NowMs;
+        net.Run(15, () =>
+        {
+            double early = net.NowMs - began - clock.Elapsed.TotalMilliseconds;
+            if (early > 5)
+                System.Threading.Thread.Sleep((int)early);
+            if (net.NowMs >= nextStep)
+            {
+                nextStep += 31.25;
+                if (random.Next(24) == 0)
+                {
+                    bool run = random.Next(4) != 0;
+                    yaw = (float)(random.NextDouble() * 6.28);
+                    Report(run == runs ? (byte)0x16 : run ? (byte)1 : (byte)2);
+                    runs = run;
+                }
+
+                MsgVector3 from = body.Position;
+                body.Step(new MoveCommand { Axes = new MoveAxes(runs ? 1 : 0), Yaw = MovementAngles.PackYaw(yaw) }, again: false);
+                ran += Distance(from, body.Position);
+            }
+
+            way.Add(body.Position);
+            if (viewer.Others.TryGetValue(100, out SnapshotBuffer? seen)
+                && seen.TrySample(viewer.ViewTime, viewer.Setup!.ExtrapolationMs, out CharacterPose pose) && way.Count > 1000)
+            {
+                double nearest = double.MaxValue;
+                for (int i = Math.Max(0, way.Count - 900); i < way.Count; i += 4)
+                    nearest = Math.Min(nearest, Distance(way[i], pose.Position));
+                errors.Add(nearest);
+                if (last is { } before)
+                    jump = Math.Max(jump, Distance(before, pose.Position));
+                last = pose.Position;
+            }
+        });
+
+        errors.Sort();
+        string measured = $"ran {ran:F0} m; off its way: half {errors[errors.Count / 2]:F3} m, 99 in 100 {errors[(int)(errors.Count * 0.99)]:F3} m, worst {errors[^1]:F3} m; largest jump in a frame {jump:F3} m";
+        Console.WriteLine(measured);
+        Assert.IsTrue(ran > 40, measured);
+        Assert.IsTrue(errors.Count > 10_000, measured);
+        Assert.IsTrue(errors[(int)(errors.Count * 0.99)] < 1.0, measured);
+        Assert.IsTrue(jump < 0.9, measured);
+
+        if (runs)
+            Report(2);
+        runs = false;
+        net.Run(3);
+        Assert.IsTrue(viewer.Others[100].TrySample(viewer.ViewTime, 250, out CharacterPose rest));
+        Assert.IsTrue(Distance(rest.Position, body.Position) < 0.05, "it stands where its own client has it: " + Distance(rest.Position, body.Position));
+    }
+
     [TestMethod]
     public void CharactersAtRestCostNothing()
     {

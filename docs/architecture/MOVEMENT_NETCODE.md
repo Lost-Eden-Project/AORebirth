@@ -114,6 +114,19 @@ A player's weapon, special, nano or perk that is out of range now still counts w
 player's client was **drawing** it: at most 300 ms ago and 3 m away. It only ever adds to what is in reach now, and only
 for players whose client draws snapshots. NPCs get none.
 
+## Old and new clients together
+
+Which movement a player gets is settled for each connection by `MovementHello`, not by a version number. A client that
+does not send it moves by `CharDCMove` and its checks, and sees everyone by stock moves. A client that sends it sees
+everyone in snapshots, players with old clients too. A server without this netcode ignores the hello, and the client then
+stays with the old movement because no `MovementSetup` comes.
+
+`.movement mode legacy all` puts every client back on the old movement until the zone restarts, `"mode": "Legacy"` in
+Gameplay.json for good.
+
+As long as old clients may play, anyone can choose the old movement by not saying hello. Its checks have to stay as they
+are until it is taken out.
+
 ## UDP
 
 `udpPort` 0 means none. With a port, the setup carries a random connection number and key over TCP, and every datagram is
