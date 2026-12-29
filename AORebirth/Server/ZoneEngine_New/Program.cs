@@ -465,6 +465,8 @@ namespace ZoneEngine_New
 
             //NPC scripts (GameData/NpcScripts)
             services.AddSingleton<ZoneEngine_New.Core.NpcScripts.NpcScriptCatalog>();
+            services.AddSingleton<ZoneEngine_New.Core.NpcScripts.INpcFlagStore, ZoneEngine_New.Core.NpcScripts.MySqlNpcFlagStore>();
+            services.AddSingleton<ZoneEngine_New.Core.NpcScripts.NpcFlagService>();
 
             //Knubot
             services.AddSingleton<ZoneEngine_New.Core.Knubot.KnubotCatalog>();

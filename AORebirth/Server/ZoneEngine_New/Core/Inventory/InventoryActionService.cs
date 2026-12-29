@@ -88,17 +88,19 @@ namespace ZoneEngine_New.Core.Inventory
         /// Runs on the lane writer once the retire has committed, never when it fails or the lane is discarded: anything
         /// the deleted item becomes outside this inventory (a world item, a city charge) waits for it.
         /// </param>
+        /// <param name="npcFlag">An NPC's timed flag the item pays for, stored in the same transaction.</param>
         public bool TryDelete(Player player, Identity slot, int expectedInstanceId,
-            ItemPlaceKind destination = ItemPlaceKind.Destroyed, Action? stored = null)
+            ItemPlaceKind destination = ItemPlaceKind.Destroyed, Action? stored = null,
+            AORebirth.Interfaces.Persistence.Characters.NpcFlagData? npcFlag = null)
         {
             Chest? chest = InventoryMoveService.FindChestSource(player, slot);
             if (chest != null)
             {
                 lock (player.PersistenceGate)
                     lock (chest.LootGate)
-                        return chest.CanTransferLoot(player) && TryDeleteCore(player, slot, expectedInstanceId, destination, stored);
+                        return chest.CanTransferLoot(player) && TryDeleteCore(player, slot, expectedInstanceId, destination, stored, npcFlag);
             }
-            return TryDeleteCore(player, slot, expectedInstanceId, destination, stored);
+            return TryDeleteCore(player, slot, expectedInstanceId, destination, stored, npcFlag);
         }
 
         /// <summary>
@@ -149,11 +151,12 @@ namespace ZoneEngine_New.Core.Inventory
             return bagPage.Content.Count == 0;
         }
 
-        bool TryDeleteCore(Player player, Identity slot, int expectedInstanceId, ItemPlaceKind destination, Action? stored)
+        bool TryDeleteCore(Player player, Identity slot, int expectedInstanceId, ItemPlaceKind destination, Action? stored,
+            AORebirth.Interfaces.Persistence.Characters.NpcFlagData? npcFlag)
         {
             if (!TryResolveDeleteSlot(player, slot, out Container page, out int placement, out Item item, out LootableDynel? loot)
                 || item.InstanceId != expectedInstanceId) return false;
-            return RetireAt(player, page, placement, item, loot, destination, stored);
+            return RetireAt(player, page, placement, item, loot, destination, stored, npcFlag);
         }
 
         /// <summary>
@@ -165,7 +168,8 @@ namespace ZoneEngine_New.Core.Inventory
                 && page.LinkedItem is not { Locked: true }
                 && RetireAt(player, page, placement, item, loot: null, ItemPlaceKind.Destroyed, stored: null);
 
-        bool RetireAt(Player player, Container page, int placement, Item item, LootableDynel? loot, ItemPlaceKind destination, Action? stored)
+        bool RetireAt(Player player, Container page, int placement, Item item, LootableDynel? loot, ItemPlaceKind destination, Action? stored,
+            AORebirth.Interfaces.Persistence.Characters.NpcFlagData? npcFlag = null)
         {
             int expectedInstanceId = item.InstanceId;
             if (InventoryMoveService.IsBagItem(item) && !IsBagKnownEmpty(player, item, page, placement)) return false;
@@ -177,19 +181,19 @@ namespace ZoneEngine_New.Core.Inventory
                 [new InventoryRowChange(item, graveyard, item.InstanceId, item.StackCount, Retired: true)],
                 () => IsCurrent(page, placement, item, expectedInstanceId)
                     && (loot is not Chest sourceChest || sourceChest.CanDistribute(item)),
-                () => page.Content.Remove(placement), expectedSources: expectedSources, stored: stored);
+                () => page.Content.Remove(placement), expectedSources: expectedSources, stored: stored, npcFlag: npcFlag);
             if (result)
             {
                 // EXPLOIT guard: as for a take, the chest stores this before it reloads its rows. A quick reopen offered the
                 // deleted item again, and taking it broke the player's writes: a way to undo them on purpose.
                 (loot as Chest)?.RecordPendingTake(player);
                 loot?.NotifyLootChanged();
+                if (loot != null)
+                    player.BreakSneak();
                 ModuleHooks.ItemMoved(player, item, ItemPlaces.Of(page, loot), ModuleHooks.Place(destination));
                 // A deleted or dropped bag loses its name (a dropped bag picked up again is a new item).
                 if (loot == null && InventoryMoveService.IsBagItem(item) && player.BagNames.Remove(item.InstanceId)
                     && player.SpeaksExtendedMessages)
-                if (loot != null)
-                    player.BreakSneak();
                     player.Session?.Send(new BagNameMessage { Identity = player.Identity, Bag = item.Identity, Name = string.Empty });
             }
             if (result && page.Identity.Type.IsWearPage())
@@ -397,12 +401,13 @@ namespace ZoneEngine_New.Core.Inventory
         /// does not apply (nothing changed); a transaction that fails quarantines the player for a reload.
         /// <paramref name="playerShop"/> is a player shop change stored in the same transaction; <paramref name="stored"/>
         /// runs on the lane's writer once that transaction has committed (never when it fails or is discarded). <paramref name="mail"/>
-        /// is a mail change stored in the same transaction.
+        /// is a mail change stored in the same transaction, <paramref name="npcFlag"/> an NPC's timed flag.
         /// </summary>
         internal bool TryCommit(Player player, IReadOnlyList<InventoryRowChange> changes,
             Func<bool> validate, Action publish, IReadOnlyList<StatRecord>? finalStats = null,
             IReadOnlyList<ItemInstanceRecord>? expectedSources = null, PlayerShopWrite? playerShop = null, Action? stored = null,
-            AORebirth.Interfaces.Persistence.Characters.MailMutationData? mail = null)
+            AORebirth.Interfaces.Persistence.Characters.MailMutationData? mail = null,
+            AORebirth.Interfaces.Persistence.Characters.NpcFlagData? npcFlag = null)
         {
             player.InvalidateOwnedItemCache();
             lock (player.PersistenceGate)
@@ -452,7 +457,7 @@ namespace ZoneEngine_New.Core.Inventory
                 _flush.Enqueue(player, () =>
                 {
                     IReadOnlyList<StatRecord> stats = alongside?.With(planStats) ?? planStats;
-                    Persist(characterId, writes, rows, stats, sources, emptyContainersBeforeRetire, playerShop, mail);
+                    Persist(characterId, writes, rows, stats, sources, emptyContainersBeforeRetire, playerShop, mail, npcFlag);
                     CharacterSnapshotService.RecordStored(player, stats);
                     // Committed: a throw from here on must not reach the lane, which would retry a stored transaction.
                     try
@@ -489,7 +494,8 @@ namespace ZoneEngine_New.Core.Inventory
         void Persist(int characterId, InventoryWriteSet writes, PlannedRow[] rows,
             IReadOnlyList<StatRecord> finalStats, IReadOnlyList<ItemInstanceRecord> expectedSources,
             int[] emptyContainersBeforeRetire, PlayerShopWrite? playerShop,
-            AORebirth.Interfaces.Persistence.Characters.MailMutationData? mail)
+            AORebirth.Interfaces.Persistence.Characters.MailMutationData? mail,
+            AORebirth.Interfaces.Persistence.Characters.NpcFlagData? npcFlag)
         {
             // Counts travel on the rows themselves (their final count): a separate check against the count before would
             // read what this same transaction has just written, and refuse it.
@@ -510,7 +516,8 @@ namespace ZoneEngine_New.Core.Inventory
                 Qualities = qualities,
                 EmptyContainersBeforeRetire = emptyContainersBeforeRetire,
                 PlayerShop = playerShop,
-                Mail = mail
+                Mail = mail,
+                NpcFlag = npcFlag
             });
         }
 

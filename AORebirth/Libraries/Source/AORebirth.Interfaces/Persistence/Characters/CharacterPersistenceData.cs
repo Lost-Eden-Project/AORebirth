@@ -92,6 +92,17 @@ namespace AORebirth.Interfaces.Persistence.Characters
         public PlayerShopMutationData? PlayerShop { get; set; }
         /// <summary>A mail change stored in the same transaction as the items and stats (null when none).</summary>
         public MailMutationData? Mail { get; set; }
+        /// <summary>An NPC's timed flag stored in the same transaction as the items that paid for it (null when none).</summary>
+        public NpcFlagData? NpcFlag { get; set; }
+    }
+
+    /// <summary>One <c>npc_script_state</c> row: a timed flag of the NPCs of one hash on one playfield.</summary>
+    public sealed class NpcFlagData
+    {
+        public int PlayfieldId { get; set; }
+        public string NpcHash { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public long ExpiresAtUtcTicks { get; set; }
     }
 
     /// <summary>What a <see cref="PlayerShopMutationData"/> does to the shop's rows.</summary>

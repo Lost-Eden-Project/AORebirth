@@ -33,7 +33,8 @@ namespace ZoneEngine_New.Core.Data
                     HighId = sale.HighId, Quality = sale.Quality, StackCount = sale.StackCount, Price = sale.Price, SoldAt = sale.SoldAt
                 } : null
             } : null,
-            Mail = batch.Mail
+            Mail = batch.Mail,
+            NpcFlag = batch.NpcFlag
         }));
     }
 }

@@ -1,0 +1,1 @@
+- Fixed: Elliot Fairlane and Stella Barnes keep offering their reward for the full 15 hours after someone hands in A Single Strand of Glowing Dark Energy, also when the area empties or the server restarts.

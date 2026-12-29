@@ -46,6 +46,7 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
                 ValidateRetiredShopKeys(disposable.ApplicationConnectionString);
                 ValidateMailedMissionKeys(disposable.ApplicationConnectionString);
                 ValidateTradeStats(disposable.ApplicationConnectionString);
+                ValidateNpcFlags(disposable.ApplicationConnectionString);
                 ValidateUniqueCharacterNames(disposable.ApplicationConnectionString);
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_TEST_MODE=ISOLATED_PRODUCTION_SOURCES");
                 Console.WriteLine("SWEEP_CHECKPOINT_DAO_CHECKS=" + checks.ToString(CultureInfo.InvariantCulture));
@@ -77,7 +78,8 @@ namespace AORebirth.Tools.SweepCheckpointDaoValidation
             // Columns the live schema gained by migration after the table scripts were written.
             string migrations = Path.Combine(root, "AORebirth", "Libraries", "Source", "AORebirth.Database", "Migrations");
             foreach (string name in new[] { "20261213_item_instances_expiry.sql", "20261215_mail.sql", "20261125_player_shops.sql",
-                         "20261215_player_market_rent.sql", "20261218_player_shops_account.sql", "20261218_player_shop_sales.sql" })
+                         "20261215_player_market_rent.sql", "20261218_player_shops_account.sql", "20261218_player_shop_sales.sql",
+                         "20261229_npc_script_state.sql" })
             {
                 using (var command = new MySqlCommand(File.ReadAllText(Path.Combine(migrations, name)), connection))
                     command.ExecuteNonQuery();

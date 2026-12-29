@@ -199,6 +199,12 @@ public enum ScriptOpCode : byte
     RemoveNano,
 
     /// <summary>
+    /// Puts nano A (a value ref) on the NPC itself for the time its timed flag B (string table index) has left
+    /// (<see cref="NpcFlagService"/>); nothing when the flag is not set. Does not block.
+    /// </summary>
+    ApplyFlagNano,
+
+    /// <summary>
     /// Uses item template A (a value ref) on the NPC itself: its OnUse functions run from and on the NPC, each when its
     /// TickCount / TickInterval says (TickCount 1: once, TickInterval centiseconds from now; more: the first now, the
     /// rest one TickInterval apart), as retail's Searing Flame Wearitem 268355 casts the Alien Napalm's Searing Flame

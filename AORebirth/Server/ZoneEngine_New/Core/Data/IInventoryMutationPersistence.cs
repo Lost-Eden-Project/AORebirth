@@ -18,6 +18,8 @@ namespace ZoneEngine_New.Core.Data
         public PlayerShopWrite? PlayerShop { get; init; }
         /// <summary>A mail change stored in the same transaction (null when none).</summary>
         public AORebirth.Interfaces.Persistence.Characters.MailMutationData? Mail { get; init; }
+        /// <summary>An NPC's timed flag stored in the same transaction (null when none).</summary>
+        public AORebirth.Interfaces.Persistence.Characters.NpcFlagData? NpcFlag { get; init; }
     }
 
     public interface IInventoryMutationPersistence

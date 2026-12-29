@@ -78,8 +78,23 @@ namespace AORebirth.Database.Domain.Characters
                     WritePlayerShop(c, t, mutation.CharacterId, mutation.PlayerShop);
                 if (mutation.Mail != null)
                     WriteMail(c, t, mutation.CharacterId, mutation.Mail);
+                if (mutation.NpcFlag != null)
+                    WriteNpcFlag(c, t, mutation.NpcFlag);
                 return 0;
             }, IsolationLevel.RepeatableRead); // Preserve the child-range gap lock even on READ COMMITTED servers.
+        }
+
+        /// <summary>
+        /// The flag's end only ever moves later: hand-ins of several players are stored from their own lanes, in any order.
+        /// Last in the transaction, so the one row they share is locked as briefly as possible.
+        /// </summary>
+        private static void WriteNpcFlag(IDbConnection c, IDbTransaction t, NpcFlagData flag)
+        {
+            if (flag.PlayfieldId <= 0 || string.IsNullOrEmpty(flag.NpcHash) || string.IsNullOrEmpty(flag.Name) || flag.ExpiresAtUtcTicks <= 0)
+                throw new ArgumentException("An NPC flag needs its playfield, NPC, name and end.", nameof(flag));
+            Execute(c, t, "INSERT INTO npc_script_state (PlayfieldId,NpcHash,Name,ExpiresAtUtcTicks) VALUES (@Playfield,@Hash,@Name,@Expires) "
+                + "ON DUPLICATE KEY UPDATE ExpiresAtUtcTicks=GREATEST(ExpiresAtUtcTicks,@Expires)",
+                "@Playfield", flag.PlayfieldId, "@Hash", flag.NpcHash, "@Name", flag.Name, "@Expires", flag.ExpiresAtUtcTicks);
         }
 
         /// <summary>

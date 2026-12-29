@@ -55,7 +55,8 @@ public static class SchemaContract
         // After the Dec 23 one, which reached databases first: a ledger may not skip an entry.
         "20261221_offline_tells.sql",
         "20261223_unique_character_names.sql",
-        "20261228_account_gm_pins.sql"
+        "20261228_account_gm_pins.sql",
+        "20261229_npc_script_state.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -84,7 +85,7 @@ public static class SchemaContract
         "city_plots", "city_houses",
         "player_shops", "player_shop_items", "player_shop_sales",
         "lc_sites", "lc_towers", "lc_contracts",
-        "mail", "offline_tells"
+        "mail", "offline_tells", "npc_script_state"
     });
 
     public static readonly IReadOnlyList<(string Table, string Columns)> UniqueKeys = Array.AsReadOnly(new[]
@@ -121,7 +122,8 @@ public static class SchemaContract
         ("player_shop_items", "ItemInstanceId"), ("player_shop_sales", "SaleId"),
         ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot"),
         ("mail", "MailId"), ("mail", "ItemInstanceId"),
-        ("offline_tells", "TellId")
+        ("offline_tells", "TellId"),
+        ("npc_script_state", "PlayfieldId,NpcHash,Name")
     });
 
     private static IReadOnlyList<ColumnRequirement> BuildColumns()
@@ -267,6 +269,9 @@ public static class SchemaContract
         Add("player_shop_sales", "int", "ShopId OwnerId BuyerId LowId HighId Quality StackCount Price", false);
         Add("player_shop_sales", "varchar", "BuyerName");
         Add("player_shop_sales", "tinyint", "Notified", false);
+        Add("npc_script_state", "int", "PlayfieldId", false);
+        Add("npc_script_state", "varchar", "NpcHash Name");
+        Add("npc_script_state", "bigint", "ExpiresAtUtcTicks", false);
         Add("mail", "int", "MailId RecipientId SenderId ItemInstanceId", false);
         Add("mail", "varchar", "SenderName Subject");
         Add("mail", "text", "Body");

@@ -279,6 +279,16 @@
             }
           ]
         },
+        "ApplyFlagNano": {
+          "type": "object",
+          "description": "Puts a nano on the NPC itself for the time its timed flag has left (the dialog's {npcflag NAME SECONDS}); nothing when the flag is not set. In a Spawned handler it brings an NPC's buff back after a restart. Does not block.",
+          "additionalProperties": false,
+          "required": ["Nano", "Flag"],
+          "properties": {
+            "Nano": { "description": "A nano id or a $Int param.", "oneOf": [ { "type": "integer", "minimum": 1 }, { "$ref": "#/$defs/paramRef" } ] },
+            "Flag": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" }
+          }
+        },
         "RemoveNano": {
           "description": "Removes a nano's NCU entry as a strip does (even an uncancellable one; its OnTerminate runs and observers see it go). A bare id removes it from the NPC itself. Recipients without it are left alone. Does not block.",
           "oneOf": [

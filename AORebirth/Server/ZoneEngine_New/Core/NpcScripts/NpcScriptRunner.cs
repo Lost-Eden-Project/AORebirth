@@ -817,6 +817,10 @@ public sealed class NpcScriptRunner
                     DoRemoveNano(op);
                     break;
 
+                case ScriptOpCode.ApplyFlagNano:
+                    DoApplyFlagNano(op);
+                    break;
+
                 case ScriptOpCode.UseItem:
                     DoUseItem(op, now);
                     break;
@@ -2370,6 +2374,17 @@ public sealed class NpcScriptRunner
 
                 return;
         }
+    }
+
+    /// <summary><see cref="ScriptOpCode.ApplyFlagNano"/>: a respawned NPC wears its nano for what is left of its flag.</summary>
+    void DoApplyFlagNano(ScriptOp op)
+    {
+        if (_npc.Playfield is not Playfield playfield || _program.Strings[op.B] is not string name
+            || playfield.GetService<NpcFlagService>()?.EndOf(_npc, name) is not DateTime end)
+            return;
+
+        NanoRuntime.TryApplyUntil(_npc, IntValue(op.A), end, playfield.GetRequiredService<IItemBuilder>(),
+            playfield.GetRequiredService<Data.IInventoryRepository>(), DateTime.UtcNow);
     }
 
     /// <summary>

@@ -491,6 +491,16 @@ public sealed class NpcScriptCompiler
                 CompileRemoveNano(value, ctx);
                 return;
 
+            case "ApplyFlagNano":
+                string? flagName = GetString(value, "Flag");
+                if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Nano", out JsonElement flagNano)
+                    || !TryValueRef(flagNano, ScriptParamType.Int, ctx, out int flagNanoRef, ParseNanoId)
+                    || flagName == null || !NpcFlagService.IsValidName(flagName))
+                    ctx.Error("ApplyFlagNano: needs Nano (a nano id or an $Int param) and Flag (the name of an {npcflag})");
+                else
+                    ctx.Ops.Add(new ScriptOp(ScriptOpCode.ApplyFlagNano, flagNanoRef, ctx.String(flagName)));
+                return;
+
             case "UseItem":
                 if (!TryValueRef(value, ScriptParamType.Int, ctx, out int useItemRef, ParseNanoId))
                     ctx.Error("UseItem: a positive item template id or an $Int param");

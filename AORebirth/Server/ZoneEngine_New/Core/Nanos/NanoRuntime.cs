@@ -900,6 +900,26 @@ namespace ZoneEngine_New.Core.Nanos
         }
 
         /// <summary>
+        /// Puts a nano back on <paramref name="owner"/> that ends at <paramref name="endUtc"/>, or at its own duration when
+        /// that is sooner, with no cast shown. Observers are told the time left.
+        /// </summary>
+        public static bool TryApplyUntil(Character owner, int nanoId, DateTime endUtc, IItemBuilder items, IInventoryRepository inventory, DateTime nowUtc)
+        {
+            if (endUtc <= nowUtc || !TryApplyImmediate(owner, owner, nanoId, items, inventory, nowUtc, announceLand: false)
+                || !owner.TryGetBuff(nanoId, out Buff? buff) || buff == null)
+                return false;
+
+            TimeSpan excess = buff.ExpiresAtUtc - endUtc;
+            if (excess > TimeSpan.Zero)
+            {
+                owner.ShortenBuff(buff, excess);
+                SendRemainingDuration(owner, buff, nowUtc);
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// The player a playfield nano (CastOnPf) is landing on, while it lands. Retail runs that landing, and every
         /// function in it, as the recipient's own action (capture 2026-12-06T13:10:38Z, DB1: Ancient Judgement of The Xan
         /// 269663 and its CastNano child 270012 reach each player as CastNanoSpell Identity = Target = Caster = that

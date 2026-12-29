@@ -306,9 +306,11 @@ public sealed class KnubotDungeonQuestGateTests
         internal readonly Session Session = new();
         internal readonly Store Store = new();
         internal readonly Logger Log = new();
+        internal readonly Persistence Stored = new();
         internal readonly QuestService Quests;
         internal readonly KnubotService Knubot;
         internal readonly KnubotCatalog Scripts;
+        internal readonly KnubotEffectServices Effects;
         readonly Playfield _world = Blank<Playfield>();
         readonly PlayfieldManager _manager = Blank<PlayfieldManager>();
         readonly InventoryFlushService _flush;
@@ -322,8 +324,10 @@ public sealed class KnubotDungeonQuestGateTests
         /// <param name="dungeons">Builds the dungeon service (Inconclusive without dungeon quest 829N and a working
         /// dungeon generator); false for tests of plain quests only.</param>
         /// <param name="knubotRoot">A Knubot override folder whose scripts claim their NPCs over the shipped ones.</param>
+        /// <param name="services">Adds to the playfield's services.</param>
         /// <param name="pick">The <c>{goto}</c> picker handed to the Knubot service; random when null.</param>
-        internal Rig(bool completion = false, bool dungeons = true, string? knubotRoot = null, Func<int, int>? pick = null)
+        internal Rig(bool completion = false, bool dungeons = true, string? knubotRoot = null, Func<int, int>? pick = null,
+            Action<IServiceCollection>? services = null)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             var data = new GameDataStore(Log, null, root);
@@ -357,8 +361,10 @@ public sealed class KnubotDungeonQuestGateTests
             Set(_world, "_playfieldManager", _manager);
             var locality = new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(PlayfieldId, null);
             var activation = new ZoneEngine_New.Core.Mobs.NpcContentActivationService(_world, registry, locality, items, templates);
-            _services = new ServiceCollection().AddSingleton(registry).AddSingleton(locality).AddSingleton(activation)
-                .BuildServiceProvider();
+            IServiceCollection collection = new ServiceCollection().AddSingleton(registry).AddSingleton(locality).AddSingleton(activation)
+                .AddSingleton(_ => _flush!);
+            services?.Invoke(collection);
+            _services = collection.BuildServiceProvider();
             Set(_world, "_serviceProvider", _services);
 
             Player.Playfield = _world;
@@ -370,7 +376,7 @@ public sealed class KnubotDungeonQuestGateTests
             };
             registry.Register(Npc);
 
-            var persistence = new Persistence();
+            Persistence persistence = Stored;
             _flush = new InventoryFlushService(id => id == CharacterId ? Player : null, () => [Player], persistence, Log);
             var actions = new InventoryActionService(persistence, _flush, ids, Log);
             Quests = completion
@@ -398,7 +404,8 @@ public sealed class KnubotDungeonQuestGateTests
 
             var trades = new TradeService(Log, data, templates, minter, ids, _flush, persistence);
             Scripts = scripts;
-            Knubot = new KnubotService(scripts, new KnubotEffectServices(Quests, minter, _flush, trades, actions), Log, () => _clock, pick);
+            Effects = new KnubotEffectServices(Quests, minter, _flush, trades, actions);
+            Knubot = new KnubotService(scripts, Effects, Log, () => _clock, pick);
             Log.Reset();
         }
 
@@ -454,6 +461,9 @@ public sealed class KnubotDungeonQuestGateTests
             => Assert.IsTrue(_world.TryEnqueue(new PlayerProjectionInboundItem { Player = Player, Projection = work }));
 
         internal void Drain() => OnTick(() => ((PlayfieldInboundQueue)Get(_world, "_inbound")).Drain(null!, null!, _world));
+
+        /// <summary>Runs what the player's lane holds, as a logout does.</summary>
+        internal void Flush() => _flush.HardFlush(Player);
 
         internal void Retire() => Set(_world, "_retiring", true);
 
@@ -594,12 +604,21 @@ public sealed class KnubotDungeonQuestGateTests
         public void Close() => State = SessionState.Closed;
     }
 
-    /// <summary>Accepts every write: these tests are about ordering against the gate, not what is stored.</summary>
-    sealed class Persistence : ICharacterCoalesceCommit, IInventoryMutationPersistence, ITradePersistence
+    /// <summary>Accepts every write, unless told to fail: most of these tests are about ordering against the gate, not what is stored.</summary>
+    internal sealed class Persistence : ICharacterCoalesceCommit, IInventoryMutationPersistence, ITradePersistence
     {
         public void Persist(IReadOnlyList<ItemInstanceRecord> inserts, IReadOnlyList<ItemLocationUpdate> updates, int characterId,
             IReadOnlyList<int> uploadedNanoIds, IReadOnlyList<ActiveNanoRecord>? activeNanos, IReadOnlyList<SkillLockRecord>? skillLocks) { }
-        public void Persist(InventoryMutationBatch batch) { }
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<InventoryMutationBatch> Batches = new();
+        internal volatile bool Fail;
+
+        public void Persist(InventoryMutationBatch batch)
+        {
+            if (Fail)
+                throw new InvalidOperationException("The transaction was refused.");
+            Batches.Enqueue(batch);
+        }
+
         public void Persist(TradePersistenceBatch batch) { }
     }
 

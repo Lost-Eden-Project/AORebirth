@@ -438,7 +438,8 @@ In: triggers `Spawned`, `Arrived`, `Stuck`, `HealthBelow`, `Death`, `Reset`, `Co
 `SpawnWorldItem`, `SpawnNpc` (2026-11-06: circle spawns, lifetimes, owner-bound despawn, `$NpcHash` params), `Gfx` (anchors `On: Self`, `At`, `Offset`, `From`/`To`),
 `CastNano` (2026-11-06: `Self`/`Target`/`RandomHostile` with `MinDistance`, `Warp: "ToSelf"` on landing), `Despawn`, `SetStat`, `SetVar`/`AddVar`,
 `If` (jumps to its `Goto` label when the condition holds), `Goto`/`Label`, `Random` (2026-11-08: `{ Weight, Do }` blocks), `Restart`, `ReleaseMovement`, `SetHome`, `Teleport` (2026-11-30),
-`End`; bindings by `Hash` (optionally per `Playfield`), `SpawnPoint`, `NpcKey`, `Feature` (overlay, 2026-11-06); `Movement` shorthand (`Patrol`,
+`ApplyFlagNano` (2026-12-29: a nano on the NPC for what is left of its lasting timed flag, set by the Knubot tag `{npcflag NAME SECONDS}`
+and read by the condition `NpcFlag NAME`; stored in `npc_script_state`, while variables die with the NPC), `End`; bindings by `Hash` (optionally per `Playfield`), `SpawnPoint`, `NpcKey`, `Feature` (overlay, 2026-11-06); `Movement` shorthand (`Patrol`,
 `Wander`). Timer handlers re-arm themselves each period; a beat that falls while another handler runs is deferred
 (one pending beat per Timer, later beats fold into it), as is a HealthBelow crossed while busy, whose threshold counts
 as fired only when its handler starts (2026-12-13, requests #112/#140). An interrupting handler suspends the running one,

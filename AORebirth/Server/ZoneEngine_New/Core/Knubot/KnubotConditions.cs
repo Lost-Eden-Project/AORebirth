@@ -57,7 +57,8 @@ public sealed class KnubotLoadContext(QuestCatalog quests, IGameData gameData, I
 /// <c>HasCompletedQuest HASH</c> (the quest's mission bit), <c>has ITEMHASH [count]</c>, <c>met</c>,
 /// <c>InTeam</c> (the player is in a team or raid),
 /// <c>NpcVar N op VALUE</c> (variable N, 0-7, of the NPC's own NpcScripts script: =, !=, &lt;, &lt;=, &gt; or &gt;=; 0 for an
-/// NPC without a script or a variable it never set).
+/// NPC without a script or a variable it never set),
+/// <c>NpcFlag NAME</c> (the NPC's lasting timed flag is set: <c>{npcflag NAME SECONDS}</c>).
 /// Stat checks are <c>Requirements</c> rows, compiled by <see cref="TryParseRequirements"/>.
 /// </summary>
 public abstract record KnubotCondition(bool Negated)
@@ -204,6 +205,16 @@ public abstract record KnubotCondition(bool Negated)
                 condition = new KnubotNpcVarCondition(negated, slot, words[2], wanted);
                 return true;
 
+            case "npcflag":
+                if (words.Length != 2 || !NpcScripts.NpcFlagService.IsValidName(words[1]))
+                {
+                    error = "expected 'NpcFlag NAME' with a name of letters, digits, _ and -: " + trimmed;
+                    return false;
+                }
+
+                condition = new KnubotNpcFlagCondition(negated, words[1]);
+                return true;
+
             default:
                 error = "unknown condition '" + words[0] + "'";
                 return false;
@@ -335,6 +346,13 @@ public sealed record KnubotNpcVarCondition(bool Negated, int Slot, string Compar
             _ => false
         };
     }
+}
+
+/// <summary>The NPC's timed flag is set and has not run out (<see cref="NpcScripts.NpcFlagService"/>).</summary>
+public sealed record KnubotNpcFlagCondition(bool Negated, string Name) : KnubotCondition(Negated)
+{
+    protected override bool Test(KnubotContext context)
+        => context.Npc.Playfield?.GetService<NpcScripts.NpcFlagService>()?.EndOf(context.Npc, Name) != null;
 }
 
 /// <summary><see cref="State"/> null means the player never held the quest.</summary>

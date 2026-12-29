@@ -153,6 +153,9 @@ namespace ZoneEngine_New.Core.Playfield
             ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.services", id);
             _serviceProvider = BuildServices().BuildServiceProvider();
             _dynelRegistry = _serviceProvider.GetRequiredService<DynelRegistry>();
+            ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.npcflags", id);
+            if (this is not AcgDungeonPlayfield && ClientPlayfieldId == id)
+                playfieldManager.NpcFlags?.Load(id);
             ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.hashspawns", id);
             _serviceProvider.GetRequiredService<HashSpawnSystem>().Initialize(
                 _serviceProvider.GetRequiredService<PlayfieldLocality>());
@@ -1034,6 +1037,8 @@ namespace ZoneEngine_New.Core.Playfield
                 services.AddSingleton(_playfieldManager.Knubot.Catalog);
             if (_playfieldManager.NpcScripts != null)
                 services.AddSingleton(_playfieldManager.NpcScripts);
+            if (_playfieldManager.NpcFlags != null)
+                services.AddSingleton(_playfieldManager.NpcFlags);
             if (_playfieldManager.Gameplay != null)
                 services.AddSingleton(_playfieldManager.Gameplay);
             if (_playfieldManager.TeamPlayfields != null)

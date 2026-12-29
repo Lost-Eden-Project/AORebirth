@@ -68,7 +68,13 @@ public enum KnubotEffectPhase
     /// Raised on the NPC when the line's text reaches it. Like a grant it belongs to the line once the line is chosen:
     /// a chat that ends first still raises it when the text would have reached it.
     /// </summary>
-    Event
+    Event,
+
+    /// <summary>
+    /// A timed flag on the NPC (<see cref="KnubotNpcFlag"/>), applied after the takes and only when every one of them went:
+    /// stored in the transaction that removes the last item taken.
+    /// </summary>
+    Flag
 }
 
 /// <summary>
@@ -181,16 +187,32 @@ public abstract record KnubotEffect
             break;
         }
 
-        foreach (var (take, items) in claims)
+        KnubotNpcFlag? flag = Array.Find(effects, effect => effect is KnubotNpcFlag) as KnubotNpcFlag;
+        KnubotFlagWrite? write = flag?.Plan(context);
+        bool allTaken = true;
+        for (int i = 0; i < claims.Count; i++)
         {
-            if (take.Remove(context.Player, services, items, out bool tookAny))
+            var (take, items) = claims[i];
+            if (take.Remove(context.Player, services, items, out bool tookAny, allTaken && i == claims.Count - 1 ? write : null))
             {
                 changed = true;
                 continue;
             }
 
             changed |= tookAny;
+            allTaken = false;
             failure += (failure.Length == 0 ? string.Empty : "; ") + take + " came up short";
+        }
+
+        if (flag != null)
+        {
+            // A line that takes nothing itself (a Give Item trade already did): a transaction of its own, next in the lane.
+            if (allTaken && write is { Queued: false })
+                write.Queued = services.InventoryActions.TryCommit(context.Player, [], () => true, () => { }, stored: write.Stored, npcFlag: write.Data);
+            if (write is { Queued: true })
+                changed = true;
+            else
+                failure += (failure.Length == 0 ? string.Empty : "; ") + flag + " was not set";
         }
 
         return changed || failure.Length == 0;
@@ -458,13 +480,18 @@ public sealed record KnubotTakeItem(HashSet<int> TemplateIds, int Count) : Knubo
     /// stacked onto it), else the whole item. Nothing is ever re-created. False when one is no longer where it was
     /// claimed or could not be removed; <paramref name="tookAny"/> says whether anything went.
     /// </summary>
-    internal bool Remove(Player player, KnubotEffectServices services, List<(Item Item, int Count)> items, out bool tookAny)
+    /// <param name="flag">A flag these items pay for: it goes in the transaction that removes the last of them, when
+    /// everything before it went (<see cref="KnubotFlagWrite.Queued"/> says so).</param>
+    internal bool Remove(Player player, KnubotEffectServices services, List<(Item Item, int Count)> items, out bool tookAny,
+        KnubotFlagWrite? flag = null)
     {
         tookAny = false;
         Container page = player.Inventory.Inventory;
         bool complete = true;
-        foreach (var (item, count) in items)
+        for (int i = 0; i < items.Count; i++)
         {
+            var (item, count) = items[i];
+            KnubotFlagWrite? carried = complete && i == items.Count - 1 ? flag : null;
             int placement = -1;
             foreach (var (slotIndex, held) in page.Content)
             {
@@ -481,6 +508,26 @@ public sealed record KnubotTakeItem(HashSet<int> TemplateIds, int Count) : Knubo
                 continue;
             }
 
+            if (carried != null && item.StackCount > count)
+            {
+                // The new count and the flag in one transaction, or neither: nothing leaves the stack when it is refused.
+                int before = item.StackCount;
+                carried.Queued = services.InventoryActions.TryCommit(player,
+                    [new InventoryRowChange(item, page.Identity, placement, before - count)],
+                    () => item.StackCount == before && !item.Locked,
+                    () => item.StackCount = before - count,
+                    stored: carried.Stored, npcFlag: carried.Data);
+                if (!carried.Queued)
+                {
+                    complete = false;
+                    continue;
+                }
+
+                tookAny = true;
+                ModuleHooks.ItemMoved(player, item, ModuleHooks.Place(ItemPlaceKind.Inventory), ModuleHooks.Place(ItemPlaceKind.Destroyed), count);
+                continue;
+            }
+
             if (Math.Max(1, item.StackCount) > count)
             {
                 if (item.TakeFromStack(player, page, placement, count))
@@ -491,11 +538,14 @@ public sealed record KnubotTakeItem(HashSet<int> TemplateIds, int Count) : Knubo
             }
 
             var slot = new Identity { Type = page.Identity.Type, Instance = placement };
-            if (!services.InventoryActions.TryDelete(player, slot, item.InstanceId))
+            if (!services.InventoryActions.TryDelete(player, slot, item.InstanceId, stored: carried?.Stored, npcFlag: carried?.Data))
             {
                 complete = false;
                 continue;
             }
+
+            if (carried != null)
+                carried.Queued = true;
 
             tookAny = true;
             player.Session?.Send(new CharacterActionMessage
@@ -616,6 +666,40 @@ public sealed record KnubotNpcEvent(int Event) : KnubotEffect
         npc.Scripts?.Raise(NpcScripts.NpcScriptTrigger.Dialog, Event);
         return true;
     }
+}
+
+/// <summary>
+/// <c>{npcflag NAME SECONDS}</c>: sets the NPC's timed flag from now (a set one starts afresh), read by the condition
+/// <c>NpcFlag NAME</c>. Unlike a script variable it outlives the NPC: playfield unloads, restarts and swaps
+/// (<see cref="NpcScripts.NpcFlagService"/>). Stored in the transaction that takes the line's item, and set once that has
+/// committed (a moment after the line starts), so neither exists without the other. The line fails up front on a dungeon
+/// or a playfield copy, whose NPCs keep nothing.
+/// </summary>
+public sealed record KnubotNpcFlag(string Name, int Seconds) : KnubotEffect
+{
+    public override KnubotEffectPhase Phase => KnubotEffectPhase.Flag;
+
+    public override bool Check(KnubotContext context, KnubotPlan plan, KnubotEffectServices services) => Plan(context) != null;
+
+    /// <summary>Applied by <see cref="KnubotEffect.ApplyAll"/> with the takes.</summary>
+    public override bool Apply(KnubotContext context, KnubotEffectServices services) => true;
+
+    internal KnubotFlagWrite? Plan(KnubotContext context)
+    {
+        NpcScripts.NpcFlagService? flags = context.Npc.Playfield?.GetService<NpcScripts.NpcFlagService>();
+        return flags?.Plan(context.Npc, Name, Seconds) is { } data ? new KnubotFlagWrite(data, () => flags.Stored(data)) : null;
+    }
+}
+
+/// <summary>A flag on its way to storage; <see cref="Stored"/> runs on the lane's writer once it has committed.</summary>
+internal sealed class KnubotFlagWrite(AORebirth.Interfaces.Persistence.Characters.NpcFlagData data, Action stored)
+{
+    public AORebirth.Interfaces.Persistence.Characters.NpcFlagData Data { get; } = data;
+
+    public Action Stored { get; } = stored;
+
+    /// <summary>A transaction carrying it is in the player's lane.</summary>
+    public bool Queued { get; set; }
 }
 
 /// <summary>Main-inventory item helpers shared by conditions and effects.</summary>

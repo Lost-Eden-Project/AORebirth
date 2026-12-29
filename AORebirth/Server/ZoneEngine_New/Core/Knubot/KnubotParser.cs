@@ -12,7 +12,7 @@ using ZoneEngine_New.Core.Inventory;
 /// <summary>
 /// Turns line text into ordered pieces and effects. Tags:
 /// text <c>{name}</c> <c>{npc}</c> <c>{itemref LOW HIGH QL}</c> <c>{emote}…{/emote}</c> <c>{delay SECONDS}</c>;
-/// effects (applied when the text reaches them) <c>{givequest HASH}</c> <c>{completequest HASH}</c> <c>{spawn ITEMHASH QL|level [count]}</c> <c>{take ITEMHASH [count]}</c> <c>{shop}</c> <c>{opentrade}</c> <c>{givebuff NANOID}</c> <c>{useitem ITEMID}</c> <c>{teleport X Y Z PLAYFIELD}</c>; <c>{npcevent N}</c> (raises Dialog event N on the NPC's script); flow <c>{goto LINE [LINE...]}</c> (several lines: one at random) <c>{close [SECONDS]}</c>.
+/// effects (applied when the text reaches them) <c>{givequest HASH}</c> <c>{completequest HASH}</c> <c>{spawn ITEMHASH QL|level [count]}</c> <c>{take ITEMHASH [count]}</c> <c>{shop}</c> <c>{opentrade}</c> <c>{givebuff NANOID}</c> <c>{useitem ITEMID}</c> <c>{teleport X Y Z PLAYFIELD}</c>; <c>{npcevent N}</c> (raises Dialog event N on the NPC's script); <c>{npcflag NAME SECONDS}</c> (sets the NPC's lasting timed flag, with the line's takes); flow <c>{goto LINE [LINE...]}</c> (several lines: one at random) <c>{close [SECONDS]}</c>.
 /// <c>{{</c> and <c>}}</c> write literal braces. Reply text allows only the text tags without delay.
 /// </summary>
 public static class KnubotParser
@@ -273,6 +273,23 @@ public static class KnubotParser
                     }
 
                     Effect(new KnubotNpcEvent(npcEvent));
+                    break;
+
+                case "npcflag":
+                    if (words.Length != 3 || !NpcScripts.NpcFlagService.IsValidName(words[1])
+                        || !KnubotCondition.TryPositive(words[2], out int flagSeconds) || flagSeconds > NpcScripts.NpcFlagService.MaxSeconds)
+                    {
+                        errors.Add("expected {npcflag NAME SECONDS<=" + NpcScripts.NpcFlagService.MaxSeconds + "} with a name of letters, digits, _ and -: {" + body + "}");
+                        break;
+                    }
+
+                    if (parsed.Effects.Any(effect => effect is KnubotNpcFlag))
+                    {
+                        errors.Add("only one {npcflag} per line: {" + body + "}");
+                        break;
+                    }
+
+                    Effect(new KnubotNpcFlag(words[1], flagSeconds));
                     break;
 
                 case "goto":

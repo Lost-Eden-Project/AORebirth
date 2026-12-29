@@ -98,8 +98,10 @@ namespace ZoneEngine_New.Core.Playfield
             TeamPlayfieldCatalog? teamPlayfields = null,
             ZoneEngine_New.Core.Cities.CityRaidShipService? raidShips = null,
             ZoneEngine_New.Core.World.ServerAnnouncements? announcements = null,
-            Movement.Net.MovementService? movement = null)
+            Movement.Net.MovementService? movement = null,
+            ZoneEngine_New.Core.NpcScripts.NpcFlagService? npcFlags = null)
         {
+            NpcFlags = npcFlags;
             World = world;
             TeamPlayfields = teamPlayfields;
             Announcements = announcements;
@@ -153,7 +155,11 @@ namespace ZoneEngine_New.Core.Playfield
             if (knubot != null)
                 knubot.Catalog.Reloaded += change => ZoneEngine_New.Core.Knubot.KnubotNpcRefresh.Queue(this, change);
             _emptyPlayfieldSweep = new Timer(
-                _ => SweepEmptyPlayfields(DateTime.UtcNow),
+                _ =>
+                {
+                    SweepEmptyPlayfields(DateTime.UtcNow);
+                    NpcFlags?.Refresh();
+                },
                 null,
                 TimeSpan.FromSeconds(30),
                 TimeSpan.FromSeconds(30));
@@ -184,6 +190,9 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>NPC scripts (GameData/NpcScripts), handed to every playfield's services so spawns can bind to them.</summary>
         public ZoneEngine_New.Core.NpcScripts.NpcScriptCatalog? NpcScripts { get; }
+
+        /// <summary>Timed flags NPCs keep across unloads and restarts, forwarded into every playfield container.</summary>
+        public ZoneEngine_New.Core.NpcScripts.NpcFlagService? NpcFlags { get; }
 
         public IItemTemplateCatalog ItemTemplates { get; }
 
