@@ -433,22 +433,6 @@ public sealed class MovementNetcodeTests
         Assert.IsTrue(client.Of.Movement is { Decides: true });
     }
 
-    /// <summary>Goes with MovementHelloMessage: the client's test builds still say it that way.</summary>
-    [TestMethod]
-    public void TheTestBuildsMovementHelloStillStartsTheNewMovement()
-    {
-        using var net = new MovementNetWorld();
-        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), old: true);
-        net.Run(1);
-        new ZoneEngine_New.Core.MessageHandlers.MovementHelloMessageHandler().Handle(
-            new MovementHelloMessage { Identity = client.Of.Identity, Features = MovementFeatures.Snapshots | MovementFeatures.TimedPaths }, client);
-        net.Run(1);
-        Assert.IsTrue(client.Of.Movement is { Decides: true });
-        client.Keys = new MoveAxes(1);
-        net.Run(2);
-        AssertTogether(net, client, "by the old hello");
-    }
-
     [TestMethod]
     public void TheModeCanBeChangedWhilePeoplePlay()
     {

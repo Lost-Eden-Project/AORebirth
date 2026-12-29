@@ -567,7 +567,6 @@ namespace ZoneEngine_New
 
             //Networking
             AddMessageHandler<CharDCMoveMessageHandler>(services);
-            AddMessageHandler<MovementHelloMessageHandler>(services);
             AddMessageHandler<MovementCommandsMessageHandler>(services);
             AddMessageHandler<CharacterActionMessageHandler>(services);
             AddMessageHandler<CharInPlayMessageHandler>(services);

@@ -47,9 +47,9 @@ namespace ZoneEngine_New.Core.MessageHandlers
         /// The client has the new movement: the answer says how movement works here and where its character begins. A client
         /// that never says so moves as stock's does.
         /// </summary>
-        internal static void StartMovement(Player player, IZoneSession session)
+        static void StartMovement(Player player, IZoneSession session)
         {
-            if (player.Playfield?.Movement is { } movement && player.MovementHelloLimit.TryTake())
+            if (player.Playfield?.Movement is { } movement && player.MovementStartLimit.TryTake())
                 movement.OnHello(player, session);
         }
 

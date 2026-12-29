@@ -127,9 +127,6 @@ Gameplay.json for good.
 As long as old clients may play, anyone can choose the old movement by saying version 1. Its checks have to stay as they
 are until it is taken out. After that a client below version 2 is refused.
 
-`MovementHello` says the same as version 2. Only the client's first test builds send it; it goes, with its handler, once
-they have changed over, and before any release.
-
 ## UDP
 
 `udpPort` 0 means none. With a port, the setup carries a random connection number and key over TCP, and every datagram is

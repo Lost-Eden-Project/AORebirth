@@ -1,0 +1,1 @@
+- Changed: With client 0.4.5 or newer, the server works out where you are from the keys you press. Lag pulls you back far less often, and other players and monsters move more smoothly.

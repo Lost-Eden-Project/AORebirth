@@ -251,7 +251,7 @@ namespace ZoneEngine_New.Core.Entities
         internal byte LastMovementPlacement { get; set; }
 
         /// <summary>A client says hello once per connection, and again when a respawn rebuilds its character.</summary>
-        internal RateLimit MovementHelloLimit { get; } = new(5, 0.2);
+        internal RateLimit MovementStartLimit { get; } = new(5, 0.2);
 
         /// <summary>How long after a hit from another player, on one, or a hostile action at one a player counts as fighting.</summary>
         const double PlayerFightSeconds = 10.0;
