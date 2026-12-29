@@ -210,8 +210,7 @@ namespace ZoneEngine_New.Core.Movement.Net
 
         /// <summary>
         /// Whether the body takes a command's change of mode. Not to sneak: that has its own request to the server. A mode is
-        /// left only by a body that is in it, and flight begun only by one that is not: the rules lift the body at each
-        /// take-off and landing, so repeated they would be a climb.
+        /// left only by a body that is in it, and flight begun only by one that is not.
         /// </summary>
         public static bool TakesAction(CharMovement move, MovementAction action) => IsModeAction(action) && action switch
         {
@@ -226,6 +225,24 @@ namespace ZoneEngine_New.Core.Movement.Net
             MovementAction.LeaveLounge => move.State == RulesStatus.ModeLounge,
             _ => true
         };
+
+        /// <summary>
+        /// Makes a command's change of mode (<see cref="TakesAction"/>) through <paramref name="act"/>. The rules lift the body
+        /// as it takes off and as it lands. That is to clear the ground: only a body that stands on it, or swims, is lifted.
+        /// One in the air keeps its height, or taking off and landing in turn would be a ladder.
+        /// </summary>
+        public static bool ChangeMode(CharMovement move, MovementAction action, Func<MovementAction, bool> act)
+        {
+            CharVehicleSim sim = move.Core.Vehicle;
+            float height = sim.Position.Y;
+            bool lifts = move.State == RulesStatus.ModeSwim
+                || (!sim.Airborne && move.State != RulesStatus.ModeFly && HasFloor(sim));
+            if (!act(action))
+                return false;
+            if (!lifts && sim.Position.Y > height)
+                sim.Position = new Vec3(sim.Position.X, height, sim.Position.Z);
+            return true;
+        }
 
         /// <summary>
         /// Whether the change of mode that comes with going into deep water or out of it is made. A take-off from the water
@@ -273,9 +290,10 @@ namespace ZoneEngine_New.Core.Movement.Net
         {
             bool wet = move.Core.Vehicle.InLiquid;
             Face(move, command);
+            Func<MovementAction, bool> act = action => move.Act((int)action);
             if (command.Action != 0 && TakesAction(move, (MovementAction)command.Action))
-                move.Act(command.Action);
-            ApplyAxes(applied, command.Axes, key => move.Act((int)key));
+                ChangeMode(move, (MovementAction)command.Action, act);
+            ApplyAxes(applied, command.Axes, act);
             applied = command.Axes;
             if (command.Jump)
                 move.Act((int)MovementAction.JumpStart);

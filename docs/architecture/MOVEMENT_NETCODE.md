@@ -191,11 +191,11 @@ stays in `Legacy`, because there the server's body could not stand on anything.
 |---|---|
 | Name a position | Positions are only compared, never taken |
 | Send commands faster | Each costs real time; the rest are left out, in `Shadow` too, and tell others nothing |
-| Hold commands back, then send them at once | At most 2 s of its own running, half a second in a fight between players |
+| Hold commands back, then send them at once | At most 2 s of its own running, 1 s from a stand, half a second in a fight between players |
 | Run between two ticks and shoot | Time run in one go keeps weapons and casts back for as long |
 | Hang in the air by sending little or nothing, or by a /follow begun and ended | It falls in real time, and that time is spent |
 | Hang on a locked door or the playfield's edge | They stop the way there, not the fall |
-| Climb by landing or taking off again and again | A mode is left only by a body that is in it; only one not in flight takes off |
+| Climb by landing or taking off again and again | A mode is left only by a body that is in it; only one not in flight takes off, and only one on the ground or in the water is lifted by it |
 | Save up time while rooted, loading or following | Half a second, none and none |
 | Repeat, skip or replay numbers | A number counts once, and a skipped one is no step. A body is never taken to be more than 250 ms old |
 | Send commands from before a teleport | They name an older placement and are dropped |

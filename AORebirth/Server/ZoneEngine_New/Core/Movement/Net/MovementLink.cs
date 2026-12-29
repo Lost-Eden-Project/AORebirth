@@ -27,6 +27,12 @@ namespace ZoneEngine_New.Core.Movement.Net
         /// </summary>
         internal const double LongestCreditSeconds = 2.0;
 
+        /// <summary>
+        /// What is left of it when a standing character starts to move: a modified client that says nothing looks like a player
+        /// who stands, and more would be a leap at someone who sees it stand.
+        /// </summary>
+        internal const double StandingCreditSeconds = 1.0;
+
         /// <summary>The same while fighting another player, where holding back and jumping ahead would decide the fight.</summary>
         internal const double PvpCreditSeconds = 0.5;
 
@@ -377,6 +383,10 @@ namespace ZoneEngine_New.Core.Movement.Net
                 if (_held)
                     command = command.WhenHeld();
                 bool still = command.Axes.Bits == 0 && !command.IsOnce && motor.IsStill;
+                // Here and not as the time is saved up: a client that stands sends its commands in lots, and those before
+                // its first step have used up their own time by now.
+                if (!still && !motor.IsMoving)
+                    _credit = Math.Min(_credit, StandingCreditSeconds);
                 if (_credit < MovementNetcode.TickSeconds)
                 {
                     if (_waiting.Count > MostWaiting)

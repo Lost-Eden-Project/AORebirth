@@ -126,23 +126,25 @@ namespace ZoneEngine_New.Core.Movement
         /// <summary>Takes one command and steps the body by it.</summary>
         internal void TakeCommand(in MoveCommand command)
         {
+            Vec3 from = _sim.Position;
+            _takeKey ??= key => TakeCommandAction((MovementAction)key);
             MovementBody.Face(_move, command);
             if (command.Action != 0)
             {
                 // EXPLOIT guard: a command's action is a change of mode and nothing else, and sneak starts only through
                 // the StartSneak request, which refuses a fighter and a locked Concealment.
-                var action = (MovementAction)command.Action;
-                if (MovementBody.TakesAction(_move, (LostEden.Protocol.GameData.MovementAction)command.Action))
-                    TakeCommandAction(action);
+                var action = (LostEden.Protocol.GameData.MovementAction)command.Action;
+                if (MovementBody.TakesAction(_move, action))
+                    MovementBody.ChangeMode(_move, action, _takeKey);
                 else
-                    LogRefusedAction(action, "not a command's action");
+                    LogRefusedAction((MovementAction)command.Action, "not a command's action");
             }
 
-            MovementBody.ApplyAxes(_commandAxes, command.Axes, _takeKey ??= key => TakeCommandAction((MovementAction)key));
+            MovementBody.ApplyAxes(_commandAxes, command.Axes, _takeKey);
             _commandAxes = command.Axes;
             if (command.Jump)
                 TakeCommandAction(MovementAction.JumpStart);
-            StepCommand(MovementNetcode.TickSeconds);
+            StepCommand(MovementNetcode.TickSeconds, from);
 
             if (IsPlayerFlying)
             {
@@ -159,7 +161,7 @@ namespace ZoneEngine_New.Core.Movement
         /// A client that sends no commands for the time that passes leaves its character in the air: it falls on as it was,
         /// so neither a cut connection nor a modified client can hang a player out of reach.
         /// </summary>
-        internal void StepUnasked() => StepCommand(MovementNetcode.TickSeconds);
+        internal void StepUnasked() => StepCommand(MovementNetcode.TickSeconds, _sim.Position);
 
         bool TakeCommandAction(MovementAction action)
         {
@@ -184,15 +186,17 @@ namespace ZoneEngine_New.Core.Movement
             _ => 0
         };
 
-        void StepCommand(float dt)
+        /// <param name="from">Where the body was before the command: a take-off lifts it before the step, and that counts too.</param>
+        void StepCommand(float dt, Vec3 from)
         {
             bool overVoid = _holdingOverVoid;
-            bool moved = MovementBody.Advance(_move, this, ref _holdingOverVoid);
+            MovementBody.Advance(_move, this, ref _holdingOverVoid);
             if (_holdingOverVoid && !overVoid)
                 WarnNoGeometryBelow();
             ApplyLiquidChanges();
-            if (moved)
-                _character.Position = ToVector3(_sim.Position);
+            Vec3 at = _sim.Position;
+            if (at.X != from.X || at.Y != from.Y || at.Z != from.Z)
+                _character.Position = ToVector3(at);
             if (!IsFalling)
                 NoteSupport(_sim.Position.Y);
             NoteCommandTime(dt);

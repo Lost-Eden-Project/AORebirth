@@ -291,6 +291,33 @@ public sealed class MovementNetcodeTests
         Assert.AreEqual(MovementState.Run, client.Body.Mode, "standing still it would otherwise never notice");
     }
 
+    /// <summary>The rules lift a body as it takes off. Standing still that is all that moves it, and the server has it there too.</summary>
+    [TestMethod]
+    public void ATakeOffFromStandingLeavesTheClientWhereItIs()
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 30), new MovementNetWorld.Network { DelayMs = 60 });
+        net.Run(1);
+        client.Of.Stats.Set(CharacterStat.IsVehicle, 1, StatDetail.Base);
+        net.Run(1);
+        client.Action = MovementAction.LeaveFly;
+        net.Run(2);
+        Assert.AreEqual(MovementState.Run, client.Of.Motor.State);
+        Assert.AreEqual(0.0, client.Of.Position.y, 0.05);
+        int states = client.States.Count;
+        byte placement = client.Of.Movement!.Placement;
+
+        client.Action = MovementAction.SwitchToFly;
+        net.Run(2);
+        Assert.AreEqual(MovementState.Fly, client.Of.Motor.State);
+        Assert.AreEqual(0.5, client.Of.Position.y, 0.05);
+        Assert.AreEqual(placement, client.Of.Movement!.Placement, "nothing put it there but its own take-off");
+        Assert.AreEqual(states, client.States.Count, "and there is nothing to tell it");
+        Assert.AreEqual(0.0, client.WorstCorrection);
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+        Assert.IsTrue(client.Apart < 0.001, client.Apart + " m apart");
+    }
+
     [TestMethod]
     public void AShortSilenceCostsNothingAndALongOneOnlyWhatIsTooOld()
     {
@@ -309,6 +336,26 @@ public sealed class MovementNetcodeTests
         net.Run(6);
         Assert.IsTrue(net.Service.Metrics.Read().CommandsWithoutTime > 0, "past two seconds the oldest steps are lost");
         AssertTogether(net, client, "after the long silence");
+    }
+
+    /// <summary>A hitch just as it starts to run: its time standing, which it sends in lots, does not use up what it may catch up.</summary>
+    [TestMethod]
+    [DataRow(0.1)]
+    [DataRow(0.45)]
+    [DataRow(0.8)]
+    public void AStallAsAPlayerStartsToRunIsMadeUp(double stoodSincePacket)
+    {
+        using var net = new MovementNetWorld();
+        var network = new MovementNetWorld.Network { DelayMs = 60 };
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 20), network);
+        net.Run(4 + stoodSincePacket);
+        client.Keys = new MoveAxes(1);
+        network.SilentUntilMs = net.NowMs + 800;
+        net.Run(3);
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+        Assert.AreEqual(0, net.Service.Metrics.Read().CommandsWithoutTime);
+        Assert.AreEqual(0.0, client.WorstCorrection);
+        AssertTogether(net, client, "after the stall");
     }
 
     [TestMethod]

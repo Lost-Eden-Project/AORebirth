@@ -1100,13 +1100,19 @@ namespace ZoneEngine_New.Core.Movement
             MovementFlags before = _heldKeys;
             NoteHeldKeys(action);
             _ranWhileLoading |= before != MovementFlags.None && _heldKeys == MovementFlags.None;
-            if (before == MovementFlags.None && _heldKeys != MovementFlags.None && _character is Player player)
+            // Once a load: a modified client could press and let go of a key all the while.
+            if (!_loggedLoadingKey && _heldKeys != MovementFlags.None && _character is Player player)
+            {
+                _loggedLoadingKey = true;
                 player.Logger.Info("Movement key held while loading character="
                     + _character.Identity.Instance.ToString(CultureInfo.InvariantCulture) + " action=" + action);
+            }
         }
 
         /// <summary>Moves were noted while the client loaded, and the time it loaded is not settled yet.</summary>
         bool _loading;
+
+        bool _loggedLoadingKey;
 
         /// <summary>
         /// The client is in play and its moves are taken from here on. EXPLOIT guard: the time it loaded is worth what
@@ -1117,6 +1123,7 @@ namespace ZoneEngine_New.Core.Movement
             if (!_loading)
                 return;
             _loading = false;
+            _loggedLoadingKey = false;
             float rate = AccrueMoveBudget(now);
             _moveBudget = Math.Min(_moveBudget, rate * MovementConfig.ClientMoveIdleSeconds);
         }

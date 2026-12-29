@@ -22,7 +22,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
         {
             ArgumentNullException.ThrowIfNull(message);
             ArgumentNullException.ThrowIfNull(session);
-            if (session.State != SessionState.InPlay || session.Player is not Player player || message.Identity != player.Identity)
+            if (session.State != SessionState.InPlay || session.Player is not Player player || !ReferenceEquals(player.Session, session)
+                || message.Identity != player.Identity)
                 return;
             player.Movement?.Receive(message);
         }
