@@ -889,7 +889,7 @@ namespace LoginEngine
         }
 
         /// <summary>
-        /// setpin username pin: sets an account's GM PIN (the way in for the first administrator, and for a forgotten PIN).
+        /// setpin username pin: sets an account's GM PIN (for a forgotten one, or before its owner chooses their own with .pin).
         /// The PIN is not repeated.
         /// </summary>
         private static void SetPin(string[] obj)
@@ -918,7 +918,7 @@ namespace LoginEngine
             }
         }
 
-        /// <summary>clearpin username: removes an account's GM PIN; its GM roles stay locked until another is set.</summary>
+        /// <summary>clearpin username: removes an account's GM PIN; the next .pin of that account chooses a new one.</summary>
         private static void ClearPin(string[] obj)
         {
             if (obj.Length != 2)
@@ -931,7 +931,7 @@ namespace LoginEngine
             {
                 bool cleared = GmPins().Clear(obj[1]);
                 WriteLine(cleared ? ConsoleColor.Green : ConsoleColor.Yellow,
-                    cleared ? "GM PIN of " + obj[1] + " removed." : obj[1] + " has no GM PIN.");
+                    cleared ? "GM PIN of " + obj[1] + " removed. Whoever logs in to the account next can choose a new one with .pin; if its password may be known, use setpin instead." : obj[1] + " has no GM PIN.");
             }
             catch (Exception exception)
             {

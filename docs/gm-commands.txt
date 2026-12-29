@@ -134,11 +134,13 @@ The target is an account or character name; use `account:NAME` or `char:NAME` wh
 
 ## GM PIN
 
-- `.pin <PIN>` — Unlock your GM roles until you log out. In say it unlocks the game; in a tell or a chat channel it unlocks chat and the game. Nobody else sees it, and it is not logged.
+- `.pin` — With no PIN on the account yet: asks you to choose one.
+- `.pin <PIN>` — With no PIN on the account yet: makes this your PIN, says so, and unlocks this login (in chat, this connection). Otherwise: unlock your GM roles until you log out. In say it unlocks the game; in a tell or a chat channel it unlocks chat and the game. Nobody else sees it, and it is not logged.
 - `.pin change <old PIN> <new PIN>` — Replace your own PIN.
 - `.pin set <target> <PIN>` — Set another account's PIN (needs your own PIN entered in this login, `role.grant`, and every role that account holds).
-- LoginEngine console: `setpin <username> <PIN>` (the first PIN, or a forgotten one), `clearpin <username>`, `pins` (which staff accounts have one).
-- Off by default. `AO_REBIRTH_GM_PIN_REQUIRED=1` in the environment of ZoneEngine_New and ChatEngine turns it on at their next start. Set it on both. Give every staff account a PIN first (`pins`): without one its roles stay locked. `.pin` works while it is off, to try a PIN.
+- LoginEngine console: `setpin <username> <PIN>` (a forgotten one, or one set before its owner chooses), `clearpin <username>` (the next `.pin <PIN>` of the account chooses a new one), `pins` (which staff accounts have one).
+- Off by default. `AO_REBIRTH_GM_PIN_REQUIRED=1` in the environment of ZoneEngine_New and ChatEngine turns it on at their next start. Set it on both. `.pin` works while it is off, to choose and try a PIN.
+- Until an account has a PIN, whoever has its password can choose it. So have every staff account choose one (`pins` shows who has not) before turning the switch on, and after a stolen password use `setpin`, not `clearpin`. A first PIN is logged as a warning "GM PIN first set by its own account=... character=...", without the PIN. It never replaces a PIN already there.
 - While locked, an account has only what `everyone` has, its GM level is 0, and it is in no GM chat channel. Zoning and a zone swap keep the unlock; logging in again does not. Each chat connection is unlocked on its own, bots too: a bot on a staff account sends `.pin <PIN>` in a tell.
 - A PIN is 6 to 12 digits. After 5 wrong ones in a row the account waits 15 minutes, wherever they were typed; the engines log each one without the PIN.
 - Table `account_gm_pins`. Whoever else sets a PIN (the website) writes `PinHash` in the format of `login.Password` (`sha256:<iterations>:<salt>:<hash>`), `SetAtUtc`, `SetBy`, `Failures` 0, and NULL in `LastFailedAtUtc`, `LockedUntilUtc`, `UnlockedLogin` and `UnlockedAtUtc`, in one statement. Whoever used the old PIN, in game or in chat, is locked within about ten seconds.
