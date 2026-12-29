@@ -56,7 +56,8 @@ public sealed partial class QuestService
     {
         lock (player.PersistenceGate)
         {
-            if (!CanDeliver(player) || _completionDao == null || !quest.IsActive || quest.IsRewardPending
+            // Selecting needs a client; a kill counts for a link-dead holder too.
+            if (!(targeted ? CanDeliver(player) : CanEarn(player)) || _completionDao == null || !quest.IsActive || quest.IsRewardPending
                 || !QuestDungeonParameters.TryParse(quest.AcgBuildingGeneratorJson, out var parameters)
                 || parameters.ObjectiveNpc is not { IsValid: true } binding
                 // Selecting completes only Find Person; a kill completes Kill Person, and Find Person when its target dies.
@@ -204,7 +205,7 @@ public sealed partial class QuestService
                 return;
 
             quest.SharedRewardChance = chance ?? quest.SharedRewardChance;
-            if (!CanDeliver(player))
+            if (!CanEarn(player))
             {
                 quest.SharedEarnPending = true;
                 quest.NextRewardRetryUtcTicks = _now().AddSeconds(5).Ticks;
@@ -529,8 +530,14 @@ public sealed partial class QuestService
             Complete(player, quest);
     }
 
-    static bool CanDeliver(Player player) => !player.IsDead && !player.IsPersistenceQuarantined
-        && player.Inventory.IsHydrated && player.Playfield != null
+    /// <summary>
+    /// The character is in the world, link-dead or still loading included: a kill can finish their quest. The earn is
+    /// stored at once, so it survives a timeout; the reward waits for <see cref="CanDeliver"/>.
+    /// </summary>
+    static bool CanEarn(Player player) => !player.IsDead && !player.IsPersistenceQuarantined
+        && player.Inventory.IsHydrated && player.Playfield != null;
+
+    static bool CanDeliver(Player player) => CanEarn(player)
         && player.Session is { State: SessionState.InPlay } session && ReferenceEquals(session.Player, player);
 
     void Complete(Player player, PlayerQuest quest)
@@ -552,8 +559,14 @@ public sealed partial class QuestService
     {
         lock (player.PersistenceGate)
         {
-            if (!CanDeliver(player) || _completionDao == null || _snapshot == null || !quest.IsActive)
+            if (_completionDao == null || _snapshot == null || !quest.IsActive)
                 return;
+            if (!CanDeliver(player))
+            {
+                if (quest.IsRewardPending && CanEarn(player))
+                    QueueTemplateEarn(player, quest);
+                return;
+            }
             quest.NextRewardRetryUtcTicks = _now().AddSeconds(5).Ticks;
             bool queued = false;
             quest.Progress = quest.RequiredCount;
@@ -723,7 +736,9 @@ public sealed partial class QuestService
     {
         lock (player.PersistenceGate)
         {
-            if (!CanDeliver(player) || _completionDao == null || _snapshot == null || !quest.IsActive
+            // Without a client only a finished quest's earn is stored; DeliverMissionReward leaves the reward pending.
+            if (!(CanDeliver(player) || quest.IsRewardPending && CanEarn(player))
+                || _completionDao == null || _snapshot == null || !quest.IsActive
                 || quest.IsCommitInFlight(_now().Ticks))
                 return;
             quest.NextRewardRetryUtcTicks = _now().AddSeconds(5).Ticks;

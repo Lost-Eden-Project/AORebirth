@@ -1332,8 +1332,9 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
-        /// Kill quests advance for everyone with kill credit and their nearby teammates, the same players
-        /// who share the XP, regardless of level eligibility.
+        /// Kill quests advance for everyone with kill credit and their living teammates anywhere on this playfield,
+        /// regardless of level eligibility. A mission dungeon's reward chance still counts only the teammates within
+        /// <see cref="TeamShareRange"/>, so waiting at the entrance does not raise it.
         /// </summary>
         void AdvanceKillQuests(Playfield playfield, IReadOnlyList<int> present)
         {
@@ -1342,22 +1343,29 @@ namespace ZoneEngine_New.Core.Entities
 
             DynelRegistry registry = playfield.GetRequiredService<DynelRegistry>();
             var players = new List<Player>();
+            var nearby = new List<Player>();
             var seen = new HashSet<int>();
+            var seenNearby = new HashSet<int>();
             for (int i = 0; i < present.Count; i++)
             {
                 if (!_killRewards.TryGetIdentity(present[i], out Identity identity)
                     || !registry.TryGet(identity, out Dynel? dynel) || dynel is not Character killer)
                     continue;
 
-                foreach (Character member in CollectNearbyTeamMembers(playfield, registry, killer))
+                foreach (Character member in CollectNearbyTeamMembers(playfield, registry, killer, anyDistance: true))
                 {
-                    if (member is Player player && seen.Add(player.Identity.Instance))
+                    if (member is not Player player)
+                        continue;
+                    if (seen.Add(player.Identity.Instance))
                         players.Add(player);
+                    if ((ReferenceEquals(player, killer) || Distance3D(player) <= TeamShareRange)
+                        && seenNearby.Add(player.Identity.Instance))
+                        nearby.Add(player);
                 }
             }
 
             if (players.Count > 0)
-                quests.OnNpcKilled(npc, players);
+                quests.OnNpcKilled(npc, players, nearby);
             else
                 DieUncredited(playfield);
         }

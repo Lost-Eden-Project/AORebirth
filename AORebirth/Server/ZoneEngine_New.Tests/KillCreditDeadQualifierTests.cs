@@ -12,7 +12,9 @@ using System.Text.Json;
 using System.Threading;
 
 using AORebirth.Core.GameData;
+using AORebirth.Database.Domain.Quests;
 using AORebirth.Enums;
+using AORebirth.Interfaces.Persistence.Missions;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages;
@@ -32,6 +34,7 @@ using ZoneEngine_New.Core.Mobs;
 using ZoneEngine_New.Core.Modules;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Playfield.Locality;
+using ZoneEngine_New.Core.Quests;
 using ZoneEngine_New.Core.Teams;
 using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.Trade;
@@ -275,6 +278,175 @@ public sealed class KillCreditDeadQualifierTests
         Assert.AreEqual(0, world.Credited(mob).Length);
     }
 
+    /// <summary>
+    /// A kill quest advances once, and is stored, for every living teammate on the playfield however far from the kill they
+    /// stand; the kill XP keeps its range. Both teammates hit the mob here, so the far one is reached twice.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void AKillAdvancesTheQuestOfATeammateAcrossThePlayfieldOnce()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player killer = world.Player(Finisher), far = world.Player(Qualifier);
+        world.Team(killer, far);
+        PlayerQuest own = world.GiveKillQuest(killer), shared = world.GiveKillQuest(far);
+        NpcCharacter mob = world.Spawn(MobHash);
+        Assert.IsFalse(world.Hit(far, mob, 40));
+        far.Position = new(3000, 5, 3000);
+        Assert.IsTrue(world.Hit(killer, mob, 60));
+
+        Assert.AreEqual(1, own.Progress);
+        Assert.AreEqual(1, shared.Progress);
+        CollectionAssert.AreEquivalent(new[] { (Finisher, 1), (Qualifier, 1) }, world.AwaitSavedProgress(2));
+    }
+
+    /// <summary>A far teammate who did nothing gets the quest update but no kill XP.</summary>
+    [TestMethod]
+    public void AFarIdleTeammateGetsTheQuestUpdateButNoXp()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player killer = world.Player(Finisher), far = world.Player(Qualifier);
+        world.Team(killer, far);
+        world.GiveKillQuest(killer);
+        PlayerQuest shared = world.GiveKillQuest(far);
+        far.Position = new(3000, 5, 3000);
+        int before = Xp(far);
+        Assert.IsTrue(world.Hit(killer, world.Spawn(MobHash), 100));
+
+        Assert.AreEqual(1, shared.Progress);
+        Assert.AreEqual(before, Xp(far));
+    }
+
+    /// <summary>Strangers, dead teammates and teammates on another playfield get nothing from the kill.</summary>
+    [TestMethod]
+    [DataRow("stranger")]
+    [DataRow("dead")]
+    [DataRow("zoned")]
+    public void OnlyLivingTeammatesOnThePlayfieldGetTheQuestUpdate(string how)
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player killer = world.Player(Finisher), other = world.Player(Qualifier);
+        if (how != "stranger")
+            world.Team(killer, other);
+        PlayerQuest own = world.GiveKillQuest(killer), theirs = world.GiveKillQuest(other);
+        NpcCharacter mob = world.Spawn(MobHash);
+        if (how == "dead")
+            Assert.IsTrue(other.ApplyDamage(mob, other.Stats.GetOrZero(CharacterStat.Health), HitType.Normal));
+        else if (how == "zoned")
+            world.Registry.Unregister(other.Identity);
+        Assert.IsTrue(world.Hit(killer, mob, 100));
+
+        Assert.AreEqual(1, own.Progress);
+        Assert.AreEqual(0, theirs.Progress);
+    }
+
+    /// <summary>The last kill, made far away, pays a teammate their reward exactly once.</summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void AFarTeammatesLastKillPaysOnce()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player killer = world.Player(Finisher), far = world.Player(Qualifier);
+        world.Team(killer, far);
+        PlayerQuest quest = world.GiveKillQuest(far, progress: 4);
+        far.Position = new(3000, 5, 3000);
+        Assert.IsTrue(world.Hit(killer, world.Spawn(MobHash), 100));
+        world.Quests.RetryPendingRewards(far, force: true);
+        world.Flush.HardFlush(far);
+
+        Assert.AreEqual(QuestState.Completed, quest.State);
+        Assert.AreEqual(World.RewardCredits, Cash(far));
+        Assert.AreEqual((1, 1), (world.Earns, world.Payments));
+        Assert.IsFalse(far.IsPersistenceQuarantined);
+    }
+
+    /// <summary>
+    /// A link-dead teammate whose character is still in the world finishes the quest: it is stored as earned at once and
+    /// pays exactly once, whether they reconnect to that character or time out and log in again.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ALinkDeadTeammatesLastKillIsStoredAndPaysOnceWhenTheyReturn(bool reconnects)
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player killer = world.Player(Finisher), dropped = world.Player(Qualifier);
+        world.Team(killer, dropped);
+        PlayerQuest quest = world.GiveKillQuest(dropped, progress: 4);
+        dropped.EnterLinkDead(TimeSpan.FromMinutes(1));
+        Assert.IsTrue(world.Hit(killer, world.Spawn(MobHash), 100));
+        world.Flush.HardFlush(dropped);
+
+        Assert.AreEqual(5, world.StoredProgress, "The finished quest is stored while they are still link-dead.");
+        Assert.AreEqual((1, 0), (world.Earns, world.Payments), "Nothing is paid without a client.");
+        Assert.AreEqual(0, Cash(dropped));
+
+        Player back = dropped;
+        if (!reconnects)
+        {
+            world.Registry.Unregister(dropped.Identity);
+            back = world.Player(Qualifier);
+            quest = world.GiveKillQuest(back, progress: world.StoredProgress, assigned: quest.AssignedAtUtc);
+        }
+        back.EnterOnline(new Session());
+        world.Quests.RetryPendingRewards(back, force: true);
+        world.Quests.RetryPendingRewards(back, force: true);
+        world.Flush.HardFlush(back);
+
+        Assert.AreEqual(QuestState.Completed, quest.State);
+        Assert.AreEqual(World.RewardCredits, Cash(back));
+        Assert.AreEqual((1, 1), (world.Earns, world.Payments));
+        Assert.IsFalse(back.IsPersistenceQuarantined);
+    }
+
+    /// <summary>
+    /// The killer's quests cannot be read (database failure): their teammate still gets the kill, once, and the NPC's
+    /// death still runs to its end.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void OnePlayersQuestFailureCostsNobodyElseTheKill()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player killer = world.Player(Finisher), mate = world.Player(Qualifier);
+        world.Team(killer, mate);
+        PlayerQuest quest = world.GiveKillQuest(mate);
+        killer.QuestLog = null;
+        NpcCharacter mob = world.Spawn(MobHash);
+        Assert.IsTrue(world.Hit(killer, mob, 100));
+
+        Assert.IsNull(killer.QuestLog, "fixture: the killer's quests failed to load");
+        Assert.AreEqual(1, quest.Progress);
+        CollectionAssert.AreEqual(new[] { (Qualifier, 1) }, world.AwaitSavedProgress(1));
+        CollectionAssert.AreEqual(new[] { Finisher }, world.Credited(mob));
+    }
+
+    /// <summary>A link-dead teammate whose character has left the world gets nothing from a later kill.</summary>
+    [TestMethod]
+    public void ALinkDeadTeammateWhoDespawnedGetsNothing()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        Player killer = world.Player(Finisher), dropped = world.Player(Qualifier);
+        world.Team(killer, dropped);
+        world.GiveKillQuest(dropped, progress: 4);
+        dropped.EnterLinkDead(TimeSpan.Zero);
+        world.Registry.Unregister(dropped.Identity);
+        Assert.IsTrue(world.Hit(killer, world.Spawn(MobHash), 100));
+        world.Flush.HardFlush(dropped);
+
+        Assert.AreEqual((4, 0, 0), (world.StoredProgress, world.Earns, world.Payments));
+    }
+
+    static int Cash(Player player) => player.Stats.GetOrZero(CharacterStat.Cash);
+
     static int Xp(Player player) => player.Stats.GetOrZero(CharacterStat.XP);
 
     static T Blank<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
@@ -332,6 +504,82 @@ public sealed class KillCreditDeadQualifierTests
         readonly Items _items = new();
         readonly Dictionary<int, int[]> _credited = new();
 
+        readonly Dictionary<int, Player> _players = new();
+        readonly RecordingStore _store = (RecordingStore)DispatchProxy.Create<ICharacterQuestStore, RecordingStore>();
+
+        internal const int RewardCredits = 500;
+        internal InventoryFlushService Flush { get; }
+        internal QuestService Quests { get; }
+        internal int Earns, Payments, StoredProgress;
+        PlayerQuest _given = null!;
+        QuestState _storedState = QuestState.Active;
+
+        /// <summary>The stored row of the last quest given, earned and paid as the database does it.</summary>
+        IMissionDao MissionDao()
+        {
+            CharacterQuestCompletionSnapshotData Stored(int character) => new()
+            {
+                CharacterId = character, QuestId = _given.QuestId, Source = (int)_given.Source, State = (int)_storedState,
+                Progress = StoredProgress, RequiredCount = _given.RequiredCount, AssignedAtUtcTicks = _given.AssignedAtUtc.Ticks
+            };
+            return HandlerProxy.Create<IMissionDao>((method, args) =>
+            {
+                int character = (int)args[0]!;
+                var transaction = HandlerProxy.Create<ICompletionTransaction>((call, _) =>
+                {
+                    CharacterQuestCompletionStatus status;
+                    switch (call.Name)
+                    {
+                        case nameof(ICharacterQuestCompletionTransaction.ReadCharacterQuest):
+                            return Stored(character);
+                        case nameof(ICharacterQuestCompletionTransaction.TryEarnCharacterQuest):
+                            bool held = StoredProgress >= _given.RequiredCount;
+                            status = held ? CharacterQuestCompletionStatus.AlreadyEarned : CharacterQuestCompletionStatus.Earned;
+                            if (!held)
+                                Earns++;
+                            StoredProgress = _given.RequiredCount;
+                            break;
+                        case nameof(ICharacterQuestCompletionTransaction.TryCompleteCharacterQuest):
+                            status = _storedState == QuestState.Active
+                                ? CharacterQuestCompletionStatus.Applied : CharacterQuestCompletionStatus.AlreadyApplied;
+                            if (_storedState == QuestState.Active)
+                                Payments++;
+                            _storedState = QuestState.Completed;
+                            break;
+                        default:
+                            throw new AssertFailedException("Unexpected mission transaction call " + call.Name);
+                    }
+                    return new CharacterQuestCompletionResult { Status = status, Quest = Stored(character) };
+                });
+                return ((Delegate)args[^1]!).DynamicInvoke(transaction);
+            });
+        }
+
+        internal PlayerQuest GiveKillQuest(Player player, int progress = 0, DateTime? assigned = null)
+        {
+            var quest = new PlayerQuest
+            {
+                QuestId = "KILQ", Source = QuestSource.Template, RequiredCount = 5, Progress = progress,
+                AssignedAtUtc = assigned ?? DateTime.UtcNow,
+                Template = new QuestTemplate
+                {
+                    Hash = "KILQ", Name = "Kill dryads", Action = QuestTemplate.KillMultipleAction,
+                    Objective = new QuestObjective { Npc = MobHash, Count = 5 }, Reward = new ZoneEngine_New.Core.Quests.QuestReward { Credits = RewardCredits }
+                }
+            };
+            player.QuestLog!.Quests[quest.QuestId] = quest;
+            _given = quest;
+            StoredProgress = progress;
+            return quest;
+        }
+
+        /// <summary>Each stored (character, progress), once the write-behind lanes wrote <paramref name="count"/> of them.</summary>
+        internal (int, int)[] AwaitSavedProgress(int count)
+        {
+            SpinWait.SpinUntil(() => _store.Saved.Count >= count, 10000);
+            return _store.Saved.ToArray();
+        }
+
         internal World(string root)
         {
             const int id = Content.PlayfieldId;
@@ -349,7 +597,12 @@ public sealed class KillCreditDeadQualifierTests
             var activation = new NpcContentActivationService(Playfield, Registry, Locality, _items, catalog, Data);
             var events = new ZoneModuleEvents(new Logger());
             events.NpcKilled.Add("kill-credit-test", killed => _credited[killed.NpcInstance] = killed.CreditedPlayers.ToArray());
-            _services = new ServiceCollection()
+            Flush = new InventoryFlushService(id => _players.GetValueOrDefault(id), () => _players.Values.ToArray(),
+                NullProxy<ICharacterCoalesceCommit>.Create(), new Logger());
+            Quests = new QuestService(new QuestCatalog(Data, new Logger()), (ICharacterQuestStore)(object)_store, _items, Flush, new Logger(),
+                MissionDao(), new CharacterSnapshotService(HandlerProxy.Create<ICharacterRepository>((_, _) => true),
+                    NullProxy<IStatRepository>.Create(), new Logger()));
+            _services = new ServiceCollection().AddSingleton(Quests)
                 .AddSingleton(Registry).AddSingleton(Locality).AddSingleton<IGameData>(Data)
                 .AddSingleton(NullProxy<IInventoryRepository>.Create())
                 .AddSingleton<IItemBuilder>(_items).AddSingleton<IItemTemplateCatalog>(catalog).AddSingleton(new WorldSimulationAccess())
@@ -417,7 +670,10 @@ public sealed class KillCreditDeadQualifierTests
             player.Stats.Set(CharacterStat.Level, MobLevel, StatDetail.Base);
             player.Stats.Set(CharacterStat.MaxHealth, 1000, StatDetail.Base);
             player.Stats.Set(CharacterStat.Health, 1000, StatDetail.Base);
+            player.Inventory.Apply(new CharacterHydrationResult(), instance, _items);
+            player.QuestLog = new QuestLog();
             Registry.Register(player);
+            _players[instance] = player;
             return player;
         }
 
@@ -427,7 +683,45 @@ public sealed class KillCreditDeadQualifierTests
         /// <summary>The players the NPC's death credited, in the NpcKilled event (empty when it raised none).</summary>
         internal int[] Credited(NpcCharacter npc) => _credited.GetValueOrDefault(npc.Identity.Instance) ?? [];
 
-        public void Dispose() => _services.Dispose();
+        public void Dispose()
+        {
+            Flush.Dispose();
+            _services.Dispose();
+        }
+    }
+
+    public interface ICompletionTransaction : IMissionDaoTransaction, ICharacterQuestCompletionTransaction
+    {
+    }
+
+    public class HandlerProxy : DispatchProxy
+    {
+        Func<MethodInfo, object?[], object?> _handler = null!;
+
+        internal static T Create<T>(Func<MethodInfo, object?[], object?> handler) where T : class
+        {
+            T proxy = DispatchProxy.Create<T, HandlerProxy>();
+            ((HandlerProxy)(object)proxy)._handler = handler;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => _handler(targetMethod!, args ?? []);
+    }
+
+    class RecordingStore : DispatchProxy
+    {
+        internal ConcurrentQueue<(int, int)> Saved { get; } = new();
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(ICharacterQuestStore.Load))
+                throw new InvalidOperationException("The database is unavailable.");
+            if (targetMethod?.Name != nameof(ICharacterQuestStore.Save))
+                throw new AssertFailedException("Unexpected quest store call " + targetMethod?.Name);
+            var row = (CharacterQuestRow)args![0]!;
+            Saved.Enqueue((row.CharacterId, row.Progress));
+            return null;
+        }
     }
 
     /// <summary>Answers every call with the default value: for services the spawn path resolves but these NPCs never use.</summary>

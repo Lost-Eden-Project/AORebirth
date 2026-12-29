@@ -60,6 +60,20 @@ public sealed class FindPersonObjectiveKillTests
         Assert.IsTrue(rig.Quest.IsRewardPending, "The mission shows its objective done and its reward due.");
     }
 
+    /// <summary>The holder is link-dead but still in the dungeon when a teammate kills their target: it is earned.</summary>
+    [TestMethod]
+    public void AKillEarnsTheObjectiveForALinkDeadHolder()
+    {
+        using var rig = new Rig();
+        rig.Player.EnterLinkDead(TimeSpan.FromMinutes(1));
+        rig.OnTick(() => rig.Quests.OnNpcKilled(rig.Target, [rig.Player]));
+        rig.Settle();
+
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+        Assert.AreEqual(1, rig.Earns);
+        Assert.IsTrue(rig.Quest.IsRewardPending);
+    }
+
     [TestMethod]
     public void SelectingTheTargetStillCompletesTheObjective()
     {
@@ -157,6 +171,71 @@ public sealed class FindPersonObjectiveKillTests
         DungeonKills rebuilt = rig.NewKills(stored);
         Assert.IsTrue(rebuilt.IsKilled(DungeonKills.TeamBossSlot), "a dungeon rebuilt after a crash has no boss");
         Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    /// <summary>
+    /// EXPLOIT: kill quests advance for teammates anywhere in the dungeon, but one waiting at the entrance does not raise
+    /// their own mission reward chance.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void AFarTeammateGetsTheQuestUpdateButNoRewardChance()
+    {
+        using var rig = Rig.ForKills();
+        DungeonKills kills = rig.TrackKills();
+        Player near = rig.AddPlayer(CharacterId + 1), far = rig.AddPlayer(CharacterId + 2);
+        rig.Team(rig.Player, near, far);
+        PlayerQuest[] quests = [.. new[] { rig.Player, near, far }.Select(rig.HoldKillQuest)];
+        far.Position = new Vector3(1000f, 5f, 33f);
+        NpcCharacter mob = rig.AddNpc(90000011);
+        kills.Bind(mob, "a:0");
+
+        rig.OnTick(() =>
+        {
+            mob.Stats.Set(CharacterStat.Level, 20);
+            mob.Stats.Set(CharacterStat.MaxHealth, 100);
+            mob.Stats.Set(CharacterStat.Health, 100);
+            mob.ApplyDamage(rig.Player, 100, default);
+        });
+
+        Assert.IsTrue(mob.IsDead, "fixture: it died");
+        CollectionAssert.AreEqual(new[] { 1, 1, 1 }, quests.Select(q => q.Progress).ToArray());
+        Assert.AreEqual(1, kills.Chance(CharacterId).Killed);
+        Assert.AreEqual(1, kills.Chance(CharacterId + 1).Killed);
+        Assert.AreEqual(0, kills.Chance(CharacterId + 2).Killed);
+        Assert.AreEqual(string.Empty, rig.Log.Problems);
+    }
+
+    /// <summary>
+    /// EXPLOIT: one member's quests cannot be read (database failure). The kill is still recorded, so a rebuilt dungeon does
+    /// not bring the NPC and its loot back, and the other member keeps their quest update and reward chance.
+    /// </summary>
+    [TestMethod]
+    [Timeout(30000)]
+    public void OneMembersQuestFailureStillRecordsTheDungeonKill()
+    {
+        using var rig = Rig.ForKills();
+        DungeonKills kills = rig.TrackKills();
+        Player broken = rig.AddPlayer(Store.UnreadableId);
+        rig.Team(broken, rig.Player);
+        PlayerQuest quest = rig.HoldKillQuest(rig.Player);
+        broken.QuestLog = null;
+        NpcCharacter mob = rig.AddNpc(90000012);
+        kills.Bind(mob, "a:0");
+
+        rig.OnTick(() =>
+        {
+            mob.Stats.Set(CharacterStat.Level, 20);
+            mob.Stats.Set(CharacterStat.MaxHealth, 100);
+            mob.Stats.Set(CharacterStat.Health, 100);
+            mob.ApplyDamage(broken, 100, default);
+        });
+
+        Assert.IsTrue(mob.IsDead, "fixture: it died");
+        Assert.IsTrue(kills.IsKilled("a:0"));
+        Assert.AreEqual(1, quest.Progress);
+        Assert.AreEqual(1, kills.Chance(CharacterId).Killed);
+        StringAssert.Contains(rig.Log.Problems, "The database is unavailable.");
     }
 
     /// <summary>
@@ -278,11 +357,54 @@ public sealed class FindPersonObjectiveKillTests
             return kills;
         }
 
+        readonly ZoneEngine_New.Core.Teams.TeamService _teams = new(null, () => DateTime.UtcNow, (_, action) => action());
+
+        internal void Team(Player leader, params Player[] members)
+        {
+            foreach (Player player in members.Prepend(leader))
+            {
+                Playfield? here = player.Playfield;
+                player.Playfield = null; // the bare playfield has no metadata for the LFT location
+                _teams.AttachPlayer(player);
+                player.Playfield = here;
+            }
+            foreach (Player member in members)
+            {
+                _teams.TryHandle(leader, new LostEden.Protocol.Messages.N3Messages.CharacterActionMessage
+                {
+                    Identity = leader.Identity, Action = CharacterActionType.TeamRequestInvite, Target = member.Identity
+                });
+                _teams.TryHandle(member, new LostEden.Protocol.Messages.N3Messages.CharacterActionMessage
+                {
+                    Identity = member.Identity, Action = CharacterActionType.TeamRequestReply, Target = leader.Identity, Parameter2 = 1
+                });
+                Assert.IsTrue(_teams.AreTeammates(leader, member), "fixture: the two are a team");
+            }
+        }
+
+        /// <summary>A five-kill quest on the rig's NPCs, held under the dungeon's mission id.</summary>
+        internal PlayerQuest HoldKillQuest(Player player)
+        {
+            var quest = new PlayerQuest
+            {
+                QuestId = QuestId, Source = QuestSource.Template, RequiredCount = 5, AssignedAtUtc = DateTime.UtcNow,
+                Template = new QuestTemplate
+                {
+                    Hash = QuestId, Name = "Kill", Action = QuestTemplate.KillMultipleAction,
+                    Objective = new QuestObjective { Npc = "BGMG", Count = 5 }
+                }
+            };
+            player.QuestLog!.Quests[QuestId] = quest;
+            return quest;
+        }
+
         internal DungeonKills TrackKills()
         {
             DungeonKills kills = NewKills(null);
             Set(_world, "<Kills>k__BackingField", kills);
-            _killServices = new ServiceCollection().AddSingleton(_registry).AddSingleton(new WorldSimulationAccess()).AddSingleton(Quests)
+            _killServices = new ServiceCollection().AddSingleton(_registry).AddSingleton(new WorldSimulationAccess()).AddSingleton(Quests).AddSingleton(_teams)
+                .AddSingleton(Fake<IGameData>((method, _) => method.ReturnType.IsValueType && method.ReturnType != typeof(void)
+                    ? Activator.CreateInstance(method.ReturnType) : null))
                 .AddSingleton(new ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality(4582, null))
                 .AddSingleton<IItemBuilder>(_items).AddSingleton<IInventoryRepository>(new StubInventoryRepository())
                 .AddSingleton(new InventoryMoveService(Log, _flush, new InventoryActionService(new Persistence(), _flush, new KillIds(), Log)))
@@ -539,7 +661,9 @@ public sealed class FindPersonObjectiveKillTests
     {
         public bool TryAssignDungeonQuest(int ownerId, GeneratedQuestRow quest, CharacterQuestRow characterRow,
             QuestDungeonKeyItemRow key, QuestDungeonKeyItemRow? sourceItem) => throw new AssertFailedException("No acceptance here.");
-        public IList<CharacterQuestRow> Load(int characterId) => [];
+        internal const int UnreadableId = CharacterId + 9;
+        public IList<CharacterQuestRow> Load(int characterId)
+            => characterId == UnreadableId ? throw new InvalidOperationException("The database is unavailable.") : [];
         public IList<GeneratedQuestRow> LoadGeneratedFor(int characterId) => [];
         public GeneratedQuestRow? LoadGenerated(string questId) => null;
         public void Save(CharacterQuestRow row) { }

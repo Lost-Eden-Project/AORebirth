@@ -1,0 +1,2 @@
+- Changed: Kill quests now update for every living team member in the same playfield, no matter how far they are from the kill.
+- Fixed: If you lose connection, a kill that finishes your quest still counts while your character is in the world. The reward is paid when you return.

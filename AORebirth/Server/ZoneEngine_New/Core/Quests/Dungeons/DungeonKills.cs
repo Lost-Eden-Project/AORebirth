@@ -14,7 +14,7 @@ using ZoneEngine_New.Core.Entities;
 /// leaving out a Find Person objective, which is not an enemy.
 /// <para>
 /// The reward chance is each player's own: a kill credits the players who get kill credit for it (the killer and the
-/// teammates near them, as for kill quests and XP), and a player's chance counts only the kills credited to them. A
+/// teammates near the kill, as for XP), and a player's chance counts only the kills credited to them. A
 /// teammate who was outside does not gain from the team's kills, and starts at zero when they enter. Each player's
 /// credit is one more mission flag under their own character (<see cref="CreditCheckpoint"/>).
 /// </para>

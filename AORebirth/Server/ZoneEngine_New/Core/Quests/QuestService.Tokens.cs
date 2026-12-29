@@ -206,9 +206,19 @@ public sealed partial class QuestService
         var creditedIds = new List<int>(players.Count);
         foreach (Player player in players)
         {
-            if (!ReferenceEquals(player.Playfield, dungeon)
-                || !GetLog(player).Quests.TryGetValue(kills.QuestId, out PlayerQuest? held))
+            PlayerQuest? held;
+            try
+            {
+                if (!ReferenceEquals(player.Playfield, dungeon) || !GetLog(player).Quests.TryGetValue(kills.QuestId, out held))
+                    continue;
+            }
+            catch (Exception exception)
+            {
+                // The slot must still be recorded dead, or a rebuilt dungeon brings the NPC and its loot back.
+                _logger.Error(exception, "Quest log could not be read; this kill is not credited char=" + player.Identity.Instance
+                    + " quest=" + kills.QuestId);
                 continue;
+            }
             int id = player.Identity.Instance;
             if (!kills.HasCredit(id) && !LoadCredit(kills, id))
                 continue;

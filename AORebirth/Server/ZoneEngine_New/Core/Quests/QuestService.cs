@@ -614,36 +614,58 @@ namespace ZoneEngine_New.Core.Quests
         /// <summary>
         /// Kill credit for <paramref name="npc"/>: each player's active kill quests on that NPC advance by one.
         /// The NPC matches on the hash it was spawned from (the dump's META hash) or its resolved template.
+        /// <paramref name="nearby"/> are those of them close enough to raise their mission dungeon reward chance (null: all).
+        /// One player's failure is logged and never costs the others their credit, nor the NPC the rest of its death.
         /// </summary>
-        public void OnNpcKilled(NpcCharacter npc, IReadOnlyList<Player> players)
+        public void OnNpcKilled(NpcCharacter npc, IReadOnlyList<Player> players, IReadOnlyList<Player>? nearby = null)
         {
             ArgumentNullException.ThrowIfNull(npc);
             ArgumentNullException.ThrowIfNull(players);
 
             // A kill in a mission dungeon counts toward its token chance and keeps that slot dead across an unload.
             if (npc.Playfield is ZoneEngine_New.Core.Playfield.QuestDungeonPlayfield dungeon)
-                RecordDungeonKill(dungeon, npc, players);
+            {
+                try
+                {
+                    RecordDungeonKill(dungeon, npc, nearby ?? players);
+                }
+                catch (Exception exception)
+                {
+                    _logger.Error(exception, "Recording mission dungeon kill failed pf=" + dungeon.Identity.Instance + " npc=" + npc.Name);
+                }
+            }
 
             for (int p = 0; p < players.Count; p++)
             {
-                Player player = players[p];
-                List<PlayerQuest>? advanced = null;
-                foreach (PlayerQuest quest in GetLog(player).Quests.Values)
+                try
                 {
-                    // A Find Person target can be fought; killing it locates it too, since nothing else can complete it then.
-                    if (quest.IsActive && RequiresBoundObjective(quest)
-                        && (quest.Template.IsKill || quest.Template.Action == QuestTemplate.TargetNpcAction))
-                    {
-                        TryEarnNpcObjective(player, quest, npc, targeted: false);
-                        continue;
-                    }
-                    if (!npc.IsReturnedObjective && quest.IsActive && quest.Template.IsKill && Matches(npc, quest.Template.Objective.Npc))
-                        (advanced ??= new List<PlayerQuest>()).Add(quest);
+                    CreditKill(players[p], npc);
                 }
-
-                for (int i = 0; advanced != null && i < advanced.Count; i++)
-                    Advance(player, advanced[i], npc);
+                catch (Exception exception)
+                {
+                    _logger.Error(exception, "Kill quest credit failed char=" + players[p].Identity.Instance + " npc=" + npc.Name);
+                }
             }
+        }
+
+        void CreditKill(Player player, NpcCharacter npc)
+        {
+            List<PlayerQuest>? advanced = null;
+            foreach (PlayerQuest quest in GetLog(player).Quests.Values)
+            {
+                // A Find Person target can be fought; killing it locates it too, since nothing else can complete it then.
+                if (quest.IsActive && RequiresBoundObjective(quest)
+                    && (quest.Template.IsKill || quest.Template.Action == QuestTemplate.TargetNpcAction))
+                {
+                    TryEarnNpcObjective(player, quest, npc, targeted: false);
+                    continue;
+                }
+                if (!npc.IsReturnedObjective && quest.IsActive && quest.Template.IsKill && Matches(npc, quest.Template.Objective.Npc))
+                    (advanced ??= new List<PlayerQuest>()).Add(quest);
+            }
+
+            for (int i = 0; advanced != null && i < advanced.Count; i++)
+                Advance(player, advanced[i], npc);
         }
 
         /// <summary>
