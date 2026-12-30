@@ -56,7 +56,8 @@ public static class SchemaContract
         "20261221_offline_tells.sql",
         "20261223_unique_character_names.sql",
         "20261228_account_gm_pins.sql",
-        "20261229_npc_script_state.sql"
+        "20261229_npc_script_state.sql",
+        "20261230_organization_rename_cooldown.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -238,7 +239,7 @@ public static class SchemaContract
         Add("org_organizations", "int", "OrganizationId GoverningForm LeaderId", false);
         Add("org_organizations", "varchar", "Name Description Objective History");
         Add("org_organizations", "bigint", "Bank Version", false);
-        Add("org_organizations", "datetime", "CreatedAtUtc");
+        Add("org_organizations", "datetime", "CreatedAtUtc NameChangedAtUtc");
         Add("org_members", "int", "CharacterId OrganizationId OrgRank", false);
         Add("org_members", "datetime", "JoinedAtUtc");
         Add("org_votes", "bigint", "VoteId", false);

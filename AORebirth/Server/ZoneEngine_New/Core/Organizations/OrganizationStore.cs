@@ -66,7 +66,7 @@ namespace ZoneEngine_New.Core.Organizations
     public sealed class MySqlOrganizationStore : IOrganizationStore
     {
         internal const string SelectOrg =
-            "SELECT OrganizationId, Name, GoverningForm, LeaderId, Description, Objective, History, Bank, Version "
+            "SELECT OrganizationId, Name, GoverningForm, LeaderId, Description, Objective, History, Bank, Version, NameChangedAtUtc "
             + "FROM org_organizations WHERE OrganizationId=@Id";
 
         // A member whose character no longer exists is not listed (character deletion removes the row; this covers a
@@ -348,12 +348,12 @@ namespace ZoneEngine_New.Core.Organizations
             _changed = true;
         }
 
-        /// <summary>False when another organization has the name (ignoring case).</summary>
+        /// <summary>Renames and starts the rename cooldown; false, changing neither, when another organization has the name (ignoring case).</summary>
         public bool TrySetName(string name)
         {
             try
             {
-                Write("UPDATE org_organizations SET Name=@Name WHERE OrganizationId=@Org", new { Name = name });
+                Write("UPDATE org_organizations SET Name=@Name, NameChangedAtUtc=UTC_TIMESTAMP(6) WHERE OrganizationId=@Org", new { Name = name });
                 _changed = true;
                 return true;
             }

@@ -63,6 +63,9 @@ public sealed class OrganizationRules
     public int NameMaxLength { get; private init; }
     public int NameMinLetters { get; private init; }
     public string NamePunctuation { get; private init; } = string.Empty;
+
+    /// <summary>How long after a rename the organization keeps its name; zero for no wait.</summary>
+    public TimeSpan RenameCooldown { get; private init; }
     public int MaxTextLength { get; private init; }
     public int InviteMinRanksAboveLowest { get; private init; }
     public float InteractionRange { get; private init; }
@@ -180,6 +183,7 @@ public sealed class OrganizationRules
         string punctuation = name.AllowedPunctuation ?? string.Empty;
         Require(punctuation.All(c => c is >= ' ' and <= '~' && !char.IsLetterOrDigit(c) && c != '~'),
             "Name.AllowedPunctuation may hold printable ASCII punctuation only (no '~').");
+        Require(name.RenameCooldownDays is >= 0 and <= 365, "Name.RenameCooldownDays must be 0 to 365.");
         Require(file.MaxTextLength is >= 1 and <= TextColumnLength, "MaxTextLength must be 1 to " + TextColumnLength + ".");
         Require(file.InviteMinRanksAboveLowest >= 0, "InviteMinRanksAboveLowest must not be negative.");
         Require(file.InteractionRange > 0 && file.InteractionRange <= 1000, "InteractionRange must be above 0 and at most 1000.");
@@ -213,6 +217,7 @@ public sealed class OrganizationRules
             NameMaxLength = name.MaxLength,
             NameMinLetters = name.MinLetters,
             NamePunctuation = punctuation,
+            RenameCooldown = TimeSpan.FromDays(name.RenameCooldownDays),
             MaxTextLength = file.MaxTextLength,
             InviteMinRanksAboveLowest = file.InviteMinRanksAboveLowest,
             InteractionRange = file.InteractionRange,
@@ -268,6 +273,8 @@ public sealed class OrganizationRules
         public int MaxLength { get; set; }
         public int MinLetters { get; set; }
         public string? AllowedPunctuation { get; set; }
+        // A file from before the setting existed gets the ordinary cooldown, not none.
+        public int RenameCooldownDays { get; set; } = 7;
     }
 
     sealed class VoteRules

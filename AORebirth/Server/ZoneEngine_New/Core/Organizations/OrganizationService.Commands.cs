@@ -131,10 +131,35 @@ namespace ZoneEngine_New.Core.Organizations
             {
                 if (!state.IsLeader(me.CharacterId))
                     return ActorLine(player, OrgText.Org(OrgText.NotLeaderName));
+                if (RenameRefusal(state.Name, name, tx.Row!.NameChangedAtUtc, tx.UtcNow()) is { } refusal)
+                    return ActorLine(player, refusal);
                 if (!tx.TrySetName(name))
                     return ActorFeedback(player, OrgText.DialogCategory, OrgText.NameTaken);
                 return new Outcome { InfoUpdated = true };
             }));
+        }
+
+        /// <summary>
+        /// Why the organization cannot take <paramref name="name"/> now, or null. Read under its row lock and against the
+        /// database clock, so two renames at once, from any zone, cannot both pass. The client has no text for either.
+        /// </summary>
+        string? RenameRefusal(string current, string name, DateTime? changedAtUtc, DateTime nowUtc)
+        {
+            if (string.Equals(current, name, StringComparison.Ordinal))
+                return "Your organization already has that name.";
+            if (changedAtUtc is not { } changed)
+                return null;
+            TimeSpan wait = DateTime.SpecifyKind(changed, DateTimeKind.Utc) + Rules.RenameCooldown - nowUtc;
+            if (wait <= TimeSpan.Zero)
+                return null;
+            int minutes = (int)Math.Ceiling(wait.TotalMinutes);
+            (int days, int hours) = (minutes / 1440, minutes / 60 % 24);
+            string left = days > 0 ? Count(days, "day") + (hours > 0 ? " and " + Count(hours, "hour") : string.Empty)
+                : hours > 0 ? Count(hours, "hour") + (minutes % 60 > 0 ? " and " + Count(minutes % 60, "minute") : string.Empty)
+                : Count(minutes, "minute");
+            return "Your organization was renamed recently. It can be renamed again in " + left + ".";
+
+            static string Count(int number, string unit) => number + " " + unit + (number == 1 ? string.Empty : "s");
         }
 
         void ChangeText(Player player, OrgTextField field, string text)

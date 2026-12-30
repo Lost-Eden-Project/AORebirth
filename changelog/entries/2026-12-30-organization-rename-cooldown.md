@@ -1,0 +1,1 @@
+- Changed: An organization can now be renamed once every 7 days. Trying sooner tells the leader how long is left.

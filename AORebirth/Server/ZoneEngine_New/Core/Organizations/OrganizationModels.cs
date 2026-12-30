@@ -13,10 +13,10 @@ namespace ZoneEngine_New.Core.Organizations
     /// <summary>A character's membership as stored, read at login: the organization, its name, form and leader, the stored rank.</summary>
     public sealed record OrgMembershipRow(int OrganizationId, string Name, int GoverningForm, int LeaderId, int StoredRank);
 
-    /// <summary>An org_organizations row.</summary>
+    /// <summary>An org_organizations row; <see cref="NameChangedAtUtc"/> is the last rename, null when it never had one.</summary>
     public sealed record OrgRow(
         int OrganizationId, string Name, int GoverningForm, int LeaderId, string Description, string Objective,
-        string History, long Bank, long Version);
+        string History, long Bank, long Version, DateTime? NameChangedAtUtc = null);
 
     /// <summary>An org_members row with the character's name.</summary>
     public sealed record OrgMemberRow(int CharacterId, string Name, int StoredRank, DateTime JoinedAtUtc);

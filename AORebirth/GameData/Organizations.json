@@ -8,7 +8,8 @@
     "MinLength": 4,
     "MaxLength": 40,
     "MinLetters": 3,
-    "AllowedPunctuation": " -'."
+    "AllowedPunctuation": " -'.",
+    "RenameCooldownDays": 7
   },
   "MaxTextLength": 255,
   "InviteMinRanksAboveLowest": 2,
