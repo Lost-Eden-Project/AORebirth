@@ -1,0 +1,2 @@
+- Fixed: The Widowmaker Battle Drone has the health, damage and attack speed it has in the original game: more health, harder hits and faster attacks.
+- Fixed: The Ravening M-60 attacks as fast as in the original game.
