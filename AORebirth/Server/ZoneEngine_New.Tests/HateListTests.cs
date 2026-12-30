@@ -4,7 +4,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Ai;
 
@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Tests
     [TestClass]
     public sealed class HateListTests
     {
-        static readonly Identity PlayerA = new() { Type = IdentityType.CanbeAffected, Instance = 10 };
-        static readonly Identity PlayerB = new() { Type = IdentityType.CanbeAffected, Instance = 20 };
+        static readonly Identity PlayerA = new() { Type = IdentityType.SimpleChar, Instance = 10 };
+        static readonly Identity PlayerB = new() { Type = IdentityType.SimpleChar, Instance = 20 };
         static readonly Vector3 Origin = new(0, 0, 0);
         static readonly float Leash = ZoneEngine_New.Core.Configuration.GameplayLeash.Default.IndoorRange;
 

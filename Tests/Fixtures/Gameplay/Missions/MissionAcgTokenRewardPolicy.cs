@@ -1,7 +1,7 @@
 namespace ZoneEngine.Core.Missions
 {
     using System;
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     // Shared exact generated policy. Below full progress is unresolved, never a probability roll.
     internal static class MissionAcgTokenRewardPolicy

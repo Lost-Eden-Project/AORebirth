@@ -8,8 +8,8 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
@@ -92,8 +92,8 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0, target.Buffs.Count);
             BuffMessage cleared = ((InventoryActionTests.Session)watcher.Session).Messages.OfType<BuffMessage>().Single();
             Assert.AreEqual(target.Identity, cleared.Identity);
-            Assert.AreEqual(0, cleared.Action);
-            Assert.AreEqual(buffId, cleared.NanoProgram.Instance);
+            Assert.AreEqual(0, cleared.Unknown1);
+            Assert.AreEqual(buffId, cleared.Buff.Instance);
             Assert.AreEqual(1, ((InventoryActionTests.Session)target.Session).Messages.OfType<BuffMessage>().Count());
         }
 
@@ -132,7 +132,7 @@ namespace ZoneEngine_New.Tests
         }
 
         static NpcCharacter Attacker(StubItemBuilder items)
-            => new(new Identity { Type = IdentityType.CanbeAffected, Instance = 3 }, items);
+            => new(new Identity { Type = IdentityType.SimpleChar, Instance = 3 }, items);
 
         static Player Victim(int health)
         {

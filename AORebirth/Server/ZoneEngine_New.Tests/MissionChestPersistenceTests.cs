@@ -7,8 +7,8 @@ using System.Reflection;
 using AORebirth.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
@@ -42,7 +42,7 @@ public sealed class MissionChestPersistenceTests
         chest.LootItemValidator = _ => false;
         Identity source = new() { Type = IdentityType.Backpack, Instance = chest.InventoryHandle << 16 };
         var moves = new InventoryMoveService(new StubLogger(), world.Flush, world.Actions);
-        moves.Handle(world.Player, new ClientMoveItemToInventoryMessage { SourceContainer = source, TargetPlacement = 64 });
+        moves.Handle(world.Player, new ClientMoveItemToInventory { SourceContainer = source, TargetPlacement = 64 });
         Assert.IsFalse(world.Actions.TryDelete(world.Player, source, item.InstanceId));
         Assert.AreEqual(0, world.Persistence.Calls);
         Assert.AreSame(original, world.Persistence.Rows[item.InstanceId]);
@@ -76,10 +76,10 @@ public sealed class MissionChestPersistenceTests
         Assert.IsTrue(chest.TryUse(world.Player));
         Assert.IsFalse(chest.TryUse(other));
         var firstSource = new Identity { Type = IdentityType.Backpack, Instance = chest.InventoryHandle << 16 };
-        moves.Handle(other, new ClientMoveItemToInventoryMessage { SourceContainer = firstSource, TargetPlacement = 64 });
+        moves.Handle(other, new ClientMoveItemToInventory { SourceContainer = firstSource, TargetPlacement = 64 });
         Assert.AreEqual(0, world.Persistence.Calls, "A player who did not open this chest cannot take its items.");
         Assert.AreEqual(2, chest.Loot.Content.Count);
-        moves.Handle(world.Player, new ClientMoveItemToInventoryMessage { SourceContainer = firstSource, TargetPlacement = 64 });
+        moves.Handle(world.Player, new ClientMoveItemToInventory { SourceContainer = firstSource, TargetPlacement = 64 });
         Assert.AreEqual(901, world.Player.Inventory.Inventory.Content[64].InstanceId);
         Assert.AreEqual(902, chest.Loot.Content.Single().Value.InstanceId);
         Assert.AreEqual(0, world.Persistence.Calls, "A take is acknowledged on the tick and stored by the player's flush.");
@@ -88,14 +88,14 @@ public sealed class MissionChestPersistenceTests
         Assert.IsTrue(chest.TryUse(other));
         Assert.AreEqual(1, world.Persistence.Calls, "Reopening for another player stores every queued take first.");
         Assert.AreEqual(world.Player.Identity.Instance, world.Persistence.Rows[901].ContainerInstance);
-        moves.Handle(world.Player, new ClientMoveItemToInventoryMessage
+        moves.Handle(world.Player, new ClientMoveItemToInventory
         {
             SourceContainer = new Identity { Type = IdentityType.Backpack, Instance = chest.InventoryHandle << 16 | 1 },
             TargetPlacement = 65
         });
         Assert.AreEqual(2, chest.Loot.Content.Count + world.Player.Inventory.Inventory.Content.Count,
             "The former opener cannot keep taking after ownership of the open window changes.");
-        moves.Handle(other, new ClientMoveItemToInventoryMessage
+        moves.Handle(other, new ClientMoveItemToInventory
         {
             SourceContainer = new Identity { Type = IdentityType.Backpack, Instance = chest.InventoryHandle << 16 | 1 },
             TargetPlacement = 64
@@ -106,8 +106,8 @@ public sealed class MissionChestPersistenceTests
         Assert.AreEqual(2, world.Persistence.Calls);
         Assert.AreEqual(world.Player.Identity.Instance, world.Persistence.Rows[901].ContainerInstance);
         Assert.AreEqual(other.Identity.Instance, world.Persistence.Rows[902].ContainerInstance);
-        Assert.AreEqual(1, world.Session.Messages.OfType<ContainerAddItemMessage>().Count());
-        Assert.AreEqual(1, otherSession.Messages.OfType<ContainerAddItemMessage>().Count());
+        Assert.AreEqual(1, world.Session.Messages.OfType<ContainerAddItem>().Count());
+        Assert.AreEqual(1, otherSession.Messages.OfType<ContainerAddItem>().Count());
     }
 
     [TestMethod]
@@ -130,7 +130,7 @@ public sealed class MissionChestPersistenceTests
         Assert.IsTrue(chest.TryUse(world.Player));
         world.Session.Messages.Clear();
         new InventoryMoveService(new StubLogger(), world.Flush, world.Actions).Handle(world.Player,
-            new ClientMoveItemToInventoryMessage
+            new ClientMoveItemToInventory
             {
                 SourceContainer = new Identity { Type = IdentityType.Backpack, Instance = chest.InventoryHandle << 16 },
                 TargetPlacement = inventory.Offset
@@ -141,7 +141,7 @@ public sealed class MissionChestPersistenceTests
         for (int index = 0; index < inventory.Capacity; index++)
             Assert.AreEqual(2000 + index, inventory.Content[inventory.Offset + index].InstanceId);
         Assert.AreEqual(0, world.Persistence.Calls);
-        Assert.AreEqual(0, world.Session.Messages.OfType<ContainerAddItemMessage>().Count());
+        Assert.AreEqual(0, world.Session.Messages.OfType<ContainerAddItem>().Count());
     }
 
     [TestMethod]
@@ -162,7 +162,7 @@ public sealed class MissionChestPersistenceTests
         Assert.IsTrue(chest.TryUse(world.Player));
         world.Session.Messages.Clear();
         new InventoryMoveService(new StubLogger(), world.Flush, world.Actions).Handle(world.Player,
-            new ClientMoveItemToInventoryMessage
+            new ClientMoveItemToInventory
             {
                 SourceContainer = new Identity { Type = IdentityType.Backpack, Instance = chest.InventoryHandle << 16 },
                 TargetPlacement = 65
@@ -172,7 +172,7 @@ public sealed class MissionChestPersistenceTests
         Assert.AreSame(held, world.Player.Inventory.Inventory.Content[64]);
         Assert.IsFalse(world.Player.Inventory.Inventory.Content.ContainsKey(65));
         Assert.AreEqual(0, world.Persistence.Calls);
-        Assert.AreEqual(0, world.Session.Messages.OfType<ContainerAddItemMessage>().Count());
+        Assert.AreEqual(0, world.Session.Messages.OfType<ContainerAddItem>().Count());
     }
 
     [TestMethod]
@@ -227,7 +227,7 @@ public sealed class MissionChestPersistenceTests
         world.Session.Messages.Clear();
 
         new InventoryMoveService(new StubLogger(), world.Flush, world.Actions).Handle(world.Player,
-            new ClientMoveItemToInventoryMessage
+            new ClientMoveItemToInventory
             {
                 SourceContainer = new Identity { Type = IdentityType.Backpack, Instance = chest.InventoryHandle << 16 },
                 TargetPlacement = 65
@@ -238,7 +238,7 @@ public sealed class MissionChestPersistenceTests
         Assert.AreSame(heldRow, world.Persistence.Rows[held.InstanceId]);
         Assert.IsFalse(world.Player.Inventory.Inventory.Content.ContainsKey(65));
         Assert.AreEqual(0, world.Persistence.Calls);
-        Assert.AreEqual(0, world.Session.Messages.OfType<ContainerAddItemMessage>().Count());
+        Assert.AreEqual(0, world.Session.Messages.OfType<ContainerAddItem>().Count());
         if (inUnopenedBag)
         {
             Assert.AreSame(bag, world.Player.Inventory.Inventory.Content[64]);
@@ -289,7 +289,7 @@ public sealed class MissionChestPersistenceTests
         Assert.IsTrue(corpse.TryUse(world.Player));
         world.Session.Messages.Clear();
         new InventoryMoveService(new StubLogger(), world.Flush, world.Actions).Handle(world.Player,
-            new ClientMoveItemToInventoryMessage
+            new ClientMoveItemToInventory
             {
                 SourceContainer = new Identity { Type = IdentityType.Backpack, Instance = corpse.InventoryHandle << 16 },
                 TargetPlacement = 64
@@ -299,7 +299,7 @@ public sealed class MissionChestPersistenceTests
         Assert.AreEqual(0, world.Persistence.Calls);
         Assert.AreEqual(0, corpse.Loot.Content.Count);
         Assert.AreSame(loot, world.Player.Inventory.Inventory.Content[64]);
-        Assert.AreEqual(1, world.Session.Messages.OfType<ContainerAddItemMessage>().Count());
+        Assert.AreEqual(1, world.Session.Messages.OfType<ContainerAddItem>().Count());
         Assert.IsFalse(loot.IsPersisted);
         PlayerInventory.InventoryDirtyFlush? pending = world.Player.Inventory.TakeDirty();
         Assert.IsNotNull(pending);
@@ -332,16 +332,16 @@ public sealed class MissionChestPersistenceTests
             Assert.AreEqual(chest.Identity.Instance, batch.ExpectedSources[0].ContainerInstance);
         };
         var moves = new InventoryMoveService(new StubLogger(), world.Flush, world.Actions);
-        moves.Handle(world.Player, new ClientMoveItemToInventoryMessage { SourceContainer = source, TargetPlacement = 64 });
+        moves.Handle(world.Player, new ClientMoveItemToInventory { SourceContainer = source, TargetPlacement = 64 });
         Assert.AreSame(item, world.Player.Inventory.Inventory.Content[64]);
         Assert.AreEqual(0, chest.Loot.Content.Count);
-        Assert.AreEqual(1, world.Session.Messages.OfType<ContainerAddItemMessage>().Count());
+        Assert.AreEqual(1, world.Session.Messages.OfType<ContainerAddItem>().Count());
         // The row changes owner in the queued commit, locked as the chest row this server last saw.
         Assert.AreEqual(0, world.Persistence.Calls);
         world.Flush.HardFlush(world.Player);
         Assert.AreEqual(1, world.Persistence.Calls);
         Assert.AreEqual(world.Player.Identity.Instance, world.Persistence.Rows[901].ContainerInstance);
-        moves.Handle(world.Player, new ClientMoveItemToInventoryMessage { SourceContainer = source, TargetPlacement = 65 });
+        moves.Handle(world.Player, new ClientMoveItemToInventory { SourceContainer = source, TargetPlacement = 65 });
         Assert.AreEqual(1, world.Persistence.Calls);
         Assert.IsFalse(world.Actions.TrySplit(world.Player, source, item.InstanceId, 1));
         Assert.IsFalse(world.Actions.TryJoin(world.Player, source, source));

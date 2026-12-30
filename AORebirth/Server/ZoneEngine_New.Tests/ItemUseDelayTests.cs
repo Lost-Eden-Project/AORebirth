@@ -4,8 +4,8 @@ using System.Reflection;
 using AORebirth.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Playfield;
@@ -144,10 +144,10 @@ public sealed class ItemUseDelayTests
         using var h = new Harness();
         Item potion = h.Potion(11, delay: 100);
         Item armor = h.Armor(12, slot: 65);
-        var move = new ClientMoveItemToInventoryMessage
+        var move = new ClientMoveItemToInventory
         {
             SourceContainer = Slot(65),
-            TargetPlacement = h.Player.Inventory.Armor.Offset
+            Slot = h.Player.Inventory.Armor.Offset
         };
 
         h.Uses.TryBegin(h.Player, Slot(64), potion);

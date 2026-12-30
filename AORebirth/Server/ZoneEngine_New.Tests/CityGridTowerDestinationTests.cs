@@ -42,11 +42,19 @@ public sealed partial class CityPlotTests
                 DateTime.UtcNow.AddDays(-2))],
         };
 
+    /// <summary>A land rig whose store knows both organizations: the orphan guard gives up a field of one it does not know.</summary>
+    static LandRig NewLandRig()
+    {
+        var land = new LandRig();
+        land.Store.Organizations.UnionWith([OrganizationId, OrganizationId + 1]);
+        return land;
+    }
+
     [TestMethod]
     public void TheExitToControllerOffersTheOrganizationsTowerFieldsBeforeItsCityAndLandsBesideTheControlTower()
     {
         using var rig = new Rig(grid: GridWithDoor());
-        using var land = new LandRig();
+        using var land = NewLandRig();
         BuildGridHouse(rig);
         rig.HostAlso(LcPlayfield);
         land.Store.Put(HeldField(OrganizationId));
@@ -80,7 +88,7 @@ public sealed partial class CityPlotTests
     public void OnlyTheOrganizationsOwnStandingControlTowersAreOffered()
     {
         using var rig = new Rig(grid: GridWithDoor());
-        using var land = new LandRig();
+        using var land = NewLandRig();
         rig.HostAlso(LcPlayfield);
 
         // Another organization's field, and no Grid House: nothing to offer.
@@ -119,7 +127,7 @@ public sealed partial class CityPlotTests
     public void ATowerAnswerThatIsNotTheRowAsOfferedMovesNoOne()
     {
         using var rig = new Rig(grid: GridWithDoor());
-        using var land = new LandRig();
+        using var land = NewLandRig();
         rig.HostAlso(LcPlayfield);
         land.Store.Put(HeldField(OrganizationId));
         land.LandControl.SyncNow();
@@ -148,7 +156,7 @@ public sealed partial class CityPlotTests
     public void TheFieldAndItsControlTowerAreCheckedWhenTheAnswerComes()
     {
         using var rig = new Rig(grid: GridWithDoor());
-        using var land = new LandRig();
+        using var land = NewLandRig();
         rig.HostAlso(LcPlayfield);
         land.Store.Put(HeldField(OrganizationId));
         land.LandControl.SyncNow();
@@ -189,7 +197,7 @@ public sealed partial class CityPlotTests
     public void AShadowlandsFieldIsOfferedAtAGardensGridBeamAndNotAtTheGrid()
     {
         using var rig = new Rig(grid: GridWithDoor());
-        using var land = new LandRig();
+        using var land = NewLandRig();
         BuildGridHouse(rig);
         rig.HostAlso(LcPlayfield);
         rig.ShadowlandsPlayfields.Add(LcPlayfield);
@@ -227,7 +235,7 @@ public sealed partial class CityPlotTests
     public void AGardensGridBeamOffersNoRubiKaFieldAndNoCity()
     {
         using var rig = new Rig(grid: GridWithDoor());
-        using var land = new LandRig();
+        using var land = NewLandRig();
         BuildGridHouse(rig);
         rig.HostAlso(LcPlayfield);
         land.Store.Put(HeldField(OrganizationId));

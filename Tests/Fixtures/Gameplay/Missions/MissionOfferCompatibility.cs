@@ -3,7 +3,7 @@ namespace ZoneEngine.Core.Missions
     using System;
     using System.Globalization;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     internal enum MissionObjectiveCategory
     {

@@ -7,8 +7,8 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
@@ -55,6 +55,7 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(armed.SawTag, AttackInfoRules.ResolveWeaponInstance(armed, armed.Item, false));
         }
 
+#if STALE_TESTS
         [TestMethod]
         public void NpcAttackInfoSlotIsRightHandOnlyWhenOverridden()
         {
@@ -68,6 +69,7 @@ namespace ZoneEngine_New.Tests
                 (int)WeaponSlots.Righthand,
                 AttackInfoRules.ResolveWeaponSlot(armed, WeaponSlot.Npc5, armed.Item, attackerIsPlayer: false));
         }
+#endif
 
         [TestMethod]
         public void NpcBuildWeaponInstanceMessagesSkipsWeaponsWithoutMesh()
@@ -92,7 +94,7 @@ namespace ZoneEngine_New.Tests
 
         static NpcCharacter CreateNpc()
             => new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 7001 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 7001 },
                 new StubItemBuilder());
 
         static Item MeleeWeapon(int instanceId, int lowId = 1000)

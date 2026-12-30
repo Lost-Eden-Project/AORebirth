@@ -7,7 +7,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
@@ -16,7 +16,7 @@ namespace ZoneEngine_New.Tests
     [TestClass]
     public sealed class BuffTests
     {
-        static readonly Identity Caster = new() { Type = IdentityType.CanbeAffected, Instance = 42 };
+        static readonly Identity Caster = new() { Type = IdentityType.SimpleChar, Instance = 42 };
 
         [TestMethod]
         public void NanoWithoutDurationIsNotABuffAndCannotEnterNcu()
@@ -85,7 +85,7 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void CancellingABuffFreesNcuAndDropsItsBonus()
         {
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 500 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 500 }, new StubItemBuilder());
             player.Stats.Set(CharacterStat.MaxNCU, 60);
             NanoSpell spell = TestNanos.Create(
                 1005,
@@ -120,7 +120,7 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void CancelIsRefusedForMissingAndUncancellableBuffs()
         {
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 501 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 501 }, new StubItemBuilder());
             player.Stats.Set(CharacterStat.MaxNCU, 60);
             player.TryApplyBuff(
                 TestNanos.Create(1006, canCancel: false),
@@ -142,7 +142,7 @@ namespace ZoneEngine_New.Tests
         public void ExpiredBuffsDrainOnceAndFreeTheirNcu()
         {
             var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 502 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 502 }, new StubItemBuilder());
             player.Stats.Set(CharacterStat.MaxNCU, 60);
             player.TryApplyBuff(
                 TestNanos.Create(1007, durationCentiseconds: 1000, ncuCost: 15),
@@ -190,7 +190,7 @@ namespace ZoneEngine_New.Tests
             player.RebaseStats();
             Assert.AreEqual(900, player.Stats.Get(CharacterStat.MonsterData));
             Assert.AreEqual(17, player.Stats.Get(CharacterStat.MonsterData, StatDetail.Base));
-            Assert.IsFalse(Array.Exists(player.Stats.DrainDirty(), s => s.Value1 == CharacterStat.MonsterData));
+            Assert.IsFalse(Array.Exists(player.Stats.DrainDirty(), s => (CharacterStat)(CharacterStat)s.Value1 == CharacterStat.MonsterData));
 
             Player restored = CreatePlayer();
             restored.TryRestoreBuff(spell, Caster, applied!.NanoInstance, applied.ExpiresAtUtc);
@@ -207,7 +207,7 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void DeathEmptiesNcuIncludingUncancellableBuffs()
         {
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 503 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 503 }, new StubItemBuilder());
             player.Stats.Set(CharacterStat.MaxNCU, 60);
             player.Stats.Set(CharacterStat.MaxHealth, 100);
             player.TryApplyBuff(TestNanos.Create(1008, canCancel: false), Caster, DateTime.UtcNow, out _, out _);
@@ -221,7 +221,7 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void BuffSetFlagOrsTheBitOnRebaseAndClearsItWithoutTouchingBase()
         {
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 504 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 504 }, new StubItemBuilder());
             player.Stats.Set(CharacterStat.MaxNCU, 60);
             NanoSpell spell = TestNanos.Create(
                 1011,
@@ -243,7 +243,7 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void TwoBuffsSettingTheSameBitStayThatBit()
         {
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 505 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 505 }, new StubItemBuilder());
             player.Stats.Set(CharacterStat.MaxNCU, 60);
             ItemSpell flag = TestNanos.SetFlag(CharacterStat.Flags, 3);
 
@@ -279,7 +279,7 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void InstantSetFlagWritesBase()
         {
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 506 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 506 }, new StubItemBuilder());
             var template = new ItemTemplate
             {
                 Id = 1014,

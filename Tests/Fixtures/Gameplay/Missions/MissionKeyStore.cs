@@ -5,7 +5,7 @@ namespace ZoneEngine.Core.Missions
     using System;
     using System.Collections.Generic;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     #endregion
 

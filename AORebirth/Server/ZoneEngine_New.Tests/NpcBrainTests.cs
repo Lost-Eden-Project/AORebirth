@@ -6,7 +6,7 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Ai;
     using ZoneEngine_New.Core.Entities;
@@ -103,7 +103,7 @@ namespace ZoneEngine_New.Tests
 
             // Hate with nobody nearby leashes, and the NPC is already home, so return-to-spawn and
             // reset both run inside one tick.
-            brain.AddThreat(new Identity { Type = IdentityType.CanbeAffected, Instance = 4242 }, 10f);
+            brain.AddThreat(new Identity { Type = IdentityType.SimpleChar, Instance = 4242 }, 10f);
             Assert.IsTrue(brain.ShouldLeash());
 
             brain.Tick(0.1);
@@ -124,7 +124,7 @@ namespace ZoneEngine_New.Tests
 
             Assert.IsFalse(brain.HasHome);
             Assert.IsTrue(brain.HasArrivedHome());
-            brain.AddThreat(new Identity { Type = IdentityType.CanbeAffected, Instance = 4243 }, 10f);
+            brain.AddThreat(new Identity { Type = IdentityType.SimpleChar, Instance = 4243 }, 10f);
             Assert.IsTrue(brain.ShouldLeash());
 
             brain.Tick(0.1);
@@ -145,7 +145,7 @@ namespace ZoneEngine_New.Tests
             npc.Stats.Set(CharacterStat.Health, 20);
             NpcBrain brain = NpcBrain.Create(npc, home);
 
-            brain.AddThreat(new Identity { Type = IdentityType.CanbeAffected, Instance = 4244 }, 10f);
+            brain.AddThreat(new Identity { Type = IdentityType.SimpleChar, Instance = 4244 }, 10f);
             Assert.IsTrue(brain.ShouldLeash());
 
             // The leash commits at once: hate gone and HP restored before the walk home starts.
@@ -578,7 +578,7 @@ namespace ZoneEngine_New.Tests
             npc.Stats.Set(CharacterStat.MaxHealth, 100);
             npc.Stats.Set(CharacterStat.Health, 100);
             NpcBrain brain = NpcBrain.Create(npc, home);
-            var attacker = new Identity { Type = IdentityType.CanbeAffected, Instance = 4245 };
+            var attacker = new Identity { Type = IdentityType.SimpleChar, Instance = 4245 };
 
             brain.AddThreat(attacker, 10f);
             Assert.IsTrue(brain.ShouldLeash());
@@ -608,7 +608,7 @@ namespace ZoneEngine_New.Tests
             NpcCharacter npc = CreateNpc();
             npc.Position = new Vector3(10, 0, 0);
             NpcBrain brain = NpcBrain.Create(npc, new Vector3(0, 0, 0));
-            var player = new Identity { Type = IdentityType.CanbeAffected, Instance = 4246 };
+            var player = new Identity { Type = IdentityType.SimpleChar, Instance = 4246 };
             System.DateTime now = System.DateTime.UtcNow;
 
             // Self-cast, and what its own worn items cast (WearCastNano casts wearer -> wearer).
@@ -671,16 +671,16 @@ namespace ZoneEngine_New.Tests
             Assert.IsFalse(brain.ShouldLeash());
         }
 
-        static SmokeLounge.AOtomation.Messaging.GameData.Vector3 SegmentEnd(NpcCharacter npc)
+        static LostEden.Protocol.GameData.Vector3 SegmentEnd(NpcCharacter npc)
         {
-            SmokeLounge.AOtomation.Messaging.GameData.Vector3[] remaining = npc.Motor.CopyRemainingWaypoints();
+            LostEden.Protocol.GameData.Vector3[] remaining = npc.Motor.CopyRemainingWaypoints();
             return remaining[remaining.Length - 1];
         }
 
         static NpcCharacter CreateNpc()
         {
             return new NpcCharacter(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 1001 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 1001 },
                 new StubItemBuilder());
         }
 

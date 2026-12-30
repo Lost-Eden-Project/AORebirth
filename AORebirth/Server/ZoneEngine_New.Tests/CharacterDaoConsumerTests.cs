@@ -4,7 +4,7 @@ using System.IO;
 using AORebirth.Database.Dao;
 using AORebirth.Interfaces.Persistence.Characters;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.Messages.SystemMessages;
+using LostEden.Protocol.Messages.SystemMessages;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Network;

@@ -2,7 +2,7 @@ namespace ZoneEngine.Core.Doja
 {
     #region Usings ...
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     #endregion
 

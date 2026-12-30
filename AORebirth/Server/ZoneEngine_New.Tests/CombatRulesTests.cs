@@ -6,7 +6,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
@@ -35,7 +35,7 @@ namespace ZoneEngine_New.Tests
         {
             Player attacker = TestWorld.CreatePlayer(1);
             Player target = TestWorld.CreatePlayer(2);
-            var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 3 }, new StubItemBuilder())
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 3 }, new StubItemBuilder())
             {
                 Attackable = false
             };
@@ -58,7 +58,7 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void NpcCanAttackAPlayerWhoIsNotPvpEnabled()
         {
-            var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 3 }, new StubItemBuilder());
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 3 }, new StubItemBuilder());
             Player target = TestWorld.CreatePlayer(2);
 
             Assert.IsTrue(CombatRules.CanAttack(npc, target));
@@ -68,11 +68,11 @@ namespace ZoneEngine_New.Tests
         public void UnattackableNpcCannotBeAttacked()
         {
             Player attacker = TestWorld.CreatePlayer(1);
-            var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 4 }, new StubItemBuilder())
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 4 }, new StubItemBuilder())
             {
                 Attackable = false
             };
-            var attackable = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 5 }, new StubItemBuilder());
+            var attackable = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 5 }, new StubItemBuilder());
 
             Assert.IsFalse(CombatRules.CanAttack(attacker, npc));
             Assert.IsTrue(CombatRules.CanAttack(attacker, attackable));
@@ -105,12 +105,12 @@ namespace ZoneEngine_New.Tests
             Player attacker = TestWorld.CreatePlayer(1);
             Player peaceful = TestWorld.CreatePlayer(2);
             peaceful.Stats.Set(CharacterStat.Health, 100, StatDetail.Base);
-            var safe = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 8 }, new StubItemBuilder())
+            var safe = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 8 }, new StubItemBuilder())
             {
                 Attackable = false
             };
             safe.Stats.Set(CharacterStat.Health, 100, StatDetail.Base);
-            var mob = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 9 }, new StubItemBuilder());
+            var mob = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 9 }, new StubItemBuilder());
             mob.Stats.Set(CharacterStat.Health, 100, StatDetail.Base);
 
             Assert.IsFalse(peaceful.ApplyDamage(attacker, 25, HitType.Normal));
@@ -121,7 +121,7 @@ namespace ZoneEngine_New.Tests
             Assert.IsFalse(mob.ApplyDamage(attacker, 25, HitType.Normal));
             Assert.AreEqual(75, mob.Stats.GetOrZero(CharacterStat.Health));
 
-            var wolf = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 10 }, new StubItemBuilder());
+            var wolf = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 10 }, new StubItemBuilder());
             Assert.IsFalse(peaceful.ApplyDamage(wolf, 10, HitType.Normal));
             Assert.AreEqual(90, peaceful.Stats.GetOrZero(CharacterStat.Health));
         }
@@ -133,7 +133,7 @@ namespace ZoneEngine_New.Tests
             Player peaceful = TestWorld.CreatePlayer(2);
             peaceful.Stats.Set(CharacterStat.Health, 100, StatDetail.Base);
             peaceful.Stats.Set(CharacterStat.MaxNCU, 60);
-            var mob = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 11 }, new StubItemBuilder());
+            var mob = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 11 }, new StubItemBuilder());
             mob.Stats.Set(CharacterStat.Health, 100, StatDetail.Base);
 
             NanoSpell nuke = TestNanos.Create(

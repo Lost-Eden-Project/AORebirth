@@ -5,7 +5,7 @@ namespace ZoneEngine.Core.Subway.Quests
     using System.Collections.Generic;
     using System.Linq;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     #endregion
 
@@ -29,7 +29,7 @@ namespace ZoneEngine.Core.Subway.Quests
 
         internal static bool IsKarrec(Identity identity)
         {
-            if (identity.Type != IdentityType.CanbeAffected)
+            if (identity.Type != IdentityType.SimpleChar)
             {
                 return false;
             }

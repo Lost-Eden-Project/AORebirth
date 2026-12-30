@@ -7,7 +7,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
@@ -56,7 +56,7 @@ namespace ZoneEngine_New.Tests
         static NpcCharacter Npc(int instance, int family, int cash)
         {
             var npc = new NpcCharacter(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = instance },
+                new Identity { Type = IdentityType.SimpleChar, Instance = instance },
                 new StubItemBuilder())
             {
                 Name = "Merchant"

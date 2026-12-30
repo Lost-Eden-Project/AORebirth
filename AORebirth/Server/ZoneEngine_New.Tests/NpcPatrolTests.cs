@@ -5,7 +5,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Ai;
     using ZoneEngine_New.Core.Entities;
@@ -30,7 +30,7 @@ namespace ZoneEngine_New.Tests
             Assert.IsNotNull(brain.PatrolAnchor);
 
             // Hate with nobody nearby leashes: the root must get past the patrol it was on last think.
-            brain.AddThreat(new Identity { Type = IdentityType.CanbeAffected, Instance = 4250 }, 10f);
+            brain.AddThreat(new Identity { Type = IdentityType.SimpleChar, Instance = 4250 }, 10f);
             brain.Tick(1);
 
             Assert.IsTrue(brain.Hate.IsEmpty);
@@ -105,7 +105,7 @@ namespace ZoneEngine_New.Tests
             NpcBrain brain = Patroller(npc);
             brain.BeginConversation(TestWorld.CreatePlayer(24));
 
-            brain.AddThreat(new Identity { Type = IdentityType.CanbeAffected, Instance = 4251 }, 10f);
+            brain.AddThreat(new Identity { Type = IdentityType.SimpleChar, Instance = 4251 }, 10f);
             brain.Tick(1);
 
             Assert.IsTrue(brain.Hate.IsEmpty);
@@ -125,6 +125,6 @@ namespace ZoneEngine_New.Tests
         }
 
         static NpcCharacter CreateNpc(int instance = 1101)
-            => new(new Identity { Type = IdentityType.CanbeAffected, Instance = instance }, new StubItemBuilder());
+            => new(new Identity { Type = IdentityType.SimpleChar, Instance = instance }, new StubItemBuilder());
     }
 }

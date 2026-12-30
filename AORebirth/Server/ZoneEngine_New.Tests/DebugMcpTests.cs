@@ -4,7 +4,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using Utility.Config;
 
@@ -47,7 +47,7 @@ namespace ZoneEngine_New.Tests
         public void SnapshotFormatsPlayerAndDynel()
         {
             var player = new Player(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 7 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 7 },
                 new StubLogger(),
                 new StubItemBuilder())
             {

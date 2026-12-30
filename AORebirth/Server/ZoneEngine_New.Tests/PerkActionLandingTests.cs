@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
@@ -191,7 +191,7 @@ namespace ZoneEngine_New.Tests
         }
 
         static NpcCharacter Target(int id)
-            => new(new Identity { Type = IdentityType.CanbeAffected, Instance = id }, new StubItemBuilder())
+            => new(new Identity { Type = IdentityType.SimpleChar, Instance = id }, new StubItemBuilder())
             {
                 Attackable = true
             };
@@ -230,7 +230,7 @@ namespace ZoneEngine_New.Tests
                     .AddSingleton<IInventoryRepository>(new QuietInventory())
                     .BuildServiceProvider();
                 Playfield = BarePlayfield.Create(4582, _services);
-                Player = new Player(new Identity { Type = IdentityType.CanbeAffected, Instance = 1 }, new StubLogger(), items)
+                Player = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = 1 }, new StubLogger(), items)
                 {
                     Playfield = Playfield,
                     PerkCatalog = PerkCatalog.Load(_dataRoot),

@@ -4,8 +4,8 @@ using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.MessageHandlers;
@@ -64,9 +64,9 @@ public sealed class SetStatMessageHandlerTests
         var handler = new SetStatMessageHandler();
 
         handler.Handle(Request(player, CharacterStat.Cash, 999), session);
-        handler.Handle(new SetStatMessage(CharacterStat.AggDef, 80)
+        handler.Handle(new SetStatMessage((LostEden.Protocol.GameData.Stat)CharacterStat.AggDef, 80)
         {
-            Identity = new Identity { Type = IdentityType.CanbeAffected, Instance = player.Identity.Instance + 1 }
+            Identity = new Identity { Type = IdentityType.SimpleChar, Instance = player.Identity.Instance + 1 }
         }, session);
         session.State = SessionState.Connected;
         handler.Handle(Request(player, CharacterStat.AggDef, -20), session);
@@ -86,14 +86,14 @@ public sealed class SetStatMessageHandlerTests
     }
 
     static SetStatMessage Request(Player player, CharacterStat stat, int value)
-        => new(stat, value) { Identity = player.Identity };
+        => new((LostEden.Protocol.GameData.Stat)stat, value) { Identity = player.Identity };
 
     static void AssertEcho(RecordingZoneSession session, Player player, uint value)
     {
         var message = (StatMessage)session.Sent.Single();
         Assert.AreEqual(player.Identity, message.Identity);
-        Assert.AreEqual(1, message.Stats.Length);
-        Assert.AreEqual(CharacterStat.AggDef, message.Stats[0].Value1);
+        Assert.AreEqual(1, message.Stats.Count);
+        Assert.AreEqual(CharacterStat.AggDef, (CharacterStat)message.Stats[0].Value1);
         Assert.AreEqual(value, message.Stats[0].Value2);
     }
 }

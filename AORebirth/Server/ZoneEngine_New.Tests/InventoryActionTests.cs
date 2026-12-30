@@ -9,9 +9,9 @@ namespace ZoneEngine_New.Tests
     using AORebirth.Enums;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
     using Microsoft.Extensions.DependencyInjection;
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
@@ -216,10 +216,10 @@ namespace ZoneEngine_New.Tests
         {
             using var w = new World(); Item item = w.Add(11, 5);
             var moves = new InventoryMoveService(new StubLogger(), w.Flush, w.Actions);
-            var message = new ClientMoveItemToInventoryMessage { SourceContainer = Slot(), TargetPlacement = 65 };
+            var message = new ClientMoveItemToInventory { SourceContainer = Slot(), Slot = 65 };
             moves.Handle(w.Player, message);
             Assert.AreSame(item, w.Player.Inventory.Inventory.Content[65]);
-            Assert.AreEqual(65, w.Session.Messages.OfType<ContainerAddItemMessage>().Single().TargetPlacement);
+            Assert.AreEqual(65, w.Session.Messages.OfType<ContainerAddItem>().Single().Slot);
             // An owned move runs no transaction on the tick: its new location waits for the coalesced flush.
             Assert.AreEqual(0, w.Persistence.Calls);
             PlayerInventory.InventoryDirtyFlush? pending = w.Player.Inventory.TakeDirty();
@@ -230,7 +230,7 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0, pending.Inserts.Count);
             // The source slot is empty now: the repeated packet moves nothing and dirties nothing.
             moves.Handle(w.Player, message);
-            Assert.AreEqual(1, w.Session.Messages.OfType<ContainerAddItemMessage>().Count());
+            Assert.AreEqual(1, w.Session.Messages.OfType<ContainerAddItem>().Count());
             Assert.IsFalse(w.Player.Inventory.HasDirtyEntries);
         }
 
@@ -240,7 +240,7 @@ namespace ZoneEngine_New.Tests
             using var w = new World(); Item item = w.Add(11, 5);
             item.Locked = true;
             new InventoryMoveService(new StubLogger(), w.Flush, w.Actions).Handle(w.Player,
-                new ClientMoveItemToInventoryMessage { SourceContainer = Slot(), TargetPlacement = 65 });
+                new ClientMoveItemToInventory { SourceContainer = Slot(), Slot = 65 });
             Assert.AreSame(item, w.Player.Inventory.Inventory.Content[64]);
             Assert.IsFalse(w.Player.Inventory.Inventory.Content.ContainsKey(65));
             Assert.AreEqual(0, w.Session.Messages.Count);
@@ -261,19 +261,19 @@ namespace ZoneEngine_New.Tests
             bank.Add(bank.Offset, stored);
             w.Persistence.Rows[22] = stored.ToRecord(bank.Identity, bank.Offset, 1);
             var moves = new InventoryMoveService(new StubLogger(), w.Flush, w.Actions);
-            moves.Handle(w.Player, new ClientContainerAddItemMessage
+            moves.Handle(w.Player, new ClientContainerAddItem
             {
                 Source = new Identity { Type = IdentityType.BankByRef, Instance = bank.Offset },
                 Target = new Identity { Type = IdentityType.Container, Instance = 999 }
             });
             Assert.AreEqual(0, w.Persistence.Calls);
-            moves.Handle(w.Player, new ClientContainerAddItemMessage
+            moves.Handle(w.Player, new ClientContainerAddItem
             {
                 Source = new Identity { Type = IdentityType.BankByRef, Instance = bank.Offset }, Target = bag.Identity
             });
             Assert.AreSame(stored, backpack.Content[0]);
             Assert.AreEqual(0, bank.Content.Count);
-            Assert.AreEqual(1, w.Session.Messages.OfType<ContainerAddItemMessage>().Count());
+            Assert.AreEqual(1, w.Session.Messages.OfType<ContainerAddItem>().Count());
             // Bank to bag is an owned move: the same instance is re-homed by the coalesced flush, never on the tick.
             Assert.AreEqual(0, w.Persistence.Calls);
             ItemLocationUpdate update = w.Player.Inventory.TakeDirty()!.Updates.Single();
@@ -522,7 +522,6 @@ namespace ZoneEngine_New.Tests
             public void UnbindPlayer() => Player = null;
             public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
             public void Send(byte[] packet) => throw new NotSupportedException();
-            public void Send(Message message) => throw new NotSupportedException();
             public void Send(MessageBody message) => Messages.Add(message);
             public void Send(MessageBody message, int sender, int receiver) => Messages.Add(message);
             public void SendInitiateCompression() => throw new NotSupportedException();

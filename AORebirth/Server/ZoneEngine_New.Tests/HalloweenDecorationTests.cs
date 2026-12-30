@@ -10,10 +10,9 @@ using System.Text.Json;
 using AORebirth.Core.GameData;
 using AORebirth.Enums;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
-using SmokeLounge.AOtomation.Messaging.Serialization;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Inventory;
@@ -396,11 +395,11 @@ public sealed class HalloweenDecorationTests
         var decoded = (SimpleItemFullUpdateMessage)new MessageSerializer().Deserialize(stream).Body;
         Assert.AreEqual(body.Identity, decoded.Identity);
         Assert.AreEqual(body.Playfield, decoded.Playfield);
-        Assert.AreEqual(body.Coordinate.X, decoded.Coordinate.X);
-        Assert.AreEqual(body.Coordinate.Y, decoded.Coordinate.Y);
-        Assert.AreEqual(body.Coordinate.Z, decoded.Coordinate.Z);
-        Assert.AreEqual(body.Heading.Y, decoded.Heading.Y);
-        Assert.AreEqual(body.Heading.W, decoded.Heading.W);
+        Assert.AreEqual(body.Position.X, decoded.Position.X);
+        Assert.AreEqual(body.Position.Y, decoded.Position.Y);
+        Assert.AreEqual(body.Position.Z, decoded.Position.Z);
+        Assert.AreEqual(body.Rotation.Y, decoded.Rotation.Y);
+        Assert.AreEqual(body.Rotation.W, decoded.Rotation.W);
         // StreamReader.ReadString removes the wire terminator from the decoded value.
         Assert.AreEqual(item.Template.Name, decoded.Name);
         CollectionAssert.AreEqual(body.Stats.Select(row => (row.Value1, row.Value2)).ToArray(),
@@ -415,11 +414,11 @@ public sealed class HalloweenDecorationTests
         Assert.AreEqual(0, body.Instance);
         Assert.AreEqual(Identity.None, body.Owner);
         Assert.AreEqual(item.Playfield!.Identity.Instance, body.Playfield);
-        Assert.AreEqual(item.Position.xf, body.Coordinate.X);
-        Assert.AreEqual(item.Position.yf, body.Coordinate.Y);
-        Assert.AreEqual(item.Position.zf, body.Coordinate.Z);
-        Assert.AreEqual(item.Rotation.yf, body.Heading.Y);
-        Assert.AreEqual(item.Rotation.wf, body.Heading.W);
+        Assert.AreEqual(item.Position.xf, body.Position.X);
+        Assert.AreEqual(item.Position.yf, body.Position.Y);
+        Assert.AreEqual(item.Position.zf, body.Position.Z);
+        Assert.AreEqual(item.Rotation.yf, body.Rotation.Y);
+        Assert.AreEqual(item.Rotation.wf, body.Rotation.W);
         Assert.AreEqual(item.Template.Name + "\0", body.Name);
         Dictionary<CharacterStat, uint> stats = body.Stats.ToDictionary(row => row.Value1, row => row.Value2);
         Assert.AreEqual((uint)item.LowId, stats[CharacterStat.StaticInstance]);
@@ -483,9 +482,8 @@ public sealed class HalloweenDecorationTests
         public Player? Player { get; private set; }
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;
-        public void TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
+        public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
         public void Send(byte[] packet) => throw new AssertFailedException("This path should use the actual typed SimpleItemFullUpdate codec.");
-        public void Send(Message message) => Send(message.Body);
         public void Send(MessageBody body)
         {
             using var stream = new MemoryStream();

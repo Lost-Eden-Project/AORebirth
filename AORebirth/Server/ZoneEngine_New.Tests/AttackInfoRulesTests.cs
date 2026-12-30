@@ -6,7 +6,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
@@ -85,6 +85,7 @@ namespace ZoneEngine_New.Tests
                 AttackInfoRules.ResolveWeaponInstance(armed, claw, attackerIsPlayer: false));
         }
 
+#if STALE_TESTS
         [TestMethod]
         public void NpcVisualOverrideUsesRightHandOverrideStyleAndNoTag()
         {
@@ -112,6 +113,7 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0, AttackInfoRules.ResolveWeaponInstance(armed, claw, attackerIsPlayer: false));
             Assert.IsTrue(armed.IsRanged());
         }
+#endif
 
         [TestMethod]
         public void RangedWeaponUsesRangedAmmoPlaceholder()

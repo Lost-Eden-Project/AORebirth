@@ -13,7 +13,7 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
@@ -36,7 +36,7 @@ namespace ZoneEngine_New.Tests
         const string KhalHash = "KHAL";
         const int KhalLevel = 73;
 
-        static readonly Identity Caster = new() { Type = IdentityType.CanbeAffected, Instance = 42 };
+        static readonly Identity Caster = new() { Type = IdentityType.SimpleChar, Instance = 42 };
 
         [TestMethod]
         public void CancelRunsOnTerminateHitAndDoesNotRerunOnUse()
@@ -113,7 +113,7 @@ namespace ZoneEngine_New.Tests
         public void SpawnMonster2WithoutPlayfieldFails()
         {
             var player = new NpcCharacter(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 700 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 700 },
                 new StubItemBuilder());
             var template = new ItemTemplate
             {

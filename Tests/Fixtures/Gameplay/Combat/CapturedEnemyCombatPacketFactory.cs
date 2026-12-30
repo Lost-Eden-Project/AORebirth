@@ -3,8 +3,8 @@ namespace AORebirth.Core.Playfields
     using System;
     using System.Linq;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     internal static partial class CapturedEnemyCombatPacketFactory
     {

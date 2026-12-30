@@ -12,9 +12,9 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Ai;
     using ZoneEngine_New.Core.Data;
@@ -150,7 +150,7 @@ namespace ZoneEngine_New.Tests
         public void NpcControlUsesBrainHomeHateAndTheSelectedOpponent()
         {
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 1001 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 1001 },
                 new StubItemBuilder());
             var home = new Vector3(4f, 5f, 6f);
             NpcBrain brain = NpcBrain.Create(npc, home);
@@ -174,7 +174,7 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(home.zf, npc.Position.zf);
 
             NpcCharacter homeless = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 1002 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 1002 },
                 new StubItemBuilder());
             NpcBrain.Create(homeless, home: null);
             Assert.IsFalse(Run(homeless, FunctionType.NpcTeleportToSpawnPoint));
@@ -238,15 +238,10 @@ namespace ZoneEngine_New.Tests
 
             public void UnbindPlayer() => Player = null;
 
-            public void TransferToPlayfield(Playfield destination, Vector3 landing)
-            {
-            }
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing)
+            => true;
 
             public void Send(byte[] packet)
-            {
-            }
-
-            public void Send(Message message)
             {
             }
 

@@ -8,7 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using AORebirth.Interfaces.Persistence.Characters;
 using ZoneEngine_New.Core.DailyLogin;
 using ZoneEngine_New.Core.Network;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.Messages.N3Messages;
 
 [TestClass]
 public sealed class DailyLoginClaimBridgeTests
@@ -24,7 +24,7 @@ public sealed class DailyLoginClaimBridgeTests
         world.AssertCurrentBoard();
         Assert.AreEqual(0, world.Dao.Commits);
         Assert.AreEqual(0, world.Session.Sent.OfType<ChatTextMessage>().Count());
-        Assert.AreEqual(0, world.Session.Sent.OfType<SmokeLounge.AOtomation.Messaging.Messages.N3Messages.AddTemplateMessage>().Count());
+        Assert.AreEqual(0, world.Session.Sent.OfType<LostEden.Protocol.Messages.N3Messages.AddTemplateMessage>().Count());
     }
 
     [TestMethod]
@@ -46,7 +46,7 @@ public sealed class DailyLoginClaimBridgeTests
         Assert.AreEqual(0, world.Session.Sent.OfType<ChatTextMessage>().Count(), "Receipt recovery must not repeat successful-grant chat.");
         Assert.AreEqual(0, world.Dao.Commits);
         Assert.AreEqual(0, world.Player.Inventory.Inventory.Content.Count);
-        Assert.AreEqual(0, world.Session.Sent.OfType<SmokeLounge.AOtomation.Messaging.Messages.N3Messages.AddTemplateMessage>().Count());
+        Assert.AreEqual(0, world.Session.Sent.OfType<LostEden.Protocol.Messages.N3Messages.AddTemplateMessage>().Count());
     }
 
     [TestMethod]

@@ -12,7 +12,7 @@ using AORebirth.Core.GameData;
 using AORebirth.Modules.Content;
 using AORebirth.Modules.World;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
+using LostEden.Protocol.GameData;
 using ZoneEngine_New.Core.Ai;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
@@ -120,7 +120,7 @@ public sealed class GameDataReloadTests
     {
         using var content = new Content();
         using var world = new HalloweenActivationTests.World(content.Root, false);
-        var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 77001 }, new StubItemBuilder())
+        var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 77001 }, new StubItemBuilder())
         {
             Name = "GM spawned", Playfield = world.Playfield, SpawnHash = Hash
         };

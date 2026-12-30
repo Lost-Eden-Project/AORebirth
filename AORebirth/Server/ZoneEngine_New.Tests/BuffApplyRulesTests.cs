@@ -7,14 +7,14 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Nanos;
 
     [TestClass]
     public sealed class BuffApplyRulesTests
     {
-        static readonly Identity Caster = new() { Type = IdentityType.CanbeAffected, Instance = 1 };
+        static readonly Identity Caster = new() { Type = IdentityType.SimpleChar, Instance = 1 };
 
         [TestMethod]
         public void EmptyNcuAcceptsAnyBuff()

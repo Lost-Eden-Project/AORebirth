@@ -4,8 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine.Core.Playfields;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Mobs;
@@ -35,7 +35,7 @@ public sealed class AcceptedAreteVendorTests
         {
             Assert.AreEqual(10, npc.Stats.GetOrZero(CharacterStat.Level)); Assert.AreEqual(227, npc.Stats.GetOrZero(CharacterStat.Health));
             Assert.AreEqual(279450113, npc.Stats.GetOrZero(CharacterStat.Flags));
-            npc.Rebase(); npc.RebaseWeapons(); npc.StartFighting(new() { Type = IdentityType.CanbeAffected, Instance = 55 }, 0);
+            npc.Rebase(); npc.RebaseWeapons(); npc.StartFighting(new() { Type = IdentityType.SimpleChar, Instance = 55 }, 0);
             Assert.AreEqual(Identity.None, npc.FightingTarget); Assert.AreEqual(0, npc.Weapons.Count);
             Assert.AreEqual(0, ((SimpleNpcInfo)npc.BuildSpawnMessage().CharacterInfo).Family);
         }
@@ -114,7 +114,7 @@ public sealed class AcceptedAreteVendorTests
         var copy = original with { };
         Assert.IsTrue(AreteVendorFixture.TryCreateStandaloneShop(copy, w.Player.Playfield!, Catalog(), out _, out _));
         Assert.IsFalse(AreteVendorFixture.TryCreateStandaloneShop(original, elsewhere.Player.Playfield!, Catalog(), out _, out _));
-        var impostor = new NpcCharacter(new() { Type = IdentityType.CanbeAffected, Instance = 0x78E0FC81 }, new StubItemBuilder()) { Name = "Marco Spida" };
+        var impostor = new NpcCharacter(new() { Type = IdentityType.SimpleChar, Instance = 0x78E0FC81 }, new StubItemBuilder()) { Name = "Marco Spida" };
         Assert.IsFalse(AreteVendorFixture.TryAttachShop(impostor, new StubItemBuilder(), Catalog(), out _));
     }
 

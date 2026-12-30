@@ -7,9 +7,9 @@ using System.Runtime.CompilerServices;
 using AORebirth.Interfaces.Persistence.Missions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.MessageHandlers;
 using ZoneEngine_New.Core.Missions;
@@ -90,7 +90,7 @@ public sealed class GeneratedMissionCorpseInteractionTests
     [TestMethod]
     public void CorpseReplyForcesAcceptedTemp4WithoutChangingOrdinaryRepliesOrRequestTargets()
     {
-        Identity original = new() { Type = IdentityType.CanbeAffected, Instance = 77 };
+        Identity original = new() { Type = IdentityType.SimpleChar, Instance = 77 };
         Identity corpse = new() { Type = IdentityType.Corpse, Instance = 77 };
         var request = new GenericCmdMessage { Identity = original, Temp4 = 987654, Target = [original] };
         var reply = GenericCmdMessageHandler.Reply(request, corpse, 1, corpseUse: true);
@@ -137,9 +137,8 @@ public sealed class GeneratedMissionCorpseInteractionTests
         public Player? Player { get; private set; }
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;
-        public void TransferToPlayfield(Playfield destination, AORebirth.Core.Vector.Vector3 landing) => throw new NotSupportedException();
+        public bool TransferToPlayfield(Playfield destination, AORebirth.Core.Vector.Vector3 landing) => throw new NotSupportedException();
         public void Send(byte[] packet) => throw new NotSupportedException();
-        public void Send(Message message) => Messages.Add(message.Body);
         public void Send(MessageBody body) => Messages.Add(body);
         public void Send(MessageBody body, int sender, int receiver) => Send(body);
         public void SendInitiateCompression() => throw new NotSupportedException();

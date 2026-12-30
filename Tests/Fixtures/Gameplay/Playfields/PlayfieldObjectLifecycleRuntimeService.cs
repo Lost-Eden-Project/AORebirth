@@ -11,7 +11,7 @@ namespace AORebirth.Core.Playfields
     using AORebirth.Interfaces;
     using AORebirth.ObjectManager;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using Utility;
 

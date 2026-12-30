@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Ai;
     using ZoneEngine_New.Core.Data;
@@ -869,7 +869,7 @@ namespace ZoneEngine_New.Tests
             NanoSpell controller = TestNanos.Create(205606, ncuCost: 999, durationCentiseconds: 72000000);
             var items = new StubItemBuilder().Add(controller);
             Item gear = WearItem(Cast(FunctionType.CastNano, 205606));
-            var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 81 }, items);
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 81 }, items);
             npc.Stats.Set(CharacterStat.MaxNCU, 81);
             npc.Equipment.Add(0, gear);
 
@@ -897,7 +897,7 @@ namespace ZoneEngine_New.Tests
             NanoSpell nano = Timed(BuffId);
             var items = new StubItemBuilder().Add(nano);
             Item gear = WearItem(Cast(FunctionType.CastNano, BuffId));
-            var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 80 }, items);
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 80 }, items);
             npc.Stats.Set(CharacterStat.MaxNCU, 60);
             npc.Equipment.Add(0, gear);
 
@@ -1091,7 +1091,7 @@ namespace ZoneEngine_New.Tests
 
             public NpcCharacter Npc(int id, double x, double y, double z, bool attackable)
             {
-                var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = id }, new StubItemBuilder())
+                var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = id }, new StubItemBuilder())
                 {
                     Playfield = Playfield,
                     Position = new Vector3(x, y, z),

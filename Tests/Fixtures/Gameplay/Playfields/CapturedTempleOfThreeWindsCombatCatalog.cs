@@ -1,6 +1,6 @@
 namespace AORebirth.Core.Playfields
 {
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine.Core.Playfields;
 

@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AORebirth.Interfaces.Persistence.Missions;
-using SmokeLounge.AOtomation.Messaging.GameData;
+using LostEden.Protocol.GameData;
 
 /// <summary>Transactional test storage: mutations operate on a private copy and publish only at commit.</summary>
 internal sealed partial class AuthoredMissionTestDao : IMissionDao, IMissionDaoTransaction, IMissionInventoryMutationTransaction

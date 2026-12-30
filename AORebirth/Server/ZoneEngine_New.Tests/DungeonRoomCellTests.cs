@@ -6,7 +6,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Playfield.Locality;
@@ -27,11 +27,11 @@ namespace ZoneEngine_New.Tests
                     new DungeonRoomBounds(1, new System.Numerics.Vector3(10f, 0f, 10f), new System.Numerics.Vector3(20f, 16f, 20f))
                 });
 
-            var inner = new Dynel(new Identity { Type = IdentityType.CanbeAffected, Instance = 1 })
+            var inner = new Dynel(new Identity { Type = IdentityType.SimpleChar, Instance = 1 })
             {
                 Position = new Vector3(15f, 4f, 15f)
             };
-            var outer = new Dynel(new Identity { Type = IdentityType.CanbeAffected, Instance = 2 })
+            var outer = new Dynel(new Identity { Type = IdentityType.SimpleChar, Instance = 2 })
             {
                 Position = new Vector3(2f, 4f, 2f)
             };
@@ -77,11 +77,11 @@ namespace ZoneEngine_New.Tests
                     new DungeonRoomBounds(1, new System.Numerics.Vector3(50f, 0f, 50f), new System.Numerics.Vector3(60f, 16f, 60f))
                 });
 
-            var a = new Dynel(new Identity { Type = IdentityType.CanbeAffected, Instance = 1 })
+            var a = new Dynel(new Identity { Type = IdentityType.SimpleChar, Instance = 1 })
             {
                 Position = new Vector3(5f, 4f, 5f)
             };
-            var b = new Dynel(new Identity { Type = IdentityType.CanbeAffected, Instance = 2 })
+            var b = new Dynel(new Identity { Type = IdentityType.SimpleChar, Instance = 2 })
             {
                 Position = new Vector3(55f, 4f, 55f)
             };

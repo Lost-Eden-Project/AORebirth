@@ -6,8 +6,8 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Commands;
     using ZoneEngine_New.Core.Entities;
@@ -117,7 +117,7 @@ namespace ZoneEngine_New.Tests
             var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             Buff buff = Buff.Create(
                 TestNanos.Create(210123, durationCentiseconds: 12500, ncuCost: 4, strain: 12),
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 99 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 99 },
                 nanoInstance: 3,
                 start);
 
@@ -144,7 +144,7 @@ namespace ZoneEngine_New.Tests
             var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             Buff debuff = Buff.Create(
                 TestNanos.Create(1004, can: AORebirth.Enums.CanFlags.ApplyOnHostile, canCancel: false),
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 7 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 7 },
                 nanoInstance: 1,
                 start);
 

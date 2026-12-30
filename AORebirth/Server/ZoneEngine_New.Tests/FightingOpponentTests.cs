@@ -10,7 +10,7 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
@@ -135,7 +135,7 @@ namespace ZoneEngine_New.Tests
 
         static NpcCharacter Npc(int instance)
             => new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = instance },
+                new Identity { Type = IdentityType.SimpleChar, Instance = instance },
                 new StubItemBuilder());
 
         static void Place(Playfield playfield, ServiceProvider services, params Character[] characters)

@@ -11,7 +11,7 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
@@ -301,7 +301,7 @@ namespace ZoneEngine_New.Tests
         }
 
         static Identity IdentityFor(int instance)
-            => new() { Type = IdentityType.CanbeAffected, Instance = instance };
+            => new() { Type = IdentityType.SimpleChar, Instance = instance };
 
         static ItemSpell Skill(CharacterStat stat, int amount)
             => new() { FunctionType = (int)FunctionType.Skill, Arguments = [(int)stat, amount] };

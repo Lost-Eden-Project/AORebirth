@@ -6,9 +6,9 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
@@ -40,12 +40,12 @@ namespace ZoneEngine_New.Tests
 
             HealthDamageMessage message = SingleHealthDamage(targetSession);
             Assert.AreEqual(target.Identity.Instance, message.Identity.Instance);
-            Assert.AreEqual(65, message.Unknown1);
-            Assert.AreEqual(-135, message.Unknown2);
-            Assert.AreEqual((int)CharacterStat.FireAC, message.Unknown3);
-            Assert.AreEqual(0, message.Unknown4);
+            Assert.AreEqual(65, message.TargetHp);
+            Assert.AreEqual(-135, message.Amount);
+            Assert.AreEqual((int)CharacterStat.FireAC, (int)message.Stat);
+            Assert.AreEqual(0, message.Unk1);
             Assert.AreEqual(caster.Identity.Instance, message.Target.Instance);
-            Assert.AreEqual(0, message.Unknown5);
+            Assert.AreEqual(0, message.Unk2);
             Assert.AreEqual(1, CountOf<HealthDamageMessage>(casterSession));
         }
 
@@ -65,9 +65,9 @@ namespace ZoneEngine_New.Tests
                         new StubItemBuilder()));
 
             HealthDamageMessage message = SingleHealthDamage(session);
-            Assert.AreEqual(60, message.Unknown1);
-            Assert.AreEqual(-40, message.Unknown2);
-            Assert.AreEqual((int)CharacterStat.EnergyAC, message.Unknown3);
+            Assert.AreEqual(60, message.TargetHp);
+            Assert.AreEqual(-40, message.Amount);
+            Assert.AreEqual((int)CharacterStat.EnergyAC, (int)message.Stat);
         }
 
         [TestMethod]
@@ -85,9 +85,9 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(65, target.Stats.GetOrZero(CharacterStat.Health));
 
             HealthDamageMessage message = SingleHealthDamage(session);
-            Assert.AreEqual(65, message.Unknown1);
-            Assert.AreEqual(25, message.Unknown2);
-            Assert.AreEqual(0, message.Unknown3);
+            Assert.AreEqual(65, message.TargetHp);
+            Assert.AreEqual(25, message.Amount);
+            Assert.AreEqual(0, (int)message.Stat);
             Assert.AreEqual(0, CountOf<ChatTextMessage>(session));
         }
 

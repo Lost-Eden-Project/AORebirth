@@ -3,9 +3,9 @@ namespace ZoneEngine_New.Tests;
 using System;
 using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.SystemMessages;
-using SmokeLounge.AOtomation.Messaging.Serialization;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.SystemMessages;
+using LostEden.Protocol.Serialization;
 
 [TestClass]
 public sealed class ZoneHandoffWireTests

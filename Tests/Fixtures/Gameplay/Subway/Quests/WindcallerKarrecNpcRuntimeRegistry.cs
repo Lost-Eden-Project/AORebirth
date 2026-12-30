@@ -5,7 +5,7 @@ namespace ZoneEngine.Core.Subway.Quests
     using System.Collections.Generic;
     using System.Linq;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     #endregion
 

@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using System.Linq;
 using AORebirth.Enums;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Inventory;
 
 namespace ZoneEngine_New.Tests;

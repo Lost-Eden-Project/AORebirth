@@ -12,9 +12,9 @@ using AORebirth.Database.Domain.Quests;
 using AORebirth.Enums;
 using AORebirth.Interfaces.Persistence.Missions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 using Utility.GameData.Missions;
 using ZoneEngine_New.Core.Characters;
 using ZoneEngine_New.Core.Data;
@@ -932,11 +932,10 @@ public sealed class QuestDungeonDestinationTests
         internal readonly List<(Playfield World, Vector3 Position)> Transfers = [];
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;
-        public void TransferToPlayfield(Playfield destination, Vector3 landing) => Transfers.Add((destination, landing));
+        public bool TransferToPlayfield(Playfield destination, Vector3 landing) => Transfers.Add((destination, landing));
         public void SendIntrazoneTeleport(Vector3 landing, AORebirth.Core.Vector.Quaternion heading, int destinationKey)
             => Send(ZoneSession.BuildIntrazoneTeleport(Player!, landing, heading, destinationKey));
         public void Send(byte[] packet) => throw new AssertFailedException("Unexpected raw packet.");
-        public void Send(Message message) => Sent.Add(message.Body);
         public void Send(MessageBody body) { BeforeSend?.Invoke(body); Sent.Add(body); }
         public void Send(MessageBody body, int sender, int receiver) => Send(body);
         public void SendInitiateCompression() => throw new AssertFailedException();

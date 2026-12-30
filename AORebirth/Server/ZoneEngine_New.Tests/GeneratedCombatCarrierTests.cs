@@ -4,7 +4,7 @@ namespace ZoneEngine_New.Tests
     using System.Linq;
     using AORebirth.Core.Playfields;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     [TestClass]
     public sealed class GeneratedCombatCarrierTests
@@ -78,23 +78,23 @@ namespace ZoneEngine_New.Tests
         public void SharedWifuBuilderKeepsTemplateOwnerInstanceSlotAndStatOrderDistinct()
         {
             var captured = CapturedEnemyCombatGeneratedProfiles.Create().First(p => p.WeaponDefinition != null).WeaponDefinition;
-            var owner = new Identity { Type = IdentityType.CanbeAffected, Instance = 71 };
+            var owner = new Identity { Type = IdentityType.SimpleChar, Instance = 71 };
             var instance = new Identity { Type = IdentityType.WeaponInstance, Instance = 72 };
             var packet = CapturedEnemyCombatPacketFactory.CreateWeaponDefinition(owner, 4582, instance, captured, 17, 3);
             Assert.AreEqual(owner, packet.Owner); Assert.AreEqual(instance, packet.Identity); Assert.AreEqual(4582, packet.PlayfieldId);
             Assert.AreEqual(captured.Unknown2, packet.Unknown2);
             CollectionAssert.AreEqual(captured.Stats.Select(s => s.Stat).ToArray(), packet.Stats.Select(s => s.Value1).ToArray());
-            Assert.AreEqual(17u, packet.Stats.Single(s => s.Value1 == CharacterStat.Energy).Value2);
-            Assert.AreEqual(3u, packet.Stats.Single(s => s.Value1 == CharacterStat.MultipleCount).Value2);
-            Assert.AreEqual((uint)captured.LowId, packet.Stats.Single(s => s.Value1 == CharacterStat.ACGItemTemplateID).Value2);
+            Assert.AreEqual(17u, packet.Stats.Single(s => (CharacterStat)s.Value1 == CharacterStat.Energy).Value2);
+            Assert.AreEqual(3u, packet.Stats.Single(s => (CharacterStat)s.Value1 == CharacterStat.MultipleCount).Value2);
+            Assert.AreEqual((uint)captured.LowId, packet.Stats.Single(s => (CharacterStat)s.Value1 == CharacterStat.ACGItemTemplateID).Value2);
             Assert.ThrowsExactly<InvalidOperationException>(() => CapturedEnemyCombatPacketFactory.CreateWeaponDefinition(owner, 4582, instance, null!));
         }
 
         [TestMethod]
         public void SharedAttackBuildersPreserveEveryExplicitWireField()
         {
-            var attacker = new Identity { Type = IdentityType.CanbeAffected, Instance = 11 };
-            var target = new Identity { Type = IdentityType.CanbeAffected, Instance = 22 };
+            var attacker = new Identity { Type = IdentityType.SimpleChar, Instance = 11 };
+            var target = new Identity { Type = IdentityType.SimpleChar, Instance = 22 };
             var start = CapturedEnemyCombatPacketFactory.CreateAttack(attacker, target, 9, 7);
             Assert.AreEqual(attacker, start.Identity); Assert.AreEqual(target, start.Target);
             Assert.AreEqual((byte)9, start.Unknown); Assert.AreEqual((byte)7, start.Action);

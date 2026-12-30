@@ -4,7 +4,7 @@ namespace AORebirth.Core.Playfields
     using System.Collections.Concurrent;
     using System.Threading;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     /// <summary>
     /// Capture 20260830-143801: Nascence Dungeon 4 ACG interior (dyn Playfield2:2090C1).

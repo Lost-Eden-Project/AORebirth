@@ -12,10 +12,10 @@ namespace ZoneEngine_New.Tests
     using AORebirth.Communication.Messages;
     using AORebirth.Core.GameData;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
-    using SmokeLounge.AOtomation.Messaging.Serialization;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
+    using LostEden.Protocol.Serialization;
     using ZoneEngine_New.Core.Chat;
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Configuration;
@@ -1208,11 +1208,11 @@ namespace ZoneEngine_New.Tests
             var resolver = new SerializerResolverBuilder<MessageBody>().Build();
             var serializer = resolver.GetSerializer(body.GetType());
             using var stream = new MemoryStream();
-            using var writer = new SmokeLounge.AOtomation.Messaging.Serialization.StreamWriter(stream);
+            using var writer = new LostEden.Protocol.Serialization.StreamWriter(stream);
             serializer.Serialize(writer, new SerializationContext(resolver), body);
             CollectionAssert.AreEqual(Convert.FromHexString(hex), stream.ToArray(), body.GetType().Name);
             using var input = new MemoryStream(Convert.FromHexString(hex));
-            using var reader = new SmokeLounge.AOtomation.Messaging.Serialization.StreamReader(input);
+            using var reader = new LostEden.Protocol.Serialization.StreamReader(input);
             MessageBody decoded = (MessageBody)serializer.Deserialize(reader, new SerializationContext(resolver));
             Assert.AreEqual(body.GetType(), decoded.GetType());
         }
@@ -1362,11 +1362,10 @@ namespace ZoneEngine_New.Tests
             public void UnbindPlayer() => Player = null;
             public void Close() => State = SessionState.Closed;
             public void Send(byte[] packet) => throw new NotSupportedException();
-            public void Send(Message message) => Send(message.Body);
             public void Send(MessageBody body) => Bodies.Add(body);
             public void Send(MessageBody body, int sender, int receiver) => Send(body);
             public void SendInitiateCompression() { }
-            public void TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
         }
     }
 }

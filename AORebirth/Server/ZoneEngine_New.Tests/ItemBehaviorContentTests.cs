@@ -4,7 +4,7 @@ using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Helpers;
-using SmokeLounge.AOtomation.Messaging.GameData;
+using LostEden.Protocol.GameData;
 
 [TestClass]
 public sealed class ItemBehaviorContentTests

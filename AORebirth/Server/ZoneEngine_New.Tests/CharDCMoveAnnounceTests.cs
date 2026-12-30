@@ -4,8 +4,8 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.MessageHandlers;
@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.Network;
     using ZoneEngine_New.Core.Playfield.Locality;
 
-    using MsgQuaternion = SmokeLounge.AOtomation.Messaging.GameData.Quaternion;
-    using MsgVector3 = SmokeLounge.AOtomation.Messaging.GameData.Vector3;
+    using MsgQuaternion = LostEden.Protocol.GameData.Quaternion;
+    using MsgVector3 = LostEden.Protocol.GameData.Vector3;
 
     [TestClass]
     public sealed class CharDCMoveAnnounceTests
@@ -37,8 +37,8 @@ namespace ZoneEngine_New.Tests
                 Unknown = 1,
                 MoveType = (byte)MovementAction.ForwardStart,
                 Heading = new MsgQuaternion { X = 0, Y = 0, Z = 0, W = 1 },
-                Coordinates = new MsgVector3 { X = 10, Y = 5, Z = 12 },
-                Unknown1 = 7,
+                Position = new MsgVector3 { X = 10, Y = 5, Z = 12 },
+                DeltaTime = 7,
                 AuxA = 1.5f,
                 AuxB = 2.5f
             };
@@ -55,10 +55,10 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(mover.Identity.Instance, announced.Identity.Instance);
             Assert.AreEqual(0, announced.Unknown);
             Assert.AreEqual((byte)MovementAction.ForwardStart, announced.MoveType);
-            Assert.AreEqual(10f, announced.Coordinates.X);
-            Assert.AreEqual(5f, announced.Coordinates.Y);
-            Assert.AreEqual(12f, announced.Coordinates.Z);
-            Assert.AreEqual(7, announced.Unknown1);
+            Assert.AreEqual(10f, announced.Position.X);
+            Assert.AreEqual(5f, announced.Position.Y);
+            Assert.AreEqual(12f, announced.Position.Z);
+            Assert.AreEqual(7, announced.DeltaTime);
             Assert.AreEqual(1.5f, announced.AuxA);
             Assert.AreEqual(2.5f, announced.AuxB);
         }
@@ -82,7 +82,7 @@ namespace ZoneEngine_New.Tests
                 Identity = observer.Identity,
                 MoveType = (byte)MovementAction.ForwardStart,
                 Heading = new MsgQuaternion { X = 0, Y = 0, Z = 0, W = 1 },
-                Coordinates = new MsgVector3 { X = 40, Y = 5, Z = 40 }
+                Position = new MsgVector3 { X = 40, Y = 5, Z = 40 }
             };
 
             new CharDCMoveMessageHandler().Handle(reflected, moverSession);
@@ -111,8 +111,8 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual((byte)MovementAction.StrafeRightStart, strafing[0].MoveType);
             Assert.AreEqual(0, strafing[0].Unknown);
             Assert.AreEqual(player.Identity.Instance, strafing[0].Identity.Instance);
-            Assert.AreEqual(4f, strafing[0].Coordinates.X);
-            Assert.AreEqual(6f, strafing[0].Coordinates.Z);
+            Assert.AreEqual(4f, strafing[0].Position.X);
+            Assert.AreEqual(6f, strafing[0].Position.Z);
         }
     }
 }

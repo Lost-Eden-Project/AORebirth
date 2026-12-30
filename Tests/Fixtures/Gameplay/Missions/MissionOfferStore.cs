@@ -8,8 +8,8 @@ namespace ZoneEngine.Core.Missions
     using System.IO;
     using System.Text;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     #endregion
 

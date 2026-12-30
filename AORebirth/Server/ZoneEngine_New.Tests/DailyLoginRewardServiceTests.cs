@@ -10,8 +10,8 @@ using System.Threading;
 using AORebirth.Enums;
 using AORebirth.Interfaces.Persistence.Characters;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
 using ZoneEngine_New.Core.DailyLogin;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
@@ -391,7 +391,6 @@ public sealed class DailyLoginRewardServiceTests
         public void UnbindPlayer() => Player = null;
         public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
         public void Send(byte[] packet) => throw new NotSupportedException();
-        public void Send(Message message) => throw new NotSupportedException();
         public void Send(MessageBody body) => Messages.Add(body);
         public void Send(MessageBody body, int sender, int receiver) => Messages.Add(body);
         public void SendInitiateCompression() => throw new NotSupportedException();

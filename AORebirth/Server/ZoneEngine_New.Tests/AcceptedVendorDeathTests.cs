@@ -4,9 +4,8 @@ using System;
 using System.Linq;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
-using SmokeLounge.AOtomation.Messaging.Serialization.MappingAttributes;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Playfield.Locality;
@@ -62,7 +61,7 @@ public sealed class AcceptedVendorDeathTests
         using var w = new AcceptedSubwayShopRuntimeTests.World(allowMissingCatMesh: true);
         var playfield = w.Player.Playfield!;
         var locality = playfield.GetRequiredService<PlayfieldLocality>();
-        var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 1_000_004 }, new StubItemBuilder())
+        var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 1_000_004 }, new StubItemBuilder())
         {
             Name = "Biodome 2 Warden",
             Playfield = playfield,

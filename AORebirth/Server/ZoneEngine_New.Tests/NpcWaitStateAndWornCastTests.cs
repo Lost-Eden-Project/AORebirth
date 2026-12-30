@@ -13,7 +13,7 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
@@ -44,7 +44,7 @@ namespace ZoneEngine_New.Tests
         public void SpawnedNpcStartsWithWaitStateZero()
         {
             using var world = new ArrivalWorld(new StubItemBuilder());
-            var bare = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 9 }, new StubItemBuilder());
+            var bare = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 9 }, new StubItemBuilder());
             Assert.IsTrue(StatCollection.IsUnset(bare.Stats.Get(CharacterStat.WaitState)));
 
             NpcCharacter npc = world.Spawns.SpawnMob(Template(), new Vector3(0, 0, 0));

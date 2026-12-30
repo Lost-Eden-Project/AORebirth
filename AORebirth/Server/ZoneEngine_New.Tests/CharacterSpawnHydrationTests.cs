@@ -10,10 +10,9 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Serialization;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
@@ -258,9 +257,8 @@ namespace ZoneEngine_New.Tests
             public Player? Player => null;
             public void BindPlayer(Player player) => throw new AssertFailedException("Player published before validation");
             public void UnbindPlayer() => throw new AssertFailedException("Unexpected session mutation");
-            public void TransferToPlayfield(Playfield destination, Vector3 landing) => throw new AssertFailedException();
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new AssertFailedException();
             public void Send(byte[] packet) => throw new AssertFailedException("Wire before validation");
-            public void Send(Message message) => throw new AssertFailedException("Wire before validation");
             public void Send(MessageBody body) => throw new AssertFailedException("Wire before validation");
             public void Send(MessageBody body, int sender, int receiver) => throw new AssertFailedException("Wire before validation");
             public void SendInitiateCompression() => throw new AssertFailedException();

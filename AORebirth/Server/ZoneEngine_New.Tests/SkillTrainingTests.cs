@@ -7,8 +7,8 @@ using AORebirth.Enums;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 
 using ZoneEngine_New.Core.Characters;
 using ZoneEngine_New.Core.Entities;
@@ -28,7 +28,7 @@ public sealed class SkillTrainingTests
         foreach (Breed breed in new[] { Breed.Solitus, Breed.Opifex, Breed.Nanomage, Breed.Atrox })
             Assert.IsTrue(catalog.Trains(breed, Profession.Soldier), breed.ToString());
         foreach (Profession profession in System.Enum.GetValues<Profession>())
-            Assert.AreEqual(profession is not (Profession.None or Profession.Monster), catalog.Trains(Breed.Solitus, profession), profession.ToString());
+            Assert.AreEqual(profession is not (Profession.Unknown or Profession.Monster), catalog.Trains(Breed.Solitus, profession), profession.ToString());
     }
 
     [TestMethod]
@@ -116,7 +116,7 @@ public sealed class SkillTrainingTests
         Assert.AreEqual(480, Cap(Breed.Solitus, Profession.Engineer, CharacterStat.Shotgun, 200), "3.2 tier");
         Assert.AreEqual(495, Cap(Breed.Solitus, Profession.Engineer, CharacterStat.Shotgun, 201));
         Assert.AreEqual(520, Cap(Breed.Solitus, Profession.Soldier, CharacterStat.Dimach, 210), "4.0 tier steps 10");
-        Assert.AreEqual(460, Cap(Breed.Solitus, Profession.Nanotechnician, CharacterStat.FullAuto, 220), "5.0 tier steps 5");
+        Assert.AreEqual(460, Cap(Breed.Solitus, Profession.NanoTechnician, CharacterStat.FullAuto, 220), "5.0 tier steps 5");
 
         Assert.AreEqual(9, Cap(Breed.Solitus, Profession.Soldier, CharacterStat.Strength, 1), "breed base + 3 per level");
         Assert.AreEqual(306, Cap(Breed.Solitus, Profession.Soldier, CharacterStat.Strength, 100));
@@ -212,7 +212,7 @@ public sealed class SkillTrainingTests
     public void Declared_skill_count_larger_than_the_packet_is_rejected_before_allocation()
     {
         var codec = new ZoneMessageCodec();
-        byte[] packet = codec.Serialize(new SkillMessage { Identity = new Identity { Type = IdentityType.CanbeAffected, Instance = 7101 }, Skills = Pairs((CharacterStat.Pistol, 7)) }, 7101, 2);
+        byte[] packet = codec.Serialize(new SkillMessage { Identity = new Identity { Type = IdentityType.SimpleChar, Instance = 7101 }, Skills = Pairs((CharacterStat.Pistol, 7)) }, 7101, 2);
         Assert.AreEqual((CharacterStat.Pistol, 7u), Values((SkillMessage)codec.Deserialize(packet)!.Body).Single());
 
         byte[] countThenPair = [0, 0, 0, 1, 0, 0, 0, (byte)CharacterStat.Pistol, 0, 0, 0, 7];
@@ -291,7 +291,7 @@ public sealed class SkillTrainingTests
 
         handler.Handle(new SkillMessage
         {
-            Identity = new Identity { Type = IdentityType.CanbeAffected, Instance = player.Identity.Instance + 1 },
+            Identity = new Identity { Type = IdentityType.SimpleChar, Instance = player.Identity.Instance + 1 },
             Skills = Pairs((CharacterStat.MartialArts, 6)),
         }, session);
         Assert.AreEqual(0, session.Sent.Count);
@@ -333,9 +333,9 @@ public sealed class SkillTrainingTests
         Assert.AreEqual(0, player.Stats.GetOrZero(CharacterStat.Cash, StatDetail.Base));
     }
 
-    static GameTuple<CharacterStat, uint>[] Pairs(params (CharacterStat Stat, uint Value)[] pairs)
-        => pairs.Select(pair => new GameTuple<CharacterStat, uint> { Value1 = pair.Stat, Value2 = pair.Value }).ToArray();
+    static GameTuple<Stat, uint>[] Pairs(params (CharacterStat Stat, uint Value)[] pairs)
+        => pairs.Select(pair => new GameTuple<Stat, uint> { Value1 = (Stat)pair.Stat, Value2 = pair.Value }).ToArray();
 
     static (CharacterStat, uint)[] Values(SkillMessage message)
-        => message.Skills.Select(pair => (pair.Value1, pair.Value2)).ToArray();
+        => message.Skills.Select(pair => ((CharacterStat)pair.Value1, pair.Value2)).ToArray();
 }

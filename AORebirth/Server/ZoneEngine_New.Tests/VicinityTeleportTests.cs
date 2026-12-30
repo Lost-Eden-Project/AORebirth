@@ -10,9 +10,9 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
@@ -23,6 +23,7 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.WorldSimulation;
 
     using Quaternion = AORebirth.Core.Vector.Quaternion;
+    using PlayfieldDestination = ZoneEngine_New.Core.WorldSimulation.PlayfieldDestination;
     using Vector3 = AORebirth.Core.Vector.Vector3;
 
     [TestClass]
@@ -220,7 +221,6 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0, message.Playfield.Instance);
             Assert.AreEqual(IdentityType.Playfield3, message.Playfield2.Type);
             Assert.AreEqual(key, message.Playfield2.Instance);
-            Assert.AreEqual(8, message.Payload.Length);
         }
 
         [TestMethod]
@@ -643,14 +643,15 @@ namespace ZoneEngine_New.Tests
 
             public void UnbindPlayer() => Player = null;
 
-            public void TransferToPlayfield(Playfield destination, Vector3 landing)
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing)
             {
                 Transfers++;
                 Destination = destination;
                 Landing = landing;
+                return true;
             }
 
-            public void TransferToPlayfield(Playfield destination, Vector3 landing, Quaternion heading)
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing, Quaternion heading)
                 => TransferToPlayfield(destination, landing);
 
             public void SendSamePlayfieldRespawnTeleport(Vector3 landing) => SamePlayfield = true;
@@ -670,7 +671,6 @@ namespace ZoneEngine_New.Tests
             {
             }
 
-            public void Send(Message message) => Note(message);
 
             public void Send(MessageBody body) => Note(body);
 

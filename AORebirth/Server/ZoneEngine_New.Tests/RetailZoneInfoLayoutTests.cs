@@ -4,7 +4,7 @@ using System;
 using System.Buffers.Binary;
 using System.Net;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.Messages.SystemMessages;
+using LostEden.Protocol.Messages.SystemMessages;
 using ZoneEngine_New.Core.Network;
 
 [TestClass]

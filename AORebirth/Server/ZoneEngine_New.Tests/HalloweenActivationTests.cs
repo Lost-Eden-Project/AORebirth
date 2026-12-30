@@ -14,7 +14,7 @@ using System.Threading;
 using AORebirth.Core.GameData;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
+using LostEden.Protocol.GameData;
 using ZoneEngine_New.Core.Characters;
 using ZoneEngine_New.Core.Configuration;
 using ZoneEngine_New.Core.Data;

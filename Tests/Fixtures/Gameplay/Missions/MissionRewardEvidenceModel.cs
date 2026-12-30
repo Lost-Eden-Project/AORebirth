@@ -3,7 +3,7 @@ namespace ZoneEngine.Core.Missions
     using System;
     using System.Collections.Generic;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     /// <summary>
     /// Exact cash/XP pairs from the finalized mission-roll captures. Selection uses nearest captured

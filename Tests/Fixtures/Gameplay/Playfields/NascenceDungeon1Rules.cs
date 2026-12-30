@@ -4,7 +4,7 @@ namespace AORebirth.Core.Playfields
     using System.Collections.Concurrent;
     using System.Threading;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     /// <summary>
     /// Capture 20260824-125154: Nascence Frontier (4310) Lord/Lady cave ACG dungeon 1.

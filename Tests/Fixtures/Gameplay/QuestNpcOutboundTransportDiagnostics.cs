@@ -7,9 +7,9 @@ namespace ZoneEngine.Core
     using System.Security.Cryptography;
     using System.Text;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     internal static class QuestNpcOutboundTransportDiagnostics
     {
@@ -48,7 +48,7 @@ namespace ZoneEngine.Core
         internal static bool IsTrackedMessage(MessageBody body, int playfieldId, Identity clientIdentity)
         {
             if (playfieldId != QuestNpcPlayfieldId
-                || clientIdentity.Type != IdentityType.CanbeAffected
+                || clientIdentity.Type != IdentityType.SimpleChar
                 || clientIdentity.Instance != TestClientRuntimeInstance)
             {
                 return false;
@@ -57,7 +57,7 @@ namespace ZoneEngine.Core
             var n3Message = body as N3Message;
             if (n3Message == null
                 || (!(body is SimpleCharFullUpdateMessage) && !(body is CharInPlayMessage))
-                || n3Message.Identity.Type != IdentityType.CanbeAffected)
+                || n3Message.Identity.Type != IdentityType.SimpleChar)
             {
                 return false;
             }
@@ -79,7 +79,7 @@ namespace ZoneEngine.Core
             }
 
             return ReadInt32BigEndian(buffer, 12) == TestClientRuntimeInstance
-                   && ReadInt32BigEndian(buffer, 20) == (int)IdentityType.CanbeAffected
+                   && ReadInt32BigEndian(buffer, 20) == (int)IdentityType.SimpleChar
                    && IsTrackedRuntimeInstance(ReadInt32BigEndian(buffer, 24));
         }
 

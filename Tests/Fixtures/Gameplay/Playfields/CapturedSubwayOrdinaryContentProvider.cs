@@ -8,7 +8,7 @@ namespace AORebirth.Core.Playfields
     using System.Collections.Generic;
     using System.Linq;
 
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine.Core;
     using ZoneEngine.Core.Playfields;

@@ -9,8 +9,8 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Chat;
     using ZoneEngine_New.Core.Entities;
@@ -41,7 +41,7 @@ namespace ZoneEngine_New.Tests
 
             TeamInviteMessage named = f.Session(invitee).Sent.OfType<TeamInviteMessage>().Single();
             Assert.AreEqual("Member1", named.Name);
-            Assert.AreEqual(inviter.Identity, named.Inviter);
+            Assert.AreEqual(inviter.Identity, named.Requestor);
             Assert.AreEqual(invitee.Identity, named.Identity);
             Assert.AreEqual(1, f.Session(invitee).Sent.OfType<CharacterActionMessage>()
                 .Count(action => action.Action == CharacterActionType.TeamRequestInvite));

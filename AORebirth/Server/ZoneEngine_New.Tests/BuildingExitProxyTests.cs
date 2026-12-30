@@ -51,7 +51,7 @@ namespace ZoneEngine_New.Tests
             PortalDoorLandingResolver.TryReadPortal(sourceDoor, out PortalDestination portal);
             var interiorDoor = data.GetPlayfieldGeometry(buildingPlayfieldId).Dynels!.Dynels.First(d =>
                 d.IdentityInstance == portal.DoorInstance
-                && d.IdentityType == (int)SmokeLounge.AOtomation.Messaging.GameData.IdentityType.Door);
+                && d.IdentityType == (int)LostEden.Protocol.GameData.IdentityType.Door);
 
             Assert.IsTrue(
                 PortalDoorLandingResolver.TryResolveDoorLanding(
@@ -74,7 +74,7 @@ namespace ZoneEngine_New.Tests
             PortalDoorLandingResolver.TryReadPortal(sourceDoor, out PortalDestination portal);
             var interiorDoor = data.GetPlayfieldGeometry(2064).Dynels!.Dynels.First(d =>
                 d.IdentityInstance == portal.DoorInstance
-                && d.IdentityType == (int)SmokeLounge.AOtomation.Messaging.GameData.IdentityType.Door);
+                && d.IdentityType == (int)LostEden.Protocol.GameData.IdentityType.Door);
 
             using PlayfieldWorldSimulation world = PlayfieldWorldSimulation.Create(
                 2064,

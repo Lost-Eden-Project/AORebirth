@@ -2,7 +2,7 @@ namespace ZoneEngine.Core.MessageHandlers
 {
     #region Usings ...
 
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     #endregion
 

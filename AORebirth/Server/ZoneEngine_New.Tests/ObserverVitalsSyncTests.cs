@@ -71,7 +71,7 @@ public sealed class ObserverVitalsSyncTests
         Assert.AreEqual(5128, LastSeen(rig.Session(observer), subject, CharacterStat.MaxHealth));
         Assert.AreEqual(BaseMaxHealth + 100, LastSeen(rig.Session(subject), subject, CharacterStat.MaxHealth));
         Assert.IsFalse(rig.Session(subject).Bodies.OfType<StatMessage>().Where(m => m.Identity == subject.Identity)
-                .SelectMany(m => m.Stats).Any(s => s.Value1 == CharacterStat.MaxHealth && s.Value2 != BaseMaxHealth + 100),
+                .SelectMany(m => m.Stats).Any(s => (CharacterStat)s.Value1 == CharacterStat.MaxHealth && s.Value2 != BaseMaxHealth + 100),
             "The character itself only ever receives its base max health.");
     }
 
@@ -130,7 +130,7 @@ public sealed class ObserverVitalsSyncTests
         subject.Stats.Set(CharacterStat.Health, 700, dirty: true);
         rig.EndTick(subject);
         Assert.AreEqual(1, rig.Session(observer).Bodies.OfType<StatMessage>().Count(m => m.Identity == subject.Identity
-            && m.Stats.Any(s => s.Value1 == CharacterStat.Health)));
+            && m.Stats.Any(s => (CharacterStat)s.Value1 == CharacterStat.Health)));
     }
 
     [TestMethod]
@@ -154,21 +154,21 @@ public sealed class ObserverVitalsSyncTests
         teams.AttachPlayer(viewer);
         Join(teams, viewer, member);
 
-        TeamMemberInfoMessage vitals = rig.Session(viewer).Bodies.OfType<TeamMemberInfoMessage>().Last(m => m.Member == member.Identity);
+        TeamMemberInfoMessage vitals = rig.Session(viewer).Bodies.OfType<TeamMemberInfoMessage>().Last(m => m.Character == member.Identity);
         // TeamMemberInfoIIR_t: current nano, max nano, max health, current health; full values.
-        Assert.AreEqual(400, vitals.Unknown3);
-        Assert.AreEqual(1000, vitals.Unknown4);
-        Assert.AreEqual(5028, vitals.Unknown5);
-        Assert.AreEqual(3000, vitals.Unknown6);
+        Assert.AreEqual(400, vitals.CurrentNano);
+        Assert.AreEqual(1000, vitals.MaxNanoEnergy);
+        Assert.AreEqual(5028, vitals.MaxHealth);
+        Assert.AreEqual(3000, vitals.Health);
 
         // The captured row follows the member's current vitals.
         member.Stats.Set(CharacterStat.Health, 2500);
         member.Stats.Set(CharacterStat.CurrentNano, 150);
         rig.Session(viewer).Bodies.Clear();
         teams.RefreshPlayer(viewer);
-        vitals = rig.Session(viewer).Bodies.OfType<TeamMemberInfoMessage>().Last(m => m.Member == member.Identity);
-        Assert.AreEqual(150, vitals.Unknown3);
-        Assert.AreEqual(2500, vitals.Unknown6);
+        vitals = rig.Session(viewer).Bodies.OfType<TeamMemberInfoMessage>().Last(m => m.Character == member.Identity);
+        Assert.AreEqual(150, vitals.CurrentNano);
+        Assert.AreEqual(2500, vitals.Health);
     }
 
     static void Join(TeamService teams, Player inviter, Player invitee)
@@ -181,7 +181,7 @@ public sealed class ObserverVitalsSyncTests
 
     static int LastSeen(CaptureSession session, Dynel subject, CharacterStat stat)
         => (int)session.Bodies.OfType<StatMessage>().Where(m => m.Identity == subject.Identity)
-            .SelectMany(m => m.Stats).Last(s => s.Value1 == stat).Value2;
+            .SelectMany(m => m.Stats).Last(s => (CharacterStat)s.Value1 == stat).Value2;
 
     sealed class Rig : IDisposable
     {
@@ -278,7 +278,6 @@ public sealed class ObserverVitalsSyncTests
         public void UnbindPlayer() => Player = null;
         public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
         public void Send(byte[] packet) { }
-        public void Send(Message message) => Bodies.Add(message.Body);
         public void Send(MessageBody body) => Bodies.Add(body);
         public void Send(MessageBody body, int sender, int receiver) => Send(body);
         public void SendInitiateCompression() => throw new NotSupportedException();

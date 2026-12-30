@@ -13,8 +13,8 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Entities;
@@ -63,7 +63,7 @@ namespace ZoneEngine_New.Tests
 
             Assert.IsFalse(world.Caster.TryPreparePerkAction(ActionHash, out _));
 
-            string feedback = world.Session.Sent.OfType<FormatFeedbackMessage>().Last().FormattedMessage;
+            string feedback = world.Session.Sent.OfType<FormatFeedbackMessage>().Last().Message;
             StringAssert.Contains(feedback, "target NPCFamily 0 (needs = 97)");
             StringAssert.Contains(feedback, "target NPCFamily 0 (needs = 96)");
         }
@@ -86,7 +86,7 @@ namespace ZoneEngine_New.Tests
             world.Session.Sent.Clear();
 
             Assert.IsFalse(world.Caster.TryPreparePerkAction(ActionHash, out _));
-            string feedback = world.Session.Sent.OfType<FormatFeedbackMessage>().Last().FormattedMessage;
+            string feedback = world.Session.Sent.OfType<FormatFeedbackMessage>().Last().Message;
             StringAssert.Contains(feedback, "target: needs " + TargetNanoId + " running");
         }
 
@@ -99,7 +99,7 @@ namespace ZoneEngine_New.Tests
 
             Assert.IsFalse(world.Caster.TryPreparePerkAction(ActionHash, out _));
             StringAssert.Contains(
-                world.Session.Sent.OfType<FormatFeedbackMessage>().Last().FormattedMessage,
+                world.Session.Sent.OfType<FormatFeedbackMessage>().Last().Message,
                 "You need a target to use this.");
         }
 
@@ -264,7 +264,7 @@ namespace ZoneEngine_New.Tests
                     .SetValue(Playfield, _services);
                 typeof(Playfield).GetField("_pendingStatRebases", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .SetValue(Playfield, new ConcurrentDictionary<Character, byte>());
-                Caster = new Player(new Identity { Type = IdentityType.CanbeAffected, Instance = 1 }, new StubLogger(), items)
+                Caster = new Player(new Identity { Type = IdentityType.SimpleChar, Instance = 1 }, new StubLogger(), items)
                 {
                     Playfield = Playfield,
                     PerkCatalog = PerkCatalog.Load(_dataRoot),
@@ -287,7 +287,7 @@ namespace ZoneEngine_New.Tests
 
             public NpcCharacter OtherNpc(int id)
             {
-                var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = id },
+                var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = id },
                     new StubItemBuilder())
                 {
                     Playfield = Playfield,

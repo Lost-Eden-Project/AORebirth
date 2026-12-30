@@ -14,9 +14,9 @@ using AORebirth.Modules.World;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
@@ -317,7 +317,7 @@ public sealed class ModuleApiTests
 
     static IEnumerable<uint> KnubotFlags(CaptureSession session, NpcCharacter npc)
         => session.Bodies.OfType<StatMessage>().Where(message => message.Identity == npc.Identity)
-            .SelectMany(message => message.Stats).Where(stat => stat.Value1 == CharacterStat.HasKnubotData)
+            .SelectMany(message => message.Stats).Where(stat => (CharacterStat)(CharacterStat)stat.Value1 == CharacterStat.HasKnubotData)
             .Select(stat => stat.Value2);
 
     sealed class Rig : IDisposable
@@ -383,7 +383,7 @@ public sealed class ModuleApiTests
 
         internal NpcCharacter AddNpc(int instance, string hash, Vector3 at)
         {
-            var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = instance }, new StubItemBuilder())
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = instance }, new StubItemBuilder())
             {
                 Name = "Test NPC", Playfield = World, Position = at, SpawnHash = hash
             };
@@ -481,7 +481,6 @@ public sealed class ModuleApiTests
         public void UnbindPlayer() => Player = null;
         public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
         public void Send(byte[] packet) { }
-        public void Send(Message message) => Bodies.Add(message.Body);
         public void Send(MessageBody body) => Bodies.Add(body);
         public void Send(MessageBody body, int sender, int receiver) => Send(body);
         public void SendInitiateCompression() => throw new NotSupportedException();

@@ -1,6 +1,6 @@
 namespace ZoneEngine.Core.Missions
 {
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     /// <summary>
     /// City / marker affiliation for RK mission rolls.

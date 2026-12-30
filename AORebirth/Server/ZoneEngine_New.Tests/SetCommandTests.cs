@@ -8,8 +8,8 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Commands;
     using ZoneEngine_New.Core.Entities;
@@ -142,7 +142,7 @@ namespace ZoneEngine_New.Tests
             public NpcCharacter Npc(int id, string name)
             {
                 var npc = new NpcCharacter(
-                    new Identity { Type = IdentityType.CanbeAffected, Instance = id },
+                    new Identity { Type = IdentityType.SimpleChar, Instance = id },
                     new StubItemBuilder())
                 {
                     Name = name,

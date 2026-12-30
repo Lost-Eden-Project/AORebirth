@@ -12,8 +12,8 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Logging;
@@ -76,12 +76,12 @@ namespace ZoneEngine_New.Tests
                 Assert.IsInstanceOfType<DoorStatusUpdateMessage>(decoded.Body);
                 var status = (DoorStatusUpdateMessage)decoded.Body;
                 Assert.AreEqual(identity, status.Identity);
-                Assert.AreEqual(2, status.Unknown1);
-                Assert.AreEqual((byte)(locked ? 1 : 0), status.Unknown2);
-                Assert.AreEqual((byte)(open ? 1 : 0), status.Unknown3);
-                Assert.AreEqual(0, status.Unknown4);
-                Assert.AreEqual((byte)(inhibit ? 1 : 0), status.Unknown5);
-                Assert.AreEqual(0, status.Unknown6.Length);
+                Assert.AreEqual(2, status.Version);
+                Assert.AreEqual((byte)(locked ? 1 : 0), status.FlagA);
+                Assert.AreEqual((byte)(open ? 1 : 0), status.Open);
+                Assert.AreEqual(0, status.Unknown195);
+                Assert.AreEqual((byte)(inhibit ? 1 : 0), status.FlagC);
+                Assert.AreEqual(0, status.Identities.Length);
             }
         }
 

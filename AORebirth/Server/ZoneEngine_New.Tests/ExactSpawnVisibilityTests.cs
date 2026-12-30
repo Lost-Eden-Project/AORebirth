@@ -3,9 +3,9 @@ namespace ZoneEngine_New.Tests;
 using System;
 using System.Collections.Generic;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Movement;
 using ZoneEngine_New.Core.Network;
@@ -141,9 +141,9 @@ public sealed class ExactSpawnVisibilityTests
         foreach (CharDCMoveMessage move in moves)
         {
             Assert.AreEqual(0, move.Unknown);
-            Assert.AreEqual(12f, move.Coordinates.X);
-            Assert.AreEqual(3f, move.Coordinates.Y);
-            Assert.AreEqual(40f, move.Coordinates.Z);
+            Assert.AreEqual(12f, move.Position.X);
+            Assert.AreEqual(3f, move.Position.Y);
+            Assert.AreEqual(40f, move.Position.Z);
             Assert.AreEqual(0.6f, move.Heading.Y);
             Assert.AreEqual(0.8f, move.Heading.W);
         }
@@ -179,7 +179,7 @@ public sealed class ExactSpawnVisibilityTests
     {
         public VisiblePlayer(int instance)
             : base(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = instance },
+                new Identity { Type = IdentityType.SimpleChar, Instance = instance },
                 new StubLogger(),
                 new StubItemBuilder())
         {
@@ -199,13 +199,12 @@ public sealed class ExactSpawnVisibilityTests
         public Player? Player { get; private set; }
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;
-        public void TransferToPlayfield(Playfield destination, AORebirth.Core.Vector.Vector3 landing) => throw new NotSupportedException();
+        public bool TransferToPlayfield(Playfield destination, AORebirth.Core.Vector.Vector3 landing) => throw new NotSupportedException();
         public void Send(byte[] packet)
         {
             if (FailNext) { FailNext = false; throw new InvalidOperationException("Injected transport failure."); }
             Packets.Add((byte[])packet.Clone());
         }
-        public void Send(Message message) => Bodies.Add(message.Body);
         public void Send(MessageBody body) => Bodies.Add(body);
         public void Send(MessageBody body, int sender, int receiver) => Send(body);
         public void SendInitiateCompression() => throw new NotSupportedException();

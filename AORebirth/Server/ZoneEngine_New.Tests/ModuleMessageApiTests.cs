@@ -24,8 +24,8 @@ using MsgVector3 = LostEden.Protocol.GameData.Vector3;
 [TestClass]
 public sealed class ModuleMessageApiTests
 {
-    static readonly Identity Self = new() { Type = IdentityType.CanbeAffected, Instance = 901 };
-    static readonly Identity Other = new() { Type = IdentityType.CanbeAffected, Instance = 1_200_001 };
+    static readonly Identity Self = new() { Type = IdentityType.SimpleChar, Instance = 901 };
+    static readonly Identity Other = new() { Type = IdentityType.SimpleChar, Instance = 1_200_001 };
 
     [TestMethod]
     public void MessageTypeConstantsMatchTheEngineEnum()
@@ -124,7 +124,7 @@ public sealed class ModuleMessageApiTests
     [TestMethod]
     public void Api16GuaranteedFieldsRead()
     {
-        var special = Reader(new CharSecSpecAttackMessage { Identity = Self, Target = Other, Stat = 142 });
+        var special = Reader(new CharSecSpecAttackMessage { Identity = Self, Target = Other, Stat = (LostEden.Protocol.GameData.Stat)142 });
         AssertIdentity(special, "Identity", Self);
         AssertIdentity(special, "Target", Other);
         AssertInt(special, "Stat", 142);

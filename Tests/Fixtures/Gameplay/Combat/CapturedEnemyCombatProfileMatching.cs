@@ -4,7 +4,7 @@ namespace AORebirth.Core.Playfields
     using System.Collections.Generic;
     using System.Linq;
     using AORebirth.Enums;
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     internal sealed partial class CapturedEnemyCombatProfileStreamDefinition
     {

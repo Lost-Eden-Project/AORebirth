@@ -7,7 +7,7 @@ namespace AORebirth.Core.Playfields
     using AORebirth.Core.Entities;
     using AORebirth.Enums;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine.Core;
     using ZoneEngine.Core.Controllers;

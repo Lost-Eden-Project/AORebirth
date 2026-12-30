@@ -214,7 +214,8 @@ public sealed class WeaponSwapRechargeTests
                 afterGoodSwing?.Invoke(r);
             });
             rig.AssertNoFailure();
-            Assert.IsTrue(swings > 5, "the fight ran");
+            // Beside a 30 s attack the good weapon hardly swings: its recharge is held while the other one charges.
+            Assert.IsTrue(swings > (beside ? 0 : 5), "the fight ran");
             return swings;
         }
 

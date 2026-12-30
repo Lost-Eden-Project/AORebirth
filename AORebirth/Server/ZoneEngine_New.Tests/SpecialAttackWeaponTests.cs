@@ -7,8 +7,8 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
@@ -99,7 +99,7 @@ namespace ZoneEngine_New.Tests
             };
 
             var player = new Player(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 42 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 42 },
                 new StubLogger(),
                 new StubItemBuilder());
             player.ArmFromItemForTests(WeaponSlot.MainHand, fist);
@@ -137,7 +137,7 @@ namespace ZoneEngine_New.Tests
             };
 
             var player = new Player(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 42 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 42 },
                 new StubLogger(),
                 new StubItemBuilder());
             player.ArmFromItemForTests(WeaponSlot.MainHand, fist);
@@ -150,7 +150,7 @@ namespace ZoneEngine_New.Tests
 
         static NpcCharacter CreateNpc()
             => new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 7002 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 7002 },
                 new StubItemBuilder());
 
         static Item Weapon(int lowId, int highId, string name, int instanceId = 55)

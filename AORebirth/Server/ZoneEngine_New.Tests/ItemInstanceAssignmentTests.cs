@@ -2,7 +2,7 @@ namespace ZoneEngine_New.Tests;
 
 using System;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
+using LostEden.Protocol.GameData;
 using ZoneEngine_New.Core.Inventory;
 
 [TestClass]

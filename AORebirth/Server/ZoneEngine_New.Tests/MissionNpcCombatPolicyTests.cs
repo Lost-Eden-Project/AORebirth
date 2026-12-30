@@ -3,8 +3,8 @@ namespace ZoneEngine_New.Tests;
 using System.Linq;
 using AORebirth.Enums;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Mobs;
@@ -16,9 +16,9 @@ public sealed class MissionNpcCombatPolicyTests
     [TestMethod]
     public void MissionActorCombatCapabilityUsesItsNativeEnabledState()
     {
-        var actor = new GeneratedMissionNpcCharacter(new() { Type = IdentityType.CanbeAffected, Instance = 1_000_001 },
+        var actor = new GeneratedMissionNpcCharacter(new() { Type = IdentityType.SimpleChar, Instance = 1_000_001 },
             new StubItemBuilder(), null!);
-        var target = new Identity { Type = IdentityType.CanbeAffected, Instance = 42 };
+        var target = new Identity { Type = IdentityType.SimpleChar, Instance = 42 };
         Assert.IsFalse(actor.AcceptsPlayerCombatNanos);
         actor.StartFighting(target, 0);
         Assert.AreEqual(Identity.None, actor.FightingTarget);
@@ -48,8 +48,8 @@ public sealed class MissionNpcCombatPolicyTests
         var items = new ItemBuilder(catalog, new StubLogger());
         var item = items.Create(9001, 9001, 1, ItemSource.Other);
         NpcCharacter npc = npcAttacks
-            ? new GeneratedMissionNpcCharacter(new() { Type = IdentityType.CanbeAffected, Instance = 1_000_001 }, items, null!) { CombatEnabled = true }
-            : new NpcCharacter(new() { Type = IdentityType.CanbeAffected, Instance = 1_000_001 }, items);
+            ? new GeneratedMissionNpcCharacter(new() { Type = IdentityType.SimpleChar, Instance = 1_000_001 }, items, null!) { CombatEnabled = true }
+            : new NpcCharacter(new() { Type = IdentityType.SimpleChar, Instance = 1_000_001 }, items);
         npc.Name = "Native combat fixture";
         npc.Playfield = world.Player.Playfield;
         npc.Position = world.Player.Position;

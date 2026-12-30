@@ -4,7 +4,7 @@ namespace AORebirth.Core.Playfields
     using System.Collections.Generic;
     using System.Linq;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     internal enum WorldSpawnActivationPolicy { Disabled, PlayfieldStart, InstanceStart, OnDemand, EventControlled, QuestControlled, Scripted }
     internal enum WorldPopulationClassification { Unsupported, OrdinaryEnemy, NamedEnemy, Boss, ScriptedEncounter, Summon, Pet, TemporaryEncounterAdd, Vendor, StaticObject, Container, QuestOwned }

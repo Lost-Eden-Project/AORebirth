@@ -11,8 +11,8 @@ namespace ZoneEngine_New.Tests
     using Microsoft.Extensions.DependencyInjection;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.GameData;
@@ -184,17 +184,14 @@ namespace ZoneEngine_New.Tests
 
             public void UnbindPlayer() => Player = null;
 
-            public void TransferToPlayfield(Playfield destination, Vector3 landing)
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing)
             {
                 Destination = destination;
                 Landing = landing;
+                return true;
             }
 
             public void Send(byte[] packet)
-            {
-            }
-
-            public void Send(Message message)
             {
             }
 

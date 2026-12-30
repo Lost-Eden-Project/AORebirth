@@ -2,7 +2,7 @@ namespace AORebirth.Core.Playfields
 {
     using System;
     using System.Linq;
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     internal sealed class CapturedEnemyWeaponStatDefinition
     {

@@ -2,8 +2,8 @@ namespace ZoneEngine_New.Tests
 {
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Network;
@@ -18,7 +18,7 @@ namespace ZoneEngine_New.Tests
             var locality = new PlayfieldLocality(954, metaData: null);
             Player player = TestWorld.CreatePlayer(18);
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 1001 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 1001 },
                 new StubItemBuilder());
 
             var first = new RecordingZoneSession();

@@ -3,8 +3,8 @@ namespace ZoneEngine_New.Tests;
 using System;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine.Core.Playfields;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Mobs;
@@ -70,7 +70,7 @@ public sealed class AcceptedSubwayMerchantTests
                 Assert.AreEqual(expected.Quality, actual.Quality);
             }
             Assert.AreEqual(pair.Second.CharacterFlags, npc.Stats.GetOrZero(CharacterStat.Flags));
-            Assert.AreEqual(npc.Identity, ((SmokeLounge.AOtomation.Messaging.Messages.N3Messages.VendingMachineFullUpdateMessage)npc.Shop.BuildSpawnMessage()).NpcIdentity);
+            Assert.AreEqual(npc.Identity, ((LostEden.Protocol.Messages.N3Messages.VendingMachineFullUpdateMessage)npc.Shop.BuildSpawnMessage()).NpcIdentity);
             Assert.IsFalse(SubwayMerchantFixture.TryAttachShop(npc, new StubItemBuilder(), catalog, out _), "Cannot replace a live endpoint.");
             total += npc.Shop.Stock.Slots.Count;
         }
@@ -89,7 +89,7 @@ public sealed class AcceptedSubwayMerchantTests
             Assert.AreEqual(content.DisplayName, npc.BuildSpawnMessage().Name);
             Assert.AreEqual(content.Health, npc.Stats.GetOrZero(CharacterStat.Health));
         }
-        var impostor = new NpcCharacter(new() { Type = IdentityType.CanbeAffected, Instance = content.SourceNpcInstance }, new StubItemBuilder())
+        var impostor = new NpcCharacter(new() { Type = IdentityType.SimpleChar, Instance = content.SourceNpcInstance }, new StubItemBuilder())
         { Name = content.DisplayName };
         Assert.IsFalse(SubwayMerchantFixture.TryAttachShop(impostor, new StubItemBuilder(), Catalog(), out _));
     }
@@ -103,7 +103,7 @@ public sealed class AcceptedSubwayMerchantTests
             var original = (npc.Position.xf, npc.Position.yf, npc.Position.zf);
             npc.Stats.Set(CharacterStat.Health, 100);
             npc.Rebase(); npc.RebaseWeapons();
-            npc.StartFighting(new() { Type = IdentityType.CanbeAffected, Instance = 123 }, 0);
+            npc.StartFighting(new() { Type = IdentityType.SimpleChar, Instance = 123 }, 0);
             npc.Tick(60);
             Assert.AreEqual(Identity.None, npc.FightingTarget); Assert.AreEqual(0, npc.Weapons.Count);
             Assert.AreEqual(180, npc.Stats.GetOrZero(CharacterStat.Level));

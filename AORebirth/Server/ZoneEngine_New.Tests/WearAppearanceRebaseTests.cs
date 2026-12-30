@@ -114,7 +114,7 @@ namespace ZoneEngine_New.Tests
 
             player.Inventory.Armor.Add(ArmorHead, MeshItem(FunctionType.HeadMesh, meshId: 12345));
             player.Rebase();
-            Assert.AreEqual(12345u, HeadSlotMesh(player));
+            Assert.AreEqual(12345u, player.Meshes.Single(mesh => mesh.Position == 0 && mesh.Layer == (byte)MeshLayer.Helmet).Id);
 
             player.Inventory.Armor.Remove(ArmorHead);
             player.Rebase();
@@ -229,14 +229,14 @@ namespace ZoneEngine_New.Tests
         public void Wear_page_slot_decides_the_mesh_position()
         {
             Player player = TestWorld.CreatePlayer(6);
-            player.Inventory.Armor.Add(ArmorBack, MeshItem(FunctionType.BackMesh, meshId: 777, overrideTextureId: 888));
+            player.Inventory.Armor.Add(ArmorBack, MeshItem(FunctionType.BackMesh, meshId: 777, overrideTextureId: 15888));
             player.Rebase();
 
             Mesh back = player.Meshes.Single();
             Assert.AreEqual(5, back.Position);
             Assert.AreEqual(777u, back.Id);
-            Assert.AreEqual(888, back.OverrideTextureId);
-            Assert.AreEqual((byte)MeshLayer.Equipment, back.Layer);
+            Assert.AreEqual(15888, back.OverrideTextureId);
+            Assert.AreEqual((byte)MeshLayer.Head, back.Layer, "pieces go on layer 0, as live sends them");
         }
 
         [TestMethod]

@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using AORebirth.Enums;
-using SmokeLounge.AOtomation.Messaging.GameData;
+using LostEden.Protocol.GameData;
 using ZoneEngine_New.Core.DailyLogin;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.GameData;

@@ -6,7 +6,7 @@ namespace ZoneEngine.Core.Playfields
 
     using AORebirth.Core.Statels;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     internal sealed class CapturedDoorSnapshotEvidence
     {

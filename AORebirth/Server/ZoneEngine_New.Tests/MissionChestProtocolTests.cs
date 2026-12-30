@@ -10,10 +10,10 @@ using System.Security.Cryptography;
 using AORebirth.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
-using SmokeLounge.AOtomation.Messaging.Serialization;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
+using LostEden.Protocol.Serialization;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.MessageHandlers;
@@ -22,8 +22,8 @@ using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.Playfield.Locality;
 using AoQuaternion = AORebirth.Core.Vector.Quaternion;
 using AoVector3 = AORebirth.Core.Vector.Vector3;
-using PacketReader = SmokeLounge.AOtomation.Messaging.Serialization.StreamReader;
-using PacketWriter = SmokeLounge.AOtomation.Messaging.Serialization.StreamWriter;
+using PacketReader = LostEden.Protocol.Serialization.StreamReader;
+using PacketWriter = LostEden.Protocol.Serialization.StreamWriter;
 
 [TestClass]
 public sealed class MissionChestProtocolTests
@@ -101,7 +101,7 @@ public sealed class MissionChestProtocolTests
         byte[] body = Convert.FromHexString(
             "465A5D730000C7490A22540A000000000B0000C3503CAC6F14000002DF000F424F00000000014400001B97000000000000000100000017000462C4000002BD00000001000002BE000462C4000002BF000462C40000019C00000001000000000000000200000032000003F100000003");
         ChestItemFullUpdateMessage message = Deserialize<ChestItemFullUpdateMessage>(body);
-        Assert.AreEqual(IdentityType.CanbeAffected, message.Owner.Type);
+        Assert.AreEqual(IdentityType.SimpleChar, message.Owner.Type);
         CollectionAssert.AreEqual(body, Serialize(message));
     }
 

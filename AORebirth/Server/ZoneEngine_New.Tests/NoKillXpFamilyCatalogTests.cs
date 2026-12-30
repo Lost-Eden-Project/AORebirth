@@ -37,7 +37,7 @@ public sealed class NoKillXpFamilyCatalogTests
         root.WriteXp("\"NoKillXpFamilies\": [ { \"Family\": 0 } ], " + LevelRow);
         var catalog = new NoKillXpFamilyCatalog(root.Path, [0]);
 
-        Assert.IsFalse(Character.GivesNoKillXp(catalog, new GameplayXp(), (int)SmokeLounge.AOtomation.Messaging.GameData.CharacterStat.Unset));
+        Assert.IsFalse(Character.GivesNoKillXp(catalog, new GameplayXp(), (int)CharacterStat.Unset));
     }
 
     [TestMethod]

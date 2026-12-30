@@ -8,10 +8,9 @@ namespace ZoneEngine_New.Tests
 
     using N3Lite;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
-    using SmokeLounge.AOtomation.Messaging.Serialization;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Entities;
 
@@ -83,15 +82,15 @@ namespace ZoneEngine_New.Tests
             door.ApplyFlags(Door.OpenFlag, closeInhibit: true);
             var opened = (DoorStatusUpdateMessage)door.BuildSpawnCompanionMessages().Single();
             Assert.AreEqual(door.Identity, opened.Identity);
-            Assert.AreEqual((byte)0, opened.Unknown2);
-            Assert.AreEqual((byte)1, opened.Unknown3);
-            Assert.AreEqual((byte)1, opened.Unknown5);
+            Assert.AreEqual((byte)0, opened.FlagA);
+            Assert.AreEqual((byte)1, opened.Open);
+            Assert.AreEqual((byte)1, opened.FlagC);
 
             door.ApplyFlags(Door.LockedFlag);
             var relocked = (DoorStatusUpdateMessage)door.BuildSpawnCompanionMessages().Single();
-            Assert.AreEqual((byte)1, relocked.Unknown2);
-            Assert.AreEqual((byte)0, relocked.Unknown3);
-            Assert.AreEqual((byte)1, relocked.Unknown5);
+            Assert.AreEqual((byte)1, relocked.FlagA);
+            Assert.AreEqual((byte)0, relocked.Open);
+            Assert.AreEqual((byte)1, relocked.FlagC);
         }
 
         [TestMethod]
@@ -129,9 +128,9 @@ namespace ZoneEngine_New.Tests
             {
                 var message = session.Sent.OfType<DoorStatusUpdateMessage>().Single();
                 Assert.AreEqual(door.Identity, message.Identity);
-                Assert.AreEqual((byte)0, message.Unknown2);
-                Assert.AreEqual((byte)1, message.Unknown3);
-                Assert.AreEqual((byte)1, message.Unknown5);
+                Assert.AreEqual((byte)0, message.FlagA);
+                Assert.AreEqual((byte)1, message.Open);
+                Assert.AreEqual((byte)1, message.FlagC);
             }
 
             Assert.IsTrue(f.World.ApplyDoorFlags(f.Playfield, door, Door.OpenFlag));
@@ -143,16 +142,16 @@ namespace ZoneEngine_New.Tests
             var reconnect = new RecordingZoneSession();
             f.World.Doors.SendStates(reconnect);
             var restored = reconnect.Sent.OfType<DoorStatusUpdateMessage>().Single();
-            Assert.AreEqual((byte)1, restored.Unknown3);
-            Assert.AreEqual((byte)1, restored.Unknown5);
+            Assert.AreEqual((byte)1, restored.Open);
+            Assert.AreEqual((byte)1, restored.FlagC);
 
             Assert.IsTrue(f.World.ApplyDoorFlags(f.Playfield, door, Door.LockedFlag | 0x10000));
             reconnect.Sent.Clear();
             f.World.Doors.SendStates(reconnect);
             restored = reconnect.Sent.OfType<DoorStatusUpdateMessage>().Single();
-            Assert.AreEqual((byte)1, restored.Unknown2);
-            Assert.AreEqual((byte)0, restored.Unknown3);
-            Assert.AreEqual((byte)1, restored.Unknown5, "Relock uses locked/closed state, not an unproven latch-clear packet.");
+            Assert.AreEqual((byte)1, restored.FlagA);
+            Assert.AreEqual((byte)0, restored.Open);
+            Assert.AreEqual((byte)1, restored.FlagC, "Relock uses locked/closed state, not an unproven latch-clear packet.");
         }
 
         [TestMethod]

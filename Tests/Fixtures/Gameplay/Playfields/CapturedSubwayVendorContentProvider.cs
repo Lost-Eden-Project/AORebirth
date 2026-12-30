@@ -8,8 +8,8 @@ namespace ZoneEngine.Core.Playfields
     using System;
     using System.Collections.ObjectModel;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
-    using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+    using LostEden.Protocol.GameData;
+    using LostEden.Protocol.Messages.N3Messages;
 
     internal static class CapturedSubwayVendorContentProvider
     {

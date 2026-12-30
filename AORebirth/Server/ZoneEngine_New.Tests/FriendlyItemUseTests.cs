@@ -7,8 +7,8 @@ using System.Runtime.CompilerServices;
 using AORebirth.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Inventory;
@@ -67,11 +67,11 @@ public sealed class FriendlyItemUseTests
         HealthDamageMessage heal = h.Session(patient).Messages.OfType<HealthDamageMessage>().Single();
         Assert.AreEqual(patient.Identity, heal.Identity);
         Assert.AreEqual(h.User.Identity, heal.Target);
-        Assert.AreEqual(HealthRestored, heal.Unknown2);
+        Assert.AreEqual(HealthRestored, heal.Amount);
         patient.FlushDirtyStats();
         Assert.IsTrue(h.Session(patient).Messages.OfType<StatMessage>()
             .Any(message => message.Identity == patient.Identity && message.Stats.Any(stat =>
-                stat.Value1 == CharacterStat.CurrentNano && stat.Value2 == 40 + NanoRestored)));
+                (CharacterStat)stat.Value1 == CharacterStat.CurrentNano && stat.Value2 == 40 + NanoRestored)));
     }
 
     [TestMethod]
@@ -550,7 +550,7 @@ public sealed class FriendlyItemUseTests
 
         public NpcCharacter HostileNpc(int id)
         {
-            var npc = new NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = id }, new StubItemBuilder())
+            var npc = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = id }, new StubItemBuilder())
             {
                 Playfield = User.Playfield,
                 Position = new Vector3(2, 0, 0),

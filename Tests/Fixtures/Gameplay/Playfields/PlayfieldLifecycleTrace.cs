@@ -9,7 +9,7 @@ namespace ZoneEngine.Core.Playfields
     using System.Globalization;
     using System.Threading;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     #endregion
 

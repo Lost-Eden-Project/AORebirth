@@ -4,7 +4,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
@@ -69,7 +69,7 @@ namespace ZoneEngine_New.Tests
         public void RechargeIsADeadlineThatExpiresOnItsOwn()
         {
             var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 600 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 600 }, new StubItemBuilder());
 
             player.StartNanoRecharge(centiseconds: 500, start);
 
@@ -81,7 +81,7 @@ namespace ZoneEngine_New.Tests
         public void RechargeSurvivesAnInterruptButNotARevive()
         {
             var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 601 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 601 }, new StubItemBuilder());
             player.Stats.Set(CharacterStat.MaxHealth, 100);
             player.StartNanoRecharge(centiseconds: 500, start);
 
@@ -96,7 +96,7 @@ namespace ZoneEngine_New.Tests
         public void ATemplateWithoutARechargeDelayNeverLocksTheCasterOut()
         {
             var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 602 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 602 }, new StubItemBuilder());
 
             player.StartNanoRecharge(
                 NanoDelayCalculator.RechargeTimeCentiseconds(0),
@@ -109,7 +109,7 @@ namespace ZoneEngine_New.Tests
         public void AnInterruptedCastIsDiscardedInsteadOfCompleting()
         {
             var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            NpcCharacter player = new(new Identity { Type = IdentityType.CanbeAffected, Instance = 603 }, new StubItemBuilder());
+            NpcCharacter player = new(new Identity { Type = IdentityType.SimpleChar, Instance = 603 }, new StubItemBuilder());
             var cast = new PendingNanoCast(
                 TestNanos.Create(3000, attackDelay: 300),
                 player.Identity,

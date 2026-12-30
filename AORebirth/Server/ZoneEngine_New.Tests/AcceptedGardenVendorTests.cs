@@ -5,8 +5,8 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine.Core.Playfields;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
@@ -64,7 +64,7 @@ public sealed class AcceptedGardenVendorTests
             Assert.AreEqual(1, spawn.Meshes.Length); Assert.AreEqual((uint)content.Mesh, spawn.Meshes[0].Id);
             Assert.AreEqual((byte)1, spawn.Meshes[0].Position); Assert.AreEqual((byte)2, spawn.Meshes[0].Layer);
             Assert.AreEqual(137, ((SimpleNpcInfo)spawn.CharacterInfo).Family); Assert.AreEqual(15, ((SimpleNpcInfo)spawn.CharacterInfo).LosHeight);
-            npc.Stats.Set(CharacterStat.Health, 10); npc.Rebase(); npc.RebaseWeapons(); npc.StartFighting(new() { Type = IdentityType.CanbeAffected, Instance = 5 }, 0);
+            npc.Stats.Set(CharacterStat.Health, 10); npc.Rebase(); npc.RebaseWeapons(); npc.StartFighting(new() { Type = IdentityType.SimpleChar, Instance = 5 }, 0);
             npc.Tick(600); Assert.AreEqual(10, npc.Stats.GetOrZero(CharacterStat.Health)); Assert.AreEqual(Identity.None, npc.FightingTarget);
             Assert.AreEqual(0, npc.Weapons.Count);
         }
@@ -92,7 +92,7 @@ public sealed class AcceptedGardenVendorTests
                 Assert.IsFalse(GardenVendorFixture.TryAttachShop(npc, new StubItemBuilder(), Catalog(missing), out var failure));
                 Assert.IsNull(npc.Shop); Assert.IsFalse(string.IsNullOrWhiteSpace(failure));
             }
-            var impostor = new NpcCharacter(new() { Type = IdentityType.CanbeAffected, Instance = pair.Second.SourceNpcInstance }, new StubItemBuilder()) { Name = pair.Second.Name };
+            var impostor = new NpcCharacter(new() { Type = IdentityType.SimpleChar, Instance = pair.Second.SourceNpcInstance }, new StubItemBuilder()) { Name = pair.Second.Name };
             Assert.IsFalse(GardenVendorFixture.TryAttachShop(impostor, new StubItemBuilder(), Catalog(), out _));
         }
     }
@@ -159,7 +159,7 @@ public sealed class AcceptedGardenVendorTests
             _services = new ServiceCollection().AddSingleton(State.Registry).AddSingleton(State.Npcs).AddSingleton(locality).AddSingleton(Trade).BuildServiceProvider();
             typeof(Playfield).GetField("_serviceProvider", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(playfield, _services);
             State.Npcs.Activate();
-            Assert.IsTrue(State.Registry.TryGet(new() { Type = IdentityType.CanbeAffected, Instance = placement.SourceNpcInstance }, out var actor));
+            Assert.IsTrue(State.Registry.TryGet(new() { Type = IdentityType.SimpleChar, Instance = placement.SourceNpcInstance }, out var actor));
             Npc = (NpcCharacter)actor;
             Assert.IsTrue(State.Npcs.TryGetBinding(Npc, out _)); Assert.IsNotNull(Npc.Shop);
             State.Player.Position = new(Npc.Position.xf, Npc.Position.yf, Npc.Position.zf);

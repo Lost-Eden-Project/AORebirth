@@ -5,7 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
+using LostEden.Protocol.GameData;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Mobs;
 using ZoneEngine_New.Core.Playfield;
@@ -34,7 +34,7 @@ public sealed class AcceptedNpcActivationTests
         var spawn = npc.BuildSpawnMessage();
         Assert.AreEqual(5, spawn.Textures.Length);
         Assert.AreEqual(2, spawn.Meshes.Length);
-        Assert.AreEqual(223846u, spawn.HeadMesh);
+        Assert.AreEqual(223846, spawn.HeadMesh);
         Assert.AreEqual(7010, spawn.PlayfieldId);
         Assert.IsTrue(binding.SourceIdentity.Contains("capture:20260821-222107", StringComparison.Ordinal));
     }
@@ -106,7 +106,7 @@ public sealed class AcceptedNpcActivationTests
     {
         var npc = Scarlett().Create(new StubItemBuilder());
         npc.Rebase(); npc.RebaseWeapons();
-        npc.StartFighting(new Identity { Type = IdentityType.CanbeAffected, Instance = 1 }, 0);
+        npc.StartFighting(new Identity { Type = IdentityType.SimpleChar, Instance = 1 }, 0);
         Assert.AreEqual(Identity.None, npc.FightingTarget);
         Assert.AreEqual(0, npc.Weapons.Count);
         Assert.AreEqual(0, npc.BuildWeaponInstanceMessages().Count);

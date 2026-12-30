@@ -8,7 +8,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using Utility.Config;
 
@@ -58,7 +58,7 @@ namespace ZoneEngine_New.Tests
             Place(grid, player, new Vector3(20f, 0f, 20f));
 
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2 },
                 new StubItemBuilder());
             Place(grid, npc, new Vector3(20f, 0f, 20f));
 
@@ -80,7 +80,7 @@ namespace ZoneEngine_New.Tests
                 () => { });
 
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2 },
                 new StubItemBuilder());
             Place(grid, npc, new Vector3(20f, 0f, 20f));
 
@@ -118,7 +118,7 @@ namespace ZoneEngine_New.Tests
         {
             var scheduler = CreateOutdoorScheduler(out var grid);
             var npc = new CountingNpc(); npc.Stats.Set(CharacterStat.Health, 100);
-            npc.SetFightingTarget(new Identity { Type = IdentityType.CanbeAffected, Instance = 42 });
+            npc.SetFightingTarget(new Identity { Type = IdentityType.SimpleChar, Instance = 42 });
             Place(grid, npc, new Vector3(20, 0, 20));
             scheduler.Tick([npc], 0.2); scheduler.Tick([npc], 0.2);
             Assert.AreEqual(2, npc.Ticks);
@@ -135,7 +135,7 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(1, ticks);
         }
 
-        sealed class CountingNpc() : NpcCharacter(new Identity { Type = IdentityType.CanbeAffected, Instance = 9 }, new StubItemBuilder())
+        sealed class CountingNpc() : NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = 9 }, new StubItemBuilder())
         {
             internal int Ticks;
             public override void Tick(double deltaTime) => Ticks++;
@@ -144,7 +144,7 @@ namespace ZoneEngine_New.Tests
         static NpcCharacter CreateVendor()
         {
             var npc = new NpcCharacter(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 1 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 1 },
                 new StubItemBuilder());
             var machine = new VendingMachine(
                 new Identity { Type = IdentityType.VendingMachine, Instance = 1 },

@@ -2,7 +2,7 @@ namespace ZoneEngine.Core.MessageHandlers
 {
     #region Usings ...
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     #endregion
 

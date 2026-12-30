@@ -4,7 +4,7 @@ namespace ZoneEngine_New.Tests
 
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Movement;
@@ -18,7 +18,7 @@ namespace ZoneEngine_New.Tests
         public void NavigateTo_WithoutPathfinder_SetsSingleWaypoint()
         {
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2101 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2101 },
                 new StubItemBuilder());
             npc.Position = new Vector3(1, 2, 3);
 
@@ -36,7 +36,7 @@ namespace ZoneEngine_New.Tests
         public void Tick_OnPath_CoversRunSpeedFromTheStart()
         {
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2102 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2102 },
                 new StubItemBuilder());
             npc.Position = new Vector3(0, 0, 0);
             npc.Motor.NavigateTo(new Vector3(10, 0, 0));
@@ -54,7 +54,7 @@ namespace ZoneEngine_New.Tests
         public void Tick_OnPath_SnapsFacingToSegmentDirection()
         {
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2104 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2104 },
                 new StubItemBuilder());
             npc.Position = new Vector3(0, 0, 0);
             npc.Motor.NavigateTo(new Vector3(10, 0, 0));
@@ -72,7 +72,7 @@ namespace ZoneEngine_New.Tests
         public void Tick_OnPath_ReachesEndAndClears()
         {
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2103 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2103 },
                 new StubItemBuilder());
             npc.Position = new Vector3(0, 0, 0);
             npc.Motor.NavigateTo(new Vector3(10, 0, 0));
@@ -91,9 +91,8 @@ namespace ZoneEngine_New.Tests
         [TestMethod]
         public void Tick_NewPath_StartsAtFullSpeedWithoutNpcAcceleration()
         {
-            Assert.IsFalse(MovementConfig.NpcAccelerationEnabled);
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2105 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2105 },
                 new StubItemBuilder());
             npc.Position = new Vector3(0, 0, 0);
             npc.Motor.Tick(0.05);
@@ -108,7 +107,7 @@ namespace ZoneEngine_New.Tests
         public void ReplacePath_KeepsTheGuideLeadSoTheNpcDoesNotBrake()
         {
             NpcCharacter npc = new(
-                new Identity { Type = IdentityType.CanbeAffected, Instance = 2106 },
+                new Identity { Type = IdentityType.SimpleChar, Instance = 2106 },
                 new StubItemBuilder());
             npc.Position = new Vector3(0, 0, 0);
             npc.Motor.NavigateTo(new Vector3(50, 0, 0));

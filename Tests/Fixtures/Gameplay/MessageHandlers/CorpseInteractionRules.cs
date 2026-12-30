@@ -2,7 +2,7 @@ namespace ZoneEngine.Core.MessageHandlers
 {
     #region Usings ...
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     #endregion
 
@@ -24,7 +24,7 @@ namespace ZoneEngine.Core.MessageHandlers
                 return CorpseInteractionRouteMode.DirectCorpse;
             }
 
-            if (target.Type == IdentityType.CanbeAffected && deadNpcCorpseRouted)
+            if (target.Type == IdentityType.SimpleChar && deadNpcCorpseRouted)
             {
                 return CorpseInteractionRouteMode.DeadNpcCorpse;
             }

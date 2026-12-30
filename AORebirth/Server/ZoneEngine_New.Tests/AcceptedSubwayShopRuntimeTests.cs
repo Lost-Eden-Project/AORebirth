@@ -8,9 +8,9 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using SmokeLounge.AOtomation.Messaging.GameData;
-using SmokeLounge.AOtomation.Messaging.Messages;
-using SmokeLounge.AOtomation.Messaging.Messages.N3Messages;
+using LostEden.Protocol.GameData;
+using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 using ZoneEngine.Core.Playfields;
 using ZoneEngine_New.Core.Characters;
 using ZoneEngine_New.Core.Data;
@@ -175,7 +175,7 @@ public sealed class AcceptedSubwayShopRuntimeTests
             beforeActivate?.Invoke(Registry, playfield, catalog);
             Activation.Activate();
             int merchantId = playfieldId == 6553 ? CapturedAreteMarcoSpidaVendorContentProvider.SourceNpcInstance : 0x79135F51;
-            Assert.IsTrue(Registry.TryGet(new() { Type = IdentityType.CanbeAffected, Instance = merchantId }, out var actor));
+            Assert.IsTrue(Registry.TryGet(new() { Type = IdentityType.SimpleChar, Instance = merchantId }, out var actor));
             Merchant = (NpcCharacter)actor;
             Player.Position = new AORebirth.Core.Vector.Vector3(Merchant.Position.x, Merchant.Position.y, Merchant.Position.z);
             if (Merchant.Shop != null)
@@ -227,9 +227,8 @@ public sealed class AcceptedSubwayShopRuntimeTests
         public Player? Player { get; private set; }
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;
-        public void TransferToPlayfield(Playfield destination, AORebirth.Core.Vector.Vector3 landing) => throw new NotSupportedException();
+        public bool TransferToPlayfield(Playfield destination, AORebirth.Core.Vector.Vector3 landing) => throw new NotSupportedException();
         public void Send(byte[] packet) => throw new NotSupportedException();
-        public void Send(Message message) => Messages.Add(message.Body);
         public void Send(MessageBody body) => Messages.Add(body);
         public void Send(MessageBody body, int sender, int receiver) => Send(body);
         public void SendInitiateCompression() => throw new NotSupportedException();

@@ -2,7 +2,7 @@ namespace ZoneEngine_New.Tests
 {
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-    using SmokeLounge.AOtomation.Messaging.GameData;
+    using LostEden.Protocol.GameData;
 
     using ZoneEngine_New.Core.Entities;
 
@@ -37,7 +37,7 @@ namespace ZoneEngine_New.Tests
         public void StaticDynelHasNoRadius()
         {
             Player player = CreateScaledPlayer(1, 100);
-            var prop = new Dynel(new Identity { Type = IdentityType.CanbeAffected, Instance = 9 });
+            var prop = new Dynel(new Identity { Type = IdentityType.SimpleChar, Instance = 9 });
             player.Position = new Vector3(0, 0, 0);
             prop.Position = new Vector3(10, 0, 0);
 

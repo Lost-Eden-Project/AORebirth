@@ -9,8 +9,8 @@ namespace ZoneEngine_New.Tests
     using System.Threading.Tasks;
     using AORebirth.Database.Dao;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
-    using SmokeLounge.AOtomation.Messaging.Messages;
-    using SmokeLounge.AOtomation.Messaging.Messages.SystemMessages;
+    using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.SystemMessages;
     using ZoneEngine_New.Core.Characters;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
@@ -212,9 +212,8 @@ namespace ZoneEngine_New.Tests
             public void BindPlayer(Player player) => Player = player;
             public void UnbindPlayer() => Player = null;
             public void Close() => State = SessionState.Closed;
-            public void TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
+            public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new NotSupportedException();
             public void Send(byte[] packet) { }
-            public void Send(Message message) { }
             public void Send(MessageBody body) { }
             public void Send(MessageBody body, int sender, int receiver) { }
             public void SendInitiateCompression() { }
