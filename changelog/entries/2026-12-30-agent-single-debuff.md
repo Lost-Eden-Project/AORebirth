@@ -1,0 +1,1 @@
+- Fixed: An agent using False Profession takes one of Ground Chief Mikkelsen's debuffs, the one for the profession shown, instead of two or three at once.

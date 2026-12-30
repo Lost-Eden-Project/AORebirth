@@ -890,7 +890,9 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// One requirement leaf against the character. A VisualProfession requirement also passes on the
-        /// real Profession, so a disguise (False Profession) never locks a character out of its own nanos.
+        /// real Profession, so a disguise (False Profession) never locks a character out of its own nanos. Not a range
+        /// check: those split everyone into groups of professions (Ground Chief Mikkelsen's debuffs 269660, 269663 to
+        /// 269665), and a disguised agent in two or three groups at once took every group's effect (bug #1208).
         /// </summary>
         public static bool EvaluateLeaf(ItemRequirement requirement, Func<CharacterStat, int> getStat,
             Func<ItemRequirement, bool?>? resolve = null)
@@ -908,6 +910,7 @@ namespace ZoneEngine_New.Core.Inventory
                 return true;
 
             return stat == CharacterStat.VisualProfession
+                && (Operator)requirement.Operator is not (Operator.GreaterThan or Operator.LessThan)
                 && EvaluateRequirement(StatCollection.Normalize(getStat(CharacterStat.Profession)), requirement);
         }
 

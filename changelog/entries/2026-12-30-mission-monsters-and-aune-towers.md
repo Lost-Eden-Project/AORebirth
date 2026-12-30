@@ -1,0 +1,3 @@
+- Fixed: Nanoguns, Nanohoarders, Exterminators, Bothackers and Botrunners above level 100 wear clothes and fight back instead of standing naked while you hit them.
+- Fixed: The towers in the Ground Chief Aune fight keep the damage you do to them from range instead of healing back to full.
+- Changed: Enigma plants and Hunter Droids no longer appear in Rubi-Ka missions; Hunter Droids still drop the Fluorocarbon Liquid Coolant in their own area.

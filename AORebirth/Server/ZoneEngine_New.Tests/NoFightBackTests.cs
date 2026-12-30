@@ -135,6 +135,38 @@ namespace ZoneEngine_New.Tests
             CollectionAssert.Contains(rules.Features, NpcFeature.NoFightBack, "the Punching Bag fights back");
         }
 
+        /// <summary>
+        /// Bug #1316: Aune's towers cannot move and reach 2 m, so a tower shot from further off reset to full health within
+        /// a think. The ordinary immobile mob beside it still resets, or it could be killed from safety.
+        /// </summary>
+        [TestMethod]
+        [DataRow("SXAD")]
+        [DataRow("SXAR")]
+        public void AunesTowersKeepTheDamageDoneFromOutOfTheirReach(string hash)
+        {
+            string root = GameDataPaths.ResolveRuntimeRoot();
+            if (!MonsterCombatRulesCatalog.For(root).TryGet(hash, out MonsterCombatRules rules))
+            {
+                Assert.Inconclusive("The GameData at " + root + " has no " + hash + " rules.");
+                return;
+            }
+
+            using var world = new BagWorld();
+            Player player = world.Player(10, new Vector3(17, 0, 0));
+            NpcCharacter tower = world.Mob(1001, new Vector3(0, 0, 0), [.. rules.Features!, NpcFeature.NoMove]);
+            NpcCharacter other = world.Mob(1002, new Vector3(0, 0, 3), NpcFeature.NoMove);
+            tower.ApplyDamage(player, 400, HitType.Normal);
+            other.ApplyDamage(player, 400, HitType.Normal);
+            for (int i = 0; i < 6; i++)
+            {
+                tower.Brain!.Tick(1);
+                other.Brain!.Tick(1);
+            }
+
+            Assert.AreEqual(1000, other.Stats.GetOrZero(CharacterStat.Health), "an ordinary immobile mob resets");
+            Assert.AreEqual(600, tower.Stats.GetOrZero(CharacterStat.Health), hash + " healed itself");
+        }
+
         sealed class BagWorld : IDisposable
         {
             const int PlayfieldId = 4583;
