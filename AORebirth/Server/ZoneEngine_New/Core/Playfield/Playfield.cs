@@ -368,6 +368,45 @@ namespace ZoneEngine_New.Core.Playfield
             return SnapFeetToFloor(at);
         }
 
+        /// <summary>
+        /// <see cref="SnapNpcSpawn"/> for a spot derived from another one (a pet beside its owner, a monster scattered
+        /// around its spawn point): it must be in sight of <paramref name="from"/> and walkable from there, or the NPC
+        /// stands inside a wall or behind it, where nothing can attack it (bugs #703, #764). A spot that is not gives way
+        /// to the nearest reachable one, then to the one halfway back, then to <paramref name="from"/> itself. Sight is
+        /// asked as well as the route: behind a thin wall a spot can still be walked to the long way round.
+        /// </summary>
+        public AORebirth.Core.Vector.Vector3 SnapNpcSpawnBeside(
+            AORebirth.Core.Vector.Vector3 from, AORebirth.Core.Vector.Vector3 wanted)
+        {
+            ArgumentNullException.ThrowIfNull(from);
+            AORebirth.Core.Vector.Vector3 at = SnapNpcSpawn(wanted);
+            WorldSimulation.PlayfieldWorldSimulation? world = WorldAccess.Instance;
+            // Where the start itself is off the mesh (a deck the bake left out) no route says anything; sight still does.
+            NavMeshPathfinder? finder = Pathfinder is { } mesh
+                && mesh.TrySnap(new System.Numerics.Vector3(from.xf, from.yf, from.zf), out _) ? mesh : null;
+            if (IsBeside(at))
+                return at;
+
+            if (finder != null)
+            {
+                at = SnapNpcSpawn(NpcScripts.NpcScriptRunner.ReachableFromOwner(finder, from, wanted));
+                if (IsBeside(at))
+                    return at;
+            }
+
+            at = SnapNpcSpawn(new AORebirth.Core.Vector.Vector3(
+                (from.x + wanted.x) / 2, (from.y + wanted.y) / 2, (from.z + wanted.z) / 2));
+            return IsBeside(at) ? at : SnapNpcSpawn(from);
+
+            bool IsBeside(AORebirth.Core.Vector.Vector3 spot)
+            {
+                const float eye = ZoneEngine_New.Core.Movement.MovementConfig.LineOfSightEyeHeight;
+                return world?.HasLineOfSight(from.xf, from.yf + eye, from.zf, spot.xf, spot.yf + eye, spot.zf) != false
+                    && finder?.TryCanReach(new System.Numerics.Vector3(from.xf, from.yf, from.zf),
+                        new System.Numerics.Vector3(spot.xf, spot.yf, spot.zf)) != false;
+            }
+        }
+
         /// <summary>Zoning needs the destination playfield's geometry, not just this one's.</summary>
         protected IGameData GameData => _gameData;
 

@@ -21,18 +21,25 @@ namespace SmokeLounge.AOtomation.Messaging.Messages.SystemMessages
     {
         #region Constructors and Destructors
 
+        /// <summary>The client shows "Nickname is already in use."</summary>
+        public const int NameTaken = 0x0000001E;
+
+        /// <summary>The client shows "Nickname is invalid or reserved."</summary>
+        public const int NameNotAllowed = 0x0000001F;
+
         public NameInUseMessage()
         {
             this.SystemMessageType = SystemMessageType.NameInUse;
-            this.Unknown = 0x0000001E;
+            this.Reason = NameTaken;
         }
 
         #endregion
 
         #region AoMember Properties
 
+        /// <summary>Why the name was refused; picks the message the client shows.</summary>
         [AoMember(0)]
-        public int Unknown { get; set; }
+        public int Reason { get; set; }
 
         #endregion
     }

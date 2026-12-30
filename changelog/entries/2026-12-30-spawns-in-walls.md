@@ -1,0 +1,3 @@
+- Fixed: Pets, including those of enemy engineers and other monsters, no longer appear inside or behind a wall when they are summoned.
+- Fixed: Mission monsters no longer appear inside a wall next to their spot, where they could not be attacked.
+- Fixed: Choosing a character name that is not allowed now says the name is invalid or reserved, instead of already in use.

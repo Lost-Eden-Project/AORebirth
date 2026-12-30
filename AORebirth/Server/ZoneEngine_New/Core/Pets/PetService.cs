@@ -84,7 +84,7 @@ namespace ZoneEngine_New.Core.Pets
                 controller.Order(DefaultMode(type, hash));
 
             int index = owner.OwnedPets.Count;
-            Vector3 at = _playfield.SnapNpcSpawn(PetFormation.PointFor(owner, index));
+            Vector3 at = _playfield.SnapNpcSpawnBeside(owner.Position, PetFormation.PointFor(owner, index));
             NpcCharacter pet = _playfield.GetRequiredService<SpawnService>().SpawnMob(
                 template,
                 at,
@@ -529,7 +529,8 @@ namespace ZoneEngine_New.Core.Pets
                     continue;
                 }
 
-                Vector3 at = _playfield.SnapNpcSpawn(PetFormation.PointFor(owner, owner.OwnedPets.FormationIndex(pet)));
+                Vector3 at = _playfield.SnapNpcSpawnBeside(
+                    owner.Position, PetFormation.PointFor(owner, owner.OwnedPets.FormationIndex(pet)));
                 spawn.ArriveFromTransfer(pet, at, owner.Rotation);
                 MatchOwnerRunSpeed(pet, owner);
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,

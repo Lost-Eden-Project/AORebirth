@@ -162,6 +162,12 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         internal bool Wanders { get; init; }
 
+        /// <summary>
+        /// Its NPCs stand in sight of the point, however the roll within its radius falls: a generated dungeon's points
+        /// lie up to a metre from cave walls (<see cref="Playfield.SnapNpcSpawnBeside"/>, bug #764).
+        /// </summary>
+        internal bool StaysInSight { get; init; }
+
         /// <summary>NpcScripts binding key (<see cref="NpcScripts.SpawnPointKey"/>): hash, position and stack ordinal.</summary>
         internal string? Key { get; set; }
 
@@ -780,7 +786,8 @@ namespace ZoneEngine_New.Core.Playfield
                 FrozenTemplates = frozenTemplates == null ? null : (MobTemplate[])frozenTemplates.Clone(),
                 OnBranchSpawned = onBranchSpawned,
                 IsBranchKilled = isBranchKilled,
-                Configure = configure
+                Configure = configure,
+                StaysInSight = !isStatic && radius > 0f
             };
             if (AllFrozenBranchesKilled(point))
             {
@@ -1739,6 +1746,8 @@ namespace ZoneEngine_New.Core.Playfield
 
                 Metrics.TickStallWatch.Stage("spawn.place", point.CellId);
                 PickSpawnTransform(point, out Vector3 position, out Quaternion heading);
+                if (point.StaysInSight)
+                    position = _playfield.SnapNpcSpawnBeside(_playfield.SnapNpcSpawn(point.Sites[0].Centre), position);
                 Action<NpcCharacter>? configure = point.Configure;
                 GameplayWander? wander = point.Wanders ? _playfield.GetService<GameplaySettings>()?.Wander : null;
                 // A body that cannot move (plants, towers, turrets) stays exactly on its point.

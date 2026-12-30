@@ -84,18 +84,10 @@ namespace LoginEngine.MessageHandlers
                                     MonsterScale = createCharacterMessage.MonsterScale,
                                     Fatness = (int)createCharacterMessage.Fatness
                                 };
-            // Stock client name rule (4-12 ASCII letters/digits, letters first, digits only trailing); refused as if taken (the only name refusal the client knows).
-            if (!CharacterName.IsValidNameFormat(createCharacterMessage.Name))
+            if (!IsNameAllowed(createCharacterMessage.Name,
+                    AORebirth.Core.Text.NameFilter.For(AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot())))
             {
-                client.Send(0x0000FFFF, new NameInUseMessage());
-                return;
-            }
-
-            // Config/NameFilter.json: the worst names are refused as if taken (the only name refusal the client knows).
-            if (!AORebirth.Core.Text.NameFilter.For(AORebirth.Core.GameData.GameDataPaths.ResolveRuntimeRoot())
-                    .IsAllowed(createCharacterMessage.Name))
-            {
-                client.Send(0x0000FFFF, new NameInUseMessage());
+                client.Send(0x0000FFFF, new NameInUseMessage { Reason = NameInUseMessage.NameNotAllowed });
                 return;
             }
 
@@ -121,6 +113,14 @@ namespace LoginEngine.MessageHandlers
 
             client.Send(0x0000FFFF, new CharacterCreatedMessage { CharacterId = characterId });
         }
+
+        /// <summary>
+        /// False for a name nobody may have: one that breaks the stock client's rule (4-12 ASCII letters/digits, letters
+        /// first, digits only trailing) or that Config/NameFilter.json bars. The player is told it is not allowed, not that
+        /// it is taken (bug #29).
+        /// </summary>
+        public static bool IsNameAllowed(string name, AORebirth.Core.Text.NameFilter filter)
+            => CharacterName.IsValidNameFormat(name) && filter.IsAllowed(name);
 
         #endregion
     }
