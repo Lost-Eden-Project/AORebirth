@@ -1,0 +1,3 @@
+- Added: The Essence Hunter in the Garden of the Redeemed in Inferno sends you after a Familiar of Mordeth, and the Soul Devourer in the Garden of the Unredeemed after a Familiar of Galahad. Go alone or as a team, and choose from three difficulties. You must be level 150 or higher.
+- Added: The familiars carry the Aban, Bhotaar and Chi blueprint patterns. The harder the mission you choose, the better the chance of finding one: 50%, 75% or 100%.
+- Added: The team missions have a second boss: a Halen van Dummy waits in the last room beside the familiar, and it is not always the same one.

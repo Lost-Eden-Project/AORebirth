@@ -110,6 +110,7 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
             SpawnFloorTransitions(locality);
             SpawnObjectiveNpc(dungeon);
             SpawnTeamBoss();
+            RegisterRoomNpcSlots(dungeon);
             AddDistrictSpawns(dungeon);
             SpawnRoomNpcs(dungeon);
             SpawnObjectiveItem(dungeon, locality);
@@ -366,10 +367,31 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
     }
 
     /// <summary>
+    /// Gives every room NPC players can fight its kill slot, before the population's: a mission in progress when the
+    /// style's spawn points are edited keeps these ordinals, so a killed one does not stand again with its loot.
+    /// </summary>
+    void RegisterRoomNpcSlots(AORebirth.World.Collision.DungeonWorldLayout dungeon)
+    {
+        if (Kills == null || Layout.Population.RoomNpcs is not { Count: > 0 } entries)
+            return;
+        foreach (AORebirth.World.Collision.DungeonRoomPlacement placement in dungeon.Placements)
+        {
+            for (int index = 0; index < entries.Count; index++)
+            {
+                if (entries[index] is { ServerOnly: false } entry
+                    && string.Equals(entry.Room, placement.Template.Name, StringComparison.Ordinal))
+                    Kills.RegisterSlot(DungeonKills.RoomNpcSlot(placement.Index, index));
+            }
+        }
+    }
+
+    /// <summary>
     /// The population's <see cref="DungeonPopulationBlock.RoomNpcs"/>: each placed once in every placed room of its
     /// template, at its template point moved into the room, at the mission quality, facing its heading turned by the
     /// room's own turn (so a director's program, which places the fight in its own frame, follows the room). They do not
-    /// respawn; an unknown hash is logged and skipped.
+    /// respawn; an unknown hash is logged and skipped. One that players can see and fight belongs to the population (its
+    /// temper and clan) and to the kill ledger, so a rebuilt dungeon does not bring it and its loot back; a server-only
+    /// director is neither.
     /// </summary>
     void SpawnRoomNpcs(AORebirth.World.Collision.DungeonWorldLayout dungeon)
     {
@@ -378,10 +400,14 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
         var spawner = GetRequiredService<SpawnService>();
         foreach (AORebirth.World.Collision.DungeonRoomPlacement placement in dungeon.Placements)
         {
-            foreach (DungeonRoomNpc entry in entries)
+            for (int index = 0; index < entries.Count; index++)
             {
+                DungeonRoomNpc entry = entries[index];
                 if (entry?.Position is not { Length: 3 } point || entry.Hash == null
                     || !string.Equals(entry.Room, placement.Template.Name, StringComparison.Ordinal))
+                    continue;
+                string? slot = entry.ServerOnly ? null : DungeonKills.RoomNpcSlot(placement.Index, index);
+                if (slot != null && Kills?.IsKilled(slot) == true)
                     continue;
                 if (!GameData.TryResolveMobTemplate(entry.Hash, Math.Max(1, Quality), out MobTemplate template)
                     || template.UnresolvedPlaceholder || !NpcTemplateValidation.CanSpawn(template))
@@ -397,7 +423,14 @@ public sealed class QuestDungeonPlayfield : AcgDungeonPlayfield
                 float yaw = (entry.Heading + turns * 90f) * MathF.PI / 180f;
                 NpcCharacter npc = spawner.SpawnMob(template, new AORebirth.Core.Vector.Vector3(at.X, at.Y, at.Z),
                     DungeonLayout.YawHeading(yaw), Math.Max(1, Quality), SpawnSource.HashSpawn, spawnHash: entry.Hash,
-                    configure: actor => actor.ServerOnly = entry.ServerOnly, attachDefaultBrain: !entry.ServerOnly);
+                    configure: actor =>
+                    {
+                        actor.ServerOnly = entry.ServerOnly;
+                        if (!entry.ServerOnly)
+                            Layout.Population.ApplyTo(actor);
+                    }, attachDefaultBrain: !entry.ServerOnly);
+                if (slot != null)
+                    Kills?.Bind(npc, slot);
                 Logger.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "Quest dungeon {0} room NPC {1} hash={2} in room {3} ({4}) at ({5:0.#}, {6:0.#}, {7:0.#})",
                     QuestId, npc.Identity.Instance, entry.Hash, placement.Index, placement.Template.Name, at.X, at.Y, at.Z));

@@ -206,7 +206,118 @@ public sealed class TeamMissionBossTests
         Assert.IsFalse(QuestDungeonParameters.TryParse(invalid.ToJson(), out _));
     }
 
+    /// <summary>
+    /// Captured in every Inferno familiar team mission: a Halen van Dummy in the boss room, a different one each time.
+    /// Exploit (replay): it carries loot, so killed, it must not stand again when the dungeon is rebuilt from its seed.
+    /// </summary>
+    [TestMethod]
+    [DataRow("familiarMordethTeam", 3)]
+    [DataRow("familiarGalahadTeam", 2)]
+    public void AFamiliarTeamMissionHasOneHostileDummyThatStaysDead(string name, int versions)
+    {
+        for (int seed = 1; seed <= 4; seed++)
+        {
+            Mission mission = PopulationMission(name, seed);
+            long assigned = DateTime.UtcNow.Ticks;
+            var kills = new DungeonKills(OwnerId, QuestId, assigned, null, hasObjective: false, objectiveCounts: false, checkpoint: null);
+            using var first = new Rig(mission, kills);
+            first.Build();
+            NpcCharacter dummy = first.Npcs().Single();
+            Assert.AreEqual("Halen van Dummy", dummy.Name);
+            Assert.AreEqual(mission.Layout.Population.Clan, dummy.Stats.GetOrZero(CharacterStat.Clan), "It fights beside the population.");
+            Assert.AreEqual(mission.Layout.Population.Aggressiveness, dummy.Stats.GetOrZero(CharacterStat.BreedHostility), "It attacks players.");
+            Assert.IsFalse(dummy.ServerOnly);
+            Assert.IsTrue(dummy.Stats.GetOrZero(CharacterStat.MaxHealth) > 100000);
+
+            int total = kills.Total;
+            Assert.IsTrue(kills.TryRecordKill(dummy, [OwnerId]), "Its kill is on the dungeon's ledger.");
+            Assert.AreEqual(total + "|01|c", kills.Checkpoint(), "Its slot comes before the population's, whose size a content edit can change.");
+            var reloaded = new DungeonKills(OwnerId, QuestId, assigned, null, hasObjective: false, objectiveCounts: false, kills.Checkpoint());
+            using var rebuilt = new Rig(mission, reloaded);
+            rebuilt.Build();
+            Assert.AreEqual(0, rebuilt.Npcs().Length, "The killed Dummy does not spawn again.");
+            Assert.AreEqual(total, reloaded.Total, "The rebuild registers the same slots.");
+        }
+
+        string parent = PopulationMission(name, 1).Layout.Population.RoomNpcs![0].Hash!;
+        var bodies = new HashSet<int>();
+        for (int roll = 0; roll < 200; roll++)
+        {
+            Assert.IsTrue(Data().TryResolveMobTemplate(parent, FamiliarQuality, out MobTemplate version));
+            bodies.Add(version.Stats[(int)CharacterStat.MonsterData]);
+        }
+        Assert.AreEqual(versions, bodies.Count, "Each version can come up.");
+    }
+
+    /// <summary>A boss room's invisible director (city raid ships) is no enemy: no kill slot, no clan or temper of the population.</summary>
+    [TestMethod]
+    public void AServerOnlyRoomNpcIsNotPartOfThePopulation()
+    {
+        Mission mission = PopulationMission("familiarMordethTeam", 1);
+        foreach (DungeonRoomNpc entry in mission.Layout.Population.RoomNpcs!)
+            entry.ServerOnly = true;
+        var kills = new DungeonKills(OwnerId, QuestId, DateTime.UtcNow.Ticks, null, hasObjective: false, objectiveCounts: false, checkpoint: null);
+        using var rig = new Rig(mission, kills);
+        rig.Build();
+        NpcCharacter director = rig.Npcs().Single();
+        Assert.IsTrue(director.ServerOnly);
+        Assert.AreNotEqual(mission.Layout.Population.Clan, director.Stats.GetOrZero(CharacterStat.Clan));
+        Assert.IsFalse(kills.TryRecordKill(director, [OwnerId]), "It holds no kill slot.");
+    }
+
+    [TestMethod]
+    [DataRow("familiarMordethSolo")]
+    [DataRow("familiarGalahadSolo")]
+    public void AFamiliarSoloMissionHasNoDummy(string name)
+    {
+        using var rig = new Rig(PopulationMission(name, 1), kills: null);
+        rig.Build();
+        Assert.AreEqual(0, rig.Npcs().Length);
+    }
+
+    /// <summary>Whatever boss room the layout draws, the Dummy stands on one of that room's own spawn points.</summary>
+    [TestMethod]
+    [DataRow("familiarMordethTeam")]
+    [DataRow("familiarGalahadTeam")]
+    public void TheDummyStandsOnASpawnPointOfEveryBossRoom(string name)
+    {
+        GameDataStore data = Data();
+        List<DungeonRoomNpc> entries = PopulationMission(name, 1).Layout.Population.RoomNpcs!;
+        PlayfieldDistrictEntry[] rooms = QuestDungeonPlayfield.LoadStyleDistricts(data.RootPath, 362, new StubLogger())!.Districts!
+            .Where(district => district.Name?.StartsWith("SL_TM_bossroom", StringComparison.Ordinal) == true).ToArray();
+        CollectionAssert.AreEquivalent(rooms.Select(room => room.Name).ToArray(), entries.Select(entry => entry.Room).ToArray());
+        foreach (DungeonRoomNpc entry in entries)
+        {
+            var at = new System.Numerics.Vector3(entry.Position![0], entry.Position[1], entry.Position[2]);
+            float nearest = rooms.Single(room => room.Name == entry.Room).SpawnPoints!
+                .Min(point => System.Numerics.Vector3.Distance(at, new System.Numerics.Vector3(point.Position![0], point.Position[1], point.Position[2])));
+            Assert.IsTrue(nearest < 0.5f, entry.Room + " is " + nearest + " m from a spawn point");
+        }
+    }
+
     // ---- fixture ----
+
+    /// <summary>A mission by its Missions.json name with only its population: no objective and no team boss of its own.</summary>
+    static Mission PopulationMission(string name, int seed)
+    {
+        GameDataStore data = Data();
+        var generator = new DungeonLayoutGenerator(data, new StubLogger());
+        if (generator.Mission(name) is not { } definition)
+        {
+            Assert.Inconclusive("This GameData has no " + name + " mission.");
+            throw new InvalidOperationException();
+        }
+        ResolvedDungeon resolved = generator.Resolve(definition.Dungeon, FamiliarQuality, out string? problem) ?? throw new AssertFailedException(problem);
+        var parameters = new QuestDungeonParameters
+        {
+            Seed = seed, Quality = FamiliarQuality, EntranceInstance = unchecked((int)3221230077), DungeonPlayfield = QuestDungeonIds.FirstPlayfield + 100
+        };
+        Assert.IsTrue(generator.ConfigureNewDungeon(parameters, resolved, tokenReward: false, playerSide: 0, out problem), problem);
+        Assert.IsTrue(generator.TryGenerate(parameters, out DungeonLayout layout));
+        return new Mission(parameters, layout, DungeonCollisionBuilder.BuildLayout(data.RootPath, layout.Generator));
+    }
+
+    const int FamiliarQuality = 220;
 
     sealed record Mission(QuestDungeonParameters Parameters, DungeonLayout Layout, DungeonWorldLayout Dungeon);
 
@@ -304,19 +415,21 @@ public sealed class TeamMissionBossTests
             Set(typeof(Playfield), _playfield, "_lifecycleSync", new System.Threading.Lock());
             Set(typeof(Playfield), _playfield, "<FightModes>k__BackingField", DistrictFightModes.None);
             Set(typeof(AcgDungeonPlayfield), _playfield, "<Layout>k__BackingField", mission.Layout);
-            Set(typeof(AcgDungeonPlayfield), _playfield, "<Quality>k__BackingField", Quality);
+            Set(typeof(AcgDungeonPlayfield), _playfield, "<Quality>k__BackingField", mission.Parameters.Quality);
             Set(typeof(QuestDungeonPlayfield), _playfield, "<QuestId>k__BackingField", QuestId);
             Set(typeof(QuestDungeonPlayfield), _playfield, "_usedPoints", new HashSet<(int Room, int Point)>());
             if (kills != null)
                 Set(typeof(QuestDungeonPlayfield), _playfield, "<Kills>k__BackingField", kills);
         }
 
-        /// <summary>The build's NPC steps in its own order: boss placement, boss spawn, then the population.</summary>
+        /// <summary>The build's NPC steps in its own order: boss placement, boss spawn, the population, then the room NPCs.</summary>
         internal void Build()
         {
             Invoke("PlaceTeamBoss", _mission.Dungeon);
             Invoke("SpawnTeamBoss");
+            Invoke("RegisterRoomNpcSlots", _mission.Dungeon);
             Invoke("AddDistrictSpawns", _mission.Dungeon);
+            Invoke("SpawnRoomNpcs", _mission.Dungeon);
         }
 
         internal (int Room, System.Numerics.Vector3 At)? BossPlace
