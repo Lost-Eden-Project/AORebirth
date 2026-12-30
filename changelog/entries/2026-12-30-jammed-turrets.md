@@ -1,0 +1,1 @@
+- Fixed: The Dark Ruins defense turrets stop attacking once you use the Jamming Device on them.

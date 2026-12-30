@@ -1,0 +1,1 @@
+- Fixed: Dust Brigade Commandos and Snipers attack players who come near them instead of ignoring them.

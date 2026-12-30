@@ -12,6 +12,7 @@ namespace ZoneEngine_New.Core.Organizations
 
     using LostEden.Protocol.GameData;
     using LostEden.Protocol.Messages;
+    using LostEden.Protocol.Messages.N3Messages;
 
     using ZoneEngine_New.Core.Chat;
     using ZoneEngine_New.Core.Entities;
@@ -398,6 +399,9 @@ namespace ZoneEngine_New.Core.Organizations
                 {
                     player.Organization = new PlayerOrganization(state.Id, state.Name, rankName);
                     visibleChange = true;
+                    // Its own client keeps the old name until the next zone without this: the respawn below leaves it out
+                    // (bug #626). Retail names a player its own organization the same way (capture 2026-12-01).
+                    player.Session.Send(new OrgInfoPacketMessage { Identity = player.Identity, OrgId = state.Id, Name = state.Name });
                 }
                 else if (!string.Equals(before.RankName, rankName, StringComparison.Ordinal))
                 {

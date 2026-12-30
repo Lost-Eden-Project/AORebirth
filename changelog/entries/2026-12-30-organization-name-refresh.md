@@ -1,0 +1,1 @@
+- Fixed: Your organization's name now updates on your own screen as soon as you join it or it is renamed, instead of after the next zone.

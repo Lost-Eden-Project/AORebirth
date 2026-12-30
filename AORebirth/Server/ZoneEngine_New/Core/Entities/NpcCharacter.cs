@@ -87,6 +87,14 @@ namespace ZoneEngine_New.Core.Entities
             => Stats.TryGetValue(CharacterStat.Features, out int features) && !StatCollection.IsUnset(features)
                 && GameData.MonsterBodyFeatures.IsUnattackable(features);
 
+        /// <summary>
+        /// A jammed turret or a freed spirit (<see cref="GameData.MonsterBodyFeatures.Disabled"/> in its Features): it
+        /// never fights again. Its next spawn takes its body's own Features and fights as usual.
+        /// </summary>
+        public bool IsDisabled
+            => Stats.TryGetValue(CharacterStat.Features, out int features) && !StatCollection.IsUnset(features)
+                && GameData.MonsterBodyFeatures.IsDisabled(features);
+
         /// <inheritdoc/>
         public override bool KeepsHeading => MobTemplate?.Has(Mobs.NpcFeature.NoRotate) == true;
 

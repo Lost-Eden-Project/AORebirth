@@ -51,6 +51,7 @@ public sealed class SolveQuestItemUseTests
 {
     const int Syringe = 281350;
     const int JammingDevice = 281354;
+    const int DisableTurretsNano = 281542;
     const int WeakeningNano = 281466;
     static readonly string[] Steps = ["09OI", "N0ET", "UL5U", "8PB2", "1IQ8", "UTU0"];
 
@@ -65,7 +66,7 @@ public sealed class SolveQuestItemUseTests
         string itemsDat = Path.Combine(root, "items.dat");
         if (!File.Exists(itemsDat))
             Assert.Inconclusive("The runtime GameData at " + root + " has no items.dat; set AO_REBIRTH_GAMEDATA_PATH.");
-        _dat = ItemsDatReader.Read(itemsDat).Where(entry => entry.ID is Syringe or JammingDevice)
+        _dat = ItemsDatReader.Read(itemsDat).Where(entry => entry.ID is Syringe or JammingDevice or DisableTurretsNano)
             .ToDictionary(entry => entry.ID, entry => DatItemMapper.ToTemplate(entry, entry.Name ?? string.Empty));
 
         _overrideRoot = Path.Combine(Path.GetTempPath(), "aorebirth-solve-quest-" + Guid.NewGuid().ToString("N"));
@@ -207,6 +208,68 @@ public sealed class SolveQuestItemUseTests
 
         Assert.AreEqual("1IQ8", rig.ActiveQuests());
         Assert.AreEqual(0, rig.Completed.Length);
+    }
+
+    /// <summary>
+    /// Bug 1266: the device credited the quest and marked the turret disabled, but it kept its target and went for the
+    /// player again. The unjammed turret is the control.
+    /// </summary>
+    [TestMethod]
+    [DataRow("DADF", true)]
+    [DataRow("DRDE", true)]
+    [DataRow("DRDF", true)]
+    [DataRow("DRDN", true)]
+    [DataRow("DADF", false)]
+    public void AJammedTurretDropsItsFightAndStartsNoOther(string hash, bool jam)
+    {
+        using var rig = new Rig();
+        ZoneEngine_New.Core.Ai.NpcBrain turret = FightingTurret(rig, hash);
+
+        if (jam)
+            Assert.IsTrue(rig.Use(rig.Give(JammingDevice), turret.Npc), rig.Log.Problems);
+        for (int i = 0; i < 6; i++)
+            turret.Tick(1);
+        Assert.AreEqual(!jam, turret.Hate.Contains(rig.Player.Identity), "the fight it was in");
+        Assert.AreEqual(!jam, turret.Npc.FightingTarget.Instance == rig.Player.Identity.Instance, "its target");
+
+        turret.ClearHate();
+        turret.TryProximityAggro(rig.Player);
+        Assert.AreEqual(!jam, turret.Hate.Contains(rig.Player.Identity), "a player who stands near it");
+
+        turret.ClearHate();
+        turret.AddThreatFrom(rig.Player, 50f, fromDamage: true);
+        Assert.AreEqual(!jam, turret.Hate.Contains(rig.Player.Identity), "a hit that lands late");
+    }
+
+    /// <summary>The disabled mark alone decides: a body nobody may attack (Alien Napalm) still fights.</summary>
+    [TestMethod]
+    [DataRow(0x20000000, true, DisplayName = "an effect body nobody may attack")]
+    [DataRow(0x20008005, true, DisplayName = "made unattackable by another nano")]
+    [DataRow(541097989, false, DisplayName = "a spirit given Freedom")]
+    public void OnlyTheDisabledMarkEndsAFight(int features, bool fights)
+    {
+        using var rig = new Rig();
+        ZoneEngine_New.Core.Ai.NpcBrain npc = FightingTurret(rig, "DADF");
+        npc.Npc.Stats.Set(CharacterStat.Features, features);
+
+        for (int i = 0; i < 6; i++)
+            npc.Tick(1);
+
+        Assert.AreEqual(fights, npc.Hate.Contains(rig.Player.Identity));
+    }
+
+    static ZoneEngine_New.Core.Ai.NpcBrain FightingTurret(Rig rig, string hash)
+    {
+        NpcCharacter turret = rig.Npc(hash, 100, false);
+        turret.Attackable = true;
+        turret.MobTemplate = new ZoneEngine_New.Core.Mobs.MobTemplate { Hash = hash };
+        turret.Stats.Set(CharacterStat.Side, 3);
+        turret.Stats.Set(CharacterStat.BreedHostility, 100);
+        turret.Stats.Set(CharacterStat.Level, 300);
+        ZoneEngine_New.Core.Ai.NpcBrain brain = ZoneEngine_New.Core.Ai.NpcBrain.Create(turret, turret.Position);
+        brain.AddThreatFrom(rig.Player, 50f, fromDamage: true);
+        Assert.IsTrue(brain.Hate.Contains(rig.Player.Identity));
+        return brain;
     }
 
     sealed class Rig : IDisposable

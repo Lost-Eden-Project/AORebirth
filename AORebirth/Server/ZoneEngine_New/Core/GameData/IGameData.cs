@@ -29,6 +29,15 @@ namespace ZoneEngine_New.Core.GameData
         public const int CantBeAttacked = 0x20000000;
 
         public static bool IsUnattackable(int features) => (features & CantBeAttacked) != 0;
+
+        /// <summary>
+        /// No MonsterData record carries it. Only three nanos write it, each to end the NPC's fighting for good: Disable
+        /// Turrets Nano 281542 (the Jamming Device on the Dark Defense Turrets) and Freedom 281996 / 283381 (the Dark
+        /// Ruins spirits). Kept apart from <see cref="CantBeAttacked"/>, whose bodies go on acting (Alien Napalm).
+        /// </summary>
+        public const int Disabled = 0x400000;
+
+        public static bool IsDisabled(int features) => (features & Disabled) != 0;
     }
 
     /// <summary>

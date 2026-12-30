@@ -763,8 +763,8 @@ namespace ZoneEngine_New.Core.Ai
                 return;
             }
 
-            // Pacified: no aggression. Drop whatever hate or fight got in and stand down.
-            if (Npc.IsPacified && (!Hate.IsEmpty || Npc.FightingTarget.Instance != 0))
+            // Pacified or disabled (a turret jammed mid-fight): no aggression. Drop whatever hate or fight got in and stand down.
+            if ((Npc.IsPacified || (Pet == null && Npc.IsDisabled)) && (!Hate.IsEmpty || Npc.FightingTarget.Instance != 0))
             {
                 ClearHate();
                 StopFighting();
@@ -1152,9 +1152,9 @@ namespace ZoneEngine_New.Core.Ai
 
         /// <summary>
         /// MonsterCombatRules.json <see cref="Mobs.NpcFeature.NoFightBack"/>: attackable, but nobody ever goes on its
-        /// hate list, so it never fights (a Punching Bag). Pets fight for their owner and are never this.
+        /// hate list, so it never fights (a Punching Bag). So is a disabled one (a jammed turret). Pets fight for their owner and are never this.
         /// </summary>
-        bool NeverFights => Pet == null && Npc.HasFeature(Mobs.NpcFeature.NoFightBack);
+        bool NeverFights => Pet == null && (Npc.HasFeature(Mobs.NpcFeature.NoFightBack) || Npc.IsDisabled);
 
         /// <summary>Answers a call for help: <paramref name="attacker"/> goes on the hate list with the proximity threat.</summary>
         void JoinFight(Identity attacker, bool chain)
