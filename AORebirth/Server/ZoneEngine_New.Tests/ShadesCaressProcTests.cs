@@ -16,7 +16,9 @@ using LostEden.Protocol.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ZoneEngine_New.Core.Ai;
 using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Configuration;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Inventory;
@@ -25,6 +27,7 @@ using ZoneEngine_New.Core.Logging;
 using ZoneEngine_New.Core.Nanos;
 using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.Playfield;
+using ZoneEngine_New.Core.Playfield.Locality;
 
 using Vector3 = AORebirth.Core.Vector.Vector3;
 
@@ -100,6 +103,38 @@ public sealed class ShadesCaressProcTests
 
         Assert.AreEqual(1000, shade.Stats.GetOrZero(CharacterStat.Health));
         Assert.AreEqual(500, enemy.Stats.GetOrZero(CharacterStat.Health), "the debuff only procs when its holder is hit");
+    }
+
+    /// <summary>
+    /// Lost Eden 2026-12-30, Resurrecting Swamp bosses: the heal's caster is the boss carrying the debuff, so its adds took
+    /// healing threat on the boss, hit it, and its calls for help set the camp on each other once the Shade had died.
+    /// </summary>
+    [TestMethod]
+    public void TheDebuffedBosssAddsDoNotTurnOnItForHealingTheShade()
+    {
+        using var world = new World();
+        Player shade = world.NewPlayer(6771, level: 220, health: 1000);
+        NpcCharacter boss = world.NewFighter(6772);
+        NpcCharacter first = world.NewFighter(6773);
+        NpcCharacter second = world.NewFighter(6774);
+        world.Registry.Register(shade);
+        foreach (NpcCharacter npc in new[] { boss, first, second })
+            npc.Brain!.AddThreat(shade.Identity, NpcAiRules.ProximityHate);
+        boss.TryApplyBuff(NanoSpell.From(world.Items.CreateTemplate(CaressDebuff, CaressDebuff, 1)), shade.Identity,
+            DateTime.UtcNow, out _, out _);
+
+        for (int hit = 0; hit < 3; hit++)
+        {
+            ProcRules.OnWeaponHit(shade, boss, weapon: null);
+            NanoRuntime.Tick(shade, DateTime.UtcNow.AddSeconds(2));
+        }
+
+        Assert.AreEqual(4600, shade.Stats.GetOrZero(CharacterStat.Health), "the Shade still gets every heal");
+        foreach (NpcCharacter add in new[] { first, second })
+        {
+            Assert.IsTrue(add.Brain!.Hate.Contains(shade.Identity));
+            Assert.AreEqual(1, add.Brain.Hate.Count, "an add hates the Shade and nobody else");
+        }
     }
 
     [TestMethod]
@@ -186,6 +221,10 @@ public sealed class ShadesCaressProcTests
 
         public Items Items { get; } = new();
 
+        public DynelRegistry Registry { get; } = new();
+
+        readonly PlayfieldLocality _locality = new(4582, null);
+
         public World()
         {
             var manager = (PlayfieldManager)RuntimeHelpers.GetUninitializedObject(typeof(PlayfieldManager));
@@ -195,7 +234,9 @@ public sealed class ShadesCaressProcTests
                 .SetValue(manager, new Dictionary<int, Player>());
             _playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
             _services = new ServiceCollection()
-                .AddSingleton(new DynelRegistry())
+                .AddSingleton(Registry)
+                .AddSingleton(_locality)
+                .AddSingleton(new GameplaySettings())
                 .AddSingleton(manager)
                 .AddSingleton<IItemBuilder>(Items)
                 .AddSingleton(NoInventoryRepository())
@@ -232,6 +273,17 @@ public sealed class ShadesCaressProcTests
             npc.Stats.Set(CharacterStat.Health, health, StatDetail.Base);
             npc.Playfield = _playfield;
             npc.Position = new Vector3(11, 4, 12);
+            return npc;
+        }
+
+        /// <summary>An attackable NPC with a brain that others on the playfield can find.</summary>
+        public NpcCharacter NewFighter(int id)
+        {
+            NpcCharacter npc = NewNpc(id, health: 5000);
+            npc.Attackable = true;
+            NpcBrain.Create(npc, npc.Position);
+            Registry.Register(npc);
+            _locality.RegisterDynel(npc);
             return npc;
         }
 

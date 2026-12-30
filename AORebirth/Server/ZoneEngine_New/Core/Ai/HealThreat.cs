@@ -11,7 +11,9 @@ namespace ZoneEngine_New.Core.Ai
     /// Healing draws aggro (Gameplay.json threat.healThreatPercent; live: 2 points of healing make 1 point of threat).
     /// Every NPC near the healed one that has it on its hate list adds that much threat for the healer, each the full
     /// amount. Only health the heal actually restored counts, so an overheal draws nothing past the top-up. A pet's
-    /// brain is left out: a pet picks its fights from its owner.
+    /// brain is left out: a pet picks its fights from its owner. A monster that heals a player or a player's pet draws
+    /// nothing: Shade's Caress 275242 sits on the Shade's enemy, which is then the caster of the heal its attackers get, and
+    /// its own adds turned on it for that.
     /// </summary>
     internal static class HealThreat
     {
@@ -27,6 +29,9 @@ namespace ZoneEngine_New.Core.Ai
                 || healed.Playfield is not Playfield.Playfield playfield || !ReferenceEquals(healer.Playfield, playfield)
                 || playfield.GetService<GameplaySettings>()?.Threat is not { HealThreatPercent: > 0 } rules
                 || playfield.GetService<PlayfieldLocality>() is not PlayfieldLocality locality)
+                return;
+
+            if (!IsPlayerSide(healer) && IsPlayerSide(healed))
                 return;
 
             float threat = restored * rules.HealThreatPercent / 100f;
@@ -53,5 +58,8 @@ namespace ZoneEngine_New.Core.Ai
                 nearby.Clear();
             }
         }
+
+        /// <summary>A player or a player's pet (a charmed monster included).</summary>
+        static bool IsPlayerSide(Character character) => character is Player or NpcCharacter { PetOwner: Player };
     }
 }

@@ -1,0 +1,1 @@
+- Fixed: Monsters no longer turn on their boss and each other when a Shade uses Shade's Caress on the boss.

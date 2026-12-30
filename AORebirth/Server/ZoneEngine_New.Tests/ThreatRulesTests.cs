@@ -25,6 +25,7 @@ namespace ZoneEngine_New.Tests
     using ZoneEngine_New.Core.Mobs;
     using ZoneEngine_New.Core.Movement;
     using ZoneEngine_New.Core.Nanos;
+    using ZoneEngine_New.Core.Pets;
     using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Playfield.Locality;
     using ZoneEngine_New.Core.WorldSimulation;
@@ -149,6 +150,49 @@ namespace ZoneEngine_New.Tests
 
             Assert.AreEqual(650, tank.Stats.GetOrZero(CharacterStat.Health), "the heal itself still lands");
             Assert.IsFalse(world.Brain.Hate.Contains(healer.Identity));
+        }
+
+        [TestMethod]
+        public void AMonsterHealingAPlayerDrawsNoThreatFromItsOwnKind()
+        {
+            using var world = new ThreatWorld();
+            NpcCharacter healer = world.Mob(1002, new Vector3(-2, 0, 0));
+            Player tank = world.Player(10, new Vector3(2, 0, 0), health: 500);
+            world.Brain.AddThreat(tank.Identity, 100f, fromDamage: true);
+
+            world.Heal(healer, tank, 150);
+
+            Assert.AreEqual(650, tank.Stats.GetOrZero(CharacterStat.Health), "the heal itself still lands");
+            Assert.IsFalse(world.Brain.Hate.Contains(healer.Identity));
+        }
+
+        [TestMethod]
+        public void APlayersPetHealingAPlayerStillDrawsThreat()
+        {
+            using var world = new ThreatWorld();
+            Player owner = world.Player(11, new Vector3(3, 0, 0));
+            NpcCharacter pet = world.Mob(1002, new Vector3(4, 0, 0));
+            pet.BindPet(new PetController(owner, PetTypes.Heal, "synthetic-pet", 60, expiresUtc: null));
+            Player tank = world.Player(10, new Vector3(2, 0, 0), health: 500);
+            world.Brain.AddThreat(tank.Identity, 100f, fromDamage: true);
+
+            world.Heal(pet, tank, 150);
+
+            Assert.AreEqual(75f, world.Brain.Hate.ThreatOf(pet.Identity));
+        }
+
+        [TestMethod]
+        public void AMonsterHealingAnotherMonsterStillDrawsThreatFromItsEnemies()
+        {
+            using var world = new ThreatWorld();
+            NpcCharacter healer = world.Mob(1002, new Vector3(-2, 0, 0));
+            NpcCharacter wounded = world.Mob(1003, new Vector3(2, 0, 0));
+            wounded.Stats.Set(CharacterStat.Health, 500);
+            world.Brain.AddThreat(wounded.Identity, 100f, fromDamage: true);
+
+            world.Heal(healer, wounded, 150);
+
+            Assert.AreEqual(75f, world.Brain.Hate.ThreatOf(healer.Identity));
         }
 
         // ---- Boss: nearly dead player holds aggro ----
