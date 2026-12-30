@@ -229,6 +229,52 @@ public sealed class SummonTests
             w.AssertSummonedTo(free, a);
     }
 
+    /// <summary>
+    /// Beacon Warp and Team Beacon Warp under the repository's own Gameplay.json: no one is brought into an alien sector
+    /// (10 with its team and solo instances, 13, 28, 35, 42) or out of one. The sector runs as the live engine runs it for
+    /// a team, a copy with its own id and the sector as resource. One world serves every sector: building it is the slow part.
+    /// </summary>
+    [TestMethod]
+    public void The_shipped_rules_allow_no_summon_into_or_out_of_an_alien_sector()
+    {
+        using var w = new Rig(GameplaySettings.Load(Path.Combine(RepoConfigDirectory(), "Gameplay.json")));
+        Playfield copy = w.Playfield(CasterPlayfield), outside = w.Playfield(MemberPlayfield);
+        Player inSector = w.Caster(copy), mate = w.Player(outside, 2);
+        w.Team(inSector, mate);
+        inSector.SetTarget(mate.Identity);
+        mate.SetTarget(inSector.Identity);
+        FieldInfo resource = typeof(Playfield).GetField("<ResourceId>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        var leaks = new List<string>();
+        foreach (int sector in new[] { 4374, 4474, 4475, 4365, 4366, 4367, 4370 })
+        {
+            resource.SetValue(copy, sector);
+            foreach (int nano in new[] { SummonPlayerNano, SummonTeamNano })
+            {
+                w.SessionOf(inSector).Feedback.Clear();
+                w.Cast(inSector, nano);
+                w.Run(outside);
+                if (w.SessionOf(mate).TakeTransfers() != 0)
+                    leaks.Add(nano + " into " + sector);
+                if (!w.SessionOf(inSector).Feedback.Contains(SummonService.NotAllowedToTeleportHere))
+                    leaks.Add(nano + " into " + sector + " refused without a word");
+
+                w.Cast(mate, nano);
+                w.Run(copy);
+                if (w.SessionOf(inSector).TakeTransfers() != 0)
+                    leaks.Add(nano + " out of " + sector);
+            }
+        }
+
+        Assert.AreEqual("", string.Join(", ", leaks));
+
+        // The same two still reach each other on a playfield that is not listed, so the refusals above are the list's.
+        resource.SetValue(copy, CasterPlayfield);
+        w.Cast(inSector, SummonPlayerNano);
+        w.Run(outside);
+        w.AssertSummonedTo(mate, copy);
+    }
+
     [TestMethod]
     public void Summon_team_brings_every_living_teammate_and_leaves_the_rest()
     {
@@ -332,6 +378,10 @@ public sealed class SummonTests
         Assert.AreEqual(566, mate.Stats.GetOrZero(CharacterStat.ExternalPlayfieldInstance));
         Assert.AreEqual(7777, mate.Stats.GetOrZero(CharacterStat.ExternalDoorInstance));
     }
+
+    /// <summary>AORebirth/Config, two folders up from this source file (AORebirth/Server/ZoneEngine_New.Tests).</summary>
+    static string RepoConfigDirectory([CallerFilePath] string sourceFile = "")
+        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, "..", "..", "Config"));
 
     static T Blank<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
 
@@ -587,6 +637,16 @@ public sealed class SummonTests
 
         public bool TransferToPlayfield(Playfield destination, Vector3 landing, AORebirth.Core.Vector.Quaternion heading)
             => TransferToPlayfield(destination, landing);
+
+        /// <summary>How many moves started since the last call; the character counts as standing where it was again.</summary>
+        internal int TakeTransfers()
+        {
+            int moves = Transfers.Count;
+            Transfers.Clear();
+            State = SessionState.InPlay;
+            return moves;
+        }
+
         internal readonly List<Vector3> InPlaceTeleports = [];
         public void SendIntrazoneTeleport(Vector3 landing, AORebirth.Core.Vector.Quaternion heading, int destinationKey)
             => InPlaceTeleports.Add(landing);

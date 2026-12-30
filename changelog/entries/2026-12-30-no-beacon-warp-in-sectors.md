@@ -1,0 +1,1 @@
+- Changed: Beacon Warp and Team Beacon Warp no longer work into or out of Sectors 10, 13, 28, 35 and 42.
