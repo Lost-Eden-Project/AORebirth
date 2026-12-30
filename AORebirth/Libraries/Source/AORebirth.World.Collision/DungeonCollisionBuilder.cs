@@ -57,6 +57,23 @@ namespace AORebirth.World.Collision
             return layout.Rooms.Count > 0;
         }
 
+        /// <summary>
+        /// Only the ground floor and room water of a static playfield (<see cref="BuildFloor"/>). False when it has neither.
+        /// </summary>
+        public static bool TryBuildFloor(
+            string gameDataRoot,
+            int playfieldId,
+            out DungeonWorldLayout? layout)
+        {
+            layout = null;
+            if (!DungeonStyleCatalog.TryLoad(gameDataRoot, playfieldId, out DungeonStyleCatalog? catalog)
+                || catalog == null)
+                return false;
+
+            layout = BuildFloor(catalog, playfieldId);
+            return layout.Collision.HasCollision || layout.Collision.RoomWater != null;
+        }
+
         public static DungeonWorldLayout BuildLayout(string gameDataRoot, AcgBuildingGenerator generator)
         {
             ArgumentNullException.ThrowIfNull(generator);
@@ -69,7 +86,22 @@ namespace AORebirth.World.Collision
                 playfieldId: 0);
         }
 
+        /// <summary>
+        /// A static playfield's floor tiles and room water, for a place whose doors lead to no other room (a shop, a house,
+        /// the player market). The layout lists no rooms: without links between them, rooms laid over the locality cells
+        /// would hide whoever stands in one from everybody in the next. The model is left out as well,
+        /// <see cref="PlayfieldCollisionLoader"/> has it.
+        /// </summary>
+        public static DungeonWorldLayout BuildFloor(DungeonStyleCatalog catalog, int playfieldId = 0)
+        {
+            DungeonWorldLayout whole = BuildStatic(catalog, playfieldId, withModel: false);
+            return new DungeonWorldLayout(whole.Collision, Array.Empty<DungeonRoomBounds>());
+        }
+
         public static DungeonWorldLayout BuildStatic(DungeonStyleCatalog catalog, int playfieldId = 0)
+            => BuildStatic(catalog, playfieldId, withModel: true);
+
+        static DungeonWorldLayout BuildStatic(DungeonStyleCatalog catalog, int playfieldId, bool withModel)
         {
             ArgumentNullException.ThrowIfNull(catalog);
             var rooms = new List<DungeonRoomBounds>(catalog.Rooms.Count);
@@ -89,7 +121,8 @@ namespace AORebirth.World.Collision
                     template.InstanceId,
                     meshes,
                     rooms,
-                    water);
+                    water,
+                    withModel);
             }
 
             int id = playfieldId > 0 ? playfieldId : catalog.StyleId;
@@ -406,7 +439,8 @@ namespace AORebirth.World.Collision
             int cellId,
             List<CollisionTriangleMesh> meshes,
             List<DungeonRoomBounds> rooms,
-            List<DungeonRoomWater> water)
+            List<DungeonRoomWater> water,
+            bool withModel = true)
         {
             rooms.Add(
                 DungeonRoomBounds.FromPlaced(
@@ -450,7 +484,8 @@ namespace AORebirth.World.Collision
             if (ground != null)
                 meshes.Add(ground);
 
-            AppendRoomSurfaces(catalog, template, placed, facing, meshIndex, meshes);
+            if (withModel)
+                AppendRoomSurfaces(catalog, template, placed, facing, meshIndex, meshes);
         }
 
         static DungeonRoomWaterSet? RoomWaterSet(IReadOnlyList<DungeonRoomBounds> rooms, List<DungeonRoomWater> water)

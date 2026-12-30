@@ -1,0 +1,1 @@
+- Fixed: Shops, houses, the player markets and other indoor places now have solid ground everywhere, so you no longer hang in the air there.

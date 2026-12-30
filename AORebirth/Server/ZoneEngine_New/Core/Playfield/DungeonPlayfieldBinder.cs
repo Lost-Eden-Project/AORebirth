@@ -24,8 +24,10 @@ namespace ZoneEngine_New.Core.Playfield
                 if (generator != null)
                     return DungeonCollisionBuilder.BuildLayout(gameDataRoot, generator);
 
+                // No door in the place leads to another room: a shop, a house, the player market. It has a floor like any
+                // other, but its rooms are not told apart (DungeonCollisionBuilder.BuildFloor).
                 if (DungeonPlayfieldKinds.IsStyleTemplate(gameDataRoot, playfieldId))
-                    return null;
+                    return DungeonCollisionBuilder.TryBuildFloor(gameDataRoot, playfieldId, out DungeonWorldLayout? floor) ? floor : null;
 
                 if (!DungeonCollisionBuilder.TryBuildStatic(gameDataRoot, playfieldId, out DungeonWorldLayout? layout))
                     return null;
@@ -49,7 +51,7 @@ namespace ZoneEngine_New.Core.Playfield
             DungeonWorldLayout? layout)
         {
             ArgumentNullException.ThrowIfNull(geometry);
-            if (layout == null || !layout.Collision.HasCollision)
+            if (layout == null || (!layout.Collision.HasCollision && layout.Collision.RoomWater == null))
                 return geometry;
 
             PlayfieldCollisionSet? existing = geometry.Collision;

@@ -8,7 +8,9 @@ namespace AORebirth.World.Collision
 
     /// <summary>
     /// Style / template playfields are room catalogs, not playable static dungeons.
-    /// Detected when every Rooms.json door connection has <c>ZoneLink == -1</c>.
+    /// Detected when every Rooms.json door connection has <c>ZoneLink == -1</c>. That is no proof: 138 real places (shops,
+    /// houses, the player market) have no door between rooms either. They get no navmesh by it, but the zone loads their
+    /// floor (DungeonPlayfieldBinder).
     /// </summary>
     public static class DungeonPlayfieldKinds
     {

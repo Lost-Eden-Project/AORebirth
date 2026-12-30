@@ -54,6 +54,8 @@ internal sealed class MovementNetWorld : IDisposable
     readonly DynelRegistry _registry = new();
     readonly PlayfieldLocality _locality;
     readonly PlayfieldWorldSimulation _world;
+    /// <summary>What the clients' own bodies move in: the server's world, unless the clients know more of the place.</summary>
+    readonly PlayfieldWorldSimulation _clientWorld;
     readonly ServiceProvider _services;
     readonly List<Player> _players = new();
     readonly List<Client> _clients = new();
@@ -61,7 +63,10 @@ internal sealed class MovementNetWorld : IDisposable
     double _nextTickMs;
     long _order;
 
-    internal MovementNetWorld(GameplayMovementMode mode = GameplayMovementMode.Authoritative, GameplayMovement? settings = null, bool edges = false)
+    /// <param name="collision">The place to move in; <see cref="Scene"/> when null.</param>
+    /// <param name="clientCollision">The same place as the clients have it; the server's when null.</param>
+    internal MovementNetWorld(GameplayMovementMode mode = GameplayMovementMode.Authoritative, GameplayMovement? settings = null, bool edges = false,
+        PlayfieldCollisionSet? collision = null, PlayfieldCollisionSet? clientCollision = null)
     {
         // Outdoors, so one may fly; with edges the playfield also ends where its floor does.
         var outdoors = new PlayfieldMetaData
@@ -72,8 +77,12 @@ internal sealed class MovementNetWorld : IDisposable
         _locality = new PlayfieldLocality(PlayfieldId, edges ? outdoors : null);
         var data = new GameDataStore(new StubLogger());
         DestinationsCatalog.Instance.ConfigureRoot(data.RootPath);
-        _world = PlayfieldWorldSimulation.Create(PlayfieldId, new PlayfieldGeometryData { Collision = Scene() }, null,
+        _world = PlayfieldWorldSimulation.Create(PlayfieldId, new PlayfieldGeometryData { Collision = collision ?? Scene() }, null,
             DestinationsCatalog.Instance, data, new StubLogger());
+        _clientWorld = clientCollision == null
+            ? _world
+            : PlayfieldWorldSimulation.Create(PlayfieldId, new PlayfieldGeometryData { Collision = clientCollision }, null,
+                DestinationsCatalog.Instance, data, new StubLogger());
         _services = new ServiceCollection()
             .AddSingleton(_registry)
             .AddSingleton(_locality)
@@ -155,6 +164,8 @@ internal sealed class MovementNetWorld : IDisposable
     internal PlayfieldMovement Movement { get; }
 
     internal PlayfieldWorldSimulation World => _world;
+
+    internal PlayfieldLocality Locality => _locality;
 
     internal IReadOnlyList<Client> Clients => _clients;
 
@@ -304,6 +315,8 @@ internal sealed class MovementNetWorld : IDisposable
     {
         _services.Dispose();
         _world.Dispose();
+        if (!ReferenceEquals(_clientWorld, _world))
+            _clientWorld.Dispose();
     }
 
     /// <summary>What a connection does to the packets on it.</summary>
@@ -606,7 +619,7 @@ internal sealed class MovementNetWorld : IDisposable
         static CharMovement Create(MovementNetWorld net)
         {
             var move = new CharMovement(isNpc: false, MovementConfig.Mass, MovementConfig.BodyRadius);
-            move.Core.Surface = net.World.Surface;
+            move.Core.Surface = net._clientWorld.Surface;
             return move;
         }
 
@@ -644,7 +657,7 @@ internal sealed class MovementNetWorld : IDisposable
         public bool StopsStep(Vec3 from, Vec3 to) => !net._locality.ContainsWorldPosition(to.X, to.Z);
 
         public bool HasGroundBelow(Vec3 feet)
-            => net._world.TryRaycastDown(new Vector3(feet.X, feet.Y + MovementConfig.VoidProbeLift, feet.Z), MovementConfig.VoidProbeDepth, out _);
+            => net._clientWorld.TryRaycastDown(new Vector3(feet.X, feet.Y + MovementConfig.VoidProbeLift, feet.Z), MovementConfig.VoidProbeDepth, out _);
     }
 }
 
@@ -652,9 +665,15 @@ internal sealed class MovementNetWorld : IDisposable
 internal sealed class CountingLogger : ZoneEngine_New.Core.Logging.IZoneLogger
 {
     internal int Lines { get; private set; }
+    internal List<string> Warnings { get; } = new();
     public void Debug(string message) { }
     public void Info(string message) => Lines++;
-    public void Warn(string message) => Lines++;
+    public void Warn(string message)
+    {
+        Lines++;
+        Warnings.Add(message);
+    }
+
     public void Error(string message) => Lines++;
     public void Error(Exception exception, string message) => Lines++;
     public ZoneEngine_New.Core.Logging.IZoneLogger CreateForPlayfield(int playfieldId) => this;

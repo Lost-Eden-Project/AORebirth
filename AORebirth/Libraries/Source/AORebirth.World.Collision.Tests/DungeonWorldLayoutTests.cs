@@ -195,6 +195,24 @@ namespace AORebirth.World.Collision.Tests
             Assert.IsFalse(DungeonPlayfieldKinds.IsStyleTemplate(gameDataRoot, 100));
         }
 
+        [TestMethod]
+        public void FloorOfAPlace_IsItsFloorTilesAlone_AndListsNoRooms()
+        {
+            DungeonStyleCatalog empty = CatalogWith(Room5x5(2f));
+            var tiles = new byte[25];
+            Array.Fill(tiles, (byte)1);
+            DungeonStyleCatalog catalog = DungeonStyleCatalog.CreateForTest(127, empty.Meta, new byte[25], tiles, empty.Rooms);
+
+            DungeonWorldLayout floor = DungeonCollisionBuilder.BuildFloor(catalog, 10001);
+
+            Assert.AreEqual(0, floor.Rooms.Count, "rooms without links must not become locality cells");
+            Assert.AreEqual(0, floor.RoomLinks.Count);
+            Assert.AreEqual(1, floor.Collision.SurfaceMeshes.Count);
+            Assert.AreEqual("ground-room0", floor.Collision.SurfaceMeshes[0].Source);
+            Assert.AreEqual(50, floor.Collision.SurfaceMeshes[0].Triangles.Length);
+            Assert.IsFalse(DungeonCollisionBuilder.BuildFloor(empty).Collision.HasCollision, "no floor tiles, no floor");
+        }
+
         static DungeonStyleCatalog CatalogWith(StyleRoomTemplate room)
         {
             var meta = new PlayfieldMetaData
