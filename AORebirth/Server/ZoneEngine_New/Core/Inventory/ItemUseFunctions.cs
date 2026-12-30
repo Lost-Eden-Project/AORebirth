@@ -1780,7 +1780,34 @@ namespace ZoneEngine_New.Core.Inventory
             IReadOnlyList<ItemRequirement> summonRequirements =
                 sourceTemplate?.Actions.Find(action => action.ActionType == (int)ActionType.ToUse)?.Requirements ?? [];
             return target.Playfield.GetRequiredService<Pets.PetService>()
-                .Summon(target, hash, level, duration, summonRequirements) != null;
+                .Summon(target, hash, level, duration, summonRequirements, together: SummonedTogether(spell, sourceTemplate)) != null;
+        }
+
+        /// <summary>
+        /// The pets one cast summons side by side: the SummonPet functions beside <paramref name="spell"/> in its event that
+        /// run on every cast (Decision by Committee 258659 has four). Functions with criteria are alternatives (Calling of
+        /// Belamorte 125746) and still replace one another.
+        /// </summary>
+        internal static IReadOnlyCollection<string> SummonedTogether(ItemSpell spell, ItemTemplate? sourceTemplate)
+        {
+            if (sourceTemplate == null || spell.Requirements.Count > 0)
+                return [];
+            foreach (List<ItemSpell> spells in sourceTemplate.SpellList.Values)
+            {
+                if (!spells.Contains(spell))
+                    continue;
+                var hashes = new List<string>();
+                foreach (ItemSpell other in spells)
+                {
+                    if (other.Is(FunctionType.SummonPet) && other.Requirements.Count == 0
+                        && other.TryReadString(0, out string hash) && hash.Length > 0)
+                        hashes.Add(hash.Trim());
+                }
+
+                return hashes;
+            }
+
+            return [];
         }
 
         /// <summary>

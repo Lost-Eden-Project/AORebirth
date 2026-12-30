@@ -34,7 +34,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (player.IsMindControlled)
                 return;
 
-            player.SetFightingTarget(Identity.None);
+            player.CallOffAttack();
             var stopped = new StopFightMessage
             {
                 Identity = player.Identity,

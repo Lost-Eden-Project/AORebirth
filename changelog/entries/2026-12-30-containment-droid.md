@@ -1,0 +1,1 @@
+- Fixed: Foreman's: the Transgenic Experiments and Adrenated Scorpiods come out at the Containment Units, not in the middle of the room, and an abandoned fight no longer leaves the droid taking power cores for nothing.

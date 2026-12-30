@@ -1,0 +1,1 @@
+- Fixed: Calling off an attack empties a charged attack bar, so it can no longer be saved to hit the next target instantly.

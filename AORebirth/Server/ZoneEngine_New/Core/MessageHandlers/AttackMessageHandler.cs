@@ -112,7 +112,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
 
         static void ClearAttack(Player player)
         {
-            player.SetFightingTarget(Identity.None);
+            player.CallOffAttack();
             var cleared = new AttackMessage
             {
                 Identity = player.Identity,

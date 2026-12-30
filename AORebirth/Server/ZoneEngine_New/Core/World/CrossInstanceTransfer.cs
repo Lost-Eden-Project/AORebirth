@@ -290,11 +290,14 @@ namespace ZoneEngine_New.Core.World
             if (envelope.Pets.Count == 0) return;
             var pets = playfield.GetRequiredService<Pets.PetService>();
             IItemBuilder items = playfield.GetRequiredService<IItemBuilder>();
+            // The player had these side by side, so none replaces another (four executives of one cast share a slot).
+            string[] together = [.. envelope.Pets.Select(carried => carried.Hash)];
             foreach (PetEnvelope carried in envelope.Pets)
             {
                 try
                 {
-                    NpcCharacter? pet = pets.Summon(player, carried.Hash, carried.Level, carried.RemainingSeconds);
+                    NpcCharacter? pet = pets.Summon(player, carried.Hash, carried.Level, carried.RemainingSeconds,
+                        together: together);
                     if (pet == null) continue;
                     RestorePet(pet, carried, items, DateTime.UtcNow);
                 }

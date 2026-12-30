@@ -2009,7 +2009,8 @@ namespace ZoneEngine_New.Core.Entities
             }
 
             // Ending a fight leaves the weapon clocks where they are: a recharge runs out on its own (TickIdleRecharge),
-            // so stopping and restarting an attack never skips one.
+            // so stopping and restarting an attack never skips one. A player who calls the attack off also loses what the
+            // attack bars had charged (CallOffAttack).
         }
 
         /// <summary>True while a living character has this one as its fighting target.</summary>
@@ -2136,7 +2137,7 @@ namespace ZoneEngine_New.Core.Entities
                 BreakSneak();
 
             // The weapon clocks carry on: a repeated or retargeted Attack must not restart a recharge (the client keeps
-            // its bars too, Gamecode.dll FUN_1006810e). Ending the fight resets them (SetFightingTarget(None)).
+            // its bars too, Gamecode.dll FUN_1006810e). Only calling the attack off empties a charging bar (CallOffAttack).
             SetFightingTarget(target);
             Cell?.Announce(BuildSpecialAttackWeaponMessage());
             Cell?.Announce(
@@ -4096,6 +4097,20 @@ namespace ZoneEngine_New.Core.Entities
 
             if (addThreat && this is NpcCharacter npc && !ReferenceEquals(aggressor, this) && !aggressor.IsDead)
                 npc.Brain?.AddThreatFrom(aggressor, Ai.NpcAiRules.ProximityHate);
+        }
+
+        /// <summary>
+        /// The player calls off its attack. EXPLOIT guard: the attack bars that were charging, full ones included, start
+        /// over (bug #1026: a bar filled on a target out of range, then stopped, hit the next target the moment it was in
+        /// range). A bar that is recharging after a swing still owes the rest, so stopping never skips a recharge. A fight
+        /// that ended by itself (the target died) leaves the bars alone, even when the client's stop request comes after it.
+        /// </summary>
+        internal void CallOffAttack()
+        {
+            if (FightingTarget.Instance == 0)
+                return;
+            SetFightingTarget(Identity.None);
+            ResetChargingAttacks();
         }
 
         public bool IsInNanoRecharge(DateTime nowUtc) => nowUtc < _nanoRechargeUntilUtc;

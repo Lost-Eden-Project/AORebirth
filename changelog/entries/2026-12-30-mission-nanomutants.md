@@ -1,0 +1,1 @@
+- Changed: The Nanomutants in Rubi-Ka missions are their own kind, as tough as the other mission monsters of their level, and do not count for the Avalon quest.

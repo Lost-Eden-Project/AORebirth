@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Core.Pets
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
 
     using LostEden.Protocol.GameData;
 
@@ -219,6 +220,13 @@ namespace ZoneEngine_New.Core.Pets
             }
 
             return null;
+        }
+
+        /// <summary>Every owned pet in <paramref name="petType"/>'s slot, as a copy: the caller may dismiss them.</summary>
+        public NpcCharacter[] AllInSlotOf(int petType)
+        {
+            int slot = PetTypes.Slot(petType);
+            return [.. _pets.Where(pet => pet.Pet != null && PetTypes.Slot(pet.Pet.Type) == slot)];
         }
 
         /// <summary>The Pets stat value for these pets: a 4-bit count per slot (<see cref="PetTypes.CountUnit"/>).</summary>

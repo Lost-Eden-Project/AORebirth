@@ -1500,7 +1500,7 @@ namespace ZoneEngine_New.Core.Playfield
                 player.Session?.Send(stop);
             }
 
-            player.SetFightingTarget(Identity.None);
+            player.CallOffAttack();
             player.SetTarget(Identity.None);
 
             PlayfieldLocality locality = _playfield.GetRequiredService<PlayfieldLocality>();

@@ -1,0 +1,1 @@
+- Fixed: A pet left waiting after a logout no longer joins a pet of the same kind summoned in the meantime.

@@ -63,6 +63,38 @@ namespace ZoneEngine_New.Tests
                 && droid.ItemTable.Any(row => row.Hash == "FLLI"), "the Hunter Droids themselves keep the drop");
         }
 
+        /// <summary>
+        /// Bug #978: Nanomutants belong to Avalon and to Ashley Winstead's quest. Missions field a copy under its own hash, so
+        /// a mission kill does not count for the quest, with stats in line with the other mission monsters of its level.
+        /// </summary>
+        [TestMethod]
+        public void MissionsFieldACopyOfTheNanomutantInLineWithTheOtherMonsters()
+        {
+            (string Hash, int Low, int High)[] families = [.. MissionFamilies()];
+            Assert.IsFalse(families.Any(family => family.Hash == "OMUT"), "the quest's own monster stays in Avalon");
+            (string copy, int low, int high) = families.Single(family => family.Hash == MissionNanomutant);
+            Assert.AreEqual((80, 300), (low, high));
+
+            foreach (int level in new[] { 80, 100, 130, 160, 190, 220, 245 })
+            {
+                Assert.IsTrue(_data!.TryResolveMobTemplate(copy, level, out MobTemplate mutant));
+                Assert.AreEqual("Nanomutant", mutant.Name);
+                MobTemplate[] others = [.. families.Where(family => family.Hash != copy && family.Low <= level && level <= family.High)
+                    .Select(family => _data.TryResolveMobTemplate(family.Hash, level, out MobTemplate other) ? other : null)
+                    .OfType<MobTemplate>()];
+                Assert.IsTrue(others.Length >= 3, "level " + level + ": " + others.Length + " others");
+                foreach (CharacterStat stat in new[] { CharacterStat.MaxHealth, CharacterStat.ProjectileAC, CharacterStat.MeleeAC, CharacterStat.PhysicalInit, (CharacterStat)168 })
+                {
+                    int[] values = [.. others.Select(other => other.Stats.GetValueOrDefault((int)stat)).Order()];
+                    int middle = values[values.Length / 2];
+                    int own = mutant.Stats[(int)stat];
+                    Assert.IsTrue(own >= middle * 0.6 && own <= middle * 1.6, stat + " at level " + level + ": " + own + ", the others' middle is " + middle);
+                }
+            }
+        }
+
+        const string MissionNanomutant = "ARKGZR";
+
         /// <summary>Bug #1316: a tower that never fights would heal without pause, so it carries no regeneration of its own.</summary>
         [TestMethod]
         [DataRow("SXAD")]

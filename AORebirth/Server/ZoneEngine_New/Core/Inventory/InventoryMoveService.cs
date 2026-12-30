@@ -845,7 +845,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (player.FightingTarget.Instance != 0)
             {
                 player.Cell?.Announce(stop);
-                player.SetFightingTarget(Identity.None);
+                player.CallOffAttack();
             }
             else
             {

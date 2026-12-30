@@ -22,6 +22,7 @@ using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
+using ZoneEngine_New.Core.MessageHandlers;
 using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.WorldSimulation;
@@ -129,6 +130,60 @@ public sealed class WeaponSwapRechargeTests
                 rig.OffAndOn(from, from == RightHand ? LeftHand : RightHand);
             });
         AssertNoGain(kept, swapped);
+    }
+
+    /// <summary>
+    /// Bug #1026: a bar filled on a target out of range, then the attack called off, made the first hit on the next target
+    /// instant.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AnAttackCalledOffDoesNotStoreItsFullBar(bool byAttackOnNobody)
+    {
+        using var rig = new Rig();
+        rig.Wear(RightHand, rig.Weapon(64, 0, 300, 100));
+        CharacterWeapon weapon = rig.Player.Weapons[WeaponSlot.MainHand];
+        rig.PlaceOpponent(60);
+        Assert.AreEqual(0, rig.Fight(10), "out of range");
+        Assert.IsTrue(weapon.IsFullyCharged, "the bar filled");
+
+        rig.CallOff(byAttackOnNobody);
+        rig.PlaceOpponent(1);
+
+        Assert.AreEqual(weapon.AttackSpeed, rig.FightUntilSwing(), 2 * Step, "the next target gets a whole attack");
+        rig.AssertNoFailure();
+    }
+
+    [TestMethod]
+    public void CallingAnAttackOffStillOwesTheRecharge()
+    {
+        using var rig = new Rig();
+        rig.Wear(RightHand, rig.Weapon(64, 0, 100, 500));
+        rig.FightUntilSwing();
+        CharacterWeapon weapon = rig.Player.Weapons[WeaponSlot.MainHand];
+        double owed = weapon.RechargeRemaining;
+        Assert.IsTrue(owed > 2, "fixture");
+
+        rig.CallOff(false);
+
+        Assert.AreEqual(owed, weapon.RechargeRemaining, 0.001);
+        Assert.AreEqual(owed + weapon.AttackSpeed, rig.FightUntilSwing(), 3 * Step);
+    }
+
+    /// <summary>The target died and the client's stop comes after it: the next fight goes on from the bar as it was.</summary>
+    [TestMethod]
+    public void AStopAfterTheFightEndedByItselfCostsNothing()
+    {
+        using var rig = new Rig();
+        rig.Wear(RightHand, rig.Weapon(64, 0, 300, 100));
+        rig.PlaceOpponent(60);
+        rig.Fight(10);
+        rig.Player.SetFightingTarget(Identity.None);
+
+        rig.CallOff(false);
+
+        Assert.IsTrue(rig.Player.Weapons[WeaponSlot.MainHand].IsFullyCharged);
     }
 
     /// <summary>The weapon carries its own recharge: beside a second weapon it cannot leave it behind in the hand it swung from.</summary>
@@ -531,6 +586,20 @@ public sealed class WeaponSwapRechargeTests
                     return i * Step;
             Assert.Fail("no swing");
             return 0;
+        }
+
+        /// <summary>Moves the opponent to <paramref name="metres"/> ahead of the player.</summary>
+        internal void PlaceOpponent(double metres) => _opponent.Position = new Vector3(0, 0, metres);
+
+        /// <summary>The client's stop: the StopFight request, or an Attack on nobody.</summary>
+        internal void CallOff(bool byAttackOnNobody)
+        {
+            Session.BindPlayer(Player);
+            if (byAttackOnNobody)
+                new AttackMessageHandler().Handle(new AttackMessage { Identity = Player.Identity, Target = Identity.None }, Session);
+            else
+                new StopFightMessageHandler().Handle(new StopFightMessage { Identity = Player.Identity }, Session);
+            Assert.AreEqual(Identity.None, Player.FightingTarget);
         }
 
         /// <summary>Time passes with no fighting target.</summary>

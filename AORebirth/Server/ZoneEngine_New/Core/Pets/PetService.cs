@@ -50,10 +50,13 @@ namespace ZoneEngine_New.Core.Pets
         /// FunctionType.SummonPet: summons <paramref name="hash"/> at <paramref name="level"/> for
         /// <paramref name="owner"/>, lasting <paramref name="durationSeconds"/> (0 or less: until dismissed).
         /// A pet already in the same slot is dismissed first, unless <paramref name="replaceSameSlot"/> is false (an NPC's
-        /// combat pets, which keep several of one kind: MonsterCombatRules.json).
+        /// combat pets, which keep several of one kind: MonsterCombatRules.json). <paramref name="together"/> names the
+        /// pets one cast summons side by side (Decision by Committee 258659: four executives in one slot, bug #1102):
+        /// those stay beside the new pet. EXPLOIT guard: never two of one hash, so casting again replaces the whole group.
         /// </summary>
         public NpcCharacter? Summon(Character owner, string hash, int level, int durationSeconds,
-            IReadOnlyList<ItemRequirement>? summonRequirements = null, bool replaceSameSlot = true)
+            IReadOnlyList<ItemRequirement>? summonRequirements = null, bool replaceSameSlot = true,
+            IReadOnlyCollection<string>? together = null)
         {
             ArgumentNullException.ThrowIfNull(owner);
             if (string.IsNullOrWhiteSpace(hash) || owner.IsDead || !ReferenceEquals(owner.Playfield, _playfield))
@@ -63,11 +66,11 @@ namespace ZoneEngine_New.Core.Pets
 
             DateTime? expires = durationSeconds > 0 ? DateTime.UtcNow.AddSeconds(durationSeconds) : null;
             int type = Types.TypeOf(hash.Trim());
-            return Spawn(owner, hash.Trim(), type, level, expires, summonRequirements ?? [], replaceSameSlot);
+            return Spawn(owner, hash.Trim(), type, level, expires, summonRequirements ?? [], replaceSameSlot, together ?? []);
         }
 
         NpcCharacter? Spawn(Character owner, string hash, int type, int level, DateTime? expires,
-            IReadOnlyList<ItemRequirement> summonRequirements, bool replaceSameSlot = true)
+            IReadOnlyList<ItemRequirement> summonRequirements, bool replaceSameSlot, IReadOnlyCollection<string> together)
         {
             if (!_gameData.TryResolveMobTemplate(hash, level > 0 ? level : null, out MobTemplate template)
                 || !NpcTemplateValidation.CanSpawn(template))
@@ -76,9 +79,19 @@ namespace ZoneEngine_New.Core.Pets
                 return null;
             }
 
-            if (replaceSameSlot && owner.OwnedPets.InSlotOf(type) is NpcCharacter previous)
-                Dismiss(previous, "replaced");
+            if (replaceSameSlot)
+            {
+                foreach (NpcCharacter previous in owner.OwnedPets.AllInSlotOf(type))
+                {
+                    string worn = previous.Pet!.Hash;
+                    if (string.Equals(worn, hash, StringComparison.OrdinalIgnoreCase)
+                        || !together.Contains(worn, StringComparer.OrdinalIgnoreCase))
+                        Dismiss(previous, "replaced");
+                }
+            }
 
+            bool inGroup = together.Any(other => !string.Equals(other, hash, StringComparison.OrdinalIgnoreCase)
+                && PetTypes.Slot(Types.TypeOf(other)) == PetTypes.Slot(type));
             var controller = new PetController(owner, type, hash, level, expires, summonRequirements);
             if (owner is Player)
                 controller.Order(DefaultMode(type, hash));
@@ -96,8 +109,8 @@ namespace ZoneEngine_New.Core.Pets
                 {
                     npc.Stats.Set(CharacterStat.PetMaster, owner.Identity.Instance);
                     npc.Stats.Set(CharacterStat.PetType, type);
-                    // A pet of a type its owner named before takes that name again.
-                    if (owner is Player namer && namer.PetNames.TryGet(type, out string savedName))
+                    // A pet of a type its owner named before takes that name again; pets summoned together keep their own.
+                    if (!inGroup && owner is Player namer && namer.PetNames.TryGet(type, out string savedName))
                         npc.Name = savedName;
                     npc.Stats.Set(CharacterStat.Side, owner.Stats.GetOrZero(CharacterStat.Side, StatDetail.Base));
                     MatchOwnerRunSpeed(npc, owner);
@@ -248,6 +261,8 @@ namespace ZoneEngine_New.Core.Pets
         /// <summary>
         /// <paramref name="owner"/> is back on this playfield (logged in or reconnected) while its pets still wait: they
         /// serve it again. Call before <see cref="AnnounceOwnedPets"/> so its client lists them.
+        /// EXPLOIT guard: a pet whose slot the owner filled meanwhile goes. Logging out in a city house, summoning again
+        /// outside and walking back in kept both, one more each time.
         /// </summary>
         public void ReclaimAwaitingPets(Player owner)
         {
@@ -256,10 +271,18 @@ namespace ZoneEngine_New.Core.Pets
                 return;
 
             DateTime now = DateTime.UtcNow;
+            // Taken before any returns, so pets that were summoned together all come back.
+            HashSet<int> filled = [.. owner.OwnedPets.All.Where(pet => pet.Pet != null).Select(pet => PetTypes.Slot(pet.Pet!.Type))];
             foreach (NpcCharacter pet in pets)
             {
                 if (pet.Pet is not PetController controller || pet.IsDead || !ReferenceEquals(pet.Playfield, _playfield))
                     continue;
+                if (filled.Contains(PetTypes.Slot(controller.Type)))
+                {
+                    Dismiss(pet, "replaced while owner away");
+                    continue;
+                }
+
                 if (controller.HasExpired(now))
                 {
                     Dismiss(pet, "expired while owner away");
