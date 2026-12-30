@@ -103,7 +103,7 @@ namespace ZoneEngine_New.Core.Playfield.Locality
             {
                 ref readonly DungeonRoomBounds candidate = ref _rooms[i];
                 // A floor below's box reaches up into this one (DungeonRoomCellResolver.Resolve).
-                if (!candidate.Contains(point) || candidate.Min.Y < topBase - (0.5f * (candidate.Max.Y - candidate.Min.Y)))
+                if (!candidate.Contains(point) || DungeonRoomCellResolver.IsFloorBelow(candidate, topBase, candidate.OnFootprint(point)))
                     continue;
                 bool on = !candidate.HasFootprint || candidate.OnFootprint(point);
                 if (onTiles && !on)

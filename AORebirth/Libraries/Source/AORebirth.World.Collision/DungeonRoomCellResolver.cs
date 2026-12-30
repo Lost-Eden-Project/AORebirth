@@ -16,6 +16,13 @@ namespace AORebirth.World.Collision
         const float SameBaseTolerance = 0.01f;
 
         /// <summary>
+        /// Rooms based less than this apart can be one floor when the point is on the lower one's tiles: a room's own
+        /// floor may rise past its neighbours' bases (Herne's room in playfield 4211 is based at 3 and rises to 12, where
+        /// its neighbours are based; bug 1010). Generated floors stand far further apart (59 m or more).
+        /// </summary>
+        const float OneFloorReach = 16f;
+
+        /// <summary>
         /// The room a point with no room history is in. Only boxes on the point's floor count: the box based highest
         /// and any based less than half a floor (half its box height) under it. Of those, the rooms whose own floor
         /// tiles the point stands on (<see cref="DungeonRoomBounds.OnFootprint"/>) come first, so a point on a side
@@ -55,10 +62,13 @@ namespace AORebirth.World.Collision
             for (int i = 0; i < rooms.Count; i++)
             {
                 DungeonRoomBounds room = rooms[i];
-                if (!room.Contains(position) || room.Min.Y < topBase - (0.5f * (room.Max.Y - room.Min.Y)))
+                if (!room.Contains(position))
                     continue;
 
                 bool onTiles = room.OnFootprint(position);
+                if (IsFloorBelow(room, topBase, onTiles))
+                    continue;
+
                 if (bestOnTiles && !onTiles)
                     continue;
 
@@ -80,8 +90,18 @@ namespace AORebirth.World.Collision
         }
 
         /// <summary>
+        /// Whether <paramref name="room"/>, whose box holds a point, is a floor below the box based at
+        /// <paramref name="topBase"/> that holds it too: based more than half a floor (half its box height) under it, and,
+        /// with the point on the room's own tiles, also <see cref="OneFloorReach"/> or more.
+        /// </summary>
+        public static bool IsFloorBelow(in DungeonRoomBounds room, float topBase, bool onTiles)
+            => room.Min.Y < topBase - (0.5f * (room.Max.Y - room.Min.Y))
+                && !(onTiles && topBase - room.Min.Y < OneFloorReach);
+
+        /// <summary>
         /// Whether <paramref name="room"/> holds <paramref name="position"/> on its own floor: its box contains the
-        /// point and no other box containing the point is based higher. A character standing at a floor's height is
+        /// point and no other box containing the point is based higher, but for a room of the same floor
+        /// (<see cref="OneFloorReach"/>) that has no tile there while this one does. A character standing at a floor's height is
         /// inside the lower floor's box too, which must not keep it in that room. A room that knows its floor tiles
         /// also lets go when the point is off its tiles and on another room's on the same floor: an L-shaped hall's box
         /// takes in whole side rooms, and a dynel that walked into one must be in that room, not still in the hall.
@@ -93,25 +113,26 @@ namespace AORebirth.World.Collision
             if (!room.Contains(position))
                 return false;
 
+            bool onTiles = room.OnFootprint(position);
             for (int i = 0; i < rooms.Count; i++)
             {
                 DungeonRoomBounds other = rooms[i];
-                if (other.Index == room.Index)
+                if (other.Index == room.Index || other.Min.Y <= room.Min.Y + SameBaseTolerance || !other.Contains(position))
                     continue;
-                if (other.Min.Y > room.Min.Y + SameBaseTolerance && other.Contains(position))
-                    return false;
+                if (onTiles && other.HasFootprint && other.Min.Y - room.Min.Y < OneFloorReach && !other.OnFootprint(position))
+                    continue;
+                return false;
             }
 
-            if (!room.HasFootprint || room.OnFootprint(position))
+            if (!room.HasFootprint || onTiles)
                 return true;
 
-            // Rooms on one floor stand a few metres apart at most; a box based more than half a floor (half this room's
-            // box height) lower is a floor below reaching up, whose tiles lie under the point, not at it.
-            float floorBelow = room.Min.Y - (0.5f * (room.Max.Y - room.Min.Y));
+            // A floor below reaching up has its tiles under the point, not at it.
             for (int i = 0; i < rooms.Count; i++)
             {
                 DungeonRoomBounds other = rooms[i];
-                if (other.Index != room.Index && other.Min.Y >= floorBelow && other.Contains(position) && other.OnFootprint(position))
+                if (other.Index != room.Index && other.Contains(position) && other.OnFootprint(position)
+                    && !IsFloorBelow(other, room.Min.Y, onTiles: true))
                     return false;
             }
 

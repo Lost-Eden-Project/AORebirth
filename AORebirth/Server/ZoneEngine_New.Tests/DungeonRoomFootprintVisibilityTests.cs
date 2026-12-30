@@ -150,6 +150,110 @@ public sealed class DungeonRoomFootprintVisibilityTests
             Assert.IsTrue(locality.IsVisibleTo(leet, player), "leet " + leet.Identity.Instance + " was not sent");
     }
 
+    /// <summary>
+    /// Bug 1010, Elysium catacombs (4211 and its twin 4220): Herne's room 5 is based at 3 and its floor rises to 12, where
+    /// the boxes of rooms 2 and 6 (based at 12) reach over it and meet at z 220. A player on room 5's floor is in room 5
+    /// on both sides of that line, on arrival and walking, and sees Herne and every monster of the room from both.
+    /// The two spots are the reporter's: from the first only Herne showed, from the second only the others.
+    /// </summary>
+    [TestMethod]
+    [DataRow(4211)]
+    [DataRow(4220)]
+    public void EveryoneInHernesRoomSeesHerneAndTheMonstersAroundTheRoom(int playfieldId)
+    {
+        DungeonWorldLayout layout = StaticLayout(playfieldId);
+        var besideHerne = new Vector3(183.7f, 16f, 217.6f);
+        var pastTheLine = new Vector3(183.3f, 15.9f, 224.2f);
+        foreach (Vector3 arrival in new[] { besideHerne, pastTheLine })
+        {
+            var locality = new PlayfieldLocality(PlayfieldId, null);
+            locality.ApplyDungeonRooms(layout);
+            var player = TestWorld.CreatePlayer(1817);
+            var session = new RecordingSession();
+            player.Session = session;
+            session.BindPlayer(player);
+            player.Position = arrival;
+            locality.RegisterDynel(player);
+            locality.ActivatePlayerVisibility(player);
+
+            var mobs = new[]
+            {
+                new Mob(1, new Vector3(183.1f, 16.2f, 215.6f)), // Herne
+                new Mob(2, new Vector3(189.2f, 12.4f, 205f)), new Mob(3, new Vector3(177.1f, 12.4f, 226.9f)),
+                new Mob(4, new Vector3(203.6f, 12.4f, 200.5f)), new Mob(5, new Vector3(150.9f, 12.4f, 239f)),
+                new Mob(6, new Vector3(153.3f, 12.4f, 203.9f)), new Mob(7, new Vector3(208.5f, 12.4f, 243.3f))
+            };
+            foreach (Mob mob in mobs)
+                locality.RegisterDynel(mob);
+
+            foreach (Vector3 spot in new[] { arrival, besideHerne, pastTheLine, besideHerne })
+            {
+                Walk(locality, player, spot);
+                Assert.AreEqual(5, player.Cell!.Id, "the player's room at z " + spot.zf);
+                foreach (Mob mob in mobs)
+                {
+                    Assert.AreEqual(5, mob.Cell!.Id, "the room of monster " + mob.Identity.Instance);
+                    Assert.IsTrue(locality.IsVisibleTo(mob, player), "monster " + mob.Identity.Instance + " is hidden at z " + spot.zf);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Two rooms of one floor, one based 9 m higher whose box reaches over the lower one's risen floor: each keeps the
+    /// points on its own tiles, for a spawn and for a walker. A room a whole floor below never takes a point off the
+    /// upper floor's tiles, although its own tiles lie under it.
+    /// </summary>
+    [TestMethod]
+    public void OnlyARoomOfTheSameFloorTakesAPointFromAHigherBasedBox()
+    {
+        const int mapWidth = 40, mapHeight = 20;
+        var dcga = new byte[mapWidth * mapHeight];
+        for (int z = 0; z < 10; z++)
+        {
+            for (int x = 0; x < 10; x++)
+                dcga[(z * mapWidth) + x] = 10;
+            for (int x = 20; x < 25; x++)
+                dcga[(z * mapWidth) + x] = 10;
+        }
+
+        var full = new StyleRoomTemplate(1, 0, 0, 10, 10, NVector3.Zero);
+        var half = new StyleRoomTemplate(2, 20, 0, 30, 10, NVector3.Zero);
+        DungeonRoomBounds[] Rooms(float gap, float floorHeight) =>
+        [
+            DungeonRoomBounds.FromPlaced(0, full, new NVector3(10, 0, 10), 0, 2f, floorHeight, dcga, mapWidth, mapHeight),
+            DungeonRoomBounds.FromPlaced(1, half, new NVector3(10, gap, 10), 0, 2f, floorHeight, dcga, mapWidth, mapHeight)
+        ];
+
+        DungeonRoomBounds[] near = Rooms(9f, 0f);
+        var onLowerOnly = new NVector3(15, 9.5f, 10);
+        var onBoth = new NVector3(5, 9.5f, 10);
+        Assert.AreEqual(0, DungeonRoomCellResolver.Resolve(near, onLowerOnly));
+        Assert.IsTrue(DungeonRoomCellResolver.HoldsOnFloor(near, near[0], onLowerOnly));
+        Assert.IsFalse(DungeonRoomCellResolver.HoldsOnFloor(near, near[1], onLowerOnly), "the higher room lets go off its tiles");
+        Assert.AreEqual(1, DungeonRoomCellResolver.Resolve(near, onBoth), "on both rooms' tiles the higher one has it");
+        Assert.IsFalse(DungeonRoomCellResolver.HoldsOnFloor(near, near[0], onBoth));
+
+        DungeonRoomBounds[] stacked = Rooms(64f, 64f);
+        var offUpperTiles = new NVector3(15, 63.5f, 10);
+        Assert.IsTrue(stacked[0].Contains(offUpperTiles) && stacked[0].OnFootprint(offUpperTiles) && !stacked[1].OnFootprint(offUpperTiles));
+        Assert.AreEqual(1, DungeonRoomCellResolver.Resolve(stacked, offUpperTiles), "the floor below does not reach up");
+        Assert.IsFalse(DungeonRoomCellResolver.HoldsOnFloor(stacked, stacked[0], offUpperTiles));
+        Assert.IsTrue(DungeonRoomCellResolver.HoldsOnFloor(stacked, stacked[1], offUpperTiles));
+    }
+
+    static DungeonWorldLayout StaticLayout(int playfieldId)
+    {
+        string? root = Environment.GetEnvironmentVariable(GameDataPaths.EnvironmentVariableName);
+        if (string.IsNullOrWhiteSpace(root) || !DungeonCollisionBuilder.TryBuildStatic(root, playfieldId, out DungeonWorldLayout? layout))
+        {
+            Assert.Inconclusive("Set AO_REBIRTH_GAMEDATA_PATH to the private GameData (playfield " + playfieldId + ").");
+            throw new InvalidOperationException();
+        }
+
+        return layout!;
+    }
+
     static void Walk(PlayfieldLocality locality, Player player, Vector3 to)
     {
         player.Position = to;

@@ -1,0 +1,1 @@
+- Fixed: Monsters, bosses and other players no longer vanish while you stand in the same room with them in some Shadowlands dungeons, such as Herne's room in the Elysium catacombs.
