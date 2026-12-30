@@ -1116,6 +1116,9 @@ namespace ZoneEngine_New.Core.Teams
                 ApplyStatsNow(viewer, null, 4, send: notifyLeaving);
                 if (!notifyLeaving || !RemovePublishedMemberNow(viewer, published, viewerId)) return;
                 _publishedRosters.Remove(viewerId);
+                // The self-removal cleared the client's team, so the rows its last FullCharacter listed are gone too: a
+                // rejoin of the same team must announce every row again (bug 995).
+                _fullCharacterRosters.Remove(viewerId);
                 published = null;
                 if (team == null) return;
             }
@@ -1145,6 +1148,11 @@ namespace ZoneEngine_New.Core.Teams
                 // rows it did not carry are announced, since the original client adds duplicates (Gamecode 1006624f).
                 published = listed;
                 _publishedRosters[viewerId] = listed;
+            }
+            else if (!initialRoster)
+            {
+                // The kept roster already covers what FullCharacter listed; the list must not outlive this publish.
+                _fullCharacterRosters.Remove(viewerId);
             }
             bool membershipChanged = published == null || published.Members.Count != team.Members.Count
                 || team.Members.Any(id => !published.Members.ContainsKey(id));

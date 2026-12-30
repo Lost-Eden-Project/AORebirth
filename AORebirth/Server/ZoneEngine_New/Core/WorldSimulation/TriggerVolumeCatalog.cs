@@ -82,6 +82,9 @@ namespace ZoneEngine_New.Core.WorldSimulation
         public int DestPlayfieldId;
         public byte DestIndex;
 
+        /// <summary>Where a border lands when the destination playfield has no line <see cref="DestIndex"/>; else null.</summary>
+        public PlayfieldDestination? BorderBack;
+
         // Portal
         public int DynelInstance;
 

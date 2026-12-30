@@ -5146,7 +5146,7 @@ namespace ZoneEngine_New.Core.Entities
                 // A shoulder-slot Shouldermesh pad may also show on the other shoulder (its side's "double" toggle,
                 // decided in Resolve). The client reads none of the pad bits; the server's mesh list is the look (bug
                 // 1022: Frozen Shoulderpads 269896 is right-shoulder only and doubles onto the left). Shoulder-slot
-                // BackMesh props (Wen-Wens, Floating Ghost Light 293162, parrots, torches) keep a single mesh.
+                // BackMesh props (Wen-Wens, Floating Ghost Light 293162, parrots, torches) keep a single mesh, on the back.
                 else if (StacksWornMeshes && spell.Is(FunctionType.Shouldermesh)
                          && ShoulderSlotPosition(slot) is int shoulder && mesh.Position == shoulder)
                 {
@@ -5370,9 +5370,11 @@ namespace ZoneEngine_New.Core.Entities
 
             // A BackMesh cut per breed or sex is fitted to the body's back and sits on the back attractor whichever slot
             // carries it: Press Gear 158681 (right shoulder, backpack_*_pressgear), Father Time Hood 296502 and Social
-            // Armor 001 285517 (head or back). A single unconditioned BackMesh is a free prop that takes its slot's
-            // attractor: Wen-Wens and torches ship in "Shoulder" and "Utils" variants of the same mesh.
-            if (slot is not (6 or 8 or 56 or 58) && spell.Is(FunctionType.BackMesh) && IsBodyFitted(spell))
+            // Armor 001 285517 (head or back). A free prop worn on a shoulder (Floating Ghost Light 293162, torches,
+            // Wen-Wens) hangs there too: retail spawns list 31 such meshes at 5 and none at a shoulder (bug 372). A free
+            // prop in the head slot keeps the head attractor.
+            if (slot is not (6 or 8 or 56 or 58) && spell.Is(FunctionType.BackMesh)
+                && (ShoulderSlotPosition(slot) != null || IsBodyFitted(spell)))
             {
                 position = BackPosition;
                 return true;

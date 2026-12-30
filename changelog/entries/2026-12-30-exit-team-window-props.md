@@ -1,0 +1,5 @@
+- Fixed: The Emergency Exit in the miners areas now takes you out.
+- Fixed: When a mission cannot be given, for example because your inventory is full, you now see the reason instead of "no LDBintern".
+- Fixed: Leaving and rejoining the same team after changing zones no longer leaves members, or yourself, missing from the team window.
+- Fixed: Floating torches, Wen-Wens, lanterns and similar items worn on a shoulder now float at your back, turned the right way.
+- Fixed: You can now cross from Galway Shire into Galway County along the whole border. On long stretches nothing happened and you ran off the map.

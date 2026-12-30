@@ -82,6 +82,62 @@ namespace ZoneEngine_New.Tests
             Assert.IsTrue(seen.OfType<TeamMemberMessage>().All(m => m.RaidGroupIndex == 0));
         }
 
+        /// <summary>
+        /// Bug 995: a member who changed zone, left and rejoined the same team got no rows for whoever was in the team at
+        /// the zone change, itself included, because the rows its FullCharacter had listed still counted as shown.
+        /// </summary>
+        [TestMethod]
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public void RejoiningTheSameTeamAfterAZoneChangeShowsEveryMember(bool raid, bool leaveBeforeThePublish)
+        {
+            var pending = new Queue<Action>();
+            var rig = new Rig((_, action) => pending.Enqueue(action));
+            void Drain() { while (pending.Count > 0) pending.Dequeue()(); }
+            Player a = rig.Player(1), b = rig.Player(2), c = rig.Player(3);
+            rig.Join(a, b);
+            rig.Join(a, c);
+            Drain();
+            if (raid) Assert.IsTrue(rig.Teams.ConvertToRaid(a));
+            Drain();
+            int team = rig.Teams.GetTeam(a)!.TeamId;
+
+            rig.ChangeSession(c);
+            var full = new FullCharacterMessage();
+            rig.Teams.FillFullCharacterTeam(c, full);
+            Assert.IsTrue(full.InTeam);
+            rig.Teams.RefreshPlayer(c, preserveRoster: true);
+            if (!leaveBeforeThePublish) Drain();
+            Assert.AreEqual(0, rig.Sent(c).OfType<TeamMemberMessage>().Count(), "FullCharacter already listed everyone");
+
+            rig.Action(c, CharacterActionType.LeaveTeam);
+            Drain();
+            rig.Sent(c).Clear();
+            rig.Join(a, c);
+            Drain();
+
+            Assert.AreEqual(team, rig.Teams.GetTeam(c)!.TeamId);
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 3 },
+                rig.Sent(c).OfType<TeamMemberMessage>().Select(m => m.Character.Instance).ToArray(), "one row for each member");
+        }
+
+        /// <summary>A login's FullCharacter lists the team, so its first publish still repeats no row.</summary>
+        [TestMethod]
+        public void AFirstPublishAfterFullCharacterRepeatsNoRow()
+        {
+            var rig = new Rig((_, action) => action());
+            Player a = rig.Player(1), b = rig.Player(2), c = rig.Player(3);
+            rig.Join(a, b);
+            rig.Join(a, c);
+            rig.ChangeSession(c);
+            rig.Teams.FillFullCharacterTeam(c, new FullCharacterMessage());
+            rig.Teams.RefreshPlayer(c);
+            rig.Teams.RefreshPlayer(c, preserveRoster: true);
+            Assert.AreEqual(0, rig.Sent(c).OfType<TeamMemberMessage>().Count());
+        }
+
         // Original client: RaidIIR command 0 sets the viewer's raid group to 0; its own TeamMember row sets the row's group.
         private static int ClientRaidGroup(IEnumerable<MessageBody> bodies, Player viewer)
         {
@@ -115,6 +171,15 @@ namespace ZoneEngine_New.Tests
                 _sessions[id] = session;
                 Teams.AttachPlayer(player);
                 return player;
+            }
+
+            /// <summary>A zone change's new connection for the same player.</summary>
+            public void ChangeSession(Player player)
+            {
+                var session = new Session();
+                session.BindPlayer(player);
+                player.Session = session;
+                _sessions[player.Identity.Instance] = session;
             }
 
             public List<MessageBody> Sent(Player player) => _sessions[player.Identity.Instance].Bodies;

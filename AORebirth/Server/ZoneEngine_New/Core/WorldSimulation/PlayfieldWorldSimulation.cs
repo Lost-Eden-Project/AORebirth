@@ -1547,9 +1547,16 @@
                     float minZ = MathF.Min(a.Z, b.Z) - pad;
                     float maxZ = MathF.Max(a.Z, b.Z) + pad;
 
+                    // 687 names lines of 685 that do not exist (bug 1274): the border back stands in for the line.
+                    PlayfieldDestination? borderBack = null;
+                    if (!_destinations.TryGetDestination(b.DestinationPlayfield, b.DestinationIndex, out _))
+                        borderBack = WallZoneLandingResolver.FindBorderBack(_destinations, _playfieldId, a, b,
+                            _gameData.GetPlayfieldGeometry(b.DestinationPlayfield).Walls);
+
                     _triggers.Add(
                         new ZoneTriggerVolume
                         {
+                            BorderBack = borderBack,
                             Kind = ZoneTriggerKind.WallBorder,
                             Id = _nextTriggerId++,
                             MinX = minX,

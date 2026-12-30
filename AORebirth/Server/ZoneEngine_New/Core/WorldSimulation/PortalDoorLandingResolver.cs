@@ -177,7 +177,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
         /// <c>{..., Playfield3, (destinationIndex &lt;&lt; 16) | destPlayfieldId, ...}</c> names a
         /// Destinations.dat line in the destination playfield, which is where the character lands
         /// instead of the door. A line landing has no door to walk back out of, so it never
-        /// records a return.
+        /// records a return. A list that starts with the plain <c>Playfield</c> type is read only when it names such a
+        /// line: Emergency Exit Teleport Line 287656 <c>{Playfield, 6007, 0, 0, Playfield3, 71543, 0}</c> (bug 1126).
         /// </summary>
         public static bool TryParseProxyDestination(
             IList? arguments,
@@ -188,7 +189,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
             destination = default;
             if (arguments == null
                 || arguments.Count < 3
-                || ToInt(arguments[0]) != (int)IdentityType.PlayfieldDoor)
+                || ToInt(arguments[0]) is not ((int)IdentityType.PlayfieldDoor or PlainPlayfieldType))
                 return false;
 
             int playfieldId = ToInt(arguments[1]);
@@ -197,6 +198,9 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 return false;
 
             bool namesLine = TryReadProxyDestinationLine(arguments, playfieldId, out byte lineIndex);
+            if (!namesLine && ToInt(arguments[0]) == PlainPlayfieldType)
+                return false;
+
             destination = new PortalDestination
             {
                 PlayfieldId = playfieldId,
@@ -208,6 +212,9 @@ namespace ZoneEngine_New.Core.WorldSimulation
             };
             return true;
         }
+
+        /// <summary>The identity type 51100, a playfield itself rather than one of its doors (51102).</summary>
+        const int PlainPlayfieldType = 51100;
 
         static bool TryReadProxyDestinationLine(IList arguments, int playfieldId, out byte lineIndex)
         {

@@ -205,6 +205,47 @@ public sealed class KnubotDungeonQuestGateTests
         Assert.IsTrue(rig.Log.Information.Any(line => line.StartsWith("Deferred dungeon quest " + QuestHash + " skipped", StringComparison.Ordinal)));
     }
 
+    /// <summary>Bug 1268: the refusal was sent as a client text key, so the player read "no LDBintern (110:144817662)".</summary>
+    [TestMethod]
+    public void ARefusedDungeonGiveIsReadableText()
+    {
+        using var rig = new Rig(dungeons: false);
+        const string Refusal = "Your inventory is full.";
+        string? hash = rig.Catalog.Templates.FirstOrDefault(t => t.Dungeon != null && t.Dungeon.Problem(t.Action) == null)?.Hash;
+        if (hash == null)
+            Assert.Inconclusive("The runtime GameData has no dungeon quest.");
+        rig.Quests.DungeonAssigner = (_, _, _) => Refusal;
+        rig.OnTick(() =>
+        {
+            lock (rig.Player.PersistenceGate)
+                Assert.IsTrue(rig.Quests.TryAssignTemplate(rig.Player, hash, out string result), result);
+        });
+        rig.Drain();
+
+        FormatFeedbackMessage shown = rig.Session.Sent.OfType<FormatFeedbackMessage>().Single();
+        StringAssert.Contains(shown.Message, Refusal);
+        Assert.AreEqual(0, rig.Session.Sent.OfType<FeedbackMessage>().Count(), "no unknown client text key");
+        Assert.IsFalse(rig.Quests.GetLog(rig.Player).TryFind(hash, out _), "no mission was given");
+    }
+
+    /// <summary>A sentence is never a client text key: <c>ClientFeedback.Send</c> hashes its string and the client finds nothing.</summary>
+    [TestMethod]
+    public void NoSentenceIsSentAsAClientTextKey()
+    {
+        string? root = AppContext.BaseDirectory;
+        if (Environment.GetEnvironmentVariable("AO_REBIRTH_SOURCE_ROOT") is { Length: > 0 } named)
+            root = named;
+        while (root != null && !Directory.Exists(Path.Combine(root, "AORebirth", "Server", "ZoneEngine_New", "Core")))
+            root = Path.GetDirectoryName(root);
+        if (root == null)
+            Assert.Inconclusive("The source tree is not above the test output; set AO_REBIRTH_SOURCE_ROOT.");
+
+        var sentence = new System.Text.RegularExpressions.Regex(@"ClientFeedback\.Send(OnChannel)?\([\w.]+,\s*([\w.]+,\s*)?""[^""\n]* [^""\n]*""");
+        string[] found = Directory.EnumerateFiles(Path.Combine(root, "AORebirth", "Server", "ZoneEngine_New", "Core"), "*.cs", SearchOption.AllDirectories)
+            .Where(file => sentence.IsMatch(File.ReadAllText(file))).ToArray();
+        Assert.AreEqual(0, found.Length, string.Join(Environment.NewLine, found));
+    }
+
     [TestMethod]
     public void GiveUnderTheGateIsRefusedWhenThePlayfieldTakesNoWork()
     {

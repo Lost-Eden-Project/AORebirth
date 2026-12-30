@@ -197,7 +197,7 @@ namespace ZoneEngine_New.Core.Quests
                     _logger.Error(exception, "Recording quest " + quest.QuestId + " under its Quests.json hash failed");
                 }
                 if (text == null)
-                    ClientFeedback.Send(player, "Your team completed the mission without you.");
+                    ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, "Your team completed the mission without you.");
                 else
                     ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, text);
                 _logger.Info(string.Format(CultureInfo.InvariantCulture, "Team mission copy dropped char={0} quest={1} state={2}",
@@ -222,7 +222,7 @@ namespace ZoneEngine_New.Core.Quests
                 if (quest.Template.IsNoDelete || quest.IsRewardPending)
                 {
                     if (quest.IsRewardPending)
-                        ClientFeedback.Send(player, "Your earned mission reward is pending. Make inventory space; delivery will retry automatically.");
+                        ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, "Your earned mission reward is pending. Make inventory space; delivery will retry automatically.");
                     return true;
                 }
 
@@ -476,7 +476,7 @@ namespace ZoneEngine_New.Core.Quests
             _logger.Warn(string.Format(CultureInfo.InvariantCulture, "Deferred dungeon quest {0} not given char={1}: {2}",
                 template.Hash, player.Identity.Instance, refused));
             if (player.Session != null)
-                ClientFeedback.Send(player, refused);
+                ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, refused);
         }
 
         /// <summary>

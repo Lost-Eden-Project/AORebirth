@@ -2,6 +2,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
 {
     using System;
 
+    using AODB.Common.RDBObjects;
+
     using ZoneEngine_New.Core.Entities;
 
     using Vector3 = AORebirth.Core.Vector.Vector3;
@@ -32,6 +34,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
 
             if (!destinations.TryGetDestination(destPlayfieldId, wall.DestIndex, out PlayfieldDestination? dest)
                 || dest == null)
+                dest = wall.BorderBack;
+            if (dest == null)
                 return false;
 
             // The factor is how far along this side's segment (A to B) the crossing was. The other side's line is
@@ -60,6 +64,48 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 : (float)currentPosition.y;
             landing = new Vector3(newX, newY, newZ);
             return true;
+        }
+
+        /// <summary>
+        /// The landing line of a border whose own line number the destination playfield does not have: the destination's
+        /// wall segment that leads back over the same border. The source playfield's destination line along the crossed
+        /// segment is where that segment lands, so its number names the segment. Wherever retail's line does exist it is
+        /// this same segment. Null when the two playfields do not pair up.
+        /// </summary>
+        internal static PlayfieldDestination? FindBorderBack(
+            DestinationsCatalog destinations, int sourcePlayfieldId, PlayfieldWall a, PlayfieldWall b, PlayfieldWalls? destinationWalls)
+        {
+            if (destinationWalls?.WallGroups == null)
+                return null;
+
+            for (int number = 1; number <= byte.MaxValue; number++)
+            {
+                if (!destinations.TryGetDestination(sourcePlayfieldId, (byte)number, out PlayfieldDestination? own) || own == null)
+                    continue;
+                if (!(Meets(own.StartX, own.StartZ, a) && Meets(own.EndX, own.EndZ, b))
+                    && !(Meets(own.StartX, own.StartZ, b) && Meets(own.EndX, own.EndZ, a)))
+                    continue;
+
+                foreach (PlayfieldWallGroup group in destinationWalls.WallGroups)
+                {
+                    int count = group?.Walls?.Count ?? 0;
+                    for (int i = 0; count >= 2 && i < count; i++)
+                    {
+                        PlayfieldWall start = group!.Walls[i];
+                        PlayfieldWall end = group.Walls[(i + 1) % count];
+                        if (end.DestinationPlayfield == sourcePlayfieldId && end.DestinationIndex == number)
+                            return new PlayfieldDestination
+                            {
+                                StartX = start.X, StartY = start.Y, StartZ = start.Z,
+                                EndX = end.X, EndY = end.Y, EndZ = end.Z
+                            };
+                    }
+                }
+            }
+
+            return null;
+
+            static bool Meets(float x, float z, PlayfieldWall wall) => MathF.Abs(x - wall.X) < 1f && MathF.Abs(z - wall.Z) < 1f;
         }
     }
 }

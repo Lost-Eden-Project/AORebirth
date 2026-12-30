@@ -435,6 +435,57 @@ namespace ZoneEngine_New.Tests
             CollectionAssert.AreEqual(new[] { (3, 269972u), (4, 269972u) }, ShoulderMeshes(player.Meshes));
         }
 
+        /// <summary>Bug 372: retail lists a floating prop worn on a shoulder on the back attractor, never on the shoulder.</summary>
+        [TestMethod]
+        [DataRow(RightShoulderSlot)]
+        [DataRow(LeftShoulderSlot)]
+        [DataRow(RightShoulderSlot + 32)]
+        [DataRow(LeftShoulderSlot + 32)]
+        public void A_floating_prop_worn_on_a_shoulder_hangs_on_the_back(int slot)
+        {
+            Player player = TestWorld.CreatePlayer(35);
+            Item prop = MeshItem(FunctionType.BackMesh, meshId: 292832);
+            (slot >= SocialBody ? player.Inventory.Social : player.Inventory.Armor).Add(slot, prop);
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad | DoubleRightPads | DoubleLeftPads | ShowSocial);
+
+            foreach (IEnumerable<Mesh> meshes in new IEnumerable<Mesh>[] { player.BuildSpawnMessage().Meshes, player.BuildAppearanceUpdateMessage().Meshes })
+                Assert.AreEqual(5, meshes.Single(mesh => mesh.Id == 292832u).Position, "one prop, on the back");
+        }
+
+        /// <summary>The back item, a prop on each shoulder and a real pad each keep their own mesh.</summary>
+        [TestMethod]
+        public void Shoulder_props_replace_neither_the_back_item_nor_each_other_nor_a_pad()
+        {
+            Player player = TestWorld.CreatePlayer(36);
+            player.Inventory.Armor.Add(ArmorBack, MeshItem(FunctionType.BackMesh, meshId: 777));
+            player.Inventory.Armor.Add(RightShoulderSlot, MeshItem(FunctionType.BackMesh, meshId: 292832));
+            player.Inventory.Armor.Add(LeftShoulderSlot, MeshItem(FunctionType.BackMesh, meshId: 296507));
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad);
+            CollectionAssert.AreEquivalent(new[] { (5, 777u), (5, 292832u), (5, 296507u) }, All(player));
+
+            // The visible toggle still goes by the slot the prop is worn in.
+            player.TryApplyVisualFlags(ShowLeftPad);
+            CollectionAssert.AreEquivalent(new[] { (5, 777u), (5, 296507u) }, All(player));
+
+            player.Inventory.Armor.Remove(LeftShoulderSlot);
+            player.Inventory.Armor.Add(LeftShoulderSlot, PadItem(meshId: 41003, placement: 1 << 6));
+            player.TryApplyVisualFlags(ShowRightPad | ShowLeftPad);
+            player.Rebase();
+            CollectionAssert.AreEquivalent(new[] { (5, 777u), (5, 292832u), (4, 41003u) }, All(player));
+
+            static (int, uint)[] All(Player player)
+                => player.BuildAppearanceUpdateMessage().Meshes.Select(mesh => ((int)mesh.Position, mesh.Id)).Where(m => m.Id != 0).ToArray();
+        }
+
+        [TestMethod]
+        public void A_free_prop_in_the_head_slot_stays_on_the_head()
+        {
+            Player player = TestWorld.CreatePlayer(37);
+            player.Inventory.Armor.Add(ArmorHead, MeshItem(FunctionType.BackMesh, meshId: 291496));
+            player.Rebase();
+            Assert.AreEqual(0, player.BuildAppearanceUpdateMessage().Meshes.Single(mesh => mesh.Id == 291496u).Position);
+        }
+
         static (int, uint)[] ShoulderMeshes(IEnumerable<Mesh> meshes)
             => meshes.Where(mesh => mesh.Position is 3 or 4).Select(mesh => ((int)mesh.Position, mesh.Id)).ToArray();
 

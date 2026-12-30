@@ -138,7 +138,7 @@ public sealed partial class QuestService
 
                 if (sourceSlot.Type != IdentityType.Inventory)
                 {
-                    ClientFeedback.Send(player, "Move the mission item into your main inventory before using it.");
+                    ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, "Move the mission item into your main inventory before using it.");
                     return false;
                 }
                 Container page = player.Inventory.Inventory;
@@ -405,7 +405,7 @@ public sealed partial class QuestService
                 if (refusal is GrantRefusal.UniqueHeld)
                     ClientFeedback.SendFormatted(player, ClientFeedback.AlreadyHaveUniqueItem, item.Name);
                 else
-                    ClientFeedback.Send(player, "Make inventory space before picking up the mission item.");
+                    ClientFeedback.SendFormatted(player, ClientFeedback.PlainText, "Make inventory space before picking up the mission item.");
                 return false;
             }
             bool returnItem = quest.Template.IsReturnItem;
