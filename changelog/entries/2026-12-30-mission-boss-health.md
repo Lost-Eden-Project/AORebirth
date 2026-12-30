@@ -1,0 +1,1 @@
+- Changed: Mission bosses above level 220 no longer reach over a million health at some levels; they have about four times the health of the other mission monsters.

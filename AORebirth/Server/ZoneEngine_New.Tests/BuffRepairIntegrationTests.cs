@@ -87,6 +87,7 @@ namespace ZoneEngine_New.Tests
         [DataRow((int)FunctionType.TeamCastNano)]
         [DataRow((int)FunctionType.AreaCastNano)]
         [DataRow((int)FunctionType.PlayfieldNano)]
+        [DataRow((int)FunctionType.CastOnPets)]
         [DataRow((int)FunctionType.CastNanoIfPossible)]
         [DataRow((int)FunctionType.NpcCastNanoIfPossible)]
         [DataRow((int)FunctionType.CastNanoIfPossibleOnFightTarget)]

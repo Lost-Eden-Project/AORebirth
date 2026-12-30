@@ -617,6 +617,37 @@ public sealed class ShadowKnowledgeTests
         Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
     }
 
+    /// <summary>
+    /// Bug #928: Penumbra Mission Reward 295122, "22018170 XP if you are above level 200, this xp will be converted to SK",
+    /// paid nothing. Its whole worth is paid, past the 20% quest cap; the same hit from any other item still pays nothing.
+    /// </summary>
+    [TestMethod]
+    public void AQuestsRewardItemPaysItsWholeXpInSkAtAShadowlevel()
+    {
+        using var rig = new Rig(level: 200, sk: 100, pool: 5_000, shadowlands: false);
+
+        rig.UseItemFunction(FunctionType.Hit, (int)CharacterStat.XP, 22_018_170, 22_018_170);
+        Assert.AreEqual(100, rig.Stat(CharacterStat.SK), "an ordinary item");
+
+        rig.UseItemFunction(new SpellCriteria { QuestReward = true }, FunctionType.Hit, (int)CharacterStat.XP, 22_018_170, 22_018_170);
+        Assert.AreEqual(100 + 22_018, rig.Stat(CharacterStat.SK));
+        Assert.AreEqual(5_000, rig.Pool, "it gives nothing back from the death pool, as before 200");
+        Assert.AreEqual(Floor200Xp, rig.Stat(CharacterStat.XP));
+    }
+
+    [TestMethod]
+    public void AQuestsRewardItemPaysNothingAt220AndStaysCappedXpBelow200()
+    {
+        using var capped = new Rig(level: 220, sk: Sk220Start, pool: 0);
+        capped.UseItemFunction(new SpellCriteria { QuestReward = true }, FunctionType.Hit, (int)CharacterStat.XP, 22_018_170, 22_018_170);
+        Assert.AreEqual(Sk220Start, capped.Stat(CharacterStat.SK));
+        Assert.AreEqual(220, capped.Stat(CharacterStat.Level));
+
+        using var low = new Rig(level: 150, sk: 0, pool: 0, xp: 0);
+        low.UseItemFunction(new SpellCriteria { QuestReward = true }, FunctionType.Hit, (int)CharacterStat.XP, 22_018_170, 22_018_170);
+        Assert.AreEqual(200_000, low.Stat(CharacterStat.XP), "20% of the 1,000,000 bar");
+    }
+
     [TestMethod]
     public void AFlatXpItemHitBelow200IsAnXpGrant()
     {
@@ -724,12 +755,15 @@ public sealed class ShadowKnowledgeTests
 
         /// <summary>An item's spell function on the player, as using the item runs it.</summary>
         internal bool UseItemFunction(FunctionType function, params object[] arguments)
+            => UseItemFunction(null, function, arguments);
+
+        internal bool UseItemFunction(SpellCriteria? criteria, FunctionType function, params object[] arguments)
             => ItemUseFunctions.TryExecute(1, Player, null,
                 new ItemSpell { FunctionType = (int)function, Arguments = new List<object>(arguments) },
                 Fake<IInventoryRepository>((method, _) => method.ReturnType.IsValueType && method.ReturnType != typeof(void)
                     ? Activator.CreateInstance(method.ReturnType)
                     : null),
-                _items);
+                _items, criteria);
 
         /// <summary>The death's XP/SK loss, as <see cref="Player.OnDeath"/> applies it.</summary>
         internal void Die()

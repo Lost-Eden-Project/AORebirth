@@ -1,0 +1,1 @@
+- Changed: Chat bots can send links to web pages again.

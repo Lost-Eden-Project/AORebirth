@@ -1,0 +1,1 @@
+- Fixed: Adri Afeli offers his weapon job after his robot jobs instead of saying he has no more work.

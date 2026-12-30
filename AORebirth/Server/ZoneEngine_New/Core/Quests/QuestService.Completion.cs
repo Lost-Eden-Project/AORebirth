@@ -586,6 +586,7 @@ public sealed partial class QuestService
                 if (reward?.Credits > 0)
                     values[CharacterStat.Cash] = Characters.CashLimit.Clamp(
                         (long)player.Stats.GetOrZero(CharacterStat.Cash, StatDetail.Base) + reward.Credits);
+                bool firstTime = IsFirstCompletion(player, quest.Template);
                 if (quest.Template.MissionBit is int bit && MissionBits.IsValid(bit))
                 {
                     var (stat, mask) = MissionBits.Locate(bit);
@@ -627,7 +628,8 @@ public sealed partial class QuestService
                 }
                 if (used.Count > 0 && player.Playfield?.GetService<IInventoryRepository>() is IInventoryRepository inventory)
                     foreach (Item item in used)
-                        item.Definition.ExecuteOnUseSpells(player, inventory, _items, source: player);
+                        item.Definition.ExecuteOnUseSpells(player, inventory, _items, source: player,
+                            criteria: new SpellCriteria { QuestReward = firstTime });
                 QuestJournal.SendEnded(player, quest, CharacterActionType.MissionAccomplished);
                 QuestJournal.Delete(player, quest);
                 _logger.Info("Quest completed, rewards queued for commit char=" + player.Identity.Instance + " quest=" + quest.QuestId);
@@ -846,6 +848,7 @@ public sealed partial class QuestService
             if (credits > 0)
                 values[CharacterStat.Cash] = Characters.CashLimit.Clamp(
                     (long)player.Stats.GetOrZero(CharacterStat.Cash, StatDetail.Base) + credits);
+            bool firstTime = IsFirstCompletion(player, rewardTemplate);
             if (rewardTemplate.MissionBit is int bit && MissionBits.IsValid(bit))
             {
                 var (stat, mask) = MissionBits.Locate(bit);
@@ -899,7 +902,8 @@ public sealed partial class QuestService
             }
             if (used.Count > 0 && player.Playfield?.GetService<IInventoryRepository>() is IInventoryRepository inventory)
                 foreach (Item item in used)
-                    item.Definition.ExecuteOnUseSpells(player, inventory, _items, source: player);
+                    item.Definition.ExecuteOnUseSpells(player, inventory, _items, source: player,
+                        criteria: new SpellCriteria { QuestReward = firstTime });
             QuestJournal.SendEnded(player, quest, CharacterActionType.MissionAccomplished);
             QuestJournal.Delete(player, quest);
             _logger.Info("Quest completed, rewards queued for commit char=" + player.Identity.Instance + " quest=" + quest.QuestId
@@ -1038,6 +1042,18 @@ public sealed partial class QuestService
     {
         if (reward?.Records is not { Count: > 0 }) return [];
         return reward.Records[QuestRewardTable.StableIndex(quest, reward.Records.Count)];
+    }
+
+    /// <summary>
+    /// True when the quest has a mission bit and the character's is still clear, asked before the reward sets it. A quest
+    /// given again, or one without a bit, can be completed any number of times, so its reward items are worth no Shadow Knowledge.
+    /// </summary>
+    static bool IsFirstCompletion(Player player, QuestTemplate template)
+    {
+        if (template.MissionBit is not int bit || !MissionBits.IsValid(bit))
+            return false;
+        var (stat, mask) = MissionBits.Locate(bit);
+        return (player.Stats.GetOrZero(stat, StatDetail.Base) & mask) == 0;
     }
 
     /// <summary>A reward item live uses on the player instead of handing over: its template has the Null flag.</summary>

@@ -109,6 +109,23 @@ public sealed class PlayerTextTests
             Assert.IsFalse(RunsACommand(PlayerText.Line("<a href='chatcmd:///" + forged + "'>x</a>", botMenus: true)), forged);
     }
 
+    /// <summary>Bug #1332: the "tune in" links of a music bot's second window arrived as raw text.</summary>
+    [TestMethod]
+    public void OnlyABotsMenusMayOpenAWebPage()
+    {
+        const string Menu = "Playing: Bj\u00f6rk - <a href=\"text://<font color=#21F3A7>Last played songs</font>\">last played</a> - "
+            + "<a href=\"text://Quality: <a href='chatcmd:///start https://stream.example.net:8000/radio/320?type=.mp3&x=1'>tune in</a>\">stream</a>";
+        Assert.AreEqual(Menu, PlayerText.Line(Menu, botMenus: true));
+        Assert.IsFalse(RunsACommand(PlayerText.Line(Menu)), "a player's own line opens nothing");
+        foreach (string forged in new[]
+        {
+            "start file:///c:/x.exe", "start c:\\x.exe", "start \\\\host\\x.exe", "start javascript:x", "start x.exe https://a.net", "start https://", "start https:///c:/x.exe",
+            "start https://a.net b", "start https://a.net\\n/camp", "start https://a.net\n/camp", "start https://a.net%0a/camp", "start https://a.net&#92;/camp",
+            "start https://a.net~&!!!", "start https://bank.example@evil.example/", "start https://b\u00e4nk.net/", "start https://a.net/\u00a0/camp"
+        })
+            Assert.IsFalse(RunsACommand(PlayerText.Line("<a href='chatcmd:///" + forged + "'>x</a>", botMenus: true)), forged);
+    }
+
     [TestMethod]
     public void RandomTextNeverKeepsACommandLink()
     {

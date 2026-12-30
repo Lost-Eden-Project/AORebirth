@@ -366,13 +366,14 @@ public sealed class KnubotDungeonQuestGateTests
         /// dungeon generator); false for tests of plain quests only.</param>
         /// <param name="knubotRoot">A Knubot override folder whose scripts claim their NPCs over the shipped ones.</param>
         /// <param name="services">Adds to the playfield's services.</param>
+        /// <param name="builder">Makes the items, and has quests pay their QuestRewards.json items; bare items and no item rewards when null.</param>
         /// <param name="pick">The <c>{goto}</c> picker handed to the Knubot service; random when null.</param>
         internal Rig(bool completion = false, bool dungeons = true, string? knubotRoot = null, Func<int, int>? pick = null,
-            Action<IServiceCollection>? services = null)
+            Action<IServiceCollection>? services = null, IItemBuilder? builder = null)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();
             var data = new GameDataStore(Log, null, root);
-            var items = new Items();
+            IItemBuilder items = builder ?? new Items();
             var templates = new Templates();
             var ids = new Ids();
             var catalog = Catalog = new QuestCatalog(data, Log);
@@ -422,7 +423,9 @@ public sealed class KnubotDungeonQuestGateTests
             var actions = new InventoryActionService(persistence, _flush, ids, Log);
             Quests = completion
                 ? new QuestService(catalog, Store, items, _flush, Log, () => DateTime.UtcNow, MissionDao(),
-                    new CharacterSnapshotService(Fake<ICharacterRepository>(), Fake<IStatRepository>(), Log))
+                    new CharacterSnapshotService(Fake<ICharacterRepository>((method, _) => method.Name == nameof(ICharacterRepository.SaveOnlineCheckpoint)
+                        ? true : throw new AssertFailedException("Unexpected call " + method.Name)), Fake<IStatRepository>(), Log),
+                    builder == null ? null : new QuestRewardTable(data, new HashItemMinter(data, templates, items), Log))
                 : new QuestService(catalog, Store, items, _flush, Log);
             var minter = new HashItemMinter(data, templates, items);
             var layouts = new DungeonLayoutGenerator(data, Log);

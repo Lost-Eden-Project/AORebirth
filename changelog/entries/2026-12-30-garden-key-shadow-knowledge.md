@@ -1,0 +1,1 @@
+- Fixed: The rewards of the Penumbra garden and sanctuary key quests, and of other Shadowlands quests that pay a fixed amount of XP, are paid as Shadow Knowledge from level 200.

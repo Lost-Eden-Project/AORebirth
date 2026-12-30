@@ -95,6 +95,36 @@ namespace ZoneEngine_New.Tests
 
         const string MissionNanomutant = "ARKGZR";
 
+        /// <summary>
+        /// Bug #1201: above level 220 some bosses climbed to ten million health at level 400, so the same mission gave one of
+        /// 450,000 or one of 1,150,000. A boss has about four times an ordinary mission monster's health.
+        /// </summary>
+        [TestMethod]
+        public void NoMissionBossHasMoreThanSixTimesAnOrdinaryMonstersHealth()
+        {
+            using JsonDocument templates = JsonDocument.Parse(File.ReadAllText(GameDataPaths.ResolveFile(_root, "NpcTemplates.json")));
+            string[] bosses = [.. templates.RootElement.GetProperty("ARONKF").GetProperty("Children").EnumerateArray().Select(child => child.GetString()!)];
+            Assert.IsTrue(bosses.Length > 30, bosses.Length + " bosses");
+            (string Hash, int Low, int High)[] families = [.. MissionFamilies()];
+            var wrong = new List<string>();
+            for (int level = 200; level <= 300; level += 2)
+            {
+                int[] others = [.. families.Where(family => family.Low <= level && level <= family.High)
+                    .Select(family => _data!.TryResolveMobTemplate(family.Hash, level, out MobTemplate other) ? other.Stats.GetValueOrDefault((int)CharacterStat.MaxHealth) : 0)
+                    .Where(health => health > 0).Order()];
+                int middle = others[others.Length / 2];
+                foreach (string boss in bosses)
+                {
+                    Assert.IsTrue(_data!.TryResolveMobTemplate(boss, level, out MobTemplate template), boss);
+                    int health = template.Stats[(int)CharacterStat.MaxHealth];
+                    if (health > middle * 6L)
+                        wrong.Add(boss + " at " + level + ": " + health + " against " + middle);
+                }
+            }
+
+            Assert.AreEqual(0, wrong.Count, wrong.Count + " of them, such as " + string.Join("; ", wrong.Take(5)));
+        }
+
         /// <summary>Bug #1316: a tower that never fights would heal without pause, so it carries no regeneration of its own.</summary>
         [TestMethod]
         [DataRow("SXAD")]

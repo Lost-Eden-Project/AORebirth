@@ -59,7 +59,7 @@ namespace ZoneEngine_New.Core.Nanos
         internal static bool IsTimedFunction(ItemSpell spell)
             => (FunctionType)spell.FunctionType is FunctionType.Hit or FunctionType.DrainHit or FunctionType.CastNano
                 or FunctionType.TeamCastNano or FunctionType.AreaCastNano or FunctionType.PlayfieldNano
-                or FunctionType.CastNanoIfPossible or FunctionType.NpcCastNanoIfPossible
+                or FunctionType.CastOnPets or FunctionType.CastNanoIfPossible or FunctionType.NpcCastNanoIfPossible
                 or FunctionType.CastNanoIfPossibleOnFightTarget or FunctionType.NpcCastNanoIfPossibleOnFightTarget;
 
         /// <summary>

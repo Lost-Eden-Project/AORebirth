@@ -1,0 +1,1 @@
+- Fixed: Pets keep the shield of Empowered Pre-Nullity Cocoon for as long as the aura runs.

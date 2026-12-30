@@ -63,7 +63,8 @@ namespace ZoneEngine_New.Core.Inventory
                     return target is Player bankPlayer
                         && OpenBank(bankPlayer, inventoryRepository, items, criteria?.UsedObject ?? criteria?.TriggerContext?.Owner as StaticDynel);
                 case FunctionType.Hit:
-                    return Hit(target, source, spell, addDamage, Origin(templateId, sourceTemplate));
+                    return Hit(target, source, spell, addDamage, Origin(templateId, sourceTemplate),
+                        questReward: criteria?.QuestReward == true);
                 // SpecialHit (perk attacks such as Pulverize [Health, -72, -145, 0]) carries Hit's arguments; with
                 // no damage type of its own it hits as the template's DamageType (Pulverize 436 = MeleeAC, which
                 // live HealthDamage reports as type 91).
@@ -270,7 +271,7 @@ namespace ZoneEngine_New.Core.Inventory
             }, origin.Id);
 
         static bool Hit(Character target, Character? source, ItemSpell spell, bool addDamage,
-            (CombatSource Source, int Id) origin, int defaultAcStat = 0)
+            (CombatSource Source, int Id) origin, int defaultAcStat = 0, bool questReward = false)
         {
             if (!spell.TryReadInt(0, out int statId) || !spell.TryReadInt(1, out int minHit))
                 return false;
@@ -356,7 +357,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (target.IsPlayer && IsLevelProgressStat(stat))
             {
                 if (stat == CharacterStat.XP && delta > 0)
-                    target.AwardXp(delta, XpSource.Other);
+                    target.AwardXp(delta, questReward ? XpSource.QuestItem : XpSource.Other);
                 return stat == CharacterStat.XP && delta > 0;
             }
 

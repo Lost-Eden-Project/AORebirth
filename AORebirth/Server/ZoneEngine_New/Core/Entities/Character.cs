@@ -80,6 +80,13 @@ namespace ZoneEngine_New.Core.Entities
         /// from the death pool, so repeating it does not empty the pool.
         /// </summary>
         Other,
+
+        /// <summary>
+        /// The flat XP of a reward item a quest uses on the player. Below 200 the same as <see cref="Other"/>. From 200 it
+        /// pays its whole worth in Shadow Knowledge, not capped: Penumbra Mission Reward 295122, "22018170 XP if you are
+        /// above level 200, this xp will be converted to SK" (bug #928).
+        /// </summary>
+        QuestItem,
     }
 
     /// <summary>
@@ -856,15 +863,15 @@ namespace ZoneEngine_New.Core.Entities
         static bool Recoups(XpSource source) => source is XpSource.Kill or XpSource.Quest or XpSource.Daily;
 
         /// <summary>
-        /// Whether a grant at a shadowlevel pays anything: a daily XP reward always; otherwise only an NPC kill (not quests,
+        /// Whether a grant at a shadowlevel pays anything: a daily XP reward and a quest's reward item always; otherwise only an NPC kill (not quests' own XP,
         /// missions, tradeskills or door picks), only on a Shadowlands playfield ("No Shadowknowledge is learned! You are not in the Shadowlands!"),
         /// and only with some standing with the player's own side's faction ("You need to increase your faction standing with %s
         /// to gain Shadow Knowledge.", as live sent it at level 200 with none, capture 2026-11-29T05:59:06Z).
         /// </summary>
         bool CanEarnShadowKnowledge(XpSource source, int percent, int factionStat)
         {
-            // A daily XP reward pays its percent of the SK bar, wherever it is used.
-            if (source == XpSource.Daily)
+            // A daily XP reward pays its percent of the SK bar, and a quest's reward item its XP's worth, wherever used.
+            if (source is XpSource.Daily or XpSource.QuestItem)
                 return true;
 
             if (source != XpSource.Kill)
@@ -911,7 +918,7 @@ namespace ZoneEngine_New.Core.Entities
             int divider = Math.Max(1, XpRules.XpPerShadowKnowledge);
             long knowledge = xp / divider;
             long capSk = long.MaxValue;
-            if (current.NextLevelXp > 0 && source != XpSource.Daily)
+            if (current.NextLevelXp > 0 && source is not (XpSource.Daily or XpSource.QuestItem))
             {
                 capSk = GameplayXpCaps.Of(source == XpSource.Kill ? XpCaps.KillXp : XpCaps.Quest, current.NextLevelXp);
                 knowledge = Math.Min(knowledge, capSk);

@@ -39,11 +39,12 @@ namespace AORebirth.Core.Text
         static readonly Regex WindowLink = new Regex(Start + "(?:\"text://[^\"\\\\]*\"|'text://[^'\\\\]*')\\s*>", Options);
 
         /// <summary>
-        /// A chat bot's menu entry: a tell to a character or a map waypoint, and nothing else. No second command (the client splits on a
-        /// backslash), and no tell that itself starts a command.
+        /// A chat bot's menu entry: a tell to a character, a map waypoint or a web page, and nothing else. No second command (the client
+        /// splits on a backslash), and no tell that itself starts a command. A web page is http or https and plain address characters
+        /// only: anything else could open a file or a program, end the command, or (an "@") hide the real host (bug #1332).
         /// </summary>
         static readonly Regex BotTellLink = new Regex(
-            Start + "([\"'])chatcmd:///(?:tell [a-z0-9-]{3,20} [a-z0-9!+][^\"'<>\\\\~%\\x00-\\x1f]*|waypoint [0-9. ]{1,40})\\1\\s*>", Options);
+            Start + "([\"'])chatcmd:///(?:tell [a-z0-9-]{3,20} [a-z0-9!+][^\"'<>\\\\~%\\x00-\\x1f]*|waypoint [0-9. ]{1,40}|start https?://[a-z0-9][a-z0-9._/?=&#:+,!*()|-]{0,500})\\1\\s*>", Options);
 
         /// <summary>
         /// The Lost Eden client's shared map pins (names and positions, packed as base64url) and the link to the reader's

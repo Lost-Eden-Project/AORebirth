@@ -204,6 +204,12 @@ namespace ZoneEngine_New.Core.Inventory
         /// </summary>
         public bool WeaponProc { get; init; }
 
+        /// <summary>
+        /// The functions run from a reward item a completed quest uses on the player, paid once per completion: its flat XP
+        /// is worth Shadow Knowledge at a shadowlevel (<see cref="Entities.XpSource.QuestItem"/>).
+        /// </summary>
+        public bool QuestReward { get; init; }
+
         /// <summary>Test hook. Production rolls <see cref="RollMin"/> through <see cref="RollMaxInclusive"/>.</summary>
         public Func<int>? NextRoll { get; init; }
 

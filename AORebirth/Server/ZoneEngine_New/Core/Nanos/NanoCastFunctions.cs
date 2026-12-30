@@ -63,7 +63,8 @@ namespace ZoneEngine_New.Core.Nanos
                     FunctionType.CastNanoIfPossibleOnFightTarget => CastNanoOnFightTarget(caster, spell, items, inventory, nowUtc),
                     FunctionType.NpcCastNanoIfPossibleOnFightTarget => CastNanoOnFightTarget(caster, spell, items, inventory, nowUtc),
                     FunctionType.AreaCastNano => AreaCastNano(caster, target, spell, items, inventory, nowUtc, carrier),
-                    FunctionType.TeamCastNano => TeamCastNano(caster, target, spell, items, inventory, nowUtc),
+                    FunctionType.TeamCastNano => TeamCastNano(caster, target, spell, items, inventory, nowUtc,
+                        reachesPets: carrier == null || !CastsOnPets(carrier)),
                     FunctionType.PlayfieldNano => PlayfieldNano(caster, spell, items, inventory, nowUtc),
                     FunctionType.CastOnPets => CastOnPets(caster, spell, items, inventory, nowUtc),
                     _ => false
@@ -302,7 +303,8 @@ namespace ZoneEngine_New.Core.Nanos
             ItemSpell spell,
             IItemBuilder items,
             IInventoryRepository inventory,
-            DateTime nowUtc)
+            DateTime nowUtc,
+            bool reachesPets)
         {
             if (!spell.TryReadInt(0, out int nanoId) || nanoId <= 0)
                 return false;
@@ -312,7 +314,7 @@ namespace ZoneEngine_New.Core.Nanos
             if (recipient is not Player player)
             {
                 if (!recipient.IsDead)
-                    ApplyTeamNano(caster, recipient, child, items, inventory, nowUtc);
+                    ApplyTeamNano(caster, recipient, child, items, inventory, nowUtc, reachesPets);
                 return true;
             }
 
@@ -324,7 +326,7 @@ namespace ZoneEngine_New.Core.Nanos
             if (team == null || manager == null)
             {
                 if (!player.IsDead)
-                    ApplyTeamNano(caster, player, child, items, inventory, nowUtc);
+                    ApplyTeamNano(caster, player, child, items, inventory, nowUtc, reachesPets);
                 return true;
             }
 
@@ -339,7 +341,7 @@ namespace ZoneEngine_New.Core.Nanos
                     && (!ReferenceEquals(mate.Playfield, playfield) || locality == null || !locality.IsVisibleTo(mate, player)))
                     continue;
 
-                ApplyTeamNano(caster, mate, child, items, inventory, nowUtc);
+                ApplyTeamNano(caster, mate, child, items, inventory, nowUtc, reachesPets);
             }
 
             return true;
@@ -351,7 +353,8 @@ namespace ZoneEngine_New.Core.Nanos
         /// from a pet owner covers its pets, while a teammate's pets stay with their own owner. A caster below the
         /// child's criteria still passes it on to its pets. A member whose own running buff launches the child and
         /// outranks it is skipped without a land or an NCU error: the Umbral Wrangler trader keeps the parent and gives
-        /// the +skill wrangle only to the team (bugs #793, #800, #807, #827); its pets still get it.
+        /// the +skill wrangle only to the team (bugs #793, #800, #807, #827); its pets still get it. A nano that names what its
+        /// caster's pets get itself (<paramref name="reachesPets"/> false, see <see cref="CastsOnPets"/>) sends them no team child.
         /// </summary>
         static void ApplyTeamNano(
             Character caster,
@@ -359,12 +362,13 @@ namespace ZoneEngine_New.Core.Nanos
             NanoSpell child,
             IItemBuilder items,
             IInventoryRepository inventory,
-            DateTime nowUtc)
+            DateTime nowUtc,
+            bool reachesPets)
         {
             int nanoId = child.Id;
             if (MeetsTeamChildRequirements(child, member) && !BuffApplyRules.IsRefusedByItsLauncher(child, member.Buffs))
                 NanoRuntime.TryApplyImmediate(caster, member, nanoId, items, inventory, nowUtc);
-            if (!ReferenceEquals(member, caster) || caster.OwnedPets.Count == 0)
+            if (!reachesPets || !ReferenceEquals(member, caster) || caster.OwnedPets.Count == 0)
                 return;
 
             // Snapshot: applying the child can rebase a pet, and nothing here may observe a list that changes under it.
@@ -378,6 +382,15 @@ namespace ZoneEngine_New.Core.Nanos
                 NanoRuntime.TryApplyImmediate(caster, pet, nanoId, items, inventory, nowUtc);
             }
         }
+
+        /// <summary>
+        /// Whether <paramref name="carrier"/> has a CastOnPets of its own beside its team cast, as the reflect, shield and
+        /// speech auras do: that one covers the pets, on its own interval. Empowered Pre-Nullity Cocoon 273341 gives them a
+        /// stronger shield (302414) than the team (302379), which they would refuse at every pulse (bug #243).
+        /// </summary>
+        static bool CastsOnPets(ItemTemplate carrier)
+            => carrier.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells)
+                && spells.Exists(spell => spell.Is(FunctionType.CastOnPets));
 
         /// <summary>A team nano's child reads its ToUse criteria from the member it would land on.</summary>
         static bool MeetsTeamChildRequirements(NanoSpell child, Character member)
