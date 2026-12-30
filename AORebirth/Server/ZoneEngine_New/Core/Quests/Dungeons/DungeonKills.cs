@@ -161,6 +161,10 @@ public sealed class DungeonKills
     public static bool IsLegacyCheckpoint(string? checkpoint)
         => !string.IsNullOrEmpty(checkpoint) && !checkpoint.EndsWith(CreditMarker, StringComparison.Ordinal);
 
+    /// <summary>The slot of the population's <paramref name="entry"/>-th room NPC in the placed room <paramref name="room"/>.</summary>
+    public static string RoomNpcSlot(int room, int entry)
+        => "roomnpc" + room.ToString(CultureInfo.InvariantCulture) + ":" + entry.ToString(CultureInfo.InvariantCulture);
+
     public static string Slot(string point, int branch) => point + ":" + branch.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Gives <paramref name="slot"/> its ordinal; the same build order always yields the same ordinals.</summary>
