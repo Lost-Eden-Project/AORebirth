@@ -1,0 +1,2 @@
+- Fixed: Flying with Quantum Wings, or anything else that lets you fly, no longer pulls you back in a climb or dive whenever a buff starts or ends.
+- Fixed: Starting to fly while you run no longer throws you back, and you now lift off the ground.

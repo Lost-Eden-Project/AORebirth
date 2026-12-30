@@ -326,7 +326,12 @@ namespace ZoneEngine_New.Core.Movement
         public void RefreshFromStats()
         {
             MovementStats stats = BuildMovementStats();
+            Vec3 velocity = _sim.Velocity;
             _move.SetStats(stats);
+            // New values put a flyer into Fly again, and that takes the climb or dive out of its velocity. Every buff that
+            // came or went pulled a climbing player back.
+            if (IsPlayerFlying)
+                _sim.SetVel(velocity);
             // The rules' Fly curve on the same Run Speed the vehicle gets: what the client's own vehicle flies at.
             _flightTopSpeed = CharMovementRules.MaxSpeed((int)MovementState.Fly, 1, stats.RunSpeed);
         }
@@ -2561,11 +2566,11 @@ namespace ZoneEngine_New.Core.Movement
             _hadFlightAuthority = authority;
             bool flying = _move.State == (int)MovementState.Fly;
             if (IsPlayer && gained && !flying)
-                _move.Apply((int)MovementAction.SwitchToFly);
+                ChangeFlight(MovementAction.SwitchToFly);
             else if (!authority && flying)
             {
                 if (IsPlayer)
-                    _move.Apply((int)MovementAction.LeaveFly);
+                    ChangeFlight(MovementAction.LeaveFly);
                 else
                     _move.LeaveFly();
             }
@@ -2582,6 +2587,25 @@ namespace ZoneEngine_New.Core.Movement
             }
 
             SyncModeStats();
+        }
+
+        /// <summary>
+        /// Takes a player off or lands it, lifted only from the ground or the water like by its own change of mode
+        /// (<see cref="Net.MovementBody.ChangeMode"/>).
+        /// </summary>
+        void ChangeFlight(MovementAction action)
+        {
+            BindSurface();
+            Vec3 from = _sim.Position, at = ToVec3(_character.Position);
+            Net.MovementBody.ChangeMode(_move, (LostEden.Protocol.GameData.MovementAction)(byte)action, key =>
+            {
+                _move.Apply((int)key);
+                return true;
+            });
+            // Where the commands move the character it goes along with the lift. Left behind it counted as put somewhere,
+            // and its client was thrown back by everything it had run since.
+            if (_character is Player { Movement.Decides: true } && at.X == from.X && at.Y == from.Y && at.Z == from.Z)
+                _character.Position = ToVector3(_sim.Position);
         }
 
         /// <summary>

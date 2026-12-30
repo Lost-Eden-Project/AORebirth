@@ -102,7 +102,7 @@ internal sealed class MovementNetWorld : IDisposable
 
     const int RootId = 900281;
 
-    readonly StubItemBuilder _items = new StubItemBuilder().Add(new ItemTemplate
+    readonly StubItemBuilder _items = new StubItemBuilder().Add(Wings()).Add(new ItemTemplate
     {
         Id = RootId, Name = "Root", Quality = 1, Flags = (int)(NanoFlags.IsHostile | NanoFlags.IsBuff),
         Stats = new Dictionary<CharacterStat, int>
@@ -122,6 +122,48 @@ internal sealed class MovementNetWorld : IDisposable
             ]
         }
     });
+
+    /// <summary>Quantum Wings as items.dat has it: flight, no fighting, and 600 Run Speed.</summary>
+    const int WingsId = 120499;
+
+    static ItemTemplate Wings()
+    {
+        static ItemSpell Spell(FunctionType function, params object[] arguments) => new()
+        {
+            FunctionType = (int)function, Target = (int)ItemTarget.Target, TickCount = 1, Arguments = [.. arguments], Requirements = []
+        };
+        return new ItemTemplate
+        {
+            Id = WingsId, Name = "Quantum Wings", Quality = 103, Flags = (int)NanoFlags.IsBuff,
+            Stats = new Dictionary<CharacterStat, int>
+            {
+                [CharacterStat.TimeExist] = 1440000, [CharacterStat.Level] = 32, [CharacterStat.MetaType] = 223,
+                [CharacterStat.AttackRange] = 30, [CharacterStat.AttackDelay] = 500
+            },
+            SpellList = new Dictionary<EventType, List<ItemSpell>>
+            {
+                [EventType.OnUse] =
+                [
+                    Spell(FunctionType.CanFly), Spell(FunctionType.RestrictAction, 2),
+                    Spell(FunctionType.Modify, (int)CharacterStat.RunSpeed, 600)
+                ]
+            }
+        };
+    }
+
+    internal void GiveWings(Player target)
+    {
+        if (!NanoRuntime.TryApplyImmediate(target, target, WingsId, _items, _services.GetRequiredService<IInventoryRepository>(), DateTime.UtcNow))
+            throw new InvalidOperationException("The wings did not land.");
+        target.Rebase();
+    }
+
+    internal void TakeWings(Player target)
+    {
+        if (target.TryRemoveBuff(WingsId, BuffRemovalReason.Cancelled, out _) != BuffRemovalOutcome.Removed)
+            throw new InvalidOperationException("The wings did not end.");
+        target.Rebase();
+    }
 
     internal void Root(Character target)
     {
@@ -383,6 +425,8 @@ internal sealed class MovementNetWorld : IDisposable
         /// <summary>The keys and heading for the client's next steps.</summary>
         internal MoveAxes Keys;
         internal float Yaw;
+        /// <summary>Up is positive; only a flyer moves by it.</summary>
+        internal float Pitch;
         internal bool Jump;
         internal MovementAction Action;
 
@@ -553,7 +597,11 @@ internal sealed class MovementNetWorld : IDisposable
             for (int i = 0; i < ticks; i++)
             {
                 BeforeStep?.Invoke();
-                Predictor.Tick(new MoveCommand { Axes = Keys, Yaw = MovementAngles.PackYaw(Yaw), Jump = Jump, Action = (byte)Action });
+                Predictor.Tick(new MoveCommand
+                {
+                    Axes = Keys, Yaw = MovementAngles.PackYaw(Yaw), Jump = Jump, Action = (byte)Action,
+                    Pitch = Body.Mode == MovementState.Fly ? MovementAngles.PackPitch(Pitch) : (short)0
+                });
                 Jump = false;
                 Action = default;
             }

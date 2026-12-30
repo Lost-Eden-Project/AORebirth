@@ -361,6 +361,9 @@ public sealed class MovementNetcodeTests
         Assert.AreEqual(0.0, client.Of.Position.y, 0.05);
         int states = client.States.Count;
         byte placement = client.Of.Movement!.Placement;
+        // The first take-off was the server's, and its lift was told.
+        double worst = client.WorstCorrection;
+        Assert.AreEqual(0.5, worst, 0.05);
 
         client.Action = MovementAction.SwitchToFly;
         net.Run(2);
@@ -368,9 +371,98 @@ public sealed class MovementNetcodeTests
         Assert.AreEqual(0.5, client.Of.Position.y, 0.05);
         Assert.AreEqual(placement, client.Of.Movement!.Placement, "nothing put it there but its own take-off");
         Assert.AreEqual(states, client.States.Count, "and there is nothing to tell it");
-        Assert.AreEqual(0.0, client.WorstCorrection);
+        Assert.AreEqual(worst, client.WorstCorrection);
         Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
         Assert.IsTrue(client.Apart < 0.001, client.Apart + " m apart");
+    }
+
+    /// <summary>
+    /// Quantum Wings (120499) cast on the run, and gone in flight: the client runs on into the air and comes down on the run,
+    /// and nothing it did in the meantime is thrown away. Only the speed it no longer had is taken back at the end.
+    /// </summary>
+    [TestMethod]
+    [DataRow(30)]
+    [DataRow(150)]
+    public void WingsThatComeOrGoOnTheWayThrowNobodyBack(double delay)
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 30, 20, 700), new MovementNetWorld.Network { DelayMs = delay });
+        net.Run(1);
+        client.Keys = new MoveAxes(1);
+        net.Run(1);
+        byte placement = client.Of.Movement!.Placement;
+        double back = 0.0, last = client.Body.Position.Z;
+        void Watch()
+        {
+            back = Math.Max(back, last - client.Body.Position.Z);
+            last = client.Body.Position.Z;
+        }
+
+        float run = client.Of.Motor.Vehicle.MaxVel;
+        net.GiveWings(client.Of);
+        net.Run(1.5, Watch);
+        float fly = client.Of.Motor.Vehicle.MaxVel;
+        Assert.AreEqual(MovementState.Fly, client.Of.Motor.State);
+        Assert.AreEqual(MovementState.Fly, client.Body.Mode);
+        Assert.IsTrue(back < 0.05, "thrown back " + back + " m as it took off");
+        Assert.AreEqual(0.5, client.Of.Position.y, 0.05, "off the ground");
+        Assert.AreEqual(0.5, client.Body.Position.Y, 0.05);
+
+        net.TakeWings(client.Of);
+        net.Run(1.5, Watch);
+        Assert.AreEqual(MovementState.Run, client.Of.Motor.State);
+        Assert.AreEqual(0.0, client.Of.Position.y, 0.05);
+        Assert.AreEqual(placement, client.Of.Movement!.Placement, "nobody put it anywhere");
+        // The way there and back, and the two ticks it waits for on the way.
+        double tooFar = (fly - run) * ((2.0 * delay / 1000.0) + 0.0625);
+        Assert.IsTrue(back <= tooFar + 0.05, "thrown back " + back + " m as it landed, for " + tooFar + " m too far");
+
+        client.Keys = default;
+        net.Run(1);
+        Assert.AreEqual(client.Of.Position.z, client.Body.Position.Z, 0.01);
+        Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+    }
+
+    /// <summary>Every buff that comes or goes works the stats out anew. A climb or dive goes on through it as if nothing was.</summary>
+    [TestMethod]
+    [DataRow(1.3f)]
+    [DataRow(0.4f)]
+    [DataRow(-1.3f)]
+    public void BuffsThatComeAndGoDoNotHoldAFlyerBack(float pitch)
+    {
+        static (double Way, double Back) Fly(float pitch, bool buffs)
+        {
+            using var net = new MovementNetWorld();
+            MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 30, 20, 700), new MovementNetWorld.Network { DelayMs = 80 });
+            net.Run(1);
+            net.GiveWings(client.Of);
+            client.Keys = new MoveAxes(1);
+            client.Pitch = 1.3f;
+            net.Run(5);
+            client.Pitch = pitch;
+            net.Run(1);
+            double from = client.Of.Position.y, back = 0.0, last = client.Body.Position.Y;
+            for (int i = 0; i < 12; i++)
+            {
+                if (buffs)
+                    client.Of.Rebase();
+                net.Run(0.25, () =>
+                {
+                    back += Math.Max(0.0, (last - client.Body.Position.Y) * Math.Sign(pitch));
+                    last = client.Body.Position.Y;
+                });
+            }
+
+            Assert.AreEqual(MovementState.Fly, client.Of.Motor.State);
+            Assert.AreEqual(0, net.Service.Metrics.Read().Missed);
+            return (Math.Abs(client.Of.Position.y - from), back);
+        }
+
+        (double way, _) = Fly(pitch, buffs: false);
+        (double withBuffs, double back) = Fly(pitch, buffs: true);
+        Assert.IsTrue(way > 5.0, "it climbs or dives: " + way);
+        Assert.AreEqual(way, withBuffs, way * 0.02);
+        Assert.IsTrue(back < 0.05, "pulled back " + back + " m on its way");
     }
 
     [TestMethod]
