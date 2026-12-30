@@ -65,7 +65,9 @@ public static class SchemaContract
         "20260816_account_email_verification_tokens.sql",
         "20260831_account_password_reset_tokens.sql",
         // Replaced by 20261203_account_gm_roles.sql before any release: the account service owns a table named account_roles.
-        "20261203_account_roles.sql"
+        "20261203_account_roles.sql",
+        // Newer than this fallback release; adds one column it never reads.
+        "20261230_organization_rename_cooldown.sql"
     });
 
     public static readonly IReadOnlyList<ColumnRequirement> Columns = BuildColumns();
