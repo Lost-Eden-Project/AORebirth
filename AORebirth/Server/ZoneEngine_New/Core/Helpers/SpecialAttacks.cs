@@ -56,9 +56,6 @@ namespace ZoneEngine_New.Core.Helpers
         /// <summary>Backstab (stat 489) needs this much Sneak Attack, any profession.</summary>
         const int BackstabMinSneakAttack = 100;
 
-        /// <summary>Backstab locks for a flat 40 seconds.</summary>
-        const int BackstabRechargeSeconds = 40;
-
         /// <summary>What a queued special did on one try.</summary>
         public enum FireResult
         {
@@ -665,9 +662,10 @@ namespace ZoneEngine_New.Core.Helpers
                 case CharacterStat.SneakAttack:
                     return AtLeast(40 - (skill / 150.0), 10 + attackSeconds);
 
-                // Backstab: a flat 40 seconds.
+                // Half of Sneak Attack's, from the same skill: (40 - Sneak Attack / 150) / 2, minimum half of its minimum.
                 case CharacterStat.Backstab:
-                    return BackstabRechargeSeconds;
+                    int sneakAttack = Math.Max(0, attacker.Stats.GetOrZero(CharacterStat.SneakAttack));
+                    return AtLeast((40 - (sneakAttack / 150.0)) / 2, (10 + attackSeconds) / 2);
 
                 // Dimach: the Dimach Item's own RechargeDelay (30 min Martial Artist, 8 min others, 5 min Keeper/Shade).
                 case CharacterStat.Dimach:

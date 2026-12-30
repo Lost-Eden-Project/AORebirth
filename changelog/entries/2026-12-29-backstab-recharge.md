@@ -1,0 +1,1 @@
+- Changed: Backstab now recharges twice as fast as Sneak Attack, and faster the higher your Sneak Attack skill, instead of always taking 40 seconds.
