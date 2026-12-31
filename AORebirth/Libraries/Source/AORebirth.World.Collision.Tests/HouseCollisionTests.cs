@@ -11,6 +11,7 @@ namespace AORebirth.World.Collision.Tests
     using Microsoft.VisualStudio.TestTools.UnitTesting;
 
     using N3Lite;
+    using N3Lite.Surfaces;
 
     /// <summary>
     /// An org city house's collision: the template blob decoded as the client decodes it, and the meshes put into (and
@@ -99,6 +100,44 @@ namespace AORebirth.World.Collision.Tests
             Assert.AreEqual(5f, DownHit(surface, 15f, 15f, 20f), 0.001f);
             surface.RemoveOverlay(1);
             Assert.AreEqual(0f, DownHit(surface, 15f, 15f, 20f), 0.001f);
+        }
+
+        /// <summary>
+        /// The collision's native memory over a playfield's life: a house placed, moved and removed replaces cell meshes
+        /// without keeping the old ones, and the unload gives back all of it, once.
+        /// </summary>
+        [TestMethod]
+        public void UnloadingGivesBackAllCollisionMemory()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+            long bytes = SurfaceMemory.NativeBytes, blocks = SurfaceMemory.NativeBlocks;
+
+            for (int round = 0; round < 100; round++)
+            {
+                PlayfieldSurface surface = FlatTerrain(groundY: 0f, sizeMetres: 160f);
+                for (int move = 0; move < 5; move++)
+                {
+                    Assert.IsTrue(surface.SetOverlay(1, new[] { Quad(10f + (move * 20f), 10f, 30f, 5f) }));
+                    Assert.AreEqual(5f, DownHit(surface, 15f + (move * 20f), 15f, 20f), 0.001f);
+                }
+                Assert.IsTrue(surface.RemoveOverlay(1));
+                Assert.IsTrue(surface.SetOverlay(2, new[] { Quad(10f, 10f, 100f, 5f) }));
+                Assert.IsTrue(SurfaceMemory.NativeBlocks > blocks);
+
+                surface.Dispose();
+                surface.Dispose();
+                Assert.AreEqual(blocks, SurfaceMemory.NativeBlocks);
+                Assert.AreEqual(bytes, SurfaceMemory.NativeBytes);
+
+                Assert.AreEqual(0f, DownHit(surface, 15f, 15f, 20f), 0.001f, "only the terrain is left to a late query");
+                Assert.IsFalse(surface.SetOverlay(3, new[] { Quad(10f, 10f, 20f, 5f) }), "an unloaded playfield takes no house");
+                Assert.IsFalse(surface.RemoveOverlay(2));
+                Assert.AreEqual(blocks, SurfaceMemory.NativeBlocks);
+            }
         }
 
         static float DownHit(PlayfieldSurface surface, float x, float z, float fromY)

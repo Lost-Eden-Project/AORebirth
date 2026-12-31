@@ -117,15 +117,15 @@
       },
       "LostEden.Protocol": {
         "type": "Transitive",
-        "resolved": "0.5.15",
-        "contentHash": "guKIdRn1ov5EmiSDv1SUC0Dgt7ejY1Td18b/qlHQdKD8ZvH0vp70udzq4+jbVIBeb6YaLsNWwr3XkIMV05lV+A=="
+        "resolved": "0.6.0-movement.4",
+        "contentHash": "JWhCQn5LFrNR8WUPsRto0FWoanepPhmARkQ4/5d662H7yyyKf3O+ZZcXlNppWAZ8yojA95lKWX4maVLwcvXk5A=="
       },
       "LostEden.Protocol.Extensions": {
         "type": "Transitive",
-        "resolved": "0.5.15",
-        "contentHash": "ECPGMBNlDC/XJN0zdt3lsWEqH4i3LYOzOgQ6Q9HBjMdp0RF/lScXJqKo24GQBtQdJuClReIMyt1WK7jEv3m7/A==",
+        "resolved": "0.6.0-movement.4",
+        "contentHash": "5VPg+DBSbych0dTDLB68MAq5UKxyIlrpzmaTLlsU/PqQkbOmJIx1rerxgDbwTZtE+LV9MR9/GwcsB29dOoW9Ow==",
         "dependencies": {
-          "LostEden.Protocol": "0.5.15"
+          "LostEden.Protocol": "0.6.0-movement.4"
         }
       },
       "MathNet.Numerics": {
@@ -353,15 +353,15 @@
       },
       "N3Lite": {
         "type": "Transitive",
-        "resolved": "0.1.13",
-        "contentHash": "JSJMaUkVEAu7jMiXpQRoP5D59Z1ASZXO6aASz0daPlfr63lPoVX9NONjxNlJqGioM49DLiRaijxyLV8tUfdA5A=="
+        "resolved": "0.1.18",
+        "contentHash": "NjkADHnPm6C7qfQLh/V1ovCZPUeckyCTu3fD00pCKboM0OlcqCthZAOdGwR7OmGzOS/1fWkMS0cQN6eOffbKHw=="
       },
       "N3Lite.AORules": {
         "type": "Transitive",
-        "resolved": "0.1.13",
-        "contentHash": "uB3L7wMO3RSTiw5dViu8oXLhwsZ7C+obj7ZgjTO87VWhN+W+8AAgwTXQM8e3u+C6/F2zuyR9g92ZKnv1S4x+KA==",
+        "resolved": "0.1.18",
+        "contentHash": "iPOvuNAa/izs4lfFHJ+UJ4UzKX/O00JQVkD4O/aw3gw2h4Ovz0AuphcG320RtNrIfwyqVnqdS+B/OFgTalPGOA==",
         "dependencies": {
-          "N3Lite": "0.1.13"
+          "N3Lite": "0.1.18"
         }
       },
       "Newtonsoft.Json": {
@@ -447,7 +447,7 @@
           "AODB": "[1.0.13, )",
           "AORebirth.Core": "[1.0.0, )",
           "LostEden.Protocol": "[0.5.0, )",
-          "N3Lite": "[0.1.13, )",
+          "N3Lite": "[0.1.18, )",
           "StbImageSharp": "[2.30.15, )"
         }
       },
@@ -500,14 +500,14 @@
           "Dapper": "[2.1.66, )",
           "DotNetZip": "[1.16.0, )",
           "GroveGames.BehaviourTree": "[1.1.1, )",
-          "LostEden.Protocol": "[0.5.15, )",
-          "LostEden.Protocol.Extensions": "[0.5.15, )",
+          "LostEden.Protocol": "[0.6.0-movement.4, )",
+          "LostEden.Protocol.Extensions": "[0.6.0-movement.4, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.0, )",
           "ModelContextProtocol.AspNetCore": "[2.2.0, )",
           "MsgPack.Cli": "[1.0.1, )",
           "MySqlConnector": "[2.4.0, )",
-          "N3Lite": "[0.1.13, )",
-          "N3Lite.AORules": "[0.1.13, )",
+          "N3Lite": "[0.1.18, )",
+          "N3Lite.AORules": "[0.1.18, )",
           "NLog": "[6.1.4, )",
           "Utility": "[1.0.0, )"
         }

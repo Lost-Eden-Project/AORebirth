@@ -46,8 +46,8 @@
       },
       "N3Lite": {
         "type": "Transitive",
-        "resolved": "0.1.13",
-        "contentHash": "JSJMaUkVEAu7jMiXpQRoP5D59Z1ASZXO6aASz0daPlfr63lPoVX9NONjxNlJqGioM49DLiRaijxyLV8tUfdA5A=="
+        "resolved": "0.1.18",
+        "contentHash": "NjkADHnPm6C7qfQLh/V1ovCZPUeckyCTu3fD00pCKboM0OlcqCthZAOdGwR7OmGzOS/1fWkMS0cQN6eOffbKHw=="
       },
       "StbImageSharp": {
         "type": "Transitive",
@@ -76,7 +76,7 @@
           "AODB": "[1.0.13, )",
           "AORebirth.Core": "[1.0.0, )",
           "LostEden.Protocol": "[0.5.0, )",
-          "N3Lite": "[0.1.13, )",
+          "N3Lite": "[0.1.18, )",
           "StbImageSharp": "[2.30.15, )"
         }
       }

@@ -146,47 +146,60 @@
                 destinations,
                 gameData,
                 logger);
-            world._itemTemplates = itemTemplates;
-            world.BakeWallTriggers(geometry.Walls);
-            world.BakePortalTriggers(geometry.Dynels, playfieldId);
-            world.BakeVicinityTriggers(geometry.Dynels, itemTemplates);
-            world.BakeStaticEntryTriggers(geometry.Dynels, itemTemplates);
-            world.BakeMissionEntranceTriggers(geometry.Dynels);
-            world.BakeExitDoorTriggers(geometry.Dynels, playfieldId);
+            try
+            {
+                world.Bake(itemTemplates);
+                return world;
+            }
+            catch
+            {
+                // Nobody has the world yet, so nobody else can give its collision memory back.
+                world.Dispose();
+                throw;
+            }
+        }
+
+        void Bake(IItemTemplateCatalog? itemTemplates)
+        {
+            _itemTemplates = itemTemplates;
+            BakeWallTriggers(_geometry.Walls);
+            BakePortalTriggers(_geometry.Dynels, _playfieldId);
+            BakeVicinityTriggers(_geometry.Dynels, itemTemplates);
+            BakeStaticEntryTriggers(_geometry.Dynels, itemTemplates);
+            BakeMissionEntranceTriggers(_geometry.Dynels);
+            BakeExitDoorTriggers(_geometry.Dynels, _playfieldId);
             // Configured exits (ExitProxyDoors.json, else a dungeon's doors that open onto no room) are the way out
             // whichever door the entrances land on; without them every return-recording landing door is an exit.
-            IReadOnlyCollection<int>? configuredExits = gameData.GetConfiguredExitProxyDoorInstances(playfieldId);
-            world.BakeExitProxyTriggers(configuredExits != null
+            IReadOnlyCollection<int>? configuredExits = _gameData.GetConfiguredExitProxyDoorInstances(_playfieldId);
+            BakeExitProxyTriggers(configuredExits != null
                 ? [.. configuredExits]
-                : gameData.GetExitProxyDoorInstances(playfieldId));
-            world.BakeTeleportalTriggers(geometry.Collision?.Teleportals);
-            world.BakeWaterExitTriggers(gameData.RootPath, playfieldId);
-            world.BakeDoorBlockers(geometry.Dynels, itemTemplates);
+                : _gameData.GetExitProxyDoorInstances(_playfieldId));
+            BakeTeleportalTriggers(_geometry.Collision?.Teleportals);
+            BakeWaterExitTriggers(_gameData.RootPath, _playfieldId);
+            BakeDoorBlockers(_geometry.Dynels, itemTemplates);
 
-            int terrainChunks = surface?.Terrain != null ? geometry.Collision!.Terrain!.Chunks.Count : 0;
-            logger.Info(
-                $"World bake playfield={playfieldId} terrainChunks={terrainChunks}"
-                + $" surfaceCells={surface?.PopulatedCellCount ?? 0} surfaceTriangles={surface?.TriangleCount ?? 0}"
-                + $" wallTriggers={world.WallTriggerCount} portalTriggers={world.PortalTriggerCount}"
-                + $" vicinityTriggers={world.VicinityTriggerCount} exitTriggers={world.ExitTriggerCount}"
-                + $" teleportals={world.TeleportalTriggerCount} waterExits={world.WaterExitTriggerCount}"
-                + $" doors={world._doors.Count}");
-            if (surface != null && surface.OutsideTriangleCount > 0)
+            int terrainChunks = SurfaceData?.Terrain != null ? _geometry.Collision!.Terrain!.Chunks.Count : 0;
+            _logger.Info(
+                $"World bake playfield={_playfieldId} terrainChunks={terrainChunks}"
+                + $" surfaceCells={SurfaceData?.PopulatedCellCount ?? 0} surfaceTriangles={SurfaceData?.TriangleCount ?? 0}"
+                + $" wallTriggers={WallTriggerCount} portalTriggers={PortalTriggerCount}"
+                + $" vicinityTriggers={VicinityTriggerCount} exitTriggers={ExitTriggerCount}"
+                + $" teleportals={TeleportalTriggerCount} waterExits={WaterExitTriggerCount}"
+                + $" doors={_doors.Count}");
+            if (SurfaceData != null && SurfaceData.OutsideTriangleCount > 0)
             {
-                logger.Warn(
-                    $"World bake playfield={playfieldId} dropped {surface.OutsideTriangleCount}"
+                _logger.Warn(
+                    $"World bake playfield={_playfieldId} dropped {SurfaceData.OutsideTriangleCount}"
                     + " surface triangles outside the collision cell grid.");
             }
 
-            if ((surface?.PopulatedCellCount ?? 0) == 0)
+            if ((SurfaceData?.PopulatedCellCount ?? 0) == 0)
             {
-                logger.Warn(
-                    $"World bake playfield={playfieldId} has no surface geometry;"
+                _logger.Warn(
+                    $"World bake playfield={_playfieldId} has no surface geometry;"
                     + " buildings, props and indoor floors will not collide."
                     + " Re-run RDBDataExtractor to produce Surfaces.dat.");
             }
-
-            return world;
         }
 
         public bool HasLineOfSight(AoVector3 from, AoVector3 to)
@@ -2350,6 +2363,12 @@
                 return;
 
             _disposed = true;
+            if (SurfaceData != null)
+            {
+                SurfaceData.Dispose();
+                NativeMemoryTrim.Shared.Request(_logger);
+            }
+
             _losCache.Clear();
             _playerTriggerState.Clear();
             _zoneGraceUntil.Clear();

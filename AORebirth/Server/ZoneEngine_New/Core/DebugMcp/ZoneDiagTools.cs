@@ -341,6 +341,12 @@ namespace ZoneEngine_New.Core.DebugMcp
                     gen1 = now.Gen1,
                     gen2 = now.Gen2
                 },
+                // Collision meshes live outside the GC heap: part of the working set, in none of the figures above.
+                nativeCollision = new
+                {
+                    mb = R(N3Lite.Surfaces.SurfaceMemory.NativeBytes / 1048576.0),
+                    blocks = N3Lite.Surfaces.SurfaceMemory.NativeBlocks
+                },
                 threadPool = new
                 {
                     threads = ThreadPool.ThreadCount,

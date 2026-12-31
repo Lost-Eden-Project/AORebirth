@@ -20,9 +20,9 @@
       },
       "N3Lite": {
         "type": "Direct",
-        "requested": "[0.1.13, )",
-        "resolved": "0.1.13",
-        "contentHash": "JSJMaUkVEAu7jMiXpQRoP5D59Z1ASZXO6aASz0daPlfr63lPoVX9NONjxNlJqGioM49DLiRaijxyLV8tUfdA5A=="
+        "requested": "[0.1.18, )",
+        "resolved": "0.1.18",
+        "contentHash": "NjkADHnPm6C7qfQLh/V1ovCZPUeckyCTu3fD00pCKboM0OlcqCthZAOdGwR7OmGzOS/1fWkMS0cQN6eOffbKHw=="
       },
       "StbImageSharp": {
         "type": "Direct",

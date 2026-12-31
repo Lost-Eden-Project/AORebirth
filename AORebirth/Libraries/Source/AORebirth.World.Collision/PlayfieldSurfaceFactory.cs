@@ -14,9 +14,18 @@ namespace AORebirth.World.Collision
     /// A playfield's client-style collision world: the terrain as an <c>n3TilemapSurface_t</c> with a
     /// <c>CellSurface_t</c> of static meshes hung off it, or the cell surface alone when there is no
     /// terrain (dungeons, indoor playfields).
+    ///
+    /// <para>
+    /// The meshes and the grid over them hold native memory that belongs to this object: <see cref="Dispose"/> gives
+    /// it back when the playfield goes. A query still running on another thread finishes on it first, and a later one
+    /// finds no static geometry.
+    /// </para>
     /// </summary>
-    public sealed class PlayfieldSurface
+    public sealed class PlayfieldSurface : IDisposable
     {
+        /// <summary>Keeps a dispose from another thread out of an overlay change on the playfield's tick.</summary>
+        readonly object _changeSync = new();
+        bool _disposed;
         readonly float _cellSize;
         readonly float _extentX;
         readonly float _extentZ;
@@ -71,6 +80,12 @@ namespace AORebirth.World.Collision
         public bool SetOverlay(long key, IReadOnlyList<CollisionTriangleMesh> meshes)
         {
             ArgumentNullException.ThrowIfNull(meshes);
+            lock (_changeSync)
+                return !_disposed && PlaceOverlay(key, meshes);
+        }
+
+        bool PlaceOverlay(long key, IReadOnlyList<CollisionTriangleMesh> meshes)
+        {
             if (!EnsureCells())
                 return false;
 
@@ -124,11 +139,32 @@ namespace AORebirth.World.Collision
         /// <summary>Takes <paramref name="key"/>'s meshes back out of the collision; false when it held none.</summary>
         public bool RemoveOverlay(long key)
         {
-            if (!_overlays.Remove(key, out Dictionary<int, Vec3[]>? previous))
-                return false;
-            foreach (int cell in previous.Keys)
-                RebuildCell(cell);
-            return true;
+            lock (_changeSync)
+            {
+                if (_disposed || !_overlays.Remove(key, out Dictionary<int, Vec3[]>? previous))
+                    return false;
+                foreach (int cell in previous.Keys)
+                    RebuildCell(cell);
+                return true;
+            }
+        }
+
+        /// <summary>Releases the collision's native memory; see the class. Safe to call twice.</summary>
+        public void Dispose()
+        {
+            lock (_changeSync)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+
+                // The grid first: its table holds every mesh until the queries walking it are done.
+                Cells?.Dispose();
+                PlayfieldSurfaceFactory.DisposeAll(_cellSurfaces);
+                _cellSurfaces = null;
+                _staticCells = null;
+                _overlays.Clear();
+            }
         }
 
         bool EnsureCells()
@@ -187,11 +223,13 @@ namespace AORebirth.World.Collision
                 next = new TriangleMeshSurface(vertices, indices);
             }
 
-            if (_cellSurfaces![cell] is { } current)
+            ISurface? current = _cellSurfaces![cell];
+            if (current != null)
                 cells.RemoveSurfaceForCell(cell, current);
             if (next != null)
                 cells.SetSurfaceForCell(cell, next);
             _cellSurfaces[cell] = next;
+            (current as IDisposable)?.Dispose();
         }
 
         /// <summary>Static triangles placed into cells, counting a triangle once per cell it touches.</summary>
@@ -256,6 +294,33 @@ namespace AORebirth.World.Collision
                 FillCells(cells, meshes, cellSize, out triangles, out populated, out outside, out staticCells, out cellSurfaces);
             }
 
+            try
+            {
+                return Assemble(collision, terrain, terrainTiles, cells, cellSize, extentX, extentZ,
+                    triangles, populated, outside, staticCells, cellSurfaces);
+            }
+            catch
+            {
+                cells?.Dispose();
+                DisposeAll(cellSurfaces);
+                throw;
+            }
+        }
+
+        static PlayfieldSurface? Assemble(
+            PlayfieldCollisionSet collision,
+            TilemapSurface? terrain,
+            TerrainTileHeightSource? terrainTiles,
+            CellSurface? cells,
+            float cellSize,
+            float extentX,
+            float extentZ,
+            int triangles,
+            int populated,
+            int outside,
+            Vec3[]?[]? staticCells,
+            ISurface?[]? cellSurfaces)
+        {
             if (terrain != null)
             {
                 // The liquid query files water by the tilemap's cells (TilemapSurface.ApplyLiquid), so a playfield with
@@ -282,6 +347,14 @@ namespace AORebirth.World.Collision
                 : cells;
             return new PlayfieldSurface(root, null, cells, triangles, populated, outside,
                 cellSize, extentX, extentZ, staticCells, cellSurfaces);
+        }
+
+        internal static void DisposeAll(ISurface?[]? surfaces)
+        {
+            if (surfaces == null)
+                return;
+            foreach (ISurface? surface in surfaces)
+                (surface as IDisposable)?.Dispose();
         }
 
         /// <summary>
@@ -412,20 +485,28 @@ namespace AORebirth.World.Collision
                 }
             }
 
-            for (int cell = 0; cell < perCell.Length; cell++)
+            try
             {
-                Vec3[]? verts = perCell[cell];
-                if (verts == null)
-                    continue;
+                for (int cell = 0; cell < perCell.Length; cell++)
+                {
+                    Vec3[]? verts = perCell[cell];
+                    if (verts == null)
+                        continue;
 
-                var indices = new int[verts.Length];
-                for (int i = 0; i < indices.Length; i++)
-                    indices[i] = i;
+                    var indices = new int[verts.Length];
+                    for (int i = 0; i < indices.Length; i++)
+                        indices[i] = i;
 
-                var surface = new TriangleMeshSurface(verts, indices);
-                cells.SetSurfaceForCell(cell, surface);
-                surfaces[cell] = surface;
-                populated++;
+                    var surface = new TriangleMeshSurface(verts, indices);
+                    surfaces[cell] = surface;
+                    cells.SetSurfaceForCell(cell, surface);
+                    populated++;
+                }
+            }
+            catch
+            {
+                DisposeAll(surfaces);
+                throw;
             }
         }
 

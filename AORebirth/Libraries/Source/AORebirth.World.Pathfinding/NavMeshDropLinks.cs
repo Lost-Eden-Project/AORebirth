@@ -77,7 +77,8 @@ namespace AORebirth.World.Pathfinding
             if (components.Count <= 1)
                 return report;
 
-            ISurface? surface = PlayfieldSurfaceFactory.Build(collision)?.Root;
+            using PlayfieldSurface? built = PlayfieldSurfaceFactory.Build(collision);
+            ISurface? surface = built?.Root;
             var query = new DtNavMeshQuery(mesh);
             var filter = new DtQueryDefaultFilter();
             var column = new long[MaxColumnPolys];
