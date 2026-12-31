@@ -182,7 +182,7 @@ namespace ZoneEngine_New.Core.Inventory
             return total;
         }
 
-        static bool TryReadModify(ItemSpell spell, out CharacterStat stat, out int delta)
+        internal static bool TryReadModify(ItemSpell spell, out CharacterStat stat, out int delta)
         {
             stat = default;
             delta = 0;

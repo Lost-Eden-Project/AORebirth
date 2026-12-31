@@ -400,12 +400,21 @@ public sealed class DungeonPopulationBlock : IDungeonBlock<DungeonPopulationBloc
                     npc.AddFeature(feature);
     }
 
-    /// <summary>Sets <paramref name="npc"/>'s Scale from <see cref="Scales"/> when its spawn hash is listed.</summary>
+    /// <summary>
+    /// Sets <paramref name="npc"/>'s Scale from <see cref="Scales"/> when its spawn hash is listed. The entry is the size
+    /// it is seen at: the growth its own equipment cast on it as it spawned (a Boss Modifier Item's "Increase size by 100"
+    /// 160067) ends, or a boss would stand up to 100 over its entry and through the roof.
+    /// </summary>
     internal void ApplyScale(Entities.NpcCharacter npc)
     {
         ArgumentNullException.ThrowIfNull(npc);
         if (Scales != null && npc.SpawnHash is string hash && Scales.TryGetValue(hash, out int scale))
+        {
             npc.Stats.Set(Characters.CharacterStat.Scale, scale);
+            // Rebased here and not by the queue: the first spawn packet carries the size.
+            if (npc.RemoveBuffs(buff => buff.OnlyChangesScale()).Count > 0)
+                npc.RebaseStats();
+        }
     }
 
     static bool TryParseFeature(string? name, out Mobs.NpcFeature feature)

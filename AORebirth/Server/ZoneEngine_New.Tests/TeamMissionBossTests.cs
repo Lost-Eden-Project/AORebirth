@@ -89,6 +89,64 @@ public sealed class TeamMissionBossTests
             "No district monster takes the boss's point.");
     }
 
+    static readonly Lazy<ItemTemplateCatalog> RuntimeItems = new(() => new ItemTemplateCatalog(Data(), new StubLogger()));
+
+    /// <summary>
+    /// A mission boss came out up to twice the size its mission gave it: its Boss Modifier Items (164283: "Increase size by
+    /// 100") cast growth buffs as it spawns, on top of the population's Scales entry, and it stood through the roof. Every
+    /// terminal boss, at levels whose items grow it by different amounts, is sent at its Scales entry and stays there.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(60)]
+    [DataRow(130)]
+    [DataRow(220)]
+    [DataRow(300)]
+    public void AMissionBossHasExactlyTheSizeItsMissionGivesIt(int level)
+    {
+        string[] pool = BossPool();
+        Mission mission = TeamItemMission(1);
+        Dictionary<string, int> scales = mission.Layout.Population.Scales ?? throw new AssertFailedException("rkTeam's population has no Scales.");
+        var wrong = new List<string>();
+        foreach (string hash in pool)
+        {
+            MissionNpcObjectiveBinding boss = mission.Layout.TeamBoss!;
+            boss.NpcHash = hash;
+            boss.Quality = level;
+            boss.ScalePercent = null;
+            using var rig = new Rig(mission, kills: null, realItems: true);
+            rig.Build();
+            NpcCharacter npc = rig.Npcs().Single();
+            if (!scales.TryGetValue(hash, out int expected))
+            {
+                wrong.Add(hash + " has no Scales entry");
+                continue;
+            }
+            int spawned = npc.Stats.GetOrZero(CharacterStat.Scale);
+            npc.RebaseStats();
+            int rebased = npc.Stats.GetOrZero(CharacterStat.Scale);
+            if (spawned != expected || rebased != expected)
+                wrong.Add(hash + " is " + spawned + ", then " + rebased + ", not " + expected);
+            // Only the growth goes: the health the same items give the boss stays.
+            if (npc.Stats.GetOrZero(CharacterStat.Health) != npc.Stats.GetOrZero(CharacterStat.MaxHealth))
+                wrong.Add(hash + " does not start at full health");
+        }
+
+        Assert.AreEqual(0, wrong.Count, wrong.Count + " of " + pool.Length + ": " + string.Join("; ", wrong.Take(8)));
+    }
+
+    /// <summary>The Boss Monster family the terminal's Kill Person and Find Person missions draw from.</summary>
+    static string[] BossPool()
+    {
+        using System.Text.Json.JsonDocument templates = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(GameDataPaths.ResolveFile(Data().RootPath, "NpcTemplates.json")));
+        if (!templates.RootElement.TryGetProperty("ARONKF", out System.Text.Json.JsonElement family))
+            Assert.Inconclusive("This GameData has no ARONKF boss family.");
+        string[] pool = [.. family.GetProperty("Children").EnumerateArray().Select(child => child.GetString()!)];
+        Assert.IsTrue(pool.Length > 30, pool.Length + " bosses");
+        return pool;
+    }
+
     [TestMethod]
     public void TheBossIsEnlargedAsAKillTarget()
     {
@@ -379,15 +437,15 @@ public sealed class TeamMissionBossTests
         readonly HashSpawnSystem _spawns;
         readonly ServiceProvider _services;
 
-        internal Rig(Mission mission, DungeonKills? kills)
+        internal Rig(Mission mission, DungeonKills? kills, bool realItems = false)
         {
             _mission = mission;
             GameDataStore data = Data();
             var logger = new StubLogger();
             var locality = new PlayfieldLocality(PlayfieldId, null);
             locality.ApplyDungeonRooms(mission.Dungeon);
-            var items = new StubItemBuilder();
-            var templates = new StubCatalog();
+            IItemTemplateCatalog templates = realItems ? RuntimeItems.Value : new StubCatalog();
+            IItemBuilder items = realItems ? new ItemBuilder(templates, new StubInstanceIdAllocator(), logger) : new StubItemBuilder();
             var moves = Blank<InventoryMoveService>();
             Set(typeof(InventoryMoveService), moves, "_gate", new object());
             Set(typeof(InventoryMoveService), moves, "_pending",
@@ -397,7 +455,7 @@ public sealed class TeamMissionBossTests
             _services = new ServiceCollection()
                 .AddSingleton(_registry).AddSingleton(locality).AddSingleton<IGameData>(data).AddSingleton(_spawns)
                 .AddSingleton<IInventoryRepository>(new StubInventoryRepository())
-                .AddSingleton<IItemBuilder>(items).AddSingleton<IItemTemplateCatalog>(templates).AddSingleton(new WorldSimulationAccess())
+                .AddSingleton(items).AddSingleton(templates).AddSingleton(new WorldSimulationAccess())
                 .AddSingleton(moves).AddSingleton(new GameplaySettings())
                 .AddSingleton(new NpcContentActivationService(_playfield, _registry, locality, items, templates, data))
                 .AddSingleton(new NpcScriptCatalog(data, logger))

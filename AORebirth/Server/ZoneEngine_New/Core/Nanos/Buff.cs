@@ -93,6 +93,25 @@ namespace ZoneEngine_New.Core.Nanos
                 or FunctionType.ChangeActionRestriction or FunctionType.ChangeVariable or FunctionType.HeadMesh
                 or FunctionType.AddOffProc or FunctionType.AddDefProc;
 
+        /// <summary>Whether all the buff holds is a change of its holder's Scale ("Increase size by 100", 160067).</summary>
+        internal bool OnlyChangesScale()
+        {
+            bool any = false;
+            foreach (List<ItemSpell> spells in SpellList.Values)
+            {
+                foreach (ItemSpell spell in spells)
+                {
+                    if (!Inventory.StatModifierSpells.TryReadModify(spell, out CharacterStat stat, out _)
+                        || !IsBuffModifier(spell) || stat != CharacterStat.Scale
+                        || spell.Is(FunctionType.MonsterShape) || spell.Is(FunctionType.SetFlag))
+                        return false;
+                    any = true;
+                }
+            }
+
+            return any;
+        }
+
         /// <summary>
         /// Repeated hits, child-nano casts and spawns use their data-defined count and interval (centiseconds).
         /// Landing runs the first application; the rest run only while the parent buff remains active.

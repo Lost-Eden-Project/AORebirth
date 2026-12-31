@@ -1,0 +1,1 @@
+- Fixed: Rubi-Ka mission bosses are no longer oversized. Each boss now has a size that fits its room, a bit bigger than the ordinary creature.
