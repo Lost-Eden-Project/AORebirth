@@ -1,0 +1,1 @@
+- Fixed: Following someone while flying works again: you fly after them instead of drifting off in the direction you were facing.

@@ -87,6 +87,9 @@ namespace ZoneEngine_New.Core.Movement
 
         bool IsPlayerFlying => IsPlayer && _move.State == (int)MovementState.Fly;
 
+        /// <summary>A /follow or a path steers the body, not the player's heading.</summary>
+        bool SteersItself => _followTarget != null || HasPath;
+
         /// <summary>The input flags, from the movement status (N3Lite's flags share our bit layout).</summary>
         MovementFlags CurrentFlags => (MovementFlags)(int)_move.Core.Flags;
 
@@ -1943,9 +1946,10 @@ namespace ZoneEngine_New.Core.Movement
             ISurface? surface = BindSurface();
             _sim.Position = ToVec3(_character.Position);
             // Flying, the body re-pitches itself along its velocity every step; the client's heading steers it, so it
-            // goes back on every tick.
+            // goes back on every tick. A /follow or a path steers the body itself: put back then, the heading it began with
+            // would be the way it flies.
             if (_character.Rotation != null
-                && (IsPlayerFlying || !ReferenceEquals(_character.Rotation, _syncedRotation)))
+                && ((IsPlayerFlying && !SteersItself) || !ReferenceEquals(_character.Rotation, _syncedRotation)))
                 ApplyHeadingToSim(_character.Rotation);
 
             if (_npc != null)
@@ -2110,10 +2114,19 @@ namespace ZoneEngine_New.Core.Movement
 
         /// <summary>
         /// The character faces where its body faces: keyboard turns, strafing, the client's heading and an NPC's travel
-        /// alike. Flying keeps the client's pitched heading, except while a keyboard turn swings the body.
+        /// alike. Flying keeps the client's pitched heading, except while a keyboard turn swings the body; one that a /follow
+        /// or a path steers shows the body's whole rotation, as the clients draw a flyer.
         /// </summary>
         void PullHeading()
         {
+            if (IsPlayerFlying && SteersItself)
+            {
+                Quat body = _sim.BodyRotation;
+                _character.Rotation = new Quaternion(body.X, body.Y, body.Z, body.W);
+                _syncedRotation = _character.Rotation;
+                return;
+            }
+
             if (IsPlayerFlying && (CurrentFlags & TurnFlags) == 0)
                 return;
 

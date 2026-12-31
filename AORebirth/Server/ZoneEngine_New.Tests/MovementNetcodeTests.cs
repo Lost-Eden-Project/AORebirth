@@ -330,6 +330,64 @@ public sealed class MovementNetcodeTests
     }
 
     /// <summary>
+    /// A flyer follows a flyer to wherever it goes, up, down and round corners, and is drawn looking the way it flies. The
+    /// heading it had as the follow began was put back on its body every tick, and it flew that way instead.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, DisplayName = "a client with the new movement")]
+    [DataRow(true, DisplayName = "a client with the old movement")]
+    public void AFlyerFollowsAFlyer(bool old)
+    {
+        using var net = new MovementNetWorld();
+        MovementNetWorld.Client leader = net.Connect(net.AddPlayer(200, 40, 60, 700));
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 40, 30, 700), new MovementNetWorld.Network { DelayMs = 60 }, old);
+        net.Run(1);
+        net.GiveWings(leader.Of);
+        net.GiveWings(client.Of);
+        net.Run(1);
+        leader.Of.Motor.Warp(new Vector3(60, 30, 60));
+        client.Of.Motor.Warp(new Vector3(40, 15, 30));
+        net.Run(1);
+        Assert.AreEqual(MovementState.Fly, client.Of.Motor.State);
+        client.Of.Motor.BeginFollow(leader.Of);
+        net.Run(5);
+        AssertBehind("the leader hangs above and to the side");
+
+        leader.Yaw = MathF.PI / 2f;
+        leader.Pitch = -0.3f;
+        leader.Keys = new MoveAxes(1);
+        net.Run(2);
+        leader.Yaw = 0f;
+        leader.Pitch = 0.3f;
+        net.Run(2);
+        leader.Keys = default;
+        net.Run(4);
+        AssertBehind("the leader flew a corner, down and up");
+
+        if (old)
+            return;
+        client.Yaw = 1f;
+        client.Keys = new MoveAxes(1);
+        net.Run(1);
+        Assert.IsNull(client.Of.Motor.FollowTarget, "a key ends it");
+        client.Keys = default;
+        net.Run(1);
+        AssertTogether(net, client, "after the follow");
+        Assert.AreEqual(1f, client.Of.Motor.YawRadians, 0.01f, "the heading is the client's again");
+
+        void AssertBehind(string when)
+        {
+            Assert.IsNotNull(client.Of.Motor.FollowTarget, when);
+            Vector3 at = client.Of.Position, to = leader.Of.Position;
+            double dx = to.x - at.x, dy = to.y - at.y, dz = to.z - at.z;
+            double meters = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+            Assert.IsTrue(meters < 4.6, when + ": it is " + meters + " m off, at " + at + ", the leader at " + to);
+            Assert.IsTrue(leader.Others[100].TrySample(leader.ViewTime, leader.Setup!.ExtrapolationMs, out CharacterPose pose), when);
+            Assert.AreEqual(0f, CharacterMotor.NormalizeRadians(pose.Yaw - MathF.Atan2((float)dx, (float)dz)), 0.35f, when + ": drawn facing the leader");
+        }
+    }
+
+    /// <summary>
     /// A follower whose client no longer shows the one it follows does not run or turn after it: not when that one is out
     /// of range, not when it hid.
     /// </summary>
