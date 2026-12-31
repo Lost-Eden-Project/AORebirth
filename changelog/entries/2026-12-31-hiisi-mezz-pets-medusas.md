@@ -1,0 +1,3 @@
+- Fixed: The Hiisi of Penumbra Hollows attack players who come near instead of ignoring them.
+- Fixed: Summoning of Distral and Summoning of Duoco bring their own pets instead of a level 1 stand-in that could not fight.
+- Changed: Medusas no longer attack female characters on sight. They still fight back when attacked and still attack male and Atrox characters.

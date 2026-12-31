@@ -74,6 +74,20 @@
           "type": "integer"
         }
       },
+      "IgnoresSexes": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "enum": [
+            "None",
+            "Uni",
+            "Male",
+            "Female"
+          ]
+        }
+      },
       "DisplacedGraceSeconds": {
         "type": "number",
         "minimum": 0,

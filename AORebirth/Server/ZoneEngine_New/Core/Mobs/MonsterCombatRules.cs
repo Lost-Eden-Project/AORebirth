@@ -138,6 +138,13 @@ namespace ZoneEngine_New.Core.Mobs
         public int[]? IgnoresWearers { get; set; }
 
         /// <summary>
+        /// Player sexes this NPC never starts a fight with, by name (Female, Male, or Uni for an Atrox): Rubi-Ka's medusas
+        /// leave female characters alone (bug 55). The character's own sex counts, not a disguise. It still fights back
+        /// when such a player attacks it, and answers its mates' calls for help as usual.
+        /// </summary>
+        public LostEden.Protocol.GameData.Gender[]? IgnoresSexes { get; set; }
+
+        /// <summary>
         /// Seconds a player this NPC's own nano or proc teleported out of its reach keeps it from resetting (Muddy Dryad's
         /// Dragged to the Deep throws players into the water, where a body that cannot move has nobody left to fight).
         /// Only for a player who was in its reach when moved. It ends early once they are back in reach, attack from out

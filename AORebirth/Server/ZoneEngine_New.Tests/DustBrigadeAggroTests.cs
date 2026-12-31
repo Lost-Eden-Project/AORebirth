@@ -24,7 +24,8 @@ namespace ZoneEngine_New.Tests
 
     /// <summary>
     /// Bugs #1110, #1187 and #1188: the Dust Brigade Commandos and Snipers were Neutral in the runtime GameData, and a
-    /// Neutral NPC never starts a fight, so players walked through their camps unharmed.
+    /// Neutral NPC never starts a fight, so players walked through their camps unharmed. Bug #975 is the same for the Hiisi
+    /// of Penumbra Hollows.
     /// </summary>
     [TestClass]
     public sealed class DustBrigadeAggroTests
@@ -33,6 +34,22 @@ namespace ZoneEngine_New.Tests
         [DataRow("DTBE", 190)]
         [DataRow("DTBE", 240)]
         [DataRow("DUBD", 230)]
+        [DataRow("HIWA", 165)]
+        [DataRow("HIMD", 165)]
+        [DataRow("HIRA", 165)]
+        [DataRow("HSSU", 165)]
+        [DataRow("HSCA", 165)]
+        [DataRow("HIAI", 195)]
+        [DataRow("MNUX", 175)]
+        [DataRow("OAIS", 175)]
+        [DataRow("NYRC", 175)]
+        [DataRow("WAOK", 175)]
+        [DataRow("PAJA", 175)]
+        [DataRow("CXQU", 175)]
+        [DataRow("LMAT", 175)]
+        [DataRow("NMMY", 175)]
+        [DataRow("OWST", 182)]
+        [DataRow("YKSZ", 182)]
         public void TheyAttackAPlayerOfTheirLevelOnSight(string hash, int level)
         {
             string root = GameDataPaths.ResolveRuntimeRoot();

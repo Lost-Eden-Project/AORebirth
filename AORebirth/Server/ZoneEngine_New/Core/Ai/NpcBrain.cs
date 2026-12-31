@@ -1263,10 +1263,11 @@ namespace ZoneEngine_New.Core.Ai
         bool _hatedLookedUp;
 
         /// <summary>
-        /// The player wears an item this NPC lets pass (GameData MonsterCombatRules.json "IgnoresWearers", by its spawn
-        /// hash or its template's). The list is looked up once.
+        /// This NPC lets the player pass: they are of a sex it leaves alone, or wear an item it does (GameData
+        /// MonsterCombatRules.json "IgnoresSexes" and "IgnoresWearers", each by its spawn hash or its template's). The
+        /// lists are looked up once.
         /// </summary>
-        bool WearsIgnoredItem(Player player)
+        bool LetsPass(Player player)
         {
             if (!_ignoredLookedUp)
             {
@@ -1278,8 +1279,16 @@ namespace ZoneEngine_New.Core.Ai
                         _ignoredItems = bySpawn;
                     else if (catalog.TryGet(Npc.MobTemplate?.Hash, out rules) && rules.IgnoresWearers is { Length: > 0 } byTemplate)
                         _ignoredItems = byTemplate;
+                    if (catalog.TryGet(Npc.SpawnHash, out rules) && rules.IgnoresSexes is { Length: > 0 } sexesBySpawn)
+                        _ignoredSexes = sexesBySpawn;
+                    else if (catalog.TryGet(Npc.MobTemplate?.Hash, out rules) && rules.IgnoresSexes is { Length: > 0 } sexesByTemplate)
+                        _ignoredSexes = sexesByTemplate;
                 }
             }
+
+            if (_ignoredSexes is { } sexes
+                && Array.IndexOf(sexes, (Gender)player.Stats.GetOrZero(CharacterStat.Sex, StatDetail.Base)) >= 0)
+                return true;
 
             int[]? items = _ignoredItems;
             if (items == null)
@@ -1294,6 +1303,7 @@ namespace ZoneEngine_New.Core.Ai
         }
 
         int[]? _ignoredItems;
+        Gender[]? _ignoredSexes;
         bool _ignoredLookedUp;
 
         /// <summary>The NPC this one was fighting started resetting and nobody else is left: reset as well.</summary>
@@ -1387,8 +1397,9 @@ namespace ZoneEngine_New.Core.Ai
             float range = ProximityRange();
             if (Npc.GetEdgeDistanceTo(player) > range)
                 return;
-            // MonsterCombatRules.json "IgnoresWearers": a player wearing one of these items (a clearance card) is let be.
-            if (player is Player wearer && WearsIgnoredItem(wearer))
+            // MonsterCombatRules.json "IgnoresWearers" and "IgnoresSexes": a player wearing one of these items (a clearance
+            // card), or of one of these sexes, is let be.
+            if (player is Player passer && LetsPass(passer))
                 return;
             // Unprovoked aggro needs sight. Once the player is on the hate list, chasing around walls is fine.
             if (!Npc.HasLineOfSightTo(player))

@@ -38,6 +38,7 @@ namespace ZoneEngine_New.Tests
         const int Beta = 258784;
         const int Gamma = 258785;
         const string AggressiveHash = "CLRX";
+        const string MedusaHash = "CLRM";
 
         [TestMethod]
         public void MonsterLetsAPlayerWearingItsCardPassAndStillPullsOneWithout()
@@ -166,6 +167,62 @@ namespace ZoneEngine_New.Tests
             CollectionAssert.Contains(rules.Features!, NpcFeature.Aggressive);
         }
 
+        /// <summary>
+        /// Bug 55: medusas attacked female characters on sight. "IgnoresSexes" lets them pass; male and Atrox (neither
+        /// male nor female) characters are still attacked, and a disguise does not change who is let pass.
+        /// </summary>
+        [TestMethod]
+        public void AMedusaLetsFemaleCharactersPassAndPullsTheOthers()
+        {
+            using var world = new World();
+            NpcCharacter medusa = world.Npc(MedusaHash, 1001);
+            NpcCharacter other = world.Npc(LowerAreaHash, 1002);
+            Player female = world.Player(71, sex: Gender.Female);
+            Player male = world.Player(72, sex: Gender.Male);
+            Player atrox = world.Player(73, sex: (Gender)1);
+            Player disguised = world.Player(74, sex: Gender.Male);
+            disguised.Stats.Set(CharacterStat.VisualSex, (int)Gender.Female);
+
+            foreach (Player player in new[] { female, male, atrox, disguised })
+                medusa.Brain!.TryProximityAggro(player);
+
+            Assert.IsFalse(medusa.Brain!.Hate.Contains(female.Identity), "a medusa attacked a female character on sight");
+            Assert.IsTrue(medusa.Brain.Hate.Contains(male.Identity), "a medusa let a male character pass");
+            Assert.IsTrue(medusa.Brain.Hate.Contains(atrox.Identity), "a medusa let an Atrox pass");
+            Assert.IsTrue(medusa.Brain.Hate.Contains(disguised.Identity), "a disguise let a male character pass");
+            // Last: its call for help would bring the medusa, which answers one as usual.
+            other.Brain!.TryProximityAggro(female);
+            Assert.IsTrue(other.Brain!.Hate.Contains(female.Identity), "a monster without the rule let a female character pass");
+        }
+
+        [TestMethod]
+        public void AMedusaFightsBackAgainstAFemaleCharacterAndItsMatesHelp()
+        {
+            using var world = new World();
+            NpcCharacter hit = world.Npc(MedusaHash, 1001);
+            NpcCharacter mate = world.Npc(MedusaHash, 1002, new Vector3(2, 0, 0));
+            Player female = world.Player(81, sex: Gender.Female);
+
+            hit.Brain!.AddThreatFrom(female, 50f, fromDamage: true);
+
+            Assert.IsTrue(hit.Brain.Hate.Contains(female.Identity), "she hit it and it did not fight back");
+            Assert.IsTrue(mate.Brain!.Hate.Contains(female.Identity), "its mate did not answer the call for help");
+        }
+
+        /// <summary>A medusa that comes from a spawn group: the spawn's hash is the group's, the rule is the monster's.</summary>
+        [TestMethod]
+        public void TheRuleIsAlsoFoundByTheMonstersOwnHash()
+        {
+            using var world = new World();
+            NpcCharacter medusa = world.Npc(MedusaHash, 1001);
+            medusa.SpawnHash = "CLGR";
+            Player female = world.Player(91, sex: Gender.Female);
+
+            medusa.Brain!.TryProximityAggro(female);
+
+            Assert.IsFalse(medusa.Brain.Hate.Contains(female.Identity), "a medusa from a group attacked a female character");
+        }
+
         static Item Card(int id) => TestWorld.CreateItem(lowId: id, highId: id, name: "Security Clearance ID Card");
 
         sealed class World : IDisposable
@@ -184,6 +241,7 @@ namespace ZoneEngine_New.Tests
                 File.WriteAllText(Path.Combine(_root, MonsterCombatRulesCatalog.FileName),
                     "{\"" + LowerAreaHash + "\":{\"IgnoresWearers\":[" + Alpha + "," + Beta + "," + Gamma + "]},"
                     + "\"" + UpperAreaHash + "\":{\"IgnoresWearers\":[" + Gamma + "]},"
+                    + "\"" + MedusaHash + "\":{\"IgnoresSexes\":[\"Female\"]},"
                     + "\"" + AggressiveHash + "\":{\"Features\":[\"Aggressive\"]}}");
                 _services = new ServiceCollection()
                     .AddSingleton(_registry)
@@ -244,12 +302,14 @@ namespace ZoneEngine_New.Tests
                 return npc;
             }
 
-            internal Player Player(int instance, int level = 60)
+            internal Player Player(int instance, int level = 60, Gender? sex = null)
             {
                 Player player = TestWorld.CreatePlayer(instance);
                 player.Playfield = _playfield;
                 player.Position = new Vector3(4, 0, 0);
                 player.Stats.Set(CharacterStat.Level, level);
+                if (sex is { } own)
+                    player.Stats.Set(CharacterStat.Sex, (int)own);
                 player.Stats.Set(CharacterStat.MaxHealth, 1000);
                 player.Stats.Set(CharacterStat.Health, 1000);
                 _registry.Register(player);
