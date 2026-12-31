@@ -150,5 +150,13 @@ namespace ZoneEngine_New.Core.Mobs
         /// "Features"), so the same templates elsewhere bring none.
         /// </summary>
         RaidShipCrew,
+
+        /// <summary>
+        /// Players and their pets cannot fight it, and it never fights them (CombatRules.CanAttack): no attack, hostile
+        /// nano, taunt, special or area effect of theirs reaches it, and they never go on its hate list. Other NPCs fight
+        /// it and it fights back as usual, unlike <see cref="NoCombat"/>, which its ambushers would leave alone too. For
+        /// NPCs a team escorts through a fight (Alappaa's Sheila Marlene, bug 1378).
+        /// </summary>
+        NoPlayerCombat,
     }
 }

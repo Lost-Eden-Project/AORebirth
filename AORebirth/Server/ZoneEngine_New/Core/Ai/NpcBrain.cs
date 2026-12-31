@@ -866,7 +866,7 @@ namespace ZoneEngine_New.Core.Ai
         public void AddThreat(Identity identity, float amount, ZoneEngine_New.Core.Configuration.SocialCall call)
         {
             // Pacified NPCs keep no hate, and a NoFightBack NPC (a Punching Bag) never does: no fight, no call for help.
-            if (_evading || Npc.IsPacified || NeverFights)
+            if (_evading || Npc.IsPacified || NeverFights || SparesAsPlayer(identity))
                 return;
             bool newAttacker = !Hate.Contains(identity);
             AddHate(identity, amount);
@@ -887,6 +887,14 @@ namespace ZoneEngine_New.Core.Ai
                 CallForHelp(identity, call);
             }
         }
+
+        /// <summary>
+        /// MonsterCombatRules.json <see cref="Mobs.NpcFeature.NoPlayerCombat"/>: a player or a player's pet never goes on
+        /// this NPC's hate list, whatever put the threat there.
+        /// </summary>
+        bool SparesAsPlayer(Identity identity)
+            => Npc.HasFeature(Mobs.NpcFeature.NoPlayerCombat)
+                && Resolve(identity) is Player or NpcCharacter { PetOwner: Player };
 
         ZoneEngine_New.Core.Configuration.GameplaySocialAggro? SocialRules()
             => Npc.Playfield?.GetService<ZoneEngine_New.Core.Configuration.GameplaySettings>()?.SocialAggro;
@@ -1339,7 +1347,8 @@ namespace ZoneEngine_New.Core.Ai
                 return;
             // Passive: never starts a fight with a player, whatever its aggressiveness, guard faction or AggroesAllSides.
             // NoFightBack: never fights at all.
-            if (!Npc.Attackable || _evading || Npc.IsPacified || NeverFights || Npc.HasFeature(Mobs.NpcFeature.Passive))
+            if (!Npc.Attackable || _evading || Npc.IsPacified || NeverFights || Npc.HasFeature(Mobs.NpcFeature.Passive)
+                || Npc.HasFeature(Mobs.NpcFeature.NoPlayerCombat))
                 return;
             bool hostile = NpcAiRules.IsProximityHostile(Npc.Stats.GetOrZero(CharacterStat.BreedHostility));
             bool guard = Npc.MobTemplate?.Has(Mobs.NpcFeature.Guard) == true;
@@ -2965,7 +2974,9 @@ namespace ZoneEngine_New.Core.Ai
         bool ComputeEngageable(Identity identity)
         {
             Character? target = Resolve(identity);
+            // An add on its list that a player then charmed is the players' side now (NoPlayerCombat): it is let go.
             return target != null
+                && !SparesAsPlayer(identity)
                 && (HasStickyAggro
                     || Npc.GetEdgeDistanceTo(target) <= NpcAiRules.EngageRange(identity == _currentTarget || OwnsCurrentPetTarget(identity), LeashRange()))
                 && !LostFromSight(target)

@@ -25,10 +25,12 @@ using ZoneEngine_New.Core.Configuration;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
+using ZoneEngine_New.Core.Helpers;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Inventory.Dat;
 using ZoneEngine_New.Core.Knubot;
 using ZoneEngine_New.Core.Logging;
+using ZoneEngine_New.Core.Nanos;
 using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.NpcScripts;
 using ZoneEngine_New.Core.Playfield;
@@ -879,6 +881,94 @@ public sealed class AlappaaServerPiecesTests
         Assert.AreNotEqual(world.Sheila.Identity, add.FightingTarget);
     }
 
+    const string EscortRules = """{ "SHML": { "Features": [ "NoPlayerCombat" ] } }""";
+
+    /// <summary>
+    /// Bug 1378: the team's own area nanos, taunts and pets hurt Sheila and put them on her hate list, so she turned on
+    /// the players she was walking with. With NoPlayerCombat nothing of theirs reaches her.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, DisplayName = "a player")]
+    [DataRow(true, DisplayName = "a player's pet")]
+    public void TheEscortedNpcIsLeftAloneByThePlayersSide(bool pet)
+    {
+        using var world = new EscortWorld(attackOwner: false, rules: EscortRules);
+        Player player = world.Player(70001);
+        Character attacker = pet ? world.PetOf(player, 70002) : player;
+        NpcCharacter sheila = world.Sheila;
+        int health = sheila.Stats.GetOrZero(CharacterStat.Health);
+
+        Assert.IsFalse(CombatRules.CanAttack(attacker, sheila));
+        Assert.IsFalse(NanoCastFunctions.IsCaughtByHostileArea(attacker, sheila), "A hostile area passes her by.");
+        Assert.IsFalse(sheila.ApplyDamage(attacker, 500, HitType.Normal));
+        Assert.AreEqual(health, sheila.Stats.GetOrZero(CharacterStat.Health));
+
+        sheila.Brain!.AddThreatFrom(attacker, 5000, ZoneEngine_New.Core.Configuration.SocialCall.Taunt);
+        world.Hit(sheila, attacker);
+        sheila.Brain.TryProximityAggro(player);
+        Assert.IsTrue(sheila.Brain.Hate.IsEmpty, "Neither the player nor the pet goes on her hate list.");
+        Assert.IsFalse(CombatRules.CanAttack(sheila, attacker), "Nor does she fight them.");
+    }
+
+    /// <summary>
+    /// An add she fights and a player then charms is on the players' side: she lets it go, instead of following a target
+    /// she may not hit wherever its owner leads it.
+    /// </summary>
+    [TestMethod]
+    public void TheEscortedNpcLetsGoOfAnAddAPlayerCharms()
+    {
+        using var world = new EscortWorld(attackOwner: true, rules: EscortRules);
+        Player player = world.Player(70001);
+        NpcCharacter add = world.Ambush();
+        world.Hit(world.Sheila, add);
+        Assert.IsTrue(world.Sheila.Brain!.Hate.Contains(add.Identity));
+
+        // Sheila has no heading here, so the wave's offset gave no real position; and with no weapons and no navmesh, say
+        // she had the add in reach a moment ago, as in the fight.
+        add.Position = new Vector3(220, 31, 276);
+        void Reached(string field, object value)
+            => typeof(NpcBrain).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(world.Sheila.Brain, value);
+        Reached("_lastChanceUtc", DateTime.UtcNow);
+        Reached("_lastChanceTarget", add.Identity);
+        bool Engageable() => (bool)typeof(NpcBrain).GetMethod("ComputeEngageable", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(world.Sheila.Brain, [add.Identity])!;
+        Assert.IsTrue(Engageable(), "She fights it while it is a monster.");
+        add.BindPet(new ZoneEngine_New.Core.Pets.PetController(player, ZoneEngine_New.Core.Pets.PetTypes.Attack, "BLSH", 200, expiresUtc: null));
+        Assert.IsFalse(Engageable(), "Charmed, it is nobody she fights.");
+    }
+
+    /// <summary>Without the feature she is an ordinary monster to the team: the state bug 1378 was reported in.</summary>
+    [TestMethod]
+    public void WithoutTheFeatureThePlayersSideReachesHer()
+    {
+        using var world = new EscortWorld(attackOwner: false);
+        Player player = world.Player(70001);
+        Assert.IsTrue(NanoCastFunctions.IsCaughtByHostileArea(player, world.Sheila));
+        world.Hit(world.Sheila, player);
+        Assert.IsTrue(world.Sheila.Brain!.Hate.Contains(player.Identity));
+    }
+
+    /// <summary>The ambush still goes for her and she fights back, and an NPC without the feature is fought as ever.</summary>
+    [TestMethod]
+    public void TheEscortedNpcStillFightsItsAmbushers()
+    {
+        using var world = new EscortWorld(attackOwner: true, rules: EscortRules);
+        Player player = world.Player(70001);
+        NpcCharacter add = world.Ambush();
+
+        Assert.AreEqual(world.Sheila.Identity, add.FightingTarget, "The ambusher goes for her.");
+        int health = world.Sheila.Stats.GetOrZero(CharacterStat.Health);
+        world.Sheila.ApplyDamage(add, 500, HitType.Normal);
+        Assert.AreEqual(health - 500, world.Sheila.Stats.GetOrZero(CharacterStat.Health));
+        Assert.IsTrue(world.Sheila.Brain!.Hate.Contains(add.Identity), "She fights it back.");
+        Assert.IsTrue(CombatRules.CanAttack(world.Sheila, add));
+
+        Assert.IsTrue(CombatRules.CanAttack(player, add), "Players fight her ambushers.");
+        Assert.IsTrue(NanoCastFunctions.IsCaughtByHostileArea(player, add));
+        add.Brain!.AddThreatFrom(player, 100);
+        Assert.IsTrue(add.Brain.Hate.Contains(player.Identity));
+    }
+
     // ----------------------------------------------------------------------------------------------------------------
     // AttackNpc
     // ----------------------------------------------------------------------------------------------------------------
@@ -1225,6 +1315,34 @@ public sealed class AlappaaServerPiecesTests
 
         static string Template(string hash, string name, int flags = 1)
             => "\"" + hash + "\":{\"Templates\":[{\"Name\":\"" + name + "\",\"Level\":200,\"Stats\":{\"0\":" + flags + ",\"54\":200,\"1\":100000,\"27\":100000}}]}";
+
+        /// <summary>A level 200 player standing by Sheila.</summary>
+        internal Player Player(int id)
+        {
+            Player player = TestWorld.CreatePlayer(id);
+            Place(player);
+            return player;
+        }
+
+        /// <summary>An attack pet of <paramref name="owner"/>'s standing by Sheila.</summary>
+        internal NpcCharacter PetOf(Player owner, int id)
+        {
+            var pet = new NpcCharacter(new Identity { Type = IdentityType.SimpleChar, Instance = id }, new StubItemBuilder());
+            Place(pet);
+            pet.BindPet(new ZoneEngine_New.Core.Pets.PetController(owner, ZoneEngine_New.Core.Pets.PetTypes.Attack, "EMEN", 200, expiresUtc: null));
+            owner.OwnedPets.Add(pet);
+            return pet;
+        }
+
+        void Place(Character character)
+        {
+            character.Stats.Set(CharacterStat.Level, 200, StatDetail.Base);
+            character.Stats.Set(CharacterStat.MaxHealth, 10000, StatDetail.Base);
+            character.Stats.Set(CharacterStat.Health, 10000, StatDetail.Base);
+            character.Playfield = _playfield;
+            character.Position = new Vector3(222, 31, 270);
+            _registry.Register(character);
+        }
 
         /// <summary>An NPC <paramref name="offset"/> metres from where the Old Man stands by default.</summary>
         internal NpcCharacter Spawn(string hash, double offset)

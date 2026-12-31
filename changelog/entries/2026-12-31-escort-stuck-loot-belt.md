@@ -1,0 +1,6 @@
+- Fixed: Your team's area attacks, taunts and pets no longer hurt Sheila Marlene in Alappaa or turn her against you. Monsters still attack her, and she still fights them.
+- Fixed: Using /stuck in the newcomer area now takes you back to your save point or the starting area instead of far away.
+- Fixed: The Embalmer, Field Marshal and Master Genesplicer of the Cha'Khaz now drop all of their loot.
+- Fixed: Shake nano crystal patterns now always belong to one crystal, slither or golem, so a set you collect can be put together.
+- Fixed: If you lost the belt mission from Brandon Thorn, you can ask about the belt to get the mission again.
+- Added: The Field Support in Alien Playfield Sector 35 now drops loot, including the Kyr'ozch Processing Unit and Beta Program Chip needed for the alien nano recipes.

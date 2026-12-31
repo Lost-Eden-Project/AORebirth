@@ -88,6 +88,10 @@ namespace ZoneEngine_New.Core.Helpers
             if (ReferenceEquals(attackerSide, targetSide))
                 return false;
 
+            // An escort (NpcFeature.NoPlayerCombat) and the players' side leave each other alone; other NPCs fight it.
+            if ((targetSide is Player && SparesPlayers(attackerSide)) || (attackerSide is Player && SparesPlayers(targetSide)))
+                return false;
+
             // A player's pet only fights players (or their pets) its owner could fight.
             if (attackerSide is Player && !ReferenceEquals(attackerSide, attacker))
                 return CanAttack(attackerSide, targetSide) || (targetSide is not Player && CanAttackNonPlayer(target));
@@ -166,6 +170,10 @@ namespace ZoneEngine_New.Core.Helpers
             => !attacker.IsDead && target is Player { IsMindControlled: true } player && player.MindControl.Target.Instance != 0
                 && (target.ActionRestrictionFlags & ActionRestrictionFlags.CantBeAttacked) == 0
                 && player.MindControl.Target == attacker.Identity;
+
+        /// <summary>An NPC players and their pets never fight, nor it them (<see cref="Mobs.NpcFeature.NoPlayerCombat"/>).</summary>
+        static bool SparesPlayers(Character character)
+            => character is NpcCharacter npc && npc.HasFeature(Mobs.NpcFeature.NoPlayerCombat);
 
         static bool CanAttackNonPlayer(Character target) => target is not NpcCharacter npc || npc.Attackable;
 

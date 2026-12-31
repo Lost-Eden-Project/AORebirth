@@ -51,7 +51,8 @@
             "StickyAggro",
             "Aggressive",
             "NoFightBack",
-            "RaidShipCrew"
+            "RaidShipCrew",
+            "NoPlayerCombat"
           ]
         }
       },
