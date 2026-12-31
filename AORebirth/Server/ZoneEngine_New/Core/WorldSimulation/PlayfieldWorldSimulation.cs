@@ -119,6 +119,9 @@
 
         public int VicinityTriggerCount => _triggers.VicinityTriggerCount;
 
+        /// <summary>Walk-in pads that go on casting on whoever stays inside (<see cref="ZoneTriggerVolume.WhileInside"/>).</summary>
+        public int WhileInsideTriggerCount => _triggers.WhileInsidePads.Count;
+
         public int TeleportalTriggerCount => _triggers.TeleportalTriggerCount;
 
         public int WaterExitTriggerCount => _triggers.WaterExitTriggerCount;
@@ -471,6 +474,8 @@
                             _logger.Info($"Zone crossing held back while feared character={id}");
                         else if (crossing.Trigger.Kind == ZoneTriggerKind.TargetVicinity && crossing.DestPlayfieldId == 0)
                         {
+                            if (crossing.Trigger.WhileInside != null)
+                                state.NextWhileInside = now + WhileInsideSeconds;
                             FireTargetVicinity(playfield, player, crossing.Trigger);
                             // It was a lift (LandCharacter): that one rests, every other pad works at once.
                             if (_playerTriggerState.TryGetValue(id, out PlayerTriggerState? landed) && !ReferenceEquals(landed, state))
@@ -494,6 +499,8 @@
                 }
 
                 _triggers.ClearOverlapOutside(x, y, z, state.Overlapping);
+                if (_triggers.WhileInsidePads.Count > 0)
+                    CastWhileInside(playfield, player, state, now);
             }
 
             if (_triggers.NpcPads.Count > 0)
@@ -1686,6 +1693,63 @@
         /// <see cref="TickNpcWalkIns"/> on a pad that fires on NPCs. Only its criteria decide what lands on an NPC; a
         /// scheduled AreaTrigger event is a player's static use and never runs for one.
         /// </summary>
+        /// <summary>
+        /// Once every <see cref="WhileInsideSeconds"/>, the nanos of a <see cref="ZoneTriggerVolume.WhileInside"/> pad on a
+        /// player standing in it: one still running from it is renewed, any other is cast under its own criteria. Shivering
+        /// Pete's dig spot (269490) marks the player for 1.8 s; cast only on crossing its ring, 9.7 m out, the mark was over
+        /// before anyone reached the coordinates and dug (bug #1244), while retail still gave the tube 15 s after the beep.
+        /// The mark takes the place of the attunement its criteria ask for (one nano line), so they cannot renew it; the
+        /// shovel ends the mark the same way, so one attunement still digs once.
+        /// </summary>
+        void CastWhileInside(PlayfieldType playfield, Player player, PlayerTriggerState state, double now)
+        {
+            if (now < state.NextWhileInside || player.IsDead || player.Session == null
+                || !ReferenceEquals(player.Playfield, playfield))
+                return;
+
+            foreach (ZoneTriggerVolume pad in _triggers.WhileInsidePads)
+            {
+                if (!state.Overlapping.Contains(pad.Id))
+                    continue;
+                state.NextWhileInside = now + WhileInsideSeconds;
+                try
+                {
+                    ItemTemplate events = pad.WhileInside!;
+                    IItemBuilder items = playfield.GetRequiredService<IItemBuilder>();
+                    foreach (ItemSpell row in events.SpellList[EventType.OnEnter])
+                    {
+                        // EXPLOIT guard: a nano that does something as it lands (gives an item, heals, teleports) would do
+                        // it every second. Only one that just runs, a mark others ask for, is cast again.
+                        if (!row.TryReadInt(0, out int nanoId) || nanoId <= 0
+                            || HasFunctions(items.CreateTemplate(nanoId, nanoId, 1)))
+                            continue;
+                        if (player.TryGetBuff(nanoId, out _))
+                            Nanos.NanoCastFunctions.TryExecute(player, null, row, items,
+                                playfield.GetRequiredService<IInventoryRepository>());
+                        else
+                            events.ExecuteStaticSpell(row, player, new SpellCriteria { SourceDoorInstance = pad.DynelInstance });
+                    }
+                }
+                catch (Exception exception)
+                {
+                    _logger.Error(exception, string.Format(CultureInfo.InvariantCulture,
+                        "Pad {0} failed on character {1} standing in it on playfield {2}", pad.DynelInstance,
+                        player.Identity.Instance, _playfieldId));
+                }
+
+                // One pad a second is enough: a spot laid again before the last one expired is the same spot twice.
+                return;
+            }
+        }
+
+        static bool HasFunctions(ItemTemplate nano)
+        {
+            foreach (List<ItemSpell> functions in nano.SpellList.Values)
+                if (functions.Count > 0)
+                    return true;
+            return false;
+        }
+
         void FireTargetVicinity(PlayfieldType playfield, Character character, ZoneTriggerVolume pad)
         {
             if (pad.Entered != null)
@@ -1872,9 +1936,10 @@
         /// walk-in pad its OnTargetInVicinity spells need, and one for its OnEnter list. OnEnter needs no AreaTrigger:
         /// the DB1 altars (269535 / 269541 / 269544 / 269547, PF 6003) are SystemText and CastNano rows only, each run
         /// on the entering player under its own criteria (<see cref="FireTargetVicinity"/>). A list with a Teleport
-        /// stays with the portal path. False when it has none or already has a pad.
+        /// stays with the portal path. False when it has none or already has a pad. With <paramref name="whileInside"/> the
+        /// OnEnter nanos go on being cast on a player who stays there (<see cref="CastWhileInside"/>).
         /// </summary>
-        public bool RegisterVicinityDynel(Identity identity, ItemTemplate events, float x, float y, float z)
+        public bool RegisterVicinityDynel(Identity identity, ItemTemplate events, float x, float y, float z, bool whileInside = false)
         {
             ArgumentNullException.ThrowIfNull(events);
             bool added = false;
@@ -1884,10 +1949,25 @@
                     || (eventType == EventType.OnEnter && (rows.Count == 0 || rows.Exists(IsTeleport)))
                     || _triggers.HasStaticEvent(identity, eventType))
                     continue;
-                AddVicinityPad(identity, events.Id, events, x, y, z, placedMesh: 0, placedScale: 0, eventType: eventType);
+                AddVicinityPad(identity, events.Id, events, x, y, z, placedMesh: 0, placedScale: 0, eventType: eventType,
+                    whileInside: whileInside && eventType == EventType.OnEnter ? NanosOf(events, rows) : null);
                 added = true;
             }
             return added;
+        }
+
+        /// <summary>
+        /// The CastNano rows of an OnEnter list as an event list of their own; null when it has none.
+        /// EXPLOIT guard: only a nano may repeat. A row that gives an item, credits or a teleport fires once a visit.
+        /// </summary>
+        static ItemTemplate? NanosOf(ItemTemplate events, List<ItemSpell> rows)
+        {
+            List<ItemSpell> nanos = rows.FindAll(row => row.Is(AORebirth.Enums.FunctionType.CastNano) && !IsOwnerRow(row));
+            if (nanos.Count == 0)
+                return null;
+            var repeated = new ItemTemplate { Id = events.Id, Quality = events.Quality, Name = events.Name };
+            repeated.SpellList[EventType.OnEnter] = nanos;
+            return repeated;
         }
 
         /// <summary>
@@ -1918,7 +1998,8 @@
             int placedMesh,
             int placedScale,
             float minRadius = 0f,
-            EventType eventType = EventType.OnTargetInVicinity)
+            EventType eventType = EventType.OnTargetInVicinity,
+            ItemTemplate? whileInside = null)
         {
             float r = TriggerVolumeCatalog.TargetVicinityRadius;
             bool explicitRange = events.Stats.TryGetValue(CharacterStat.VicinityRange, out int vicinityRange) && vicinityRange > 0;
@@ -1942,6 +2023,7 @@
                 DynelIdentity = identity,
                 StaticEvent = eventType,
                 VicinityEvents = events,
+                WhileInside = whileInside,
                 FiresOnNpcs = events.SpellList.TryGetValue(eventType, out List<ItemSpell>? padRows)
                     && DynelEventSpells.TargetsNpcs(padRows)
             };
@@ -2377,6 +2459,9 @@
         /// <summary>How long a lift ignores the character it has just moved.</summary>
         const double LiftRestSeconds = 0.5;
 
+        /// <summary>How often a <see cref="ZoneTriggerVolume.WhileInside"/> pad casts again on a player standing in it.</summary>
+        internal const double WhileInsideSeconds = 1.0;
+
         sealed class PlayerTriggerState
         {
             public HashSet<int> Overlapping { get; } = new();
@@ -2386,6 +2471,9 @@
             public float PreviousZ { get; set; }
 
             public bool HasPrevious { get; set; }
+
+            /// <summary>When a <see cref="ZoneTriggerVolume.WhileInside"/> pad next casts on this player.</summary>
+            public double NextWhileInside { get; set; }
 
             /// <summary>Lifts ridden a moment ago, by trigger id, and when each works again.</summary>
             Dictionary<int, double>? _resting;

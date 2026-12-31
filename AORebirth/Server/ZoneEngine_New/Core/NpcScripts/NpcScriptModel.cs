@@ -72,7 +72,7 @@ public enum ScriptOpCode : byte
     /// <summary>
     /// A = item hash (string table index or ItemHash param ref), B = vector ref or <see cref="ScriptOp.None"/>, C = quality,
     /// D = lifetime seconds, plus <see cref="NpcScriptCompiler.WorldItemAt"/> when B is a world position (else an offset
-    /// in the NPC's frame).
+    /// in the NPC's frame) and <see cref="NpcScriptCompiler.WorldItemWhileInside"/> when its OnEnter nanos repeat.
     /// </summary>
     SpawnWorldItem,
 

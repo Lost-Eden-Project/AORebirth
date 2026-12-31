@@ -867,6 +867,12 @@ public sealed class NpcScriptCompiler
     /// <summary><see cref="ScriptOpCode.SpawnWorldItem"/> D flag: B is a world position rather than an offset in the NPC's frame.</summary>
     public const int WorldItemAt = 1 << 30;
 
+    /// <summary><see cref="ScriptOpCode.SpawnWorldItem"/> D flag: whoever stays on it keeps getting its OnEnter nanos.</summary>
+    public const int WorldItemWhileInside = 1 << 29;
+
+    /// <summary>The <see cref="ScriptOpCode.SpawnWorldItem"/> D flags; the rest is the lifetime in seconds.</summary>
+    public const int WorldItemFlags = WorldItemAt | WorldItemWhileInside;
+
     void CompileEmote(JsonElement value, ProgramContext ctx)
     {
         JsonElement action = value;
@@ -971,7 +977,7 @@ public sealed class NpcScriptCompiler
     {
         if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Item", out JsonElement item) || item.ValueKind != JsonValueKind.String)
         {
-            ctx.Error("SpawnWorldItem: needs { Item, LifetimeSeconds, At? | Offset?, Quality? }");
+            ctx.Error("SpawnWorldItem: needs { Item, LifetimeSeconds, At? | Offset?, Quality?, WhileInside? }");
             return;
         }
 
@@ -1035,8 +1041,21 @@ public sealed class NpcScriptCompiler
             return;
         }
 
+        bool whileInside = false;
+        if (value.TryGetProperty("WhileInside", out JsonElement whileInsideElement))
+        {
+            if (whileInsideElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                ctx.Error("SpawnWorldItem: WhileInside must be true or false");
+                return;
+            }
+
+            whileInside = whileInsideElement.GetBoolean();
+        }
+
         int quality = Math.Max(1, GetInt(value, "Quality", 1));
-        ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnWorldItem, itemRef, offsetRef, quality, lifetime | (at ? WorldItemAt : 0)));
+        ctx.Ops.Add(new ScriptOp(ScriptOpCode.SpawnWorldItem, itemRef, offsetRef, quality,
+            lifetime | (at ? WorldItemAt : 0) | (whileInside ? WorldItemWhileInside : 0)));
     }
 
     /// <summary>

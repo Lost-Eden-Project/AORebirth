@@ -104,6 +104,18 @@ namespace ZoneEngine_New.Core.Pets
 
         internal Vector3? OwnerDistanceOwnerAt { get; set; }
 
+        /// <summary>
+        /// Whether the formation spot was last found cut off from the leader, when that was asked and where both were.
+        /// See PetAi.IsSpotCutOff.
+        /// </summary>
+        internal bool FollowSpotCutOff { get; set; }
+
+        internal DateTime FollowSpotUtc { get; set; }
+
+        internal System.Numerics.Vector3 FollowSpotLeaderAt { get; set; }
+
+        internal System.Numerics.Vector3 FollowSpotAt { get; set; }
+
         internal void Order(PetMode mode, Vector3? at = null)
         {
             if (mode == PetMode.Attack)

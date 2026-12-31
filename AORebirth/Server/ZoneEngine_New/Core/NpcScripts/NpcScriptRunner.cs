@@ -1200,7 +1200,8 @@ public sealed class NpcScriptRunner
             return;
 
         // A collision item (Alien Mine 287850) fires its OnEnter on whoever steps onto it, as a placed one does.
-        spawns.SpawnScriptedItem(item, at, facing, TimeSpan.FromSeconds(op.D & ~NpcScriptCompiler.WorldItemAt));
+        spawns.SpawnScriptedItem(item, at, facing, TimeSpan.FromSeconds(op.D & ~NpcScriptCompiler.WorldItemFlags),
+            whileInside: (op.D & NpcScriptCompiler.WorldItemWhileInside) != 0);
     }
 
     /// <summary>

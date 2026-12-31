@@ -1,0 +1,5 @@
+- Fixed: Shivering Pete's dig spot in Penumbra now stays active while you stand on it, so you have time to walk to the coordinates and use the shovel.
+- Fixed: A quest terminal you selected before you could see it now counts as soon as it comes into view. You no longer have to select it again.
+- Fixed: Roots and other effects on your pet now start and end correctly on your screen, even when the pet is far away from you.
+- Fixed: Pets no longer end up behind a wall after a mission lift or when you stand close to a wall. They stay on your side.
+- Fixed: If you missed Cama or Vanya after they were called, Ecclesiast Cama Thar or Prophet Urga Van will call them again for another Book of Insignificant Rituals. If you lost your copy of the book, you get a new one.

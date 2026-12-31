@@ -534,12 +534,15 @@ namespace ZoneEngine_New.Core.Playfield
         /// runs Fear on the player stepping onto it and Set TimeExist 0 on itself; as a plain dropped item it never fired.
         /// Its pad goes when it does (picked up, expired or set off: <see cref="DespawnStatic"/>). A player's own drop
         /// (<see cref="SpawnDroppedItem"/>) gets no pad: nobody turns an inventory item into a trap or a teleporter.
+        /// <paramref name="whileInside"/>: its OnEnter nanos keep running on a player who stays on it
+        /// (<see cref="WorldSimulation.PlayfieldWorldSimulation.RegisterVicinityDynel"/>).
         /// </summary>
-        public WorldItem SpawnScriptedItem(Item item, Vector3 position, Quaternion rotation, TimeSpan lifetime)
+        public WorldItem SpawnScriptedItem(Item item, Vector3 position, Quaternion rotation, TimeSpan lifetime,
+            bool whileInside = false)
         {
             WorldItem dynel = SpawnDroppedItem(item, position, rotation, Identity.None, lifetime);
             _playfield.WorldAccess.Instance?.RegisterVicinityDynel(
-                dynel.Identity, dynel.Template, position.xf, position.yf, position.zf);
+                dynel.Identity, dynel.Template, position.xf, position.yf, position.zf, whileInside);
             return dynel;
         }
 

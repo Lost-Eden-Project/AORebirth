@@ -59,6 +59,8 @@ public sealed class DungeonFloorTransitionDynel : StaticDynel
         player.TeleportWithinPlayfield(Landing);
         // The rider's pets ride along, landing in formation beside the rider. Left to walk, they had no route to the
         // other floor and only caught up once they noticed they were too far away, a fighting pet not before its fight.
+        // The formation is laid out afresh there: the jump between floors is not the owner sprinting.
+        player.OwnedPets.ResetFormation();
         IReadOnlyList<NpcCharacter> pets = player.OwnedPets.All;
         for (int i = 0; i < pets.Count; i++)
             pets[i].Brain?.TravelWithOwner();

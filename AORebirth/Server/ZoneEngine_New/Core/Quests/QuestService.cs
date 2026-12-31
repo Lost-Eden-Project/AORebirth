@@ -693,8 +693,32 @@ namespace ZoneEngine_New.Core.Quests
 
             List<PlayerQuest>? found = FindActiveOn(player, npc, QuestTemplate.TargetNpcAction);
             // Raycast only when something would complete.
-            if (found != null && player.HasLineOfSightTo(npc))
+            if (found == null)
+                return;
+            if (player.HasLineOfSightTo(npc))
                 CompleteAll(player, found);
+            else
+                player.AwaitSightOf(npc, _now().Add(SightRecheck));
+        }
+
+        /// <summary>How often an NPC selected out of sight is looked for again.</summary>
+        internal static readonly TimeSpan SightRecheck = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// The client reports a selection once. A quest NPC selected from behind something (the Dust Brigade terminals,
+        /// bug #1351) completed nothing then, and walking up to it with it still selected never asked again. So while it
+        /// stays the player's selection, shown to this client, on this playfield and wanted by an active step, the same
+        /// check runs again once a second. Only a player waiting like that costs anything: one ray a second.
+        /// </summary>
+        internal void RecheckAwaitedNpc(Player player)
+        {
+            if (player.AwaitedSight is not NpcCharacter npc || _now() < player.NextSightCheckUtc)
+                return;
+
+            player.StopAwaitingSight();
+            if (player.Target == npc.Identity && npc.Playfield != null && ReferenceEquals(npc.Playfield, player.Playfield)
+                && player.Playfield.GetRequiredService<ZoneEngine_New.Core.Playfield.Locality.PlayfieldLocality>().IsVisibleTo(npc, player))
+                OnNpcTargeted(player, npc);
         }
 
         /// <summary>

@@ -2051,7 +2051,27 @@ namespace ZoneEngine_New.Core.Nanos
 
             SessionOf(owner)?.Send(message);
             // Owner already has the direct copy. Everyone else who can see them needs the clear.
-            owner.Cell?.Announce(message, exclude: owner);
+            AnnounceBuff(owner, message);
+        }
+
+        /// <summary>
+        /// A buff message about <paramref name="owner"/> to the others who see it. A pet stays on its master's client however
+        /// far off it is, past the cells around it, so a pet's goes to everyone it is shown to: the root that ended on a pet
+        /// left behind never ended for its master, who then saw it stuck until it was spawned again (bug #1209).
+        /// </summary>
+        static void AnnounceBuff(Character owner, MessageBody message, Character? alsoExclude = null)
+        {
+            if (owner is NpcCharacter { Pet: not null } && owner.Playfield?.GetService<PlayfieldLocality>() is { } locality)
+            {
+                locality.ForEachObserver(owner, observer =>
+                {
+                    if (!ReferenceEquals(observer, alsoExclude))
+                        observer.Session?.Send(message);
+                });
+                return;
+            }
+
+            owner.Cell?.Announce(message, exclude: owner, alsoExclude: alsoExclude);
         }
 
         /// <summary>
@@ -2097,7 +2117,7 @@ namespace ZoneEngine_New.Core.Nanos
             };
 
             SessionOf(owner)?.Send(message);
-            owner.Cell?.Announce(message, exclude: owner);
+            AnnounceBuff(owner, message);
         }
 
         static void SendNanoDuration(Character caster, Character owner, Buff buff)
@@ -2122,10 +2142,7 @@ namespace ZoneEngine_New.Core.Nanos
             if (!ReferenceEquals(caster, owner))
                 SessionOf(owner)?.Send(message);
 
-            owner.Cell?.Announce(
-                message,
-                exclude: owner,
-                alsoExclude: ReferenceEquals(caster, owner) ? null : caster);
+            AnnounceBuff(owner, message, ReferenceEquals(caster, owner) ? null : caster);
         }
 
         static void LogCastRefused(

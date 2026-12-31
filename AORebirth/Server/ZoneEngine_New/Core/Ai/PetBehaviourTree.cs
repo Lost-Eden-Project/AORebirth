@@ -411,13 +411,51 @@ namespace ZoneEngine_New.Core.Ai
 
             var wanted = new System.Numerics.Vector3(spot.xf, spot.yf, spot.zf);
             if (finder.TrySnap(wanted, out System.Numerics.Vector3 onMesh)
-                && MathF.Abs(onMesh.X - wanted.X) <= FollowSnapMeters && MathF.Abs(onMesh.Z - wanted.Z) <= FollowSnapMeters)
+                && MathF.Abs(onMesh.X - wanted.X) <= FollowSnapMeters && MathF.Abs(onMesh.Z - wanted.Z) <= FollowSnapMeters
+                && !(leadX == 0 && leadZ == 0 ? IsSpotCutOff(brain, finder, leader, onMesh) : pet.FollowSpotCutOff))
                 return new Vector3(onMesh.X, onMesh.Y, onMesh.Z);
 
             Vector3 at = leader.Position;
             return finder.TrySnap(new System.Numerics.Vector3(at.xf, at.yf, at.zf), out System.Numerics.Vector3 leaderOnMesh)
                 ? new Vector3(leaderOnMesh.X, leaderOnMesh.Y, leaderOnMesh.Z)
                 : new Vector3(at.x, at.y, at.z);
+        }
+
+        /// <summary>A formation spot whose walk from the leader is longer than twice the straight line plus this is cut off.</summary>
+        const double CutOffDetourMeters = 3.0;
+
+        /// <summary>While the leader moves, whether its pet's spot is cut off is asked again no more often than this.</summary>
+        const double CutOffRecheckSeconds = 0.5;
+
+        /// <summary>With leader and spot where they were, the answer holds this long (a door may have opened or shut).</summary>
+        const double CutOffKeepSeconds = 5.0;
+
+        /// <summary>
+        /// Whether a wall lies between <paramref name="leader"/> and its pet's formation spot: ground a metre away through
+        /// the wall, a long way round on foot. After a mission lift, a heal pet put on such a spot was too far from its owner
+        /// by the walk back, warped onto the same spot again and so never healed (bug #1015). The answer is kept while the
+        /// leader stands still, and asked at most every <see cref="CutOffRecheckSeconds"/> while it moves.
+        /// </summary>
+        static bool IsSpotCutOff(NpcBrain brain, AORebirth.World.Pathfinding.NavMeshPathfinder finder, Character leader,
+            System.Numerics.Vector3 spot)
+        {
+            PetController pet = brain.Pet!;
+            Vector3 at = leader.Position;
+            var from = new System.Numerics.Vector3(at.xf, at.yf, at.zf);
+            DateTime now = DateTime.UtcNow;
+            double age = (now - pet.FollowSpotUtc).TotalSeconds;
+            float moved = MathF.Max(System.Numerics.Vector3.Distance(from, pet.FollowSpotLeaderAt),
+                System.Numerics.Vector3.Distance(spot, pet.FollowSpotAt));
+            if (age >= 0 && age < (moved < 0.3f ? CutOffKeepSeconds : CutOffRecheckSeconds))
+                return pet.FollowSpotCutOff;
+
+            var there = new Vector3(spot.X, spot.Y, spot.Z);
+            double straight = Vector3.Abs(at - there);
+            pet.FollowSpotCutOff = MeasureWalk(brain.Npc.Playfield!, finder, at, there, straight) > (straight * 2) + CutOffDetourMeters;
+            pet.FollowSpotUtc = now;
+            pet.FollowSpotLeaderAt = from;
+            pet.FollowSpotAt = spot;
+            return pet.FollowSpotCutOff;
         }
 
         /// <summary>
@@ -569,6 +607,8 @@ namespace ZoneEngine_New.Core.Ai
             brain.SetCurrentTarget(LostEden.Protocol.GameData.Identity.None);
 
             brain.StopFighting();
+            // The owner may have been moved since (a lift): whether its spot is cut off is asked afresh.
+            pet.FollowSpotUtc = default;
             brain.WarpTo(PetAi.FollowPoint(brain));
         }
     }

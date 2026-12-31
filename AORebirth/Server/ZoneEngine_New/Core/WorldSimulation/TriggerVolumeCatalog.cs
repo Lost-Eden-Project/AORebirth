@@ -146,6 +146,12 @@ namespace ZoneEngine_New.Core.WorldSimulation
         /// </summary>
         public bool FiresOnNpcs;
 
+        /// <summary>
+        /// The nanos a pad keeps casting on a player who stays inside it, its texts and everything else left out; null for
+        /// a pad that fires once a visit, as nearly all do.
+        /// </summary>
+        public Inventory.ItemTemplate? WhileInside;
+
         /// <summary>NPC instances currently standing in a <see cref="FiresOnNpcs"/> pad: one that lingers fires once.</summary>
         public HashSet<int>? NpcOverlapping;
 
@@ -256,9 +262,13 @@ namespace ZoneEngine_New.Core.WorldSimulation
         readonly List<ZoneTriggerVolume> _all = new();
         readonly Dictionary<long, List<ZoneTriggerVolume>> _bins = new();
         readonly List<ZoneTriggerVolume> _npcPads = new();
+        readonly List<ZoneTriggerVolume> _whileInsidePads = new();
 
         /// <summary>The walk-in pads NPCs set off (<see cref="ZoneTriggerVolume.FiresOnNpcs"/>); usually none or a few.</summary>
         public IReadOnlyList<ZoneTriggerVolume> NpcPads => _npcPads;
+
+        /// <summary>The pads that go on casting on whoever stays inside (<see cref="ZoneTriggerVolume.WhileInside"/>); usually none.</summary>
+        public IReadOnlyList<ZoneTriggerVolume> WhileInsidePads => _whileInsidePads;
 
         /// <summary>Whether a character standing at the point is inside the trigger (the lingering test, no sweep).</summary>
         public static bool IsInside(ZoneTriggerVolume volume, float x, float y, float z)
@@ -315,6 +325,8 @@ namespace ZoneEngine_New.Core.WorldSimulation
                 WaterExitTriggerCount++;
             if (volume.FiresOnNpcs)
                 _npcPads.Add(volume);
+            if (volume.WhileInside != null)
+                _whileInsidePads.Add(volume);
 
             int minBinX = (int)MathF.Floor(volume.MinX / BinSize);
             int maxBinX = (int)MathF.Floor(volume.MaxX / BinSize);
@@ -372,6 +384,7 @@ namespace ZoneEngine_New.Core.WorldSimulation
             else if (volume.Kind == ZoneTriggerKind.WaterExit)
                 WaterExitTriggerCount--;
             _npcPads.Remove(volume);
+            _whileInsidePads.Remove(volume);
 
             int minBinX = (int)MathF.Floor(volume.MinX / BinSize);
             int maxBinX = (int)MathF.Floor(volume.MaxX / BinSize);

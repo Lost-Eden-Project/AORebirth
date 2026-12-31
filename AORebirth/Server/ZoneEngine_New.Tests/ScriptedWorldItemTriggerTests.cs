@@ -49,7 +49,10 @@ public sealed class ScriptedWorldItemTriggerTests
     const string MineHash = "MINE";
     const string LayerHash = "DNLT";
     const string FixedLayerHash = "DNLF";
+    const string DigHash = "DIGS";
+    const string DigLayerHash = "DNLD";
     const int MineTemplate = 900101;
+    const int DigTemplate = 900102;
     static readonly Vector3 LayerSite = new(20f, 0f, 20f);
 
     [TestMethod]
@@ -160,6 +163,25 @@ public sealed class ScriptedWorldItemTriggerTests
         Assert.IsNull(mines[0].Playfield);
     }
 
+    /// <summary>
+    /// Bug #1244: "WhileInside" on a SpawnWorldItem reaches the pad, and only that item's: the mine beside it, laid
+    /// without it, still goes off once.
+    /// </summary>
+    [TestMethod]
+    public void AnItemLaidWithWhileInsideIsTheOnlyOneThatKeepsCasting()
+    {
+        using var content = new Content();
+        using var world = new World(content.Root);
+        NpcCharacter layer = world.AddLayer(DigLayerHash, LayerSite, new Quaternion(0, 0, 0, 1));
+
+        layer.Scripts!.Tick(Environment.TickCount64);
+
+        Assert.AreEqual(2, world.Simulation.VicinityTriggerCount);
+        Assert.AreEqual(1, world.Simulation.WhileInsideTriggerCount);
+        world.Spawns.DespawnStatic(world.Registry.Dynels().OfType<WorldItem>().Single(item => item.LowId == DigTemplate));
+        Assert.AreEqual(0, world.Simulation.WhileInsideTriggerCount, "the pad goes with its item");
+    }
+
     static void AssertAt(Vector3 expected, Vector3 actual, string message)
     {
         Assert.AreEqual(expected.x, actual.x, 0.01, message);
@@ -196,6 +218,21 @@ public sealed class ScriptedWorldItemTriggerTests
         return template;
     }
 
+    static ItemTemplate DigEvents()
+    {
+        var template = new ItemTemplate { Id = DigTemplate, Quality = 1, Name = "Dig Spot" };
+        template.Stats[CharacterStat.Can] = (int)CanFlags.Use;
+        template.SpellList[EventType.OnEnter] =
+        [
+            new ItemSpell
+            {
+                FunctionType = (int)FunctionType.CastNano, Target = (int)ItemTarget.Wearer, TickCount = 1,
+                Arguments = [900103], Requirements = new List<ItemRequirement>()
+            }
+        ];
+        return template;
+    }
+
     static T Blank<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
 
     static void Field(object target, string name, object value)
@@ -213,9 +250,11 @@ public sealed class ScriptedWorldItemTriggerTests
             File.WriteAllText(Path.Combine(Root, "NpcTemplates.json"),
                 "{\"AAAA\":{\"Templates\":[{\"Name\":\"Diagnostic fixture\",\"Level\":1,\"Stats\":{\"54\":1}}]},"
                 + "\"" + LayerHash + "\":{\"Templates\":[{\"Name\":\"DDT Mine Leet\",\"Level\":1,\"Stats\":{\"54\":1}}]},"
+                + "\"" + DigLayerHash + "\":{\"Templates\":[{\"Name\":\"Dig Layer\",\"Level\":1,\"Stats\":{\"54\":1}}]},"
                 + "\"" + FixedLayerHash + "\":{\"Templates\":[{\"Name\":\"DDT Mine Grid\",\"Level\":1,\"Stats\":{\"54\":1}}]}}");
             File.WriteAllText(Path.Combine(Root, "ItemTemplates.json"),
-                "{\"" + MineHash + "\":{\"Templates\":[" + MineTemplate + "," + MineTemplate + "]}}");
+                "{\"" + MineHash + "\":{\"Templates\":[" + MineTemplate + "," + MineTemplate + "]},"
+                + "\"" + DigHash + "\":{\"Templates\":[" + DigTemplate + "," + DigTemplate + "]}}");
             File.WriteAllText(Path.Combine(scripts, "Test_MineLayer.json"),
                 """
                 {
@@ -230,6 +269,22 @@ public sealed class ScriptedWorldItemTriggerTests
                     }
                   ],
                   "Bindings": [ { "Hash": "DNLT", "Playfield": 667 } ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(scripts, "Test_DigLayer.json"),
+                """
+                {
+                  "Id": "Test_DigLayer",
+                  "Handlers": [
+                    {
+                      "On": "Spawned",
+                      "Do": [
+                        { "SpawnWorldItem": { "Item": "DIGS", "At": [30, 0, 10], "LifetimeSeconds": 3600, "WhileInside": true } },
+                        { "SpawnWorldItem": { "Item": "MINE", "At": [10, 0, 30], "LifetimeSeconds": 300 } }
+                      ]
+                    }
+                  ],
+                  "Bindings": [ { "Hash": "DNLD", "Playfield": 667 } ]
                 }
                 """);
             File.WriteAllText(Path.Combine(scripts, "Test_FixedMines.json"),
@@ -420,8 +475,8 @@ public sealed class ScriptedWorldItemTriggerTests
     {
         public bool TryGet(int aoid, out ItemTemplate template)
         {
-            template = aoid == MineTemplate ? MineEvents() : null!;
-            return aoid == MineTemplate;
+            template = aoid == MineTemplate ? MineEvents() : aoid == DigTemplate ? DigEvents() : null!;
+            return template != null;
         }
 
         public ItemTemplate Require(int aoid) => TryGet(aoid, out ItemTemplate template) ? template : throw new KeyNotFoundException(aoid.ToString());
@@ -446,7 +501,7 @@ public sealed class ScriptedWorldItemTriggerTests
         }
 
         public ItemTemplate CreateTemplate(int lowId, int highId, int quality)
-            => lowId == MineTemplate ? MineEvents() : new() { Id = lowId, Quality = quality };
+            => lowId == MineTemplate ? MineEvents() : lowId == DigTemplate ? DigEvents() : new() { Id = lowId, Quality = quality };
 
         public bool TryFromInstanceRecord(ItemInstanceRecord row, out Item item) => throw new NotSupportedException();
     }

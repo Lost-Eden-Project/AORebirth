@@ -2071,6 +2071,7 @@ namespace ZoneEngine_New.Core.Entities
         public void SetTarget(Identity target)
         {
             Target = target;
+            StopAwaitingSight();
 
             int flags = Stats.GetOrZero(CharacterStat.SelectedTargetType) & ~SelectedTargetTypeNpcFlag;
             if (target.Instance != 0
@@ -2081,6 +2082,20 @@ namespace ZoneEngine_New.Core.Entities
 
             Stats.Set(CharacterStat.SelectedTargetType, flags, StatDetail.Base);
         }
+
+        /// <summary>The selected NPC a quest step wants to be seen, selected while out of sight; null nearly always.</summary>
+        internal NpcCharacter? AwaitedSight { get; private set; }
+
+        /// <summary>When <see cref="AwaitedSight"/> is looked for again (<see cref="Quests.QuestService.RecheckAwaitedNpc"/>).</summary>
+        internal DateTime NextSightCheckUtc { get; private set; }
+
+        internal void AwaitSightOf(NpcCharacter npc, DateTime nextCheckUtc)
+        {
+            AwaitedSight = npc;
+            NextSightCheckUtc = nextCheckUtc;
+        }
+
+        internal void StopAwaitingSight() => AwaitedSight = null;
 
         internal IZoneLogger Logger { get; set; }
 
@@ -2139,6 +2154,8 @@ namespace ZoneEngine_New.Core.Entities
             TickPerkPulses();
             TickSelfTermination();
             SuppressionGas.Update(this, DateTime.UtcNow);
+            if (AwaitedSight != null)
+                Playfield?.GetService<Quests.QuestService>()?.RecheckAwaitedNpc(this);
             if (QuestLog?.Quests.Values.Any(quest => quest.IsRewardPending
                 || quest.IsActive && quest.NpcObjectiveCommitPending) == true)
                 Playfield?.GetService<Quests.QuestService>()?.RetryPendingRewards(this);

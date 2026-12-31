@@ -172,7 +172,8 @@
               "oneOf": [ { "$ref": "#/$defs/vector3" }, { "$ref": "#/$defs/paramRef" } ]
             },
             "LifetimeSeconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
-            "Quality": { "type": "integer", "minimum": 1 }
+            "Quality": { "type": "integer", "minimum": 1 },
+            "WhileInside": { "type": "boolean", "description": "true: the nanos its OnEnter casts are cast again every second on a player who stays on it (a dig spot whose mark lasts only a moment). Only a nano without functions of its own repeats; texts, items and everything else still run once a visit. Left out: everything runs once a visit." }
           },
           "not": { "required": ["At", "Offset"] }
         },
