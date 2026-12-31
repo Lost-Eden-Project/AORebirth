@@ -282,6 +282,54 @@ public sealed class MovementNetcodeTests
     }
 
     /// <summary>
+    /// While it follows, the server has the character's heading: a follower that stands and fights is turned to its target
+    /// there. Left to its client, whose turn every snapshot takes back, it twitched for as long as the fight went on.
+    /// </summary>
+    [TestMethod]
+    public void AFollowerWhoFightsIsTurnedToItsTarget()
+    {
+        using var net = new MovementNetWorld();
+        Player leader = net.AddPlayer(200, 50, 33);
+        NpcCharacter mob = net.AddNpc(300, 44, 30);
+        MovementNetWorld.Client client = net.Connect(net.AddPlayer(100, 50, 30), new MovementNetWorld.Network { DelayMs = 60 });
+        MovementNetWorld.Client watcher = net.Connect(net.AddPlayer(101, 53, 30));
+        net.Run(1);
+        client.Of.Motor.BeginFollow(leader);
+        net.Run(0.5);
+        client.Of.SetFightingTarget(mob.Identity);
+        net.Run(2.5);
+        AssertDrawnFacing(-MathF.PI / 2f, "the target at its left");
+
+        // The target walks round it.
+        mob.Position = new Vector3(56, 0, 30);
+        net.Run(2.5);
+        AssertDrawnFacing(MathF.PI / 2f, "the target went to its right");
+        Assert.IsNotNull(client.Of.Motor.FollowTarget, "fighting does not end the follow");
+        Assert.AreEqual(50.0, client.Of.Position.x, 0.01, "it turned on the spot");
+        Assert.AreEqual(30.0, client.Of.Position.z, 0.01);
+
+        // The player takes the controls back: the heading is the client's again.
+        client.Yaw = 0f;
+        client.Keys = new MoveAxes(-1);
+        net.Run(0.3);
+        client.Keys = default;
+        net.Run(2.5);
+        Assert.IsNull(client.Of.Motor.FollowTarget);
+        Assert.AreEqual(0f, client.Of.Motor.YawRadians, 0.01f, "the server does not turn a character its player has");
+        AssertTogether(net, client, "after the follow");
+
+        void AssertDrawnFacing(float yaw, string when)
+        {
+            Assert.IsTrue(client.Predictor!.ServerMoves, when);
+            foreach (MovementNetWorld.Client viewer in new[] { client, watcher })
+            {
+                Assert.IsTrue(viewer.Others[100].TrySample(viewer.ViewTime, viewer.Setup!.ExtrapolationMs, out CharacterPose pose), when);
+                Assert.AreEqual(0f, CharacterMotor.NormalizeRadians(pose.Yaw - yaw), 0.02f, when + ", as client " + viewer.Of.Identity.Instance + " draws it");
+            }
+        }
+    }
+
+    /// <summary>
     /// A follower whose client no longer shows the one it follows does not run or turn after it: not when that one is out
     /// of range, not when it hid.
     /// </summary>

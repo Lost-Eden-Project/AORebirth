@@ -1,0 +1,1 @@
+- Fixed: A character on /follow no longer twitches when it attacks; it turns to face its target.

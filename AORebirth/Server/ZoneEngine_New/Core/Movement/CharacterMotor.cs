@@ -2192,9 +2192,10 @@ namespace ZoneEngine_New.Core.Movement
         /// </summary>
         public void TickFightFacing(double deltaTime, Character? target, bool casting)
         {
-            // A client that sends commands turns its own fighter and says so in their heading.
+            // A client that sends commands turns its own fighter and says so in their heading. While the server moves the
+            // character (a /follow, mind control) no heading of the client's counts and it is drawn with the server's.
             if (target == null || casting || IsMoving || _character.IsDead || _character.KeepsHeading
-                || _character is Player { Movement.Decides: true })
+                || (_character is Player { Movement.Decides: true } && !ServerMoves))
             {
                 _fightFacingTimer = 0f;
                 _fightTurnLeft = -1f;
@@ -2250,6 +2251,9 @@ namespace ZoneEngine_New.Core.Movement
         void ApplyYawDelta(float radians)
         {
             Quaternion q = _character.Rotation ?? new Quaternion(0, 0, 0, 1);
+            // A character never given a heading has all zeros, which no turn changes: it faces +Z.
+            if (q.xf == 0f && q.yf == 0f && q.zf == 0f && q.wf == 0f)
+                q = new Quaternion(0, 0, 0, 1);
             float s = MathF.Sin(radians * 0.5f);
             float c = MathF.Cos(radians * 0.5f);
             _character.Rotation = new Quaternion(
