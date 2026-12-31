@@ -2346,7 +2346,7 @@ public sealed class NpcScriptRunner
     /// </summary>
     /// <summary>
     /// <see cref="ScriptOpCode.RemoveNano"/>: strips nano A from the NPC, its fighting target or every player on its
-    /// playfield instance. A recipient without the entry is left alone.
+    /// playfield instance, or the character it was spawned on. A recipient without the entry is left alone.
     /// </summary>
     void DoRemoveNano(ScriptOp op)
     {
@@ -2373,6 +2373,13 @@ public sealed class NpcScriptRunner
                         NanoRuntime.StripBuff(player, nanoId);
                 }
 
+                return;
+
+            case NpcScriptTarget.SpawnedOn:
+                if (_npc.SpawnedOn != Identity.None
+                    && playfield.GetRequiredService<DynelRegistry>().TryGet(_npc.SpawnedOn, out Dynel? inside)
+                    && inside is Character held && ReferenceEquals(held.Playfield, playfield))
+                    NanoRuntime.StripBuff(held, nanoId);
                 return;
         }
     }

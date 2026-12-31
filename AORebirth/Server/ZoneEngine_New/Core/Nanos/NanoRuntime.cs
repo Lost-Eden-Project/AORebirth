@@ -929,6 +929,26 @@ namespace ZoneEngine_New.Core.Nanos
         static readonly AsyncLocal<Player?> PlayfieldLandingRecipient = new();
 
         /// <summary>
+        /// The hostile landing whose OnUse effects are running: its caster, its recipient and the strain that recipient
+        /// has already rolled its resist against.
+        /// </summary>
+        static readonly AsyncLocal<RolledLanding?> RolledLandingNow = new();
+
+        sealed record RolledLanding(Character Caster, Character Recipient, int Strain);
+
+        /// <summary>
+        /// The CastNano child of a landing, on the same character and of the same strain, is that landing's own effect: a
+        /// trader's drain is a launcher (85845) whose child (301418, 301931) is the drain itself. The recipient's one
+        /// resist roll was the landing's. A second roll let the cast report success, give the trader its bonus and drain
+        /// nothing (bug #640).
+        /// </summary>
+        static bool IsPartOfRolledLanding(Character caster, Character recipient, NanoSpell child)
+            => RolledLandingNow.Value is RolledLanding rolled
+                && ReferenceEquals(rolled.Caster, caster)
+                && ReferenceEquals(rolled.Recipient, recipient)
+                && rolled.Strain == child.NanoStrain;
+
+        /// <summary>
         /// True while a playfield nano is landing on <paramref name="character"/>. Retail's landing is the player's own
         /// cast (caster = target = player), so the child's User / Wearer / Self functions, and nanos they land on that
         /// player, act on it and read their criteria there: Notum Disconnect 280468's CastNano Corrupted NCU 280469 and
@@ -1013,8 +1033,11 @@ namespace ZoneEngine_New.Core.Nanos
                     return false;
                 }
 
-                // A proc or a nano's child resists by strain like a cast does.
-                if (spell.IsHostile && !ownPet && target.ResistsNanoStrain(spell.NanoStrain))
+                // A proc or a nano's child resists by strain like a cast does, once for the whole landing. Each character
+                // an area catches, and each proc, rolls its own.
+                if (spell.IsHostile && !ownPet
+                    && (fromProc || areaSpread || !IsPartOfRolledLanding(source, target, spell))
+                    && target.ResistsNanoStrain(spell.NanoStrain))
                 {
                     NanoMissed(source, target, spell, HealthResult.Resisted);
                     return false;
@@ -1576,6 +1599,22 @@ namespace ZoneEngine_New.Core.Nanos
             return true;
         }
 
+        /// <summary>
+        /// Whether <paramref name="caster"/> meets the nano's own use requirements and its full nano pool covers the cost:
+        /// what no wait or target changes.
+        /// </summary>
+        internal static bool CanCastAtFullNano(Character caster, int nanoId, out bool hostile)
+        {
+            hostile = false;
+            if (!TryGetSpell(caster, nanoId, out NanoSpell? spell) || spell == null)
+                return false;
+
+            hostile = spell.IsHostile;
+            int cost = ResolveNanoCost(caster, spell);
+            return cost <= caster.Stats.GetOrZero(CharacterStat.MaxNanoEnergy)
+                && BuildAttempt(caster, spell, recipient: null, cost, DateTime.UtcNow).RequirementsMet;
+        }
+
         static int ResolveNanoCost(Character caster, NanoSpell spell)
             => NanoCostCalculator.Compute(
                 spell.NanoPointCost,
@@ -1960,12 +1999,23 @@ namespace ZoneEngine_New.Core.Nanos
                 items ??= playfield.GetRequiredService<IItemBuilder>();
             }
 
-            spell.ExecuteOnUseSpells(
-                recipient,
-                inventory,
-                items,
-                skipPassiveModifiers,
-                source: caster);
+            RolledLanding? outer = RolledLandingNow.Value;
+            RolledLandingNow.Value = spell.IsHostile && !ReferenceEquals(caster, recipient)
+                ? new RolledLanding(caster, recipient, spell.NanoStrain)
+                : null;
+            try
+            {
+                spell.ExecuteOnUseSpells(
+                    recipient,
+                    inventory,
+                    items,
+                    skipPassiveModifiers,
+                    source: caster);
+            }
+            finally
+            {
+                RolledLandingNow.Value = outer;
+            }
         }
 
         static void ExecuteBuffEnd(Character owner, Buff buff)

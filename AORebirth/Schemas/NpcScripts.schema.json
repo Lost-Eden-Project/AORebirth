@@ -301,7 +301,7 @@
               "required": ["Nano"],
               "properties": {
                 "Nano": { "description": "A nano id or a $Int param.", "oneOf": [ { "type": "integer", "minimum": 1 }, { "$ref": "#/$defs/paramRef" } ] },
-                "Target": { "type": "string", "enum": ["Self", "Target", "Playfield"], "default": "Self", "description": "Self: the NPC; Target: its current fighting target; Playfield: every player on the NPC's playfield instance." }
+                "Target": { "type": "string", "enum": ["Self", "Target", "Playfield", "SpawnedOn"], "default": "Self", "description": "Self: the NPC; Target: its current fighting target; Playfield: every player on the NPC's playfield instance; SpawnedOn: the character an item or nano function (SpawnMonster2) spawned the NPC on, while on its playfield instance (the player inside a cage)." }
               }
             }
           ]

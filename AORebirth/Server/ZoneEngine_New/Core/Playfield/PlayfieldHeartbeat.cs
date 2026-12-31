@@ -44,7 +44,9 @@ namespace ZoneEngine_New.Core.Playfield
                 Name = "PlayfieldHeartbeat-" + playfieldIdentity.Instance,
                 Priority = ThreadPriority.AboveNormal
             };
-            _thread.Start();
+            // Without the starter's execution context: a nano that sent a player here must not leave its async-local
+            // state (the landing it belongs to, NanoRuntime) on this thread for the playfield's whole life.
+            _thread.UnsafeStart();
 
             LogUtil.Debug(
                 DebugInfoDetail.Engine,

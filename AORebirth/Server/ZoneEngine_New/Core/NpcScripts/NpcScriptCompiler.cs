@@ -1355,7 +1355,8 @@ public sealed class NpcScriptCompiler
             }
 
             string targetName = GetString(value, "Target") ?? "Self";
-            if (!Enum.TryParse(targetName, ignoreCase: true, out target) || !Enum.IsDefined(target))
+            if (!Enum.TryParse(targetName, ignoreCase: true, out target) || !Enum.IsDefined(target)
+                || target == NpcScriptTarget.SpawnedOn)
             {
                 ctx.Error("CastNano: Target is Self, Target, RandomHostile, Playfield or RandomNearby");
                 return;
@@ -1490,8 +1491,9 @@ public sealed class NpcScriptCompiler
     }
 
     /// <summary>
-    /// <c>287856</c> | <c>"$Param"</c> | <c>{ "Nano": 287856, "Target": "Self" | "Target" | "Playfield" }</c>: removes
-    /// that nano's NCU entry from the NPC (default), its fighting target or every player on its playfield instance.
+    /// <c>287856</c> | <c>"$Param"</c> | <c>{ "Nano": 287856, "Target": "Self" | "Target" | "Playfield" | "SpawnedOn" }</c>:
+    /// removes that nano's NCU entry from the NPC (default), its fighting target, every player on its playfield instance
+    /// or the character it was spawned on.
     /// </summary>
     void CompileRemoveNano(JsonElement value, ProgramContext ctx)
     {
@@ -1507,9 +1509,10 @@ public sealed class NpcScriptCompiler
 
             string targetName = GetString(value, "Target") ?? "Self";
             if (!Enum.TryParse(targetName, ignoreCase: true, out target)
-                || target is not (NpcScriptTarget.Self or NpcScriptTarget.Target or NpcScriptTarget.Playfield))
+                || target is not (NpcScriptTarget.Self or NpcScriptTarget.Target or NpcScriptTarget.Playfield
+                    or NpcScriptTarget.SpawnedOn))
             {
-                ctx.Error("RemoveNano: Target is Self, Target or Playfield");
+                ctx.Error("RemoveNano: Target is Self, Target, Playfield or SpawnedOn");
                 return;
             }
         }

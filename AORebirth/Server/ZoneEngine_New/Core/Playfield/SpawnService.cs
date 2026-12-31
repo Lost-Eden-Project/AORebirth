@@ -231,6 +231,7 @@ namespace ZoneEngine_New.Core.Playfield
             // The template's Health and Nano were set before its equipment's wear casts raised the maxima (a Boss
             // Modifier Item's Massive Health Booster); a fresh spawn starts full.
             FillVitals(npc);
+            npc.KeepOutgrownNanos();
             TryAttachShop(npc);
             // Vendors fight back like any NPC; only NoCombat (blue-named or flagged) NPCs stay brainless.
             if (attachDefaultBrain && npc.Attackable)

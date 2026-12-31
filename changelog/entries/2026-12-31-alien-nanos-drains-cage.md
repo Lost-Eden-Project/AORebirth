@@ -1,0 +1,4 @@
+- Fixed: Alien officers use the nanos of their own level instead of mixing in very weak low level ones, so higher level aliens hit harder with nanos.
+- Fixed: A trader drain that says it worked always drains its target. The target now gets one chance to resist it instead of two. The same goes for some snares and other debuffs that work the same way.
+- Fixed: Destroying Captain 'Rik-Rak' Jones's cage frees the player inside it.
+- Changed: The cage no longer drops an Enhanced NCU Chip. The Environmental Test Unit and the Executive Defender still do.

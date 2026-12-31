@@ -99,17 +99,66 @@ public sealed class NpcScriptRemoveNanoTests
         Assert.IsTrue(healer.TryGetBuff(Shield, out _), "Another player keeps it.");
     }
 
+    /// <summary>
+    /// Technician Rik-Rak's cage (bug #1128): the player it was put around stays stunned for 300 s unless its death
+    /// lets them out. Only that cage's player: somebody in another cage stays in it.
+    /// </summary>
+    [TestMethod]
+    [Timeout(5000)]
+    public void SpawnedOnStripsOnlyTheCharacterTheNpcWasPutOn()
+    {
+        using var rig = new Rig("""[ { "RemoveNano": { "Nano": 287856, "Target": "SpawnedOn" } } ]""");
+        Player caged = rig.Player(1, 0);
+        Player inAnotherCage = rig.Player(2, 5);
+        Land(caged, Shield);
+        Land(caged, Other);
+        Land(inAnotherCage, Shield);
+        rig.Npc.SpawnedOn = caged.Identity;
+
+        rig.Run();
+
+        Assert.IsFalse(caged.TryGetBuff(Shield, out _), "The cage's own player is let out.");
+        Assert.IsTrue(caged.TryGetBuff(Other, out _), "Only the named nano is removed.");
+        Assert.IsTrue(inAnotherCage.TryGetBuff(Shield, out _), "Another cage's player stays in it.");
+    }
+
+    /// <summary>The cage's player has left the playfield, or nothing spawned the NPC on anyone: nobody is touched.</summary>
+    [TestMethod]
+    [Timeout(5000)]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void SpawnedOnDoesNothingWhenThatCharacterIsNotHere(bool left)
+    {
+        using var rig = new Rig("""[ { "RemoveNano": { "Nano": 287856, "Target": "SpawnedOn" } } ]""");
+        using var elsewhere = new Rig("""[ { "Wait": 1000 } ]""");
+        Player here = rig.Player(1, 5);
+        Player gone = elsewhere.Player(2, 5);
+        Land(here, Shield);
+        Land(gone, Shield);
+        if (left)
+            rig.Npc.SpawnedOn = gone.Identity;
+
+        rig.Run();
+
+        Assert.IsTrue(here.TryGetBuff(Shield, out _));
+        Assert.IsTrue(gone.TryGetBuff(Shield, out _));
+    }
+
     [TestMethod]
     public void RemoveNanoCompilesItsFormsAndRejectsBadOnes()
     {
         Assert.IsNotNull(Compile("""[ { "RemoveNano": 287856 } ]""", out List<string> problems), string.Join("; ", problems));
         Assert.IsNotNull(Compile("""[ { "RemoveNano": { "Nano": 287856, "Target": "Playfield" } } ]""", out problems),
             string.Join("; ", problems));
+        Assert.IsNotNull(Compile("""[ { "RemoveNano": { "Nano": 287856, "Target": "SpawnedOn" } } ]""", out problems),
+            string.Join("; ", problems));
+        Assert.IsNull(Compile("""[ { "CastNano": { "Nano": 287856, "Target": "SpawnedOn" } } ]""", out _),
+            "SpawnedOn is RemoveNano's.");
 
         Assert.IsNull(Compile("""[ { "RemoveNano": 0 } ]""", out _), "Not a nano id.");
         Assert.IsNull(Compile("""[ { "RemoveNano": { "Target": "Self" } } ]""", out _), "Object form without Nano.");
         Assert.IsNull(Compile("""[ { "RemoveNano": { "Nano": 287856, "Target": "RandomHostile" } } ]""", out _),
-            "Only Self, Target and Playfield.");
+            "Only Self, Target, Playfield and SpawnedOn.");
     }
 
     static void Land(Character owner, int nanoId)

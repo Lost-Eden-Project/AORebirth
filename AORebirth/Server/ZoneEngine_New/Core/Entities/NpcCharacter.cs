@@ -135,6 +135,12 @@ namespace ZoneEngine_New.Core.Entities
         public NpcCharacter? ItemSpawner { get; set; }
 
         /// <summary>
+        /// The character an item or nano function (SpawnMonster2) put this NPC on: the player inside Technician Rik-Rak's
+        /// cage (bug #1128). <see cref="Identity.None"/> for every other NPC.
+        /// </summary>
+        public Identity SpawnedOn { get; set; } = Identity.None;
+
+        /// <summary>
         /// The NPC whose script Signal op last reached this one (a boss waking its towers); null until one does. An
         /// Aggro OwnerTarget op falls back to it when this NPC has no <see cref="ScriptOwner"/> or <see cref="ItemSpawner"/>.
         /// </summary>
@@ -812,8 +818,10 @@ namespace ZoneEngine_New.Core.Entities
         }
 
         /// <summary>
-        /// Equipped nano crystals count as uploaded: every UploadNano function on the item adds its
-        /// nano to this NPC's list. The crystal stays in equipment.
+        /// Equipped nano crystals count as uploaded: every UploadNano function on the item whose criteria this NPC meets
+        /// adds its nano to this NPC's list. The crystal stays in equipment. The alien crystals come as a set of level
+        /// tiers (250094 below level 30 ... 250112 above 248), and only the wearer's own tiers are for it (bug #282);
+        /// the lower ones are kept aside for <see cref="KeepOutgrownNanos"/>.
         /// </summary>
         void UploadNanoCrystal(Item item)
         {
@@ -825,9 +833,72 @@ namespace ZoneEngine_New.Core.Entities
 
                 for (int i = 0; i < spells.Count; i++)
                 {
-                    if (spells[i].Is(FunctionType.UploadNano) && spells[i].TryReadInt(0, out int nanoId))
+                    if (!spells[i].Is(FunctionType.UploadNano) || !spells[i].TryReadInt(0, out int nanoId))
+                        continue;
+
+                    if (spells[i].MeetsRequirements(Stats))
                         TryAddUploadedNano(nanoId);
+                    else if (TryReadOutgrownLevel(spells[i], Stats.GetOrZero(CharacterStat.Level), out int below))
+                        (_outgrownNanos ??= []).Add((nanoId, below));
                 }
+            }
+        }
+
+        /// <summary>Nanos of crystals for lower levels than this NPC's, with the level each stops below; null for none.</summary>
+        List<(int NanoId, int BelowLevel)>? _outgrownNanos;
+
+        /// <summary>The criteria hold a "level below N" this level has reached.</summary>
+        static bool TryReadOutgrownLevel(ItemSpell spell, int level, out int below)
+        {
+            below = 0;
+            for (int i = 0; i < spell.Requirements.Count; i++)
+            {
+                ItemRequirement requirement = spell.Requirements[i];
+                if (requirement.StatNumber == (int)CharacterStat.Level && requirement.Operator == (int)Operator.LessThan
+                    && requirement.Value <= level)
+                    below = requirement.Value;
+            }
+
+            return below > 0;
+        }
+
+        /// <summary>
+        /// An NPC whose skills or nano pool are too small for every nano of its own level tier keeps the highest tier it
+        /// has outgrown and can cast, attack and friendly nanos apart: a level 60 officer still attacks with its level
+        /// 20-60 nano, and one whose pool never holds the 10,000 nano of its own heal still heals. Called once, when its
+        /// equipment is on and its maxima are final. Free for an NPC that has outgrown no crystal.
+        /// </summary>
+        internal void KeepOutgrownNanos()
+        {
+            List<(int NanoId, int BelowLevel)>? outgrown = _outgrownNanos;
+            _outgrownNanos = null;
+            if (outgrown == null)
+                return;
+
+            bool attacks = false;
+            bool helps = false;
+            for (int i = 0; i < UploadedNanoIds.Count; i++)
+            {
+                if (!Nanos.NanoRuntime.CanCastAtFullNano(this, UploadedNanoIds[i], out bool hostile))
+                    continue;
+                attacks |= hostile;
+                helps |= !hostile;
+            }
+
+            outgrown.Sort(static (a, b) => b.BelowLevel.CompareTo(a.BelowLevel));
+            int attackTier = 0;
+            int helpTier = 0;
+            for (int i = 0; i < outgrown.Count; i++)
+            {
+                (int nanoId, int below) = outgrown[i];
+                if (!Nanos.NanoRuntime.CanCastAtFullNano(this, nanoId, out bool hostile) || (hostile ? attacks : helps))
+                    continue;
+
+                ref int tier = ref hostile ? ref attackTier : ref helpTier;
+                if (tier == 0)
+                    tier = below;
+                if (tier == below)
+                    TryAddUploadedNano(nanoId);
             }
         }
 

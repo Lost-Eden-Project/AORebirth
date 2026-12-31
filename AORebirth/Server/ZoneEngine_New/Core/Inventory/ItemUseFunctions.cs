@@ -1862,6 +1862,8 @@ namespace ZoneEngine_New.Core.Inventory
                     heading,
                     level,
                     SpawnSource.ItemSpawn);
+                for (int i = 0; i < spawned.Count; i++)
+                    spawned[i].SpawnedOn = target.Identity;
                 if (lifetimeSeconds > 0)
                 {
                     long despawnAt = Environment.TickCount64 + (lifetimeSeconds * 1000L);

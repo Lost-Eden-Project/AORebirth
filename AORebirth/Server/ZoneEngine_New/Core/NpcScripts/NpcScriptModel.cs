@@ -193,8 +193,8 @@ public enum ScriptOpCode : byte
     /// <summary>
     /// Removes the NCU entry of nano A (a value ref) as a strip does (<see cref="Nanos.NanoRuntime.StripBuff"/>, so
     /// even an uncancellable one goes and its OnTerminate runs) from B = <see cref="NpcScriptTarget.Self"/>,
-    /// <see cref="NpcScriptTarget.Target"/> or <see cref="NpcScriptTarget.Playfield"/> (every player on the NPC's
-    /// playfield instance). Recipients without it are left alone. Does not block.
+    /// <see cref="NpcScriptTarget.Target"/>, <see cref="NpcScriptTarget.Playfield"/> (every player on the NPC's
+    /// playfield instance) or <see cref="NpcScriptTarget.SpawnedOn"/>. Recipients without it are left alone. Does not block.
     /// </summary>
     RemoveNano,
 
@@ -278,7 +278,13 @@ public enum NpcScriptTarget
     /// hash is in the op's hash list: an NPC that acts on particular neighbours, such as the Coccoon Accelerator
     /// hatching the cocoons around it.
     /// </summary>
-    RandomNearby = 4
+    RandomNearby = 4,
+
+    /// <summary>
+    /// The character an item or nano function spawned the NPC on (<see cref="Entities.NpcCharacter.SpawnedOn"/>), while
+    /// it is on the NPC's playfield instance: the player a cage was put around. RemoveNano only.
+    /// </summary>
+    SpawnedOn = 5
 }
 
 /// <summary>
