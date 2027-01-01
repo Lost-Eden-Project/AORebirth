@@ -1,0 +1,1 @@
+- Fixed: The alien mothership no longer lands on a player city's building plots, so its aliens should no longer get stuck in or on houses on their way to the city controller.

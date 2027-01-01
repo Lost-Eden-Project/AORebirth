@@ -100,6 +100,7 @@ namespace ZoneEngine_New.Core.Modules
                 TeamMemberIds = team?.MemberIds.ToArray() ?? [],
                 PlayfieldId = playfield.Identity.Instance,
                 Terminal = ModuleHooks.Entity(terminal.Identity),
+                TerminalKind = terminal.Kind,
                 TerminalPosition = new WorldPosition(terminal.Position.xf, terminal.Position.yf, terminal.Position.zf),
                 Difficulty = request.MissionSliders.Difficulty,
                 Sliders = new MissionSliders(Slider(request.MissionSliders.GoodBad), Slider(request.MissionSliders.OrderChaos),

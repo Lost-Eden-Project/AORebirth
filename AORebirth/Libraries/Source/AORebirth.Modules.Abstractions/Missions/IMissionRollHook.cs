@@ -36,6 +36,19 @@ namespace AORebirth.Modules.Missions
         int HeadOnStealth,
         int MoneyExperience);
 
+    /// <summary>Who a mission terminal serves (module API 1.28), by its item's OriginatorType.</summary>
+    public enum MissionTerminalKind
+    {
+        /// <summary>The terminal does not say: its item has no OriginatorType.</summary>
+        Unknown = 0,
+
+        /// <summary>An Individual Mission Terminal: missions for one character, in a team or not.</summary>
+        Individual = 1,
+
+        /// <summary>A Team Mission Terminal: missions for the roller's team.</summary>
+        Team = 2
+    }
+
     /// <summary>The inputs of one terminal roll.</summary>
     public sealed class MissionRollRequest
     {
@@ -62,6 +75,9 @@ namespace AORebirth.Modules.Missions
 
         /// <summary>The terminal the roll was made at.</summary>
         public EntityRef Terminal { get; init; }
+
+        /// <summary>Whether that terminal gives individual or team missions (module API 1.28).</summary>
+        public MissionTerminalKind TerminalKind { get; init; }
 
         public WorldPosition TerminalPosition { get; init; }
 

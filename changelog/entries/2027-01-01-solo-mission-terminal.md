@@ -1,0 +1,1 @@
+- Fixed: Individual mission terminals give solo missions even when you are in a team, and team mission terminals give team missions. Without a team, a team terminal tells you that you need one.

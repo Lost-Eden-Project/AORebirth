@@ -4,7 +4,7 @@ ZoneEngine_New loads external modules: trusted .NET assemblies that run in the z
 against `AORebirth.Modules.Abstractions` (`AORebirth/Libraries/Source/AORebirth.Modules.Abstractions`). That
 assembly is the whole contract. It holds primitives, strings and small records only, and no ZoneEngine type.
 
-The current version is **1.27**.
+The current version is **1.28**.
 
 ## Loading
 
@@ -59,6 +59,7 @@ The current version is **1.27**.
 | 1.25 | `StaffRoles` (`IStaffRoles`): read and replace the GM role definitions, refresh an account's roles, list the GM commands and the other permissions; `ModuleGmCommand.Permissions`; the `read-gm-roles` and `manage-gm-roles` capabilities |
 | 1.26 | `HealthResolved` and `AbsorbSpent` (every hit, miss, heal and spent absorb, see Health); `PlayerLeaving`; `PlayfieldPulse`; `World.ReadFighters`; `Actions.SendNow` |
 | 1.27 | `TowerSites` (`ITowerSites`): the Notum Wars tower sites, their Control Towers and their timers; the `read-tower-sites` capability |
+| 1.28 | `MissionRollRequest.TerminalKind`: whether the terminal is an individual or a team one |
 
 ## Context members
 
@@ -619,8 +620,8 @@ Mission terminals are run by the module that registers an `IMissionRollHook` (`A
 one, a terminal answers "This mission terminal is out of service." Both methods run on the player's playfield tick and
 must return quickly. A hook that throws refuses that roll or accept.
 
-- **`Roll(MissionRollRequest)`** gets the roller (character, level, profession, breed, side, team), the terminal and
-  its playfield, the difficulty slider as sent and the six sliders as -100 to 100. It returns
+- **`Roll(MissionRollRequest)`** gets the roller (character, level, profession, breed, side, team), the terminal
+  (1.28: `TerminalKind`, `Individual`, `Team` or `Unknown`) and its playfield, the difficulty slider as sent and the six sliders as -100 to 100. It returns
   `MissionRollResult.Of(offers, message?)` (at most 5 are shown) or `MissionRollResult.Refuse(message)`.
 - **A `MissionOffer`** is both what the window shows and the mission accepting it gives: a generated quest with its
   own ACG dungeon, the same inputs as a Quests.json quest's `Dungeon` (`Kind`, `Title`, `Description`, `Quality`,
