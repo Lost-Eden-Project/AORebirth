@@ -55,7 +55,8 @@ namespace ZoneEngine_New.Core.World
             ArgumentNullException.ThrowIfNull(player);
             ArgumentNullException.ThrowIfNull(landing);
             ArgumentNullException.ThrowIfNull(heading);
-            if (player.Playfield is not PlayfieldInstance source || player.Session is not ZoneSession session)
+            // A player who died while the destination was looked up stays and respawns from here.
+            if (player.IsDead || player.Playfield is not PlayfieldInstance source || player.Session is not ZoneSession session)
                 return false;
             int characterId = player.Identity.Instance;
             if (!session.TryGetHandoffCookies(characterId, out uint cookie1, out uint cookie2) || !_world.IsServing)

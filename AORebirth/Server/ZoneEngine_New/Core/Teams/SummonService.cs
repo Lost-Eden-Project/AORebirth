@@ -270,7 +270,7 @@ namespace ZoneEngine_New.Core.Teams
                 });
             manager.WithPlayfield(order.PlayfieldId, member, loaded =>
             {
-                if (!ReferenceEquals(member.Playfield, at) || member.Session is not { IsTransferring: false } current)
+                if (member.IsDead || !ReferenceEquals(member.Playfield, at) || member.Session is not { IsTransferring: false } current)
                     return;
                 SetExitReturn(member, order);
                 at.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(member.Identity.Instance);

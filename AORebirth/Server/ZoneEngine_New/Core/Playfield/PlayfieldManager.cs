@@ -371,6 +371,9 @@ namespace ZoneEngine_New.Core.Playfield
                 source.DispatchPlayerProjection(player, () =>
                 {
                     if (!ReferenceEquals(player.Playfield, source) || player.Session == null) return;
+                    // Died while World answered: the move is off (CrossInstanceTransfer.Start), so the way back and the save
+                    // point Prepare writes stay as they were. A respawn's own Prepare revives the player first.
+                    if (player.IsDead && remote.Kind != AORebirth.World.Contracts.V1.ArrivalKind.ArrivalRespawn) return;
                     if (remote.Prepare != null && !remote.Prepare()) return;
                     _crossInstance.Start(player, playfieldId, remote.Landing, remote.Heading ?? player.Rotation,
                         remote.Kind, remote.ExitProxyDoor);

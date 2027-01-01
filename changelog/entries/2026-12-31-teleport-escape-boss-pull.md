@@ -1,0 +1,2 @@
+- Fixed: A teleport that gets you out of a fight now keeps you safe; a late hit no longer kills you on the way out
+- Fixed: Bosses that pull you to them no longer reach players on another floor, or drop you inside a wall

@@ -2026,7 +2026,7 @@ public sealed class NpcScriptRunner
         int nanoId = IntValue(list == null ? op.A : list[NextInt(0, list.Length - 1)]);
         Character? recipient = (NpcScriptTarget)op.B == NpcScriptTarget.RandomNearby
             ? PickRandomNearby(op.C, op.D >> NpcScriptCompiler.CastHashListShift)
-            : PickTarget((NpcScriptTarget)op.B, op.C);
+            : PickTarget((NpcScriptTarget)op.B, op.C, toBePulled: (op.D & NpcScriptCompiler.CastWarpToSelf) != 0);
         if (nanoId <= 0 || recipient == null)
             return false;
 
@@ -2093,7 +2093,8 @@ public sealed class NpcScriptRunner
         return true;
     }
 
-    Character? PickTarget(NpcScriptTarget picker, int minDistance)
+    /// <param name="toBePulled">The pick is moved to this NPC: a random hostile is one on its own floor.</param>
+    Character? PickTarget(NpcScriptTarget picker, int minDistance, bool toBePulled = false)
     {
         switch (picker)
         {
@@ -2102,7 +2103,7 @@ public sealed class NpcScriptRunner
             case NpcScriptTarget.Target:
                 return _npc.Brain?.ResolveCurrentTarget();
             default:
-                return PickRandomHostile(minDistance);
+                return PickRandomHostile(minDistance, toBePulled);
         }
     }
 
@@ -2110,7 +2111,7 @@ public sealed class NpcScriptRunner
     /// A random player on the hate list that the NPC may attack, at least <paramref name="minDistance"/> metres
     /// away (edge to edge). Reservoir pick over the list, no allocation. Pets and other NPCs are never picked.
     /// </summary>
-    Character? PickRandomHostile(int minDistance)
+    Character? PickRandomHostile(int minDistance, bool sameFloor)
     {
         NpcBrain? brain = _npc.Brain;
         Playfield? playfield = _npc.Playfield;
@@ -2127,6 +2128,8 @@ public sealed class NpcScriptRunner
             if (!ReferenceEquals(player.Playfield, playfield) || !CombatRules.CanAttack(_npc, player))
                 continue;
             if (minDistance > 0 && _npc.GetEdgeDistanceTo(player) < minDistance)
+                continue;
+            if (sameFloor && !IsOnMyFloor(player))
                 continue;
 
             eligible++;
@@ -2559,7 +2562,7 @@ public sealed class NpcScriptRunner
     {
         Playfield? playfield = _npc.Playfield;
         if (playfield == null || _npc.IsDead || recipient.IsDead || ReferenceEquals(recipient, _npc)
-            || !ReferenceEquals(recipient.Playfield, playfield))
+            || !ReferenceEquals(recipient.Playfield, playfield) || !IsOnMyFloor(recipient))
             return;
 
         Vector3 at = _npc.Position;
@@ -2578,6 +2581,10 @@ public sealed class NpcScriptRunner
             landing = new Vector3(at.x + ahead.x, at.y, at.z + ahead.z);
         }
 
+        // The side the recipient came from can be the wall the NPC stands at: then right where the NPC stands.
+        if (!IsOpenGround(recipient, landing))
+            landing = new Vector3(at.x, at.y, at.z);
+
         switch (recipient)
         {
             case Player player:
@@ -2593,6 +2600,32 @@ public sealed class NpcScriptRunner
                 npc.Brain?.WarpTo(landing);
                 break;
         }
+    }
+
+    /// <summary>
+    /// Not on another floor of a stacked dungeon (<see cref="AcgDungeonPlayfield.FloorBands"/>). True wherever floors do
+    /// not stack, or a height is in no floor's storey. rubi-ka.org bug #506: the Master of Silence pulled players who had
+    /// taken the lift down back up to him.
+    /// </summary>
+    bool IsOnMyFloor(Character other)
+        => _npc.Playfield is not AcgDungeonPlayfield { FloorBands: { } bands }
+            || !bands.TryGetFloor(_npc.Position.yf, out int mine)
+            || !bands.TryGetFloor(other.Position.yf, out int theirs)
+            || mine == theirs;
+
+    /// <summary>
+    /// A step from the NPC to <paramref name="at"/> crosses no wall or closed door and ends on walkable floor. An NPC
+    /// that stands off the navmesh itself (a boss on its dais) says nothing about the floor beside it.
+    /// </summary>
+    bool IsOpenGround(Character recipient, Vector3 at)
+    {
+        if (!_npc.HasLineOfSightTo(recipient, at))
+            return false;
+
+        return _npc.Playfield?.Pathfinder is not { } finder
+            || !finder.IsDestinationOnMesh(Point(_npc.Position)) || finder.IsDestinationOnMesh(Point(at));
+
+        static System.Numerics.Vector3 Point(Vector3 v) => new((float)v.x, (float)v.y, (float)v.z);
     }
 
     // ----------------------------------------------------------------------------------------------------------------

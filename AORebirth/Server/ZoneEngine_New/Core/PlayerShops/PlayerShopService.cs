@@ -2108,7 +2108,7 @@ namespace ZoneEngine_New.Core.PlayerShops
             source.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(player.Identity.Instance);
             bool queued = source.GetRequiredService<PlayfieldManager>().WithPlayfield(copy, player, arrival =>
             {
-                if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
+                if (player.IsDead || !ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
                     return;
                 WriteReturn();
                 player.Rotation = heading;

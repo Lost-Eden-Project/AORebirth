@@ -150,7 +150,7 @@ public sealed class RedirectedConnectionCloseTests
         => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
 
     /// <summary>Playfields that move a player between them on their own tick, as the engine does.</summary>
-    sealed class Worlds : IDisposable
+    internal sealed class Worlds : IDisposable
     {
         internal readonly ZoneRedirects Redirects = new();
         readonly PlayfieldManager _manager = Blank<PlayfieldManager>();
@@ -190,6 +190,9 @@ public sealed class RedirectedConnectionCloseTests
             Set(world, "_inbound", new PlayfieldInboundQueue());
             Set(world, "_outgoingTransfers", new ConcurrentDictionary<PlayfieldTransfer, byte>());
             Set(world, "_incomingTransfers", new ConcurrentDictionary<PlayfieldTransfer, byte>());
+            // A fight here: combat rules ask the gas, a death rebases stats.
+            Set(world, "_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
+            Set(world, "<FightModes>k__BackingField", DistrictFightModes.None);
             Set(world, "_dynelRegistry", registry);
             Set(world, "_logger", DispatchProxy.Create<ZoneEngine_New.Core.Logging.IZoneLogger, PrintsErrors>());
             Set(world, "_playfieldManager", _manager);

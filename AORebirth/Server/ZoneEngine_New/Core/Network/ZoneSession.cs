@@ -353,6 +353,9 @@ namespace ZoneEngine_New.Core.Network
         /// </summary>
         public bool IsTransferring => _transfer != null || _remoteTransfer || State != SessionState.InPlay;
 
+        /// <inheritdoc cref="IZoneSession.IsMoveAccepted"/>
+        public bool IsMoveAccepted => _transfer != null || _remoteTransfer;
+
         public bool TransferToPlayfield(Playfield destination, Vector3 landing)
             => TransferToPlayfield(destination, landing, Player?.Rotation
                 ?? throw new InvalidOperationException("Session has no bound player."));

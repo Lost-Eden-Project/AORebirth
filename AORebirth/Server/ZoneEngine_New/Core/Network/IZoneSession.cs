@@ -35,6 +35,12 @@ namespace ZoneEngine_New.Core.Network
         /// </summary>
         bool IsTransferring => State != SessionState.InPlay;
 
+        /// <summary>
+        /// A move to another playfield was accepted and has neither finished nor failed. Unlike <see cref="IsTransferring"/>
+        /// it is false while a client loads in, and while a destination is still being built.
+        /// </summary>
+        bool IsMoveAccepted => false;
+
         /// <summary>Schedules the move. False when a move is already on its way: the first move stands.</summary>
         bool TransferToPlayfield(Playfield destination, Vector3 landing);
 

@@ -578,6 +578,10 @@ namespace ZoneEngine_New.Core.Inventory
 
             if (delta < 0)
             {
+                // ApplyDamage would refuse it: no reflect back at the caster, no shields spent, no pet hurt for it.
+                if (target.IsLeavingPlayfield)
+                    return true;
+
                 // A hostile nano hit from someone else can break crowd control before its threat lands.
                 if (!ReferenceEquals(caster, target))
                 {
@@ -1369,7 +1373,7 @@ namespace ZoneEngine_New.Core.Inventory
             // An unloaded destination builds in the background; the move completes on this player's tick.
             return source.GetRequiredService<PlayfieldManager>().WithPlayfield(playfieldId, player, destination =>
             {
-                if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
+                if (player.IsDead || !ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
                     return;
                 session.TransferToPlayfield(destination, destination.SnapFeetToFloor(new Vector3(x, y, z)));
             }, new ZoneEngine_New.Core.World.RemoteArrival(new Vector3(x, y, z), Kind: AORebirth.World.Contracts.V1.ArrivalKind.ArrivalTeleport));
@@ -1435,7 +1439,7 @@ namespace ZoneEngine_New.Core.Inventory
             player.Rotation = heading;
             return source.GetRequiredService<PlayfieldManager>().WithPlayfield(playfieldId, player, destPlayfield =>
             {
-                if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
+                if (player.IsDead || !ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
                     return;
                 session.TransferToPlayfield(destPlayfield, landing, heading);
             }, new ZoneEngine_New.Core.World.RemoteArrival(landing, heading, AORebirth.World.Contracts.V1.ArrivalKind.ArrivalTeleport));
@@ -1647,7 +1651,7 @@ namespace ZoneEngine_New.Core.Inventory
             source.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(player.Identity.Instance);
             return source.GetRequiredService<PlayfieldManager>().WithPlayfield(targetPlayfield, player, arrival =>
             {
-                if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
+                if (player.IsDead || !ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
                     return;
                 if (!landsOnLine && arrival is ACGPlayfield acg)
                     acg.World?.RegisterExitProxyDoor(destDoor);
@@ -1710,7 +1714,7 @@ namespace ZoneEngine_New.Core.Inventory
 
             return source.GetRequiredService<PlayfieldManager>().WithPlayfield(targetPlayfield, player, destPlayfield =>
             {
-                if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
+                if (player.IsDead || !ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
                     return;
                 session.TransferToPlayfield(destPlayfield, landing, heading);
             }, new ZoneEngine_New.Core.World.RemoteArrival(landing, heading, AORebirth.World.Contracts.V1.ArrivalKind.ArrivalTeleport));

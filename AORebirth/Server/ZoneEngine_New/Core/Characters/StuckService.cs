@@ -70,7 +70,7 @@ namespace ZoneEngine_New.Core.Characters
             player.Stats.Set(CharacterStat.ExternalDoorInstance, 0, StatDetail.Base, dirty: true);
             bool queued = _playfields.Value.WithPlayfield(targetPlayfield, player, destination =>
             {
-                if (ReferenceEquals(player.Playfield, current))
+                if (!player.IsDead && ReferenceEquals(player.Playfield, current))
                     player.Session?.TransferToPlayfield(destination, landing);
             }, new ZoneEngine_New.Core.World.RemoteArrival(landing, Kind: AORebirth.World.Contracts.V1.ArrivalKind.ArrivalTeleport));
 

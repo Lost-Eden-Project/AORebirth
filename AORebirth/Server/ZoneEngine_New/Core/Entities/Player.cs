@@ -2104,6 +2104,12 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>What this player does while mind controlled.</summary>
         public MindControlDriver MindControl => _mindControl ??= new MindControlDriver(this);
 
+        /// <summary>
+        /// rubi-ka.org bug #708: a teleport out of a fight had succeeded, a hit later in the same tick still killed the
+        /// player, and the dead character was moved to the Grid and from there to reclaim.
+        /// </summary>
+        public override bool IsLeavingPlayfield => Session is { IsMoveAccepted: true };
+
         public override void OnDeath(Character? killer = null)
         {
             if (IsDead)

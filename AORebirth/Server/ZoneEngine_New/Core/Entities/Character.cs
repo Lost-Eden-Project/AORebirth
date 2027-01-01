@@ -536,6 +536,12 @@ namespace ZoneEngine_New.Core.Entities
         public bool IsDead => _deathNotified;
 
         /// <summary>
+        /// Its move to another playfield was accepted and it only waits to leave: nothing damages it any more. It ends with
+        /// the move, whether the character left or the move failed.
+        /// </summary>
+        public virtual bool IsLeavingPlayfield => false;
+
+        /// <summary>
         /// Dead, and its NCU entries' end effects are running (<see cref="OnDeath"/>): for those effects it still acts as an
         /// attacker. False at every other time.
         /// </summary>
@@ -2866,7 +2872,9 @@ namespace ZoneEngine_New.Core.Entities
             if (target == null)
                 return;
 
-            if (!CombatRules.CanAttack(this, target))
+            // A target already on its way out takes nothing (ApplyDamage), so no hit is shown to it either. EXPLOIT guard:
+            // one on its way out itself cannot be hurt, so it hits nobody.
+            if (!CombatRules.CanAttack(this, target) || target.IsLeavingPlayfield || IsLeavingPlayfield)
                 return;
 
             if (!Movement.Net.LagCompensation.Reaches(this, target, characterWeapon.GetAttackRange(), out _))
@@ -3041,7 +3049,7 @@ namespace ZoneEngine_New.Core.Entities
         /// <param name="hit">What it was, for the module event (module API 1.26).</param>
         internal bool ApplyDamage(Character attacker, int damage, HitType hitType, bool returnedHit, in Modules.HealthHit hit)
         {
-            if (_deathNotified || IsEvading)
+            if (_deathNotified || IsEvading || IsLeavingPlayfield)
                 return false;
 
             // Same-character hits are item and status effects. Cross-character damage is an attack.
@@ -3159,7 +3167,8 @@ namespace ZoneEngine_New.Core.Entities
         {
             int percent = Math.Clamp(StatCollection.Normalize(Stats.GetOrZero(CharacterStat.DamageToPet)), 0, 100);
             // A hit ApplyDamage would refuse must not hurt the pets either; self-inflicted damage is no attack.
-            if (percent == 0 || damage <= 0 || OwnedPets.Count == 0 || IsEvading || !CombatRules.CanAttack(attacker, this))
+            if (percent == 0 || damage <= 0 || OwnedPets.Count == 0 || IsEvading || IsLeavingPlayfield
+                || !CombatRules.CanAttack(attacker, this))
                 return damage;
 
             // A copy: a pet that dies of it leaves OwnedPets.

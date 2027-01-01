@@ -18,6 +18,8 @@ namespace ZoneEngine_New.Core.Playfield
         private Quaternion? _originHeading;
         private readonly PlayfieldAdmission _destinationAdmission;
         private readonly Func<bool>? _stillAuthorized;
+        // Moved although dead already (a closing dungeon puts everyone out): only a death after this cancels the move.
+        private readonly bool _wasDead;
 
         public PlayfieldTransfer(ZoneSession session, Player player, Playfield source,
             Playfield destination, Vector3 landing, Quaternion heading, PlayfieldAdmission destinationAdmission,
@@ -28,6 +30,7 @@ namespace ZoneEngine_New.Core.Playfield
             Heading = new Quaternion(heading.x, heading.y, heading.z, heading.w);
             _destinationAdmission = destinationAdmission;
             _stillAuthorized = stillAuthorized;
+            _wasDead = player.IsDead;
         }
 
         public ZoneSession Session { get; }
@@ -40,6 +43,14 @@ namespace ZoneEngine_New.Core.Playfield
         public void Depart()
         {
             Source.RequireTransferTick();
+            if (_phase == Phase.Scheduled && DiedWaiting && Source.IsAuthoritativePlayer(Player))
+            {
+                lock (Player.PersistenceGate)
+                lock (Session)
+                    if (_phase == Phase.Scheduled) Finish(Phase.Abandoned);
+                return;
+            }
+
             // Save first, outside both locks: a writer holding the character's lane takes this gate and may close the
             // session, so the hard flush must never wait for the lane under either (lane first, then gate).
             if (_phase == Phase.Scheduled && ReferenceEquals(Player.Playfield, Source) && Source.IsAuthoritativePlayer(Player)
@@ -188,6 +199,12 @@ namespace ZoneEngine_New.Core.Playfield
         private bool OwnsSession() => Session.State != SessionState.Closed
             && ReferenceEquals(Session.Player, Player) && ReferenceEquals(Player.Session, Session)
             && !Player.IsPersistenceQuarantined;
+
+        /// <summary>
+        /// The character died after the move was scheduled (an effect that kills outright; damage no longer reaches it,
+        /// <see cref="Character.IsLeavingPlayfield"/>): it stays and respawns from where it died.
+        /// </summary>
+        private bool DiedWaiting => Player.IsDead && !_wasDead;
 
         private bool StillAuthorized()
         {

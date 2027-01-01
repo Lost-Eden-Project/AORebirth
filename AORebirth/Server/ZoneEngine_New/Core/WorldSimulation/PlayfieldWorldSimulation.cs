@@ -1067,7 +1067,8 @@
             // once it is ready, and only if they are still here with a session.
             source.GetRequiredService<PlayfieldManager>().WithPlayfield(destPlayfieldId, player, destination =>
             {
-                if (!ReferenceEquals(player.Playfield, source) || player.Session is not IZoneSession { IsTransferring: false } current)
+                if (player.IsDead || !ReferenceEquals(player.Playfield, source)
+                    || player.Session is not IZoneSession { IsTransferring: false } current)
                     return;
 
                 // Refused before the way back and the route save point are written, so they keep pointing here.

@@ -1532,7 +1532,7 @@ namespace ZoneEngine_New.Core.Cities
             int entryDoor = entry.IdentityInstance;
             source.GetRequiredService<PlayfieldManager>().WithPlayfield(target, player, arrival =>
             {
-                if (!ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
+                if (player.IsDead || !ReferenceEquals(player.Playfield, source) || player.Session is not { IsTransferring: false } session)
                     return;
                 if (arrival is ACGPlayfield acg)
                     acg.World?.RegisterExitProxyDoor(entryDoor);

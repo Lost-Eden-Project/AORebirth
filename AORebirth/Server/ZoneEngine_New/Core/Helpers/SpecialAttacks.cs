@@ -94,7 +94,9 @@ namespace ZoneEngine_New.Core.Helpers
 
             // Every special attack, player or NPC, needs a target its attacker may engage.
             // A mind-controlled player's own specials are refused, as retail refuses them.
-            if (attacker is Player { IsMindControlled: true } || !CombatRules.CanAttack(attacker, target))
+            // Nobody already on their way to another playfield hits or is hit.
+            if (attacker is Player { IsMindControlled: true } || !CombatRules.CanAttack(attacker, target)
+                || attacker.IsLeavingPlayfield || target.IsLeavingPlayfield)
                 return Refused(attacker, target, special, ActionRefusal.Target, "cannot attack target");
 
             // A player's special that could not go off now is refused with live's reason, and starts no fight.
@@ -199,6 +201,9 @@ namespace ZoneEngine_New.Core.Helpers
                 return Dropped(attacker, target, special, requestTimestamp, ActionRefusal.Target, "cannot attack target");
 
             // A stun or fear pauses specials as it pauses the weapon bars; they fire once it ends.
+            // So does a move to another playfield under way, on either side: it fires only if the move fails.
+            if (attacker.IsLeavingPlayfield || target.IsLeavingPlayfield)
+                return FireResult.Waiting;
             if (attacker.IsStunned || attacker.IsFeared || (WaitsForStandingStill(special) && attacker.Motor.HoldsFire))
                 return FireResult.Waiting;
 
