@@ -130,7 +130,9 @@ namespace ZoneEngine_New.Core.Helpers
             // A fighting monster's agg/def boosts its weapon skill, rounded down, up to 18%; Add All Off. is not boosted.
             if (monsterAttack != null && attacker is NpcCharacter { Brain.FightAggDef: int fightAggDef })
                 weaponSkill = (int)((long)weaponSkill * (100 + monsterAttack.BoostPercent(fightAggDef)) / 100);
-            int attackRating = weaponSkill + AddAllOffense(attacker);
+            // An item that checks AMS has the bonus in its skill already.
+            int attackRating = weaponSkill + AddAllOffense(attacker)
+                + (attackDefendSource?.Attack.ContainsKey(CharacterStat.AMS) == true ? 0 : AttackRatingBonus(attacker));
             int defenseRating = ResolveDefenseRating(target, attackDefendSource);
             int cappedAttackRating = amsCap > 0 ? Math.Min(attackRating, amsCap) : attackRating;
             // A monster's rating scales its damage only up to its cap (~3950); the full rating still rolls the hit and crit.
@@ -328,8 +330,8 @@ namespace ZoneEngine_New.Core.Helpers
 
         /// <summary>
         /// The character's attack rating (the AMS stat, 22): its wielded weapon's Attack skills weighted against the
-        /// character, plus Add All Off., as a swing with that weapon rolls it. The main hand, else the combined martial
-        /// arts slot, else the off hand; with no weapon, Add All Off. alone.
+        /// character, plus Add All Off. and the bonuses on the stat itself, as a swing with that weapon rolls it. The main
+        /// hand, else the combined martial arts slot, else the off hand; with no weapon, the bonuses alone.
         /// </summary>
         public static int ResolveAttackRating(Character attacker)
         {
@@ -341,7 +343,7 @@ namespace ZoneEngine_New.Core.Helpers
                     break;
             }
 
-            return ResolveAttackRating(attacker, weapon?.DamageItem?.Definition, expandAms: false);
+            return ResolveAttackRating(attacker, weapon?.DamageItem?.Definition, expandAms: false) + AttackRatingBonus(attacker);
         }
 
         static int ResolveAttackRating(Character attacker, ItemTemplate? template, bool expandAms = true, bool addAllOffense = true)
@@ -351,7 +353,8 @@ namespace ZoneEngine_New.Core.Helpers
             {
                 foreach (System.Collections.Generic.KeyValuePair<CharacterStat, int> entry in template.Attack)
                 {
-                    // AMS (22) is not stored: it is the wielded weapon's attack rating (weapon skill + Add All Off.).
+                    // AMS (22) is the wielded weapon's attack rating (weapon skill + Add All Off.); the stat holds only
+                    // the bonuses to it.
                     // An AMS-checked action (Force Opponent 252315) then adds Add All Off. again below. The weapon's
                     // own rating never expands AMS, so it cannot recurse.
                     int skill = entry.Key == CharacterStat.AMS
@@ -371,6 +374,14 @@ namespace ZoneEngine_New.Core.Helpers
         /// </summary>
         static int AddAllOffense(Character attacker)
             => StatCollection.Normalize(attacker.Stats.GetOrZero(CharacterStat.AMSModifier));
+
+        /// <summary>
+        /// What nanos and worn items add to the attack rating itself (Modify AMS 22): Blackfist 215323 +400, Blessed by the
+        /// Ancients 269709 +100, the Anun Tooth Trophy 248918 +20. It counts for weapon swings and for what checks AMS, not
+        /// for nano skills. Nothing else writes the stat: its base is 0 on players and monsters.
+        /// </summary>
+        static int AttackRatingBonus(Character attacker)
+            => StatCollection.Normalize(attacker.Stats.GetOrZero(CharacterStat.AMS));
 
         static int ResolveDefenseRating(Character target, ItemTemplate? template, bool addAllDefense = true)
         {

@@ -1,0 +1,1 @@
+- Fixed: Blackfist now gives its attack rating bonus, so your hits land more often and do more damage while it runs. Other effects that raise attack rating directly, like the Anun Tooth Trophy, now count too.
