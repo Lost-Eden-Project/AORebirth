@@ -1,0 +1,1 @@
+- Changed: The Beta Tester XP Bonus runs through January 31st. It is given when you log in or change zones.

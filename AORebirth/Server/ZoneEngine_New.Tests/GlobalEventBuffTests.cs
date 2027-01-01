@@ -197,15 +197,15 @@ public sealed class GlobalEventBuffTests
     }
 
     [TestMethod]
-    public void The_shipped_gameplay_config_runs_the_event_until_2027()
+    public void The_shipped_gameplay_config_runs_the_event_through_January_2027()
     {
         GameplaySettings settings = GameplaySettings.Load(RepoGameplayJson());
         GameplayGlobalBuff buff = settings.Events.GlobalBuff;
 
         Assert.AreEqual(EventNano, buff.NanoId);
         Assert.IsNull(buff.StartUtc);
-        Assert.IsTrue(buff.IsActive(new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc)));
-        Assert.IsFalse(buff.IsActive(new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc)), "ends at midnight UTC, January 1st 2027");
+        Assert.IsTrue(buff.IsActive(new DateTime(2027, 1, 31, 23, 59, 59, DateTimeKind.Utc)));
+        Assert.IsFalse(buff.IsActive(new DateTime(2027, 2, 1, 0, 0, 0, DateTimeKind.Utc)), "ends at midnight UTC, February 1st 2027");
     }
 
     [TestMethod]
