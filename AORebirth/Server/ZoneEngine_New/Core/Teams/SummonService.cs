@@ -147,7 +147,7 @@ namespace ZoneEngine_New.Core.Teams
             {
                 returnPlayfield = caster.Stats.GetOrZero(CharacterStat.ExternalPlayfieldInstance);
                 returnDoor = caster.Stats.GetOrZero(CharacterStat.ExternalDoorInstance);
-                if (returnPlayfield == here.Identity.Instance || returnDoor == 0)
+                if (returnPlayfield == here.PlaceId || returnDoor == 0)
                     returnPlayfield = returnDoor = 0;
             }
 
@@ -240,6 +240,12 @@ namespace ZoneEngine_New.Core.Teams
 
             if (destination != null)
             {
+                if (manager.Phases?.AllowSummon(member, destination) == false)
+                {
+                    Tell(manager, order.CasterId, member.Name + " can't be brought to your instance of this playfield yet. Try again in a few minutes.");
+                    return;
+                }
+
                 SetExitReturn(member, order);
                 at.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(member.Identity.Instance);
                 session.TransferToPlayfield(destination, order.Landing);
@@ -271,6 +277,13 @@ namespace ZoneEngine_New.Core.Teams
             if (!manager.FindPlayer(casterId, out Player caster) || caster.Playfield is not Playfield casterAt)
                 return;
             casterAt.DispatchPlayerProjection(caster, () => ClientFeedback.SendFormatted(caster, messageId, name));
+        }
+
+        static void Tell(PlayfieldManager manager, int casterId, string text)
+        {
+            if (!manager.FindPlayer(casterId, out Player caster) || caster.Playfield is not Playfield casterAt)
+                return;
+            casterAt.DispatchPlayerProjection(caster, () => caster.Session?.Send(new LostEden.Protocol.Messages.N3Messages.ChatTextMessage { Identity = caster.Identity, Text = text }));
         }
 
         static void SetExitReturn(Player member, SummonOrder order)

@@ -141,6 +141,10 @@ namespace ZoneEngine_New.Core.Trade
                 if (!IsCurrentAcceptedShop(player, machine))
                     return false;
             }
+            else if (TryTakeOverStock(player.Playfield, machine))
+            {
+                // Another phase of this playfield has it open or had a moment ago.
+            }
             else if (machine.Template.ShopInventory.Count > 0)
             {
                 // The shop's own stock list (items.dat ShopInventory): the primary source.
@@ -159,6 +163,9 @@ namespace ZoneEngine_New.Core.Trade
             }
 
             machine.Stock.EnsureSorted(slot => _catalog.TryGet(slot.LowId, out ItemTemplate template) ? template.Name : string.Empty);
+
+            if (SharedStockOf(player.Playfield) is { } sharedStock && !machine.Stock.IsConfiguredSnapshot && SharedName(machine) is { } shopName)
+                sharedStock.Used(player.Playfield.PlaceId, shopName, machine.Stock);
 
             Identity bag = player.Playfield.GetRequiredService<DynelRegistry>().AllocateTempBagIdentity();
             var session = new TradeSession(bag, TradeKind.Shop, player, partner: null, machine);
@@ -180,6 +187,24 @@ namespace ZoneEngine_New.Core.Trade
                     machine.Stock.Slots.Count,
                     machine.Stock.IsConfiguredSnapshot ? "configured" : machine.Template.ShopInventory.Count > 0 ? "template" : "json"));
 
+            return true;
+        }
+
+        static ZoneEngine_New.Core.Playfield.Phases.SharedShopStock? SharedStockOf(Playfield playfield)
+            => playfield.GetService<PlayfieldManager>()?.Phases is { } phases && phases.MaySplit(playfield) ? phases.ShopStock : null;
+
+        /// <summary>What a shop is called in every phase of its playfield: a placed one by its identity, an NPC's by its spawn point.</summary>
+        static string? SharedName(VendingMachine machine)
+            => machine.OwnerNpc is { } owner ? owner.SpawnPointKey
+                : machine.SpawnSource == SpawnSource.StaticDynel ? machine.Identity.Instance.ToString(CultureInfo.InvariantCulture) : null;
+
+        /// <summary>A shop due for new stock takes what it has in another phase of a split playfield.</summary>
+        static bool TryTakeOverStock(Playfield playfield, VendingMachine machine)
+        {
+            if (!machine.Stock.IsDue || SharedStockOf(playfield) is not { } shared || SharedName(machine) is not { } name
+                || shared.Current(playfield.PlaceId, name) is not { } slots)
+                return false;
+            machine.Stock.TakeOver(slots);
             return true;
         }
 

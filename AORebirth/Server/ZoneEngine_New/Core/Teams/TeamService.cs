@@ -354,6 +354,15 @@ namespace ZoneEngine_New.Core.Teams
                     : null;
         }
 
+        /// <summary>The character's team, for one who is only just logging in too; null when in none.</summary>
+        internal TeamSnapshot? GetTeamOf(int characterId)
+        {
+            lock (_sync)
+                return !_stopped && _membership.TryGetValue(characterId, out Team? team)
+                    ? new TeamSnapshot(team.Id, team.Leader, Array.AsReadOnly(team.Members.ToArray()), team.IsRaid, team.LootMode)
+                    : null;
+        }
+
         /// <summary>The player's team is a raid: what FullCharacter InRaid carries and requirement operator 121 tests.</summary>
         public bool IsInRaid(Player player)
         {

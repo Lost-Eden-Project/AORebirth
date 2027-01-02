@@ -65,7 +65,7 @@ Write("LandControlMap", "Notum Wars land control map: the 4 m tiles where towers
     LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog), JsonNamingPolicy.CamelCase));
 // PlayfieldRules.json: what the server does differently per playfield. TeamPlayfields.json is the file it replaced, still
 // read while PlayfieldRules.json is missing.
-Write("PlayfieldRules", "Playfield rules: playfield id to its private copies, summon, /stuck, entry item and alien XP rules (PlayfieldRules.json).",
+Write("PlayfieldRules", "Playfield rules: playfield id to its private copies, phases of a crowd, summon, /stuck, entry item and alien XP rules (PlayfieldRules.json).",
     "PlayfieldRuleCatalog.PlayfieldRulesFile", typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog.PlayfieldRulesFile),
     LoaderOptions(typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog)));
 Write("TeamPlayfields", "Team playfields: playfield id to its team copy rule and exit (TeamPlayfields.json). Replaced by PlayfieldRules.json.",
@@ -318,6 +318,9 @@ static void RefinePlayfieldRuleProperty(Type declaring, string name, JsonObject 
             case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.Copies):
                 node["description"] = "Who shares a private copy of the playfield; left out, everybody shares the one playfield.";
                 break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.Split):
+                node["description"] = "Splits a crowd into phases of the playfield, without a loading screen, and merges them again; left out, never. Not with Copies.";
+                break;
             case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.NoSummon):
                 node["description"] = "true: no one may be summoned to or from here.";
                 break;
@@ -331,6 +334,36 @@ static void RefinePlayfieldRuleProperty(Type declaring, string name, JsonObject 
             case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.AlienXpPercent):
                 node["minimum"] = 0;
                 node["description"] = "Percent of the usual alien XP an alien killed here pays. Default 100.";
+                break;
+        }
+    }
+    else if (declaring == typeof(ZoneEngine_New.Core.Playfield.PlayfieldSplitRule))
+    {
+        switch (name)
+        {
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.At):
+                node["minimum"] = 2;
+                node["maximum"] = ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.MostPlayers;
+                node["description"] = "Players in a phase before new arrivals go to another one.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.TeamRoom):
+                node["minimum"] = 0;
+                node["maximum"] = ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.MostPlayers;
+                node["description"] = "How many over At a phase takes when they join their team there. Raids always stay together. Default 12.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.Max):
+                node["minimum"] = 2;
+                node["maximum"] = ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.MostPhases;
+                node["description"] = "Most phases at once, the playfield itself included. Default 4.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.MergeAt):
+                node["minimum"] = 0;
+                node["maximum"] = ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.MostPlayers;
+                node["description"] = "Two phases merge at this many players or fewer between them; 0 or left out for two thirds of At.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldSplitRule.SharedRespawnSeconds):
+                node["minimum"] = 0;
+                node["description"] = "Spawns that take this many seconds or more to come back, their respawn chance counted, exist once for all phases together. Default 1800; 0 shares none.";
                 break;
         }
     }

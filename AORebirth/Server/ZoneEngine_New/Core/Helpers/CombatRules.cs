@@ -102,6 +102,11 @@ namespace ZoneEngine_New.Core.Helpers
 
             if (target is Player player)
             {
+                // EXPLOIT guard: for a few seconds after a move to another phase of the playfield neither side of a fight
+                // between players may start it: nobody saw the other come.
+                if (attacker is Player meeting && (meeting.Phase.IsSettling(DateTime.UtcNow) || player.Phase.IsSettling(DateTime.UtcNow)))
+                    return false;
+
                 // A GM hidden with .visibility off is ignored by NPCs.
                 if (!attacker.IsPlayer && player.HiddenFromPlayers)
                     return false;

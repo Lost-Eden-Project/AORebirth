@@ -78,7 +78,11 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         private const int FirstWeaponInstanceId = 0x70000000;
 
-        private int _nextWeaponInstanceId = FirstWeaponInstanceId;
+        /// <summary>
+        /// Engine-wide: a character keeps its weapons' instances when it is moved to another phase of the playfield, so no
+        /// two characters on any of them may be given the same one.
+        /// </summary>
+        private static int _nextWeaponInstanceId = FirstWeaponInstanceId - 1;
         private volatile bool _disposed;
         private readonly ConcurrentDictionary<PlayfieldTransfer, byte> _outgoingTransfers = new();
         private readonly ConcurrentDictionary<PlayfieldTransfer, byte> _incomingTransfers = new();
@@ -154,8 +158,8 @@ namespace ZoneEngine_New.Core.Playfield
             _serviceProvider = BuildServices().BuildServiceProvider();
             _dynelRegistry = _serviceProvider.GetRequiredService<DynelRegistry>();
             ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.npcflags", id);
-            if (this is not AcgDungeonPlayfield && ClientPlayfieldId == id)
-                playfieldManager.NpcFlags?.Load(id);
+            if (this is not AcgDungeonPlayfield && ClientPlayfieldId == PlaceId)
+                playfieldManager.NpcFlags?.Load(PlaceId);
             ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.hashspawns", id);
             _serviceProvider.GetRequiredService<HashSpawnSystem>().Initialize(
                 _serviceProvider.GetRequiredService<PlayfieldLocality>());
@@ -227,13 +231,24 @@ namespace ZoneEngine_New.Core.Playfield
         public bool IsProxyInstance => ResourceId != Identity.Instance;
 
         /// <summary>
+        /// The place this is, whichever phase of it (<see cref="Phases.PhaseIds"/>): the playfield's own id for every
+        /// phase, <see cref="Identity"/> for everything else. What is stored about a character, told to World and the other
+        /// engines, or compared with a playfield named by content (a destination, a quest's target) goes by this.
+        /// </summary>
+        public int PlaceId => Phases.PhaseIds.IsPhase(Identity.Instance) ? ResourceId : Identity.Instance;
+
+        /// <summary>One of the further copies of a split playfield; the playfield itself is not.</summary>
+        public bool IsFurtherPhase => Phases.PhaseIds.IsPhase(Identity.Instance);
+
+        /// <summary>
         /// The playfield id the client is told it is in. A door's proxy instance (<see cref="ProxyPlayfieldIds"/>) is
         /// shown as the interior it copies, so the client loads that interior's own data and never sees the instance:
-        /// only the server knows the instance apart; so is a team's copy (<see cref="TeamPlayfieldCopies"/>) and a copy of the
-        /// player market (<see cref="PlayerShops.PlayerMarkets"/>). Every other playfield is shown as itself.
+        /// only the server knows the instance apart; so is a team's copy (<see cref="TeamPlayfieldCopies"/>), a copy of the
+        /// player market (<see cref="PlayerShops.PlayerMarkets"/>) and a split playfield's phase (<see cref="Phases.PhaseIds"/>). Every other playfield is shown as itself.
         /// </summary>
         public int ClientPlayfieldId => ProxyPlayfieldIds.IsProxy(Identity.Instance) || Cities.CityInsides.IsCityInside(Identity.Instance)
             || TeamPlayfieldCopies.IsTeamCopy(Identity.Instance) || PlayerShops.PlayerMarkets.IsMarketCopy(Identity.Instance)
+            || Phases.PhaseIds.IsPhase(Identity.Instance)
             ? ResourceId : Identity.Instance;
 
         /// <summary>The walk-in door a proxy instance was entered through (full dynel instance); 0 for an ordinary playfield.</summary>
@@ -501,13 +516,13 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         public int AllocateWeaponInstanceId()
         {
-            int id = _nextWeaponInstanceId;
-            if (_nextWeaponInstanceId == int.MaxValue)
-                _nextWeaponInstanceId = FirstWeaponInstanceId;
-            else
-                _nextWeaponInstanceId++;
-
-            return id;
+            while (true)
+            {
+                int current = Volatile.Read(ref _nextWeaponInstanceId);
+                int next = current == int.MaxValue ? FirstWeaponInstanceId : current + 1;
+                if (Interlocked.CompareExchange(ref _nextWeaponInstanceId, next, current) == current)
+                    return next;
+            }
         }
 
         /// <summary>Called from async I/O tasks. Handlers run on the playfield tick thread.</summary>
@@ -561,7 +576,7 @@ namespace ZoneEngine_New.Core.Playfield
                 if (IsDisposed)
                     return false;
 
-                if (_admissions != 0 || !_incomingTransfers.IsEmpty || !_outgoingTransfers.IsEmpty
+                if (_admissions != 0 || !_incomingTransfers.IsEmpty || !_outgoingTransfers.IsEmpty || !_phaseMoves.IsEmpty
                     || _dynelRegistry.HasPlayers())
                 {
                     _emptySinceUtc = null;
@@ -632,7 +647,8 @@ namespace ZoneEngine_New.Core.Playfield
         // recipient tick lock synchronously while the caller owns another tick.
         public void DispatchPlayerProjection(Player player, Action projection)
         {
-            if (_tickSync.IsHeldByCurrentThread && ReferenceEquals(player.Playfield, this))
+            // One whose arrival from another phase is still queued here is no one's to touch yet: behind it in the queue.
+            if (_tickSync.IsHeldByCurrentThread && ReferenceEquals(player.Playfield, this) && !player.IsPhasing)
             {
                 projection();
                 return;
@@ -643,7 +659,60 @@ namespace ZoneEngine_New.Core.Playfield
         internal bool IsDisposed => _disposed || _retiring;
 
         /// <summary>A move into or out of this playfield has been scheduled and has not finished.</summary>
-        internal bool HasTransfersInFlight => !_incomingTransfers.IsEmpty || !_outgoingTransfers.IsEmpty;
+        internal bool HasTransfersInFlight => !_incomingTransfers.IsEmpty || !_outgoingTransfers.IsEmpty || !_phaseMoves.IsEmpty;
+
+        // Moves between phases of this playfield that it is the source or the destination of.
+        private readonly ConcurrentDictionary<Phases.PhaseMove, byte> _phaseMoves = new();
+
+        /// <summary>
+        /// <paramref name="move"/> will leave or enter here. From now on this playfield neither unloads nor closes without
+        /// the move being told (<see cref="Phases.PhaseMove.OnClosing"/>). False when it no longer takes anyone.
+        /// </summary>
+        internal bool TryJoin(Phases.PhaseMove move)
+        {
+            lock (_lifecycleSync)
+            {
+                if (IsDisposed)
+                    return false;
+                _phaseMoves.TryAdd(move, 0);
+                _emptySinceUtc = null;
+                return true;
+            }
+        }
+
+        internal void Forget(Phases.PhaseMove move)
+        {
+            lock (_lifecycleSync)
+            {
+                _phaseMoves.TryRemove(move, out _);
+                _emptySinceUtc = null;
+            }
+        }
+
+        /// <summary>Queues <paramref name="action"/> behind everything already queued here, even when called on this tick.</summary>
+        internal bool Post(Action action) => TryEnqueue(new PlayfieldActionInboundItem { Action = action });
+
+        /// <summary>A reconnect whose character has moved on to another phase goes there. False when it belongs here.</summary>
+        internal bool TryForwardToPhase(PendingReconnectInboundItem reconnect)
+            => _playfieldManager.FindPlayer(reconnect.CharacterId, out Player player)
+                && player.Playfield is { } there && !ReferenceEquals(there, this) && there.PlaceId == PlaceId
+                && there.TryEnqueue(reconnect);
+
+        /// <summary>The logger a player on this playfield writes to.</summary>
+        internal IZoneLogger PlayerLogger => _logger;
+
+        /// <summary>The player is in a conversation with an NPC.</summary>
+        internal bool IsInConversation(Player player) => _playfieldManager.Knubot?.HasSession(player) == true;
+
+        /// <summary>Applies a stat rebase still queued for <paramref name="character"/>, which is about to leave.</summary>
+        internal void SettleRebase(Character character)
+        {
+            RequireTick();
+            if (!_pendingStatRebases.TryRemove(character, out _))
+                return;
+            character.RebaseStats();
+            character.FlushDirtyStats();
+        }
         internal void NotifyTransportDisconnected(Player player, IZoneSession session)
             => _playfieldManager.Teams.OnTransportDisconnected(player, session);
         internal void RequireTransferTick()
@@ -803,9 +872,12 @@ namespace ZoneEngine_New.Core.Playfield
             lock (_tickSync)
             {
                 RememberSpawnsForIdleUnload();
+                _serviceProvider.GetService<HashSpawnSystem>()?.GiveUpSharedPoints();
                 SpawnService spawn = _serviceProvider.GetRequiredService<SpawnService>();
                 foreach (PlayfieldTransfer transfer in _incomingTransfers.Keys) transfer.RequestReturn();
                 foreach (PlayfieldTransfer transfer in _outgoingTransfers.Keys) transfer.SourceShutdown();
+                // Whoever is on the way in from another phase arrives now, to be saved and logged out with the rest.
+                foreach (Phases.PhaseMove move in _phaseMoves.Keys) move.OnClosing(this);
                 _playfieldManager.Knubot?.Shutdown(this);
                 GetRequiredService<AreaTriggerService>().Dispose();
                 Player[] remaining = [.. _dynelRegistry.PlayerEntities()];
@@ -851,7 +923,7 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         internal void RememberSpawnsForIdleUnload()
         {
-            if (!_retiring || TeamPlayfieldCopies.IsTeamCopy(Identity.Instance))
+            if (!_retiring || TeamPlayfieldCopies.IsTeamCopy(Identity.Instance) || IsFurtherPhase)
                 return;
             try
             {
@@ -882,6 +954,8 @@ namespace ZoneEngine_New.Core.Playfield
         {
             foreach (Character character in _pendingStatRebases.Keys)
             {
+                // Its arrival from another phase is still queued: after it.
+                if (character.IsPhasing) continue;
                 if (!_pendingStatRebases.TryRemove(character, out _) || !ReferenceEquals(character.Playfield, this)) continue;
                 try
                 {
@@ -1055,6 +1129,9 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>This playfield copy's entry item has brought its monsters (<see cref="PlayfieldEntryItems"/>); it does so once.</summary>
         internal bool EntryItemSpawned { get; set; }
+
+        /// <summary>How this load scatters what lies at random (<see cref="Phases.PhaseService.ScatterOf"/>).</summary>
+        internal int ScatterSeed { get; } = Random.Shared.Next();
 
         private IServiceCollection BuildServices()
         {

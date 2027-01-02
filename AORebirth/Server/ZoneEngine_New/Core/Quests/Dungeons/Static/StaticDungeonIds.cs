@@ -5,7 +5,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
     /// its Playfield2 id is that number above <see cref="FirstPlayfield"/>: the upper half of the dungeon range, so a
     /// stored playfield tells a static instance from a quest dungeon without any lookup
     /// (<see cref="QuestDungeonIds.IsDungeonPlayfield"/> still covers both: neither is ever built as an ordinary playfield).
-    /// The range stops at the player market's copies (<see cref="PlayerShops.PlayerMarkets.FirstCopy"/>).
+    /// The range stops at the playfield phases (<see cref="ZoneEngine_New.Core.Playfield.Phases.PhaseIds.First"/>).
     /// </summary>
     public static class StaticDungeonIds
     {
@@ -13,12 +13,12 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
         public const int FirstPlayfield = 0x40000000;
 
         public static bool IsStaticDungeonPlayfield(int playfieldId)
-            => playfieldId >= FirstPlayfield && playfieldId < ZoneEngine_New.Core.PlayerShops.PlayerMarkets.FirstCopy;
+            => playfieldId >= FirstPlayfield && playfieldId < ZoneEngine_New.Core.Playfield.Phases.PhaseIds.First;
 
         public static bool TryCreate(int number, out int playfieldId)
         {
             playfieldId = 0;
-            if (number <= 0 || number >= ZoneEngine_New.Core.PlayerShops.PlayerMarkets.FirstCopy - FirstPlayfield)
+            if (number <= 0 || number >= ZoneEngine_New.Core.Playfield.Phases.PhaseIds.First - FirstPlayfield)
                 return false;
             playfieldId = FirstPlayfield + number;
             return true;

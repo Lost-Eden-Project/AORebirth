@@ -26,6 +26,32 @@ namespace ZoneEngine_New.Core.Inventory
             Opened.AddOrUpdate(player, new Opening(player.Playfield, terminal));
         }
 
+        /// <summary>
+        /// The player went on from the same spot in another phase of the playfield: a bank opened at a terminal is open at
+        /// the same terminal there, and one opened by what they carry stays open.
+        /// </summary>
+        public static void CarryTo(Player player, Playfield.Playfield playfield)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            ArgumentNullException.ThrowIfNull(playfield);
+            if (!Opened.TryGetValue(player, out Opening? opening))
+                return;
+            StaticDynel? terminal = null;
+            if (opening.Terminal != null)
+            {
+                if (playfield.GetService<Playfield.DynelRegistry>()?.TryGet(opening.Terminal.Identity, out Dynel? same) != true
+                    || same is not StaticDynel there)
+                {
+                    Close(player);
+                    return;
+                }
+
+                terminal = there;
+            }
+
+            Opened.AddOrUpdate(player, new Opening(playfield, terminal));
+        }
+
         /// <summary>The player arrived somewhere, or their client is a new one: the bank window is gone with it.</summary>
         public static void Close(Player player)
         {

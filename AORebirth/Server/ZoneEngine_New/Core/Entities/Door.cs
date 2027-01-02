@@ -253,7 +253,7 @@ namespace ZoneEngine_New.Core.Entities
             if (_pickXpPaid || Playfield == null)
                 return;
             _pickXpPaid = true;
-            if (!MarkPaid(player.Identity.Instance, Playfield.Identity.Instance, Identity.Instance))
+            if (!MarkPaid(player.Identity.Instance, Playfield.PlaceId, Identity.Instance))
                 return;
             int perLevel = Playfield.GetService<Configuration.GameplaySettings>()?.Xp.DoorPickXpPerLevel ?? 0;
             if (perLevel <= 0)

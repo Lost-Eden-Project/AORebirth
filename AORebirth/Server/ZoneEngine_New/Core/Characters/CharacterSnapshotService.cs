@@ -113,7 +113,8 @@ namespace ZoneEngine_New.Core.Characters
                 var record = new CharacterRecord
                 {
                     Id = player.Identity.Instance,
-                    Playfield = destinationPlayfield,
+                    // A phase is never stored: the transfer envelope names it, the character is saved on its playfield.
+                    Playfield = ZoneEngine_New.Core.Playfield.Phases.PhaseIds.PlaceOf(destinationPlayfield),
                     X = landing.xf,
                     Y = landing.yf,
                     Z = landing.zf,
@@ -267,7 +268,7 @@ namespace ZoneEngine_New.Core.Characters
                 return null;
             }
 
-            int playfieldId = playfield.Identity.Instance;
+            int playfieldId = playfield.PlaceId;
             if (playfieldId <= 0)
             {
                 _logger.Warn(
@@ -410,7 +411,7 @@ namespace ZoneEngine_New.Core.Characters
         {
             if (player.IsDead || player.IsRespawnPending)
                 return null;
-            int playfieldId = player.Playfield?.Identity.Instance ?? 0;
+            int playfieldId = player.Playfield?.PlaceId ?? 0;
             return playfieldId <= 0 ? null : CaptureLocation(player, player.Identity.Instance, playfieldId);
         }
 

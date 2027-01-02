@@ -274,6 +274,30 @@ namespace ZoneEngine_New.Core.Entities
             _inventoryHandle = 0;
         }
 
+        /// <summary>
+        /// <paramref name="player"/> goes to another phase without this: its client was told it is gone, so the handle goes
+        /// back to the pool as on a despawn.
+        /// </summary>
+        internal void ReleaseClientHandle(Player player)
+        {
+            player.Inventory.ReleaseLootHandle(Identity);
+            _handleHolders.Remove(player.Identity);
+        }
+
+        /// <summary>This goes to another phase: whoever had opened it and is not <paramref name="comesAlong"/> lets go of it.</summary>
+        internal void ReleaseClientHandlesExcept(Func<Identity, bool> comesAlong)
+        {
+            DynelRegistry? registry = Playfield?.GetService<DynelRegistry>();
+            foreach (Identity holder in new List<Identity>(_handleHolders))
+            {
+                if (comesAlong(holder))
+                    continue;
+                if (registry?.TryGet(holder, out Dynel? dynel) == true && dynel is Player player)
+                    player.Inventory.ReleaseLootHandle(Identity);
+                _handleHolders.Remove(holder);
+            }
+        }
+
         public void Close()
         {
             if (!IsOpen)

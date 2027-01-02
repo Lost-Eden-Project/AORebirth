@@ -471,6 +471,7 @@ public sealed class PlayfieldTransferTests
             Set(world, "_tickSync", new Lock()); Set(world, "_inbound", new PlayfieldInboundQueue());
             Set(world, "_outgoingTransfers", new ConcurrentDictionary<PlayfieldTransfer, byte>());
             Set(world, "_incomingTransfers", new ConcurrentDictionary<PlayfieldTransfer, byte>());
+            Set(world, "_phaseMoves", new ConcurrentDictionary<ZoneEngine_New.Core.Playfield.Phases.PhaseMove, byte>());
             Set(world, "_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
             Set(world, "_dynelRegistry", registry); Set(world, "_logger", logger); Set(world, "_playfieldManager", Manager);
             itemCatalog ??= new StubCatalog(); itemBuilder ??= new StubItemBuilder();

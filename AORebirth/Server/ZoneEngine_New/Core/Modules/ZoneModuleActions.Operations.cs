@@ -272,7 +272,7 @@ namespace ZoneEngine_New.Core.Modules
                     return OperationResult.Fail(OperationCodes.NotHere, "The player is not on a playfield.");
 
                 // Same playfield: a soft teleport, as .tp does.
-                if (current.Identity.Instance == playfieldId)
+                if (current.PlaceId == playfieldId)
                 {
                     player.TeleportWithinPlayfield(landing);
                     return OperationResult.Success();

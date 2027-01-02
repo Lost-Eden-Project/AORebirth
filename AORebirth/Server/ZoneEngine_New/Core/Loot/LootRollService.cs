@@ -284,6 +284,24 @@ namespace ZoneEngine_New.Core.Loot
                 Close(roll);
         }
 
+        /// <summary>An item of <paramref name="source"/> is up for a roll.</summary>
+        internal bool IsRolledFor(LootableDynel source)
+        {
+            foreach (Roll roll in _rolls.Values)
+                if (ReferenceEquals(roll.Source, source))
+                    return true;
+            return false;
+        }
+
+        /// <summary>The character is on a roll that is still open, whether they answered or not.</summary>
+        internal bool IsRolling(int characterId)
+        {
+            foreach (Roll roll in _rolls.Values)
+                if (roll.Rollers.Contains(characterId))
+                    return true;
+            return false;
+        }
+
         /// <summary>Closes rolls whose time ran out or whose corpse is gone, and sends returned rollers the results they missed.</summary>
         public void Tick()
         {

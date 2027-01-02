@@ -160,6 +160,30 @@ namespace ZoneEngine_New.Core.Playfield.Locality
             TrackHeatTransitions(now, heartbeatDeltaTime);
         }
 
+        /// <summary>Cells where someone is about to arrive from another phase, and until when they count as occupied.</summary>
+        private readonly Dictionary<int, DateTime> _expected = new();
+
+        /// <summary>The cell heats as if a player stood in it until <paramref name="untilUtc"/>. Playfield tick only.</summary>
+        internal void WarmFor(int cellId, DateTime untilUtc)
+        {
+            if (!_expected.TryGetValue(cellId, out DateTime until) || until < untilUtc)
+                _expected[cellId] = untilUtc;
+        }
+
+        private void CollectExpected()
+        {
+            if (_expected.Count == 0)
+                return;
+            DateTime now = DateTime.UtcNow;
+            foreach ((int cellId, DateTime until) in _expected)
+            {
+                if (until < now)
+                    _expected.Remove(cellId);
+                else if (!_playerCells.Contains(cellId))
+                    _playerCells.Add(cellId);
+            }
+        }
+
         private void CollectHeatContext(IEnumerable<Dynel> tracked)
         {
             _playerCells.Clear();
@@ -199,6 +223,8 @@ namespace ZoneEngine_New.Core.Playfield.Locality
                          && (npc.Scripts != null || npc.HasFeature(Mobs.NpcFeature.Persistent)))
                     _heldNpcCells.Add(dynel.Cell.Id);
             }
+
+            CollectExpected();
         }
 
         private void TrackHeatTransitions(DateTime now, double heartbeatDeltaTime)

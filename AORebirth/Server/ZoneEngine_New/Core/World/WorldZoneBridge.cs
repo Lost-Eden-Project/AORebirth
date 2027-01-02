@@ -74,7 +74,8 @@ namespace ZoneEngine_New.Core.World
             => !_manager.IsValueCreated ? Array.Empty<PlayerPresence>() : _playfields.SnapshotPlayers().Select(player => new PlayerPresence(
                 player.Identity.Instance,
                 player.Name ?? string.Empty,
-                player.Playfield?.Identity.Instance ?? 0,
+                // A phase counts as its playfield: everyone else knows nothing of phases.
+                player.Playfield?.PlaceId ?? 0,
                 player.ConnectionPhase == PlayerConnectionPhase.LinkDead,
                 player.Stats.GetOrZero(CharacterStat.Level),
                 player.Stats.GetOrZero(CharacterStat.Profession),

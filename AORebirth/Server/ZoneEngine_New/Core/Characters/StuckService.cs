@@ -58,7 +58,7 @@ namespace ZoneEngine_New.Core.Characters
                 return;
             }
 
-            if (targetPlayfield == current.Identity.Instance)
+            if (targetPlayfield == current.PlaceId)
             {
                 LockStability(player, nowUtc);
                 player.TeleportWithinPlayfield(landing);

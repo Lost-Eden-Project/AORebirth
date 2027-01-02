@@ -989,6 +989,22 @@ namespace ZoneEngine_New.Core.Movement
         /// <summary>The playfield the client's last accepted position was in.</summary>
         Playfield? _reportedPlayfield;
 
+        /// <summary>
+        /// The body goes on where it stands in another phase of the playfield: what the client reports from here on is
+        /// judged there as it was in <paramref name="from"/>, with the travel budget it has left.
+        /// </summary>
+        internal void CarryTo(Playfield from, Playfield to)
+        {
+            if (ReferenceEquals(_reportedPlayfield, from))
+                _reportedPlayfield = to;
+            if (ReferenceEquals(_floorPlayfield, from))
+                _floorPlayfield = to;
+            if (ReferenceEquals(_roomPlayfield, from))
+                _roomPlayfield = to;
+            _chaseFeetPlayfield = null;
+            _chaseFeetFor = null;
+        }
+
         /// <summary>Called before the body is put at <paramref name="landing"/>.</summary>
         void NotePlacement(Vector3 landing)
         {

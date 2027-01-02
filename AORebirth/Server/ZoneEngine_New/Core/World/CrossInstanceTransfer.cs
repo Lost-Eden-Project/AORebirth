@@ -161,6 +161,7 @@ namespace ZoneEngine_New.Core.World
                         clientPlayfieldId = copied;
                     if (ZoneEngine_New.Core.PlayerShops.PlayerMarkets.TryGetCopyResource(_gameData, destinationPlayfield, out int market))
                         clientPlayfieldId = market;
+                    clientPlayfieldId = ZoneEngine_New.Core.Playfield.Phases.PhaseIds.PlaceOf(clientPlayfieldId);
 
                     foreach (byte[] packet in session.PrepareRemoteTransferPackets(player, landing, heading, clientPlayfieldId,
                         address, (ushort)reply.Target.Port))

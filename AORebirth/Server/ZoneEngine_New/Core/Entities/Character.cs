@@ -541,6 +541,15 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         public virtual bool IsLeavingPlayfield => false;
 
+        volatile bool _isPhasing;
+
+        /// <summary>
+        /// Between two phases of its playfield (<see cref="ZoneEngine_New.Core.Playfield.Phases.PhaseMove"/>): off the one,
+        /// its arrival queued on the other. No tick owns it, so nothing may be done to it; work for it is queued behind the
+        /// arrival. A pet has it with its owner.
+        /// </summary>
+        internal bool IsPhasing { get => _isPhasing; set => _isPhasing = value; }
+
         /// <summary>
         /// Dead, and its NCU entries' end effects are running (<see cref="OnDeath"/>): for those effects it still acts as an
         /// attacker. False at every other time.
@@ -1950,6 +1959,26 @@ namespace ZoneEngine_New.Core.Entities
 
         public bool TryGetLootWinner(out Identity identity)
             => _killRewards.TryGetLootWinner(out identity);
+
+        /// <summary>Every player with damage on this character, and those of their team who are on its playfield, by character id.</summary>
+        internal void CollectFighters(ISet<int> into)
+        {
+            DynelRegistry? registry = Playfield?.GetService<DynelRegistry>();
+            foreach (int instance in _killRewards.GetDamagerInstances())
+            {
+                into.Add(instance);
+                AddPresent(_killRewards.StandingOf(instance).Members);
+                if (Playfield?.GetService<TeamService>()?.GetTeamOf(instance) is { } team)
+                    AddPresent(team.MemberIds);
+            }
+
+            void AddPresent(IEnumerable<int> members)
+            {
+                foreach (int member in members)
+                    if (registry?.TryGet(new Identity { Type = IdentityType.SimpleChar, Instance = member }, out Dynel? _) == true)
+                        into.Add(member);
+            }
+        }
 
         /// <summary>Players did enough of the damage for this death to leave spoils (<see cref="KillRewardResolver.PlayersEarnedSpoils"/>).</summary>
         public bool PlayersEarnedSpoils() => !_spoilsForfeited && _killRewards.PlayersEarnedSpoils();
@@ -5722,7 +5751,7 @@ namespace ZoneEngine_New.Core.Entities
             if (Playfield == null)
                 return item.InstanceId;
 
-            int playfield = Playfield.Identity.Instance;
+            int playfield = Playfield.PlaceId;
             if (item.WeaponInstanceIdentity is Identity known && item.WeaponInstancePlayfield == playfield)
                 return known.Instance;
 

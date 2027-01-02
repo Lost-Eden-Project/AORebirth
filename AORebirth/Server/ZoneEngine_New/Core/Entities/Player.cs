@@ -169,7 +169,18 @@ namespace ZoneEngine_New.Core.Entities
         /// loaded fought for ten seconds with nothing able to hit back. A pet defending itself is not the player's doing
         /// and leaves a player still loading protected.
         /// </summary>
-        internal void EndZoneInGrace() => _zoneInGraceEnded = true;
+        internal void EndZoneInGrace()
+        {
+            _zoneInGraceEnded = true;
+            Phase.EndProtection();
+        }
+
+        ZoneEngine_New.Core.Playfield.Phases.PlayerPhase? _phase;
+
+        /// <summary>This player and the phases of split playfields: held input, protection after a move, and where they were.</summary>
+        internal ZoneEngine_New.Core.Playfield.Phases.PlayerPhase Phase
+            => _phase ?? System.Threading.Interlocked.CompareExchange(ref _phase,
+                new ZoneEngine_New.Core.Playfield.Phases.PlayerPhase(this), null) ?? _phase!;
 
         /// <summary>What this player's lines and gestures may make the server tell the players around them.</summary>
         internal RateLimit SpeechLimit { get; } = new(20, 4);
@@ -186,7 +197,7 @@ namespace ZoneEngine_New.Core.Entities
         /// </summary>
         public bool InZoneInGrace(DateTime nowUtc)
         {
-            if (ZoneReconnectPending)
+            if (ZoneReconnectPending || Phase.IsProtected(nowUtc))
                 return true;
             if (_zoneInGraceEnded)
                 return false;
@@ -246,6 +257,13 @@ namespace ZoneEngine_New.Core.Entities
             set => _movement = value;
         }
 
+        /// <summary>The same connection goes on in another phase of the playfield (<see cref="ZoneEngine_New.Core.Playfield.Phases.PhaseMove"/>).</summary>
+        internal void ContinueMovementOn(Playfield playfield)
+        {
+            if (_movement is { } link && ReferenceEquals(link.Session, Session))
+                link.MoveTo(playfield.Movement);
+        }
+
         /// <summary>The placement the player's last movement state named, so that no later one can be mistaken for it.</summary>
         internal byte LastMovementPlacement { get; set; }
 
@@ -269,6 +287,9 @@ namespace ZoneEngine_New.Core.Entities
             NotePlayerFight();
             striker.NotePlayerFight();
         }
+
+        /// <summary>When this player last fought another, as <see cref="NotePlayerFight"/> knows it.</summary>
+        internal DateTime LastPlayerFightUtc => _playerFightUtc;
 
         /// <summary>This player attacks another player, or one of them or its pet did something to the other a moment ago.</summary>
         internal bool IsFightingPlayer(DateTime nowUtc)
@@ -2151,7 +2172,7 @@ namespace ZoneEngine_New.Core.Entities
         /// rubi-ka.org bug #708: a teleport out of a fight had succeeded, a hit later in the same tick still killed the
         /// player, and the dead character was moved to the Grid and from there to reclaim.
         /// </summary>
-        public override bool IsLeavingPlayfield => Session is { IsMoveAccepted: true };
+        public override bool IsLeavingPlayfield => IsPhasing || Session is { IsMoveAccepted: true };
 
         public override void OnDeath(Character? killer = null)
         {
@@ -2536,7 +2557,7 @@ namespace ZoneEngine_New.Core.Entities
             if (Playfield == null)
                 return;
 
-            StoreSavePoint(Playfield.Identity.Instance, Position);
+            StoreSavePoint(Playfield.PlaceId, Position);
         }
 
         /// <summary>Remembers <paramref name="position"/> on <paramref name="playfieldId"/> as the save point.</summary>
@@ -2759,11 +2780,13 @@ namespace ZoneEngine_New.Core.Entities
             { Revive(); return; }
 
             (int respawnPlayfield, Vector3 landing) = ResolveRespawn(playfield);
+            // Of a playfield in phases the one this player belongs in; their own when it is the one they died in.
+            int respawnPhase = playfield.GetRequiredService<PlayfieldManager>().Phases?.Route(respawnPlayfield, Identity.Instance, this) ?? respawnPlayfield;
 
             // Never build the respawn playfield on this tick: stay dead while it builds in the background, and
             // respawn once it is ready.
             PlayfieldManager manager = playfield.GetRequiredService<PlayfieldManager>();
-            if (playfield.Identity.Instance != respawnPlayfield && !manager.TryGet(respawnPlayfield, out _))
+            if (playfield.PlaceId != respawnPlayfield && !manager.TryGet(respawnPhase, out _))
             {
                 bool queued = manager.WithPlayfield(respawnPlayfield, this, _ =>
                 {
@@ -2795,7 +2818,7 @@ namespace ZoneEngine_New.Core.Entities
 
             // In-zone respawn: observers in range keep the dead copy unless it is despawned, and they only show the
             // fresh spawn when it comes on a later tick than the despawn. Despawn now, respawn next tick.
-            if (playfield.Identity.Instance == respawnPlayfield && !_respawnObserversCleared)
+            if (playfield.PlaceId == respawnPlayfield && !_respawnObserversCleared)
             {
                 playfield.GetRequiredService<PlayfieldLocality>().DespawnForObservers(this);
                 _respawnObserversCleared = true;
@@ -2818,7 +2841,7 @@ namespace ZoneEngine_New.Core.Entities
                     landing.zf,
                     respawnPlayfield));
 
-            if (playfield.Identity.Instance == respawnPlayfield)
+            if (playfield.PlaceId == respawnPlayfield)
             {
                 playfield.GetRequiredService<SpawnService>().CompleteSamePlayfieldDeathRespawn(this, landing);
                 return;
@@ -2831,7 +2854,7 @@ namespace ZoneEngine_New.Core.Entities
             Stats.Set(CharacterStat.ExternalPlayfieldInstance, 0, StatDetail.Base, dirty: true);
             Stats.Set(CharacterStat.ExternalDoorInstance, 0, StatDetail.Base, dirty: true);
 
-            PlayfieldAdmission destinationAdmission = manager.AcquirePlayfield(respawnPlayfield);
+            PlayfieldAdmission destinationAdmission = manager.AcquirePlayfield(respawnPhase, Identity.Instance);
             Playfield destination = destinationAdmission.Playfield;
             if (Session != null)
             {

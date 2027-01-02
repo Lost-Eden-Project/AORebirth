@@ -15,8 +15,11 @@ namespace ZoneEngine_New.Core.Playfield
         private const int FirstNpcInstance = 1_000_000;
         private const int FirstCorpseInstance = 2_000_000;
         private const int FirstVendingMachineInstance = 3_000_000;
+        /// <summary>A playfield's Dynels.dat machines stay below this; the engine-wide ones start here.</summary>
+        private const int FirstAttachedShopInstance = 3_100_000;
         private const int FirstTempBagInstance = 4_000_000;
         private const int FirstStaticDynelInstance = 5_000_000;
+        private const int LastStaticDynelInstance = 999_999_999;
 
         private readonly Lock _sync = new();
         private readonly Dictionary<ulong, Dynel> _dynels = new();
@@ -34,8 +37,12 @@ namespace ZoneEngine_New.Core.Playfield
         private static int _firstCorpseInstance = FirstCorpseInstance;
         private static int _lastCorpseInstance = int.MaxValue;
         private int _nextVendingMachineInstance = FirstVendingMachineInstance - 1;
-        private int _nextTempBagInstance = FirstTempBagInstance - 1;
-        private int _nextStaticDynelInstance = FirstStaticDynelInstance - 1;
+
+        // Engine-wide: a client moved to another phase of its playfield (Phases.PhaseMove) keeps what it knows, so an id
+        // that stood for one shop, bag or object there must not stand for another here. Each wraps inside its own range.
+        private static int _nextAttachedShopInstance = FirstAttachedShopInstance - 1;
+        private static int _nextTempBagInstance = FirstTempBagInstance - 1;
+        private static int _nextStaticDynelInstance = FirstStaticDynelInstance - 1;
 
         /// <summary>Last NPC instance id this engine may hand out; another zone instance owns the next block.</summary>
         private static int _lastNpcInstance = int.MaxValue;
@@ -99,7 +106,40 @@ namespace ZoneEngine_New.Core.Playfield
             }
         }
 
-        /// <summary>Identity for a shop attached to an NPC vendor rather than placed by Dynels.dat.</summary>
+        /// <summary>The next id of an engine-wide range, back to its start after its end.</summary>
+        static int NextShared(ref int counter, int first, int last)
+        {
+            while (true)
+            {
+                int current = Volatile.Read(ref counter);
+                int next = current >= last || current < first - 1 ? first : current + 1;
+                if (Interlocked.CompareExchange(ref counter, next, current) == current)
+                    return next;
+            }
+        }
+
+        /// <summary>
+        /// Identity for a shop that is not one of Dynels.dat's: on an NPC vendor, or spawned from a hash. None this registry
+        /// holds is given out again.
+        /// </summary>
+        public Identity AllocateAttachedShopIdentity()
+        {
+            while (true)
+            {
+                var identity = new Identity
+                {
+                    Type = IdentityType.VendingMachine,
+                    Instance = NextShared(ref _nextAttachedShopInstance, FirstAttachedShopInstance, FirstTempBagInstance - 1)
+                };
+                if (!TryGet(identity, out _))
+                    return identity;
+            }
+        }
+
+        /// <summary>
+        /// Identity for a Dynels.dat shop. They are numbered in the file's order, so the same machine has the same id in
+        /// every phase of a playfield, and a client moved between phases goes on showing it.
+        /// </summary>
         public Identity AllocateVendingMachineIdentity()
         {
             int instance = Interlocked.Increment(ref _nextVendingMachineInstance);
@@ -113,18 +153,22 @@ namespace ZoneEngine_New.Core.Playfield
         /// <summary>Identity for a static item dynel spawned from a hash rather than placed by Dynels.dat.</summary>
         public Identity AllocateStaticDynelIdentity()
         {
-            int instance = Interlocked.Increment(ref _nextStaticDynelInstance);
-            return new Identity
+            while (true)
             {
-                Type = IdentityType.Terminal,
-                Instance = instance
-            };
+                var identity = new Identity
+                {
+                    Type = IdentityType.Terminal,
+                    Instance = NextShared(ref _nextStaticDynelInstance, FirstStaticDynelInstance, LastStaticDynelInstance)
+                };
+                if (!TryGet(identity, out _))
+                    return identity;
+            }
         }
 
         /// <summary>Identity for a trade window's temporary bag. Not a registered dynel.</summary>
         public Identity AllocateTempBagIdentity()
         {
-            int instance = Interlocked.Increment(ref _nextTempBagInstance);
+            int instance = NextShared(ref _nextTempBagInstance, FirstTempBagInstance, FirstStaticDynelInstance - 1);
             return new Identity
             {
                 Type = IdentityType.TempBag,

@@ -442,7 +442,7 @@ namespace ZoneEngine_New.Core.Quests
                 return false;
 
             AORebirth.Core.Vector.Vector3 from = player.Position;
-            if (playfield.Identity.Instance == playfieldId && playfield.GetService<HashSpawnSystem>() is HashSpawnSystem spawns
+            if (playfield.PlaceId == playfieldId && playfield.GetService<HashSpawnSystem>() is HashSpawnSystem spawns
                 && spawns.TryFindNearest(target, from, out AORebirth.Core.Vector.Vector3 at))
             {
                 (x, z) = ((float)at.x, (float)at.z);

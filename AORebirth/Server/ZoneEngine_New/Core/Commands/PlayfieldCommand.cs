@@ -30,14 +30,16 @@ namespace ZoneEngine_New.Core.Commands
 
         public string Name => "playfield";
 
-        public string Usage => ".playfield reload [playfieldId] | .playfield spawns reload [playfieldId]";
+        public string Usage => ".playfield reload [playfieldId] | .playfield spawns reload [playfieldId] | .playfield phases [playfieldId] | .playfield phase <number>";
 
         public GmCommandHelp Help { get; } = new(
-            "Rebuilds a running playfield from GameData.",
+            "Rebuilds a running playfield from GameData, and shows the phases a crowded one is split into.",
             [
                 new(".playfield reload", "Saves everyone on your playfield, tears it down, builds a new one from its GameData files and zones them back in where they stood."),
                 new(".playfield reload <playfieldId>", "The same for another playfield running on this zone instance."),
                 new(".playfield spawns reload [playfieldId]", "Applies the playfield's Spawns.json and Districts.json read again (staff spawn edits included) without moving anyone: unchanged points keep their NPCs, removed and changed ones despawn, new ones spawn."),
+                new(".playfield phases [playfieldId]", "The phases of your playfield or another one (PlayfieldRules.json Split): how many players each has, which one is closing, and who is waiting to be moved."),
+                new(".playfield phase <number>", "Takes you to another phase of your playfield, where you stand and without a loading screen; 1 is the playfield itself."),
             ],
             [
                 new(".playfield reload", "Pick up edits to this playfield's Spawns.json, Npcs or other files."),
@@ -49,6 +51,23 @@ namespace ZoneEngine_New.Core.Commands
         public void Execute(GmCommandContext context)
         {
             ArgumentNullException.ThrowIfNull(context);
+
+            if (context.Args.Length is 1 or 2 && string.Equals(context.Args[0], "phases", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowPhases(context);
+                return;
+            }
+
+            if (context.Args.Length == 2 && string.Equals(context.Args[0], "phase", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!int.TryParse(context.Args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int number) || number < 1)
+                    context.SendUsage();
+                else if (_playfields.Value.Phases?.MoveStaff(context.Player, number) is { } refusal)
+                    GmCommandFeedback.Send(context.Session, context.Player, refusal);
+                else
+                    GmCommandFeedback.Send(context.Session, context.Player, "Going to phase " + number.ToString(CultureInfo.InvariantCulture) + ".");
+                return;
+            }
 
             bool spawns = context.Args.Length >= 2
                 && string.Equals(context.Args[0], "spawns", StringComparison.OrdinalIgnoreCase)
@@ -110,6 +129,19 @@ namespace ZoneEngine_New.Core.Commands
 
             GmCommandFeedback.Send(context.Session, gm, "Reloading playfield " + id.ToString(CultureInfo.InvariantCulture)
                 + " from GameData; everyone on it will zone back in.");
+        }
+
+        void ShowPhases(GmCommandContext context)
+        {
+            int place = context.Player.Playfield?.PlaceId ?? 0;
+            if (context.Args.Length == 2 && (!int.TryParse(context.Args[1], NumberStyles.None, CultureInfo.InvariantCulture, out place) || place <= 0))
+            {
+                context.SendUsage();
+                return;
+            }
+
+            if (_playfields.Value.Phases is { } phases)
+                GmCommandFeedback.SendLines(context.Session, context.Player, phases.Describe(ZoneEngine_New.Core.Playfield.Phases.PhaseIds.PlaceOf(place)));
         }
 
         /// <summary>Chat lines, one per playfield: what was kept, added, changed and removed, then its problems (at most five).</summary>

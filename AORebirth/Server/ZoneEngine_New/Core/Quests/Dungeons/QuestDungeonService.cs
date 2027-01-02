@@ -775,7 +775,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons
             {
                 if (player.IsPersistenceQuarantined || player.IsDead || player.Session is not IZoneSession session
                     || player.Playfield is not Playfield playfield || playfield is AcgDungeonPlayfield
-                    || playfield.Identity.Instance != entrance.PlayfieldId || !WithinEntrance(player, entrance)
+                    || playfield.PlaceId != entrance.PlayfieldId || !WithinEntrance(player, entrance)
                     || !TryBeginRequest(player))
                     return false;
 

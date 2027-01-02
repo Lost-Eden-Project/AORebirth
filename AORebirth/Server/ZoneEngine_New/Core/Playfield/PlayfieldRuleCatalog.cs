@@ -15,7 +15,7 @@ namespace ZoneEngine_New.Core.Playfield
 
     /// <summary>
     /// PlayfieldRules.json: playfield id to what the server does differently there (<see cref="PlayfieldRule"/>): private
-    /// copies, no summons, /stuck to the respawn point, the entry item, alien XP. A playfield is listed once with every rule
+    /// copies, splitting when crowded, no summons, /stuck to the respawn point, the entry item, alien XP. A playfield is listed once with every rule
     /// it has; an unlisted one has the defaults (<see cref="PlayfieldRule.None"/>). A new rule is a property of
     /// <see cref="PlayfieldRule"/>, its check in <see cref="Parse"/>, and <see cref="Of"/> where it applies.
     /// <para>
@@ -41,10 +41,10 @@ namespace ZoneEngine_New.Core.Playfield
         };
 
         /// <summary>The rules of one load, replaced as one.</summary>
-        sealed record Snapshot(IReadOnlyDictionary<int, PlayfieldRule> Rules, IReadOnlyCollection<int> EntryItems);
+        sealed record Snapshot(IReadOnlyDictionary<int, PlayfieldRule> Rules, IReadOnlyCollection<int> EntryItems, IReadOnlyCollection<int> SplitPlayfields);
 
         readonly string? _root;
-        volatile Snapshot _current = new(new Dictionary<int, PlayfieldRule>(), []);
+        volatile Snapshot _current = new(new Dictionary<int, PlayfieldRule>(), [], []);
 
         public PlayfieldRuleCatalog(IGameData gameData, IZoneLogger logger)
             : this((gameData ?? throw new ArgumentNullException(nameof(gameData))).RootPath)
@@ -82,6 +82,9 @@ namespace ZoneEngine_New.Core.Playfield
         /// taken off the list by a reload still has its effect ended on the players who carry it out.
         /// </summary>
         public IReadOnlyCollection<int> EntryItems => _current.EntryItems;
+
+        /// <summary>The playfields with a <see cref="PlayfieldRule.Split"/>.</summary>
+        internal IReadOnlyCollection<int> SplitPlayfields => _current.SplitPlayfields;
 
         /// <summary>The rule listed for exactly this id. One dictionary lookup; no allocation.</summary>
         public bool TryGet(int playfield, out PlayfieldRule rule) => _current.Rules.TryGetValue(playfield, out rule!);
@@ -138,13 +141,16 @@ namespace ZoneEngine_New.Core.Playfield
         void Swap(IReadOnlyDictionary<int, PlayfieldRule> rules)
         {
             var items = new HashSet<int>(_current.EntryItems);
-            foreach (PlayfieldRule rule in rules.Values)
+            var split = new List<int>();
+            foreach ((int playfield, PlayfieldRule rule) in rules)
             {
                 if (rule.EntryItem != 0)
                     items.Add(rule.EntryItem);
+                if (rule.Split != null)
+                    split.Add(playfield);
             }
 
-            _current = new Snapshot(rules, items);
+            _current = new Snapshot(rules, items, split);
         }
 
         /// <summary>
@@ -172,6 +178,15 @@ namespace ZoneEngine_New.Core.Playfield
                     throw new InvalidDataException(at + ".AlienXpPercent must be a finite percent, 0 or more.");
                 foreach (string unknown in rule.Unknown?.Keys ?? (IEnumerable<string>)[])
                     problems?.Add(at + "." + unknown + " is not a rule this server knows; ignored.");
+                if (rule.Split is { IsValid: false })
+                    throw new InvalidDataException(at + ".Split needs At from 2 to " + PlayfieldSplitRule.MostPlayers + ", Max from 2 to "
+                        + PlayfieldSplitRule.MostPhases + ", TeamRoom from 0 to " + PlayfieldSplitRule.MostPlayers
+                        + ", MergeAt from 1 to At and SharedRespawnSeconds of 0 or more.");
+                if (rule.Split != null && rule.Copies != null)
+                    throw new InvalidDataException(at + " has both Copies and Split: everyone in a private copy is there by right, "
+                        + "so there is no crowd to split.");
+                foreach (string unknown in rule.Split?.Unknown?.Keys ?? (IEnumerable<string>)[])
+                    problems?.Add(at + ".Split." + unknown + " is not a setting this server knows; ignored.");
                 foreach (string unknown in rule.Copies?.Unknown?.Keys ?? (IEnumerable<string>)[])
                     problems?.Add(at + ".Copies." + unknown + " is not a setting this server knows; ignored.");
                 rules.Add(playfield, rule);
@@ -244,6 +259,14 @@ namespace ZoneEngine_New.Core.Playfield
         public PlayfieldCopyRule? Copies { get; init; }
 
         /// <summary>
+        /// When the playfield is crowded it is split into phases players move between without a loading screen; left out, it
+        /// never is. Not together with <see cref="Copies"/>, and without effect on playfields with Notum Wars sites, city
+        /// plots or player shop booths, which there can only be one of, or with an <see cref="EntryItem"/> that brings
+        /// monsters.
+        /// </summary>
+        public PlayfieldSplitRule? Split { get; init; }
+
+        /// <summary>
         /// No one may be summoned to or from here (Summon Player, Summon Team Members). The Shadowlands refuse summons both
         /// ways without it.
         /// </summary>
@@ -303,6 +326,47 @@ namespace ZoneEngine_New.Core.Playfield
 
         [JsonIgnore]
         public bool IsValid => Max is >= 1 and <= MaxLimit && Exit is { IsValid: true };
+    }
+
+    /// <summary>
+    /// When a playfield is split into phases (<see cref="Phases.PhaseService"/>) and when they merge again. Players are
+    /// counted per phase; those whose connection is gone are not.
+    /// </summary>
+    public sealed class PlayfieldSplitRule
+    {
+        public const int MostPlayers = 2000;
+
+        /// <summary>The most phases a rule may ask for: each costs the memory of the playfield and a thread.</summary>
+        public const int MostPhases = 16;
+
+        /// <summary>From this many players in every open phase on, new arrivals go to a new one.</summary>
+        public required int At { get; init; }
+
+        /// <summary>How many more than <see cref="At"/> a phase takes when they come to join their team there. A raid always stays together.</summary>
+        public int TeamRoom { get; init; } = 12;
+
+        /// <summary>The most phases at once, the playfield itself included. When all are full the emptiest takes more.</summary>
+        public int Max { get; init; } = 4;
+
+        /// <summary>Two phases merge once they have this many players or fewer between them; 0 for two thirds of <see cref="At"/>.</summary>
+        public int MergeAt { get; init; }
+
+        /// <summary>
+        /// Spawns that take this many seconds or more to come back, their respawn chance counted, exist once for all phases
+        /// together: a phase more is not a boss more. 0 shares none.
+        /// </summary>
+        public int SharedRespawnSeconds { get; init; } = 1800;
+
+        /// <summary>Properties this server does not know.</summary>
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Unknown { get; init; }
+
+        [JsonIgnore]
+        public int MergeAtOrDefault => MergeAt > 0 ? MergeAt : Math.Max(1, At * 2 / 3);
+
+        [JsonIgnore]
+        public bool IsValid => At is >= 2 and <= MostPlayers && Max is >= 2 and <= MostPhases && TeamRoom is >= 0 and <= MostPlayers
+            && MergeAt >= 0 && MergeAt <= At && SharedRespawnSeconds >= 0;
     }
 
     /// <summary>Who has a copy of a playfield to themselves (<see cref="PlayfieldCopyRule.Per"/>).</summary>

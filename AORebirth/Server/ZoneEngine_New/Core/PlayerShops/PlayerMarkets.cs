@@ -125,7 +125,7 @@ namespace ZoneEngine_New.Core.PlayerShops
         }
 
         /// <summary>A playfield's first booth (index 0: 0xC0000000 + the playfield) is in its Dynels.dat.</summary>
-        static bool HasBooths(IGameData gameData, int playfieldId)
+        internal static bool HasBooths(IGameData gameData, int playfieldId)
             => s_hasBooths.GetOrAdd(playfieldId, id =>
                 gameData.FindPlacedDynel(id, (int)PlayerShopTerminal.TerminalType, unchecked((int)0xC0000000u) | id) != null);
 

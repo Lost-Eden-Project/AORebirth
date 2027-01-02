@@ -153,6 +153,9 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         internal bool HasSpawned { get; set; }
 
+        /// <summary>Not there for want of luck, or because its scene was over, not because it was killed.</summary>
+        internal bool MissedItsChance { get; set; }
+
         /// <summary>False for one-shot points (quest dungeons): once its NPC is killed the point never spawns again.</summary>
         internal bool RespawnsAfterDeath { get; init; } = true;
 
@@ -208,6 +211,12 @@ namespace ZoneEngine_New.Core.Playfield
         internal bool HoldsRoll { get; set; }
 
         internal MobTemplate[]? HeldTemplates { get; set; }
+
+        /// <summary>
+        /// What the phases of a split playfield know this point by when it exists once for all of them
+        /// (<see cref="Phases.SharedRespawns"/>); null for a point each phase has for itself.
+        /// </summary>
+        internal string? SharedKey { get; set; }
 
         internal int MemberCount => _members.Count;
 
@@ -316,6 +325,12 @@ namespace ZoneEngine_New.Core.Playfield
             // swap's carried-over kills and timers.
             TakeRememberedState();
             TakeInheritedState();
+            if (_playfield.IsFurtherPhase)
+                RollFirstSpawns();
+            // Another phase of this playfield may be running already.
+            if (_playfield.GetService<PlayfieldManager>()?.Phases?.Respawns is { } shared
+                && (_playfield.IsFurtherPhase || shared.IsShared(_playfield.PlaceId)))
+                StartSharing(shared);
             AttachSpawnCells();
 
             _logger.Info(
@@ -642,7 +657,8 @@ namespace ZoneEngine_New.Core.Playfield
                 return points;
             }
 
-            Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(locations));
+            (_playfield.GetService<PlayfieldManager>()?.Phases?.ScatterOf(_playfield, district.DistrictIndex) ?? Random.Shared)
+                .Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(locations));
             int next = 0;
             foreach (PlayfieldDistrictSpawnInfo info in infos)
             {
@@ -1078,6 +1094,8 @@ namespace ZoneEngine_New.Core.Playfield
 
                 _playfield.GetService<NpcScripts.NpcScriptCatalog>()?.ReportUnmatchedSpawnPoints(_playfield.ResourceId,
                     next.ConvertAll(point => point.Key!));
+                if (_shared != null)
+                    AssignSharedKeys();
                 AttachSpawnCells();
             }
 
@@ -1120,6 +1138,9 @@ namespace ZoneEngine_New.Core.Playfield
                 }
             }
 
+            // Nothing of it stands any more: the point that replaces it, here or in another phase, takes it over.
+            if (point.SharedKey != null)
+                _shared?.GiveUp(_playfield.PlaceId, point.SharedKey, this, spawned: true, held: null, DateTime.UtcNow);
             point.Retired = true;
             return despawned;
         }
@@ -1174,6 +1195,209 @@ namespace ZoneEngine_New.Core.Playfield
 
         // ------------------------------------------------------------------ zone swap: spawn state carried across
 
+        // ------------------------------------------------------------------ phases of a split playfield
+
+        private Phases.SharedRespawns? _shared;
+
+        /// <summary>
+        /// Set while this phase is being emptied into another: what is killed here stays dead, so nobody has it to
+        /// themselves for as long as they stay behind.
+        /// </summary>
+        internal bool IsClosing { get; private set; }
+
+        /// <summary>
+        /// From now on this playfield's points with a long respawn time exist once for all phases of it: what is spawned
+        /// here stays here, and what is dead is dead everywhere. Before a further phase exists. Tick thread, or before the
+        /// first tick.
+        /// </summary>
+        internal void StartSharing(Phases.SharedRespawns shared)
+        {
+            ArgumentNullException.ThrowIfNull(shared);
+            _shared = shared;
+            AssignSharedKeys();
+            int count = 0;
+            foreach (HashSpawnPoint point in _allPoints)
+            {
+                if (point.SharedKey == null)
+                    continue;
+                count++;
+                if (point.State == HashSpawnState.Alive || point.MemberCount > 0)
+                    shared.TryHold(_playfield.PlaceId, point.SharedKey, this);
+                else if (point.HasSpawned)
+                    shared.NoteKilled(_playfield.PlaceId, point.SharedKey, point.NextSpawnTime);
+            }
+
+            _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                "Spawn points shared with the other phases playfield={0} points={1}", _playfield.Identity.Instance, count));
+        }
+
+        /// <summary><see cref="StartSharing"/>, unless it does already. Tick thread.</summary>
+        internal void ShareOnce(Phases.SharedRespawns shared)
+        {
+            _playfield.RequireTick();
+            if (_shared == null)
+                StartSharing(shared);
+        }
+
+        /// <summary>
+        /// Names the points that are shared. District points by their district, hash and place in load order: a load
+        /// shuffles them over the district, so where they stand names none of them.
+        /// </summary>
+        private void AssignSharedKeys()
+        {
+            int seconds = _shared?.RespawnSecondsOf(_playfield.PlaceId) ?? 0;
+            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
+            var scratch = new List<MobTemplate>();
+            foreach (HashSpawnPoint point in _allPoints)
+            {
+                point.SharedKey = null;
+                if (point.Key == null || seconds <= 0 || !ComesBackAfter(point, seconds) || point.Retired || !IsPrize(point, scratch))
+                    continue;
+                if (!point.FromDistrictsFile)
+                {
+                    point.SharedKey = point.Key;
+                    continue;
+                }
+
+                string group = DistrictGroup(point);
+                int ordinal = ordinals[group] = ordinals.GetValueOrDefault(group) + 1;
+                point.SharedKey = "district|" + group + "|" + ordinal.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
+        /// <summary>It takes the point this long or longer to come back on average, its respawn chance counted: 1% every ten minutes is rare.</summary>
+        private static bool ComesBackAfter(HashSpawnPoint point, int seconds)
+            => point.RespawnTimeSeconds * 100L >= (long)seconds * Math.Max(1, point.RespawnChance);
+
+        /// <summary>
+        /// A further phase starts as if everything in it had been killed a while ago. EXPLOIT guard: the first spawn of a
+        /// point needs no luck, and a phase is built anew again and again; what comes only now and then would be there for
+        /// certain each time.
+        /// </summary>
+        private void RollFirstSpawns()
+        {
+            DateTime now = DateTime.UtcNow;
+            foreach (HashSpawnPoint point in _allPoints)
+                if (point is { HasSpawned: false, MemberCount: 0, RespawnChance: > 0 and < 100 })
+                    (point.HasSpawned, point.NextSpawnTime) = (true, now);
+        }
+
+        /// <summary>
+        /// Something to win: a monster players can fight or an item they can take. A shop, a terminal, a guard or somebody
+        /// to talk to is needed in every phase, whatever respawn time it has.
+        /// </summary>
+        private bool IsPrize(HashSpawnPoint point, List<MobTemplate> scratch)
+        {
+            if (!point.RespawnsAfterDeath || point.FrozenTemplates != null)
+                return false;
+            if (point.IsStatic)
+            {
+                var instances = new List<HashInstance>();
+                if (point.Source.StaticTemplateId is int templateId)
+                    instances.Add(new HashInstance(point.HashText, [templateId]));
+                else
+                    _gameData.CollectHashSpawns(point.HashText, instances);
+                return instances.Exists(instance => _spawnService.IsCarryable(instance));
+            }
+
+            Knubot.KnubotCatalog? talkers = _playfield.GetService<Knubot.KnubotCatalog>();
+            if (talkers?.Speaks(point.HashText) == true)
+                return false;
+            scratch.Clear();
+            _gameData.CollectMobSpawns(point.HashText, Math.Max(1, point.MinLevel), scratch);
+            return scratch.Count > 0 && scratch.TrueForAll(template => !template.Has(NpcFeature.NoCombat)
+                && !template.Has(NpcFeature.NoPlayerCombat) && !template.Has(NpcFeature.Guard) && template.KnuBotId == 0
+                && talkers?.Speaks(template.Hash) != true);
+        }
+
+        /// <summary>A shared point's turn: true when this phase has it, with its timer and roll as the last phase left them.</summary>
+        private bool TryTakeShared(HashSpawnPoint point, DateTime now)
+        {
+            Phases.PhaseService? phases = _playfield.GetService<PlayfieldManager>()?.Phases;
+            int place = _playfield.PlaceId;
+            if (IsClosing)
+            {
+                GiveUpShared(point, now);
+                return false;
+            }
+
+            if (!_shared!.TryTake(place, point.SharedKey!, this, phases?.PlayersIn(_playfield) ?? 1,
+                phases?.IsOnlyPhase(_playfield) ?? true, now, out Phases.SharedRespawns.Grant grant))
+            {
+                // Whatever this phase still remembers of it, another has it or had it since.
+                if (point.State == HashSpawnState.Alive)
+                    (point.State, point.HoldsRoll, point.HeldTemplates) = (HashSpawnState.Dead, false, null);
+                return false;
+            }
+
+            // Its own, asleep: it wakes as any other.
+            if (point.State == HashSpawnState.Alive)
+                return true;
+            point.HasSpawned = grant.HasSpawned;
+            point.NextSpawnTime = grant.NextSpawnTime == DateTime.MinValue ? now : grant.NextSpawnTime;
+            if (grant.Held is { Dead: false } held)
+                RestoreRemembered(point, held, now);
+            return true;
+        }
+
+        private void FreeShared(HashSpawnPoint point)
+        {
+            if (point.SharedKey != null)
+                _shared?.Free(_playfield.PlaceId, point.SharedKey, this, point.NextSpawnTime);
+        }
+
+        /// <summary>A shared point with nothing standing here goes to the other phases, its roll with it.</summary>
+        private void GiveUpShared(HashSpawnPoint point, DateTime now)
+        {
+            if (_shared == null || point.SharedKey == null)
+                return;
+            bool alive = point.State == HashSpawnState.Alive || point.MemberCount > 0;
+            RememberedSpawnPoint? held = alive ? RememberForUnload(point, now) : null;
+            _shared.GiveUp(_playfield.PlaceId, point.SharedKey, this, alive, held is { Dead: false } ? held : null, now);
+            if (point.MemberCount == 0 && alive)
+                (point.State, point.HoldsRoll, point.HeldTemplates) = (HashSpawnState.Dead, false, null);
+        }
+
+        /// <summary>
+        /// This phase is being emptied, or is open again. What is asleep here and shared goes to the phases that stay; what
+        /// stands here stays until it dies or the phase closes. Tick thread.
+        /// </summary>
+        internal void SetClosing(bool closing)
+        {
+            _playfield.RequireTick();
+            IsClosing = closing;
+            if (!closing)
+                return;
+            DateTime now = DateTime.UtcNow;
+            foreach (HashSpawnPoint point in _allPoints)
+                if (point.MemberCount == 0)
+                    GiveUpShared(point, now);
+        }
+
+        /// <summary>
+        /// This phase should be empty by now and somebody is still here. EXPLOIT guard: what is shared and not being fought
+        /// goes to the phases that stay, or whoever can't be moved would have it to themselves. Tick thread.
+        /// </summary>
+        internal void GiveUpStanding()
+        {
+            _playfield.RequireTick();
+            if (!IsClosing || _shared == null)
+                return;
+            foreach (HashSpawnPoint point in _allPoints)
+                if (point.SharedKey != null && point.MemberCount > 0)
+                    DespawnForSleep(point, inClosingPhase: true);
+        }
+
+        /// <summary>The playfield goes away: every shared point it has goes to the other phases. With its tick stopped.</summary>
+        internal void GiveUpSharedPoints()
+        {
+            if (_shared == null)
+                return;
+            DateTime now = DateTime.UtcNow;
+            foreach (HashSpawnPoint point in _allPoints)
+                GiveUpShared(point, now);
+        }
+
         // Ordinals per base key, shared by load-time and placed points so stacked points number the same everywhere.
         private readonly Dictionary<string, int> _keyOrdinals = new(StringComparer.Ordinal);
 
@@ -1210,8 +1434,14 @@ namespace ZoneEngine_New.Core.Playfield
             };
             foreach (HashSpawnPoint point in _allPoints)
             {
-                if (point.Key == null || !(point.Retired || (point.HasSpawned && point.State == HashSpawnState.Dead)))
+                DateTime sharedNext = default;
+                if (point.Key == null || (_shared != null && point.SharedKey != null
+                        // Dead in all phases or in none: this one may have seen it die long ago.
+                        ? !_shared.TryGetKilled(_playfield.PlaceId, point.SharedKey, out sharedNext)
+                        : !(point.Retired || (point.HasSpawned && point.State == HashSpawnState.Dead))))
                     continue;
+                if (sharedNext != default)
+                    point.NextSpawnTime = sharedNext;
                 DateTime next = point.NextSpawnTime.Kind == DateTimeKind.Utc ? point.NextSpawnTime : point.NextSpawnTime.ToUniversalTime();
                 state.Points.Add(new AORebirth.World.Contracts.V1.SpawnPointState
                 {
@@ -1270,6 +1500,9 @@ namespace ZoneEngine_New.Core.Playfield
             DateTime now = DateTime.UtcNow;
             foreach (HashSpawnPoint point in _allPoints)
             {
+                // A shared point is kept with the other phases' (GiveUpSharedPoints).
+                if (point.SharedKey != null)
+                    continue;
                 if (point.Key == null || !point.HasSpawned || point.Retired || !point.RespawnsAfterDeath
                     || point.FrozenTemplates != null)
                     continue;
@@ -1563,8 +1796,14 @@ namespace ZoneEngine_New.Core.Playfield
                 return false;
             }
 
+            if (point.SharedKey != null && _shared != null)
+                return TryTakeShared(point, now);
+
             if (point.State == HashSpawnState.Alive)
                 return true;
+
+            if (IsClosing && point.HasSpawned)
+                return false;
 
             return now >= point.NextSpawnTime;
         }
@@ -1588,7 +1827,10 @@ namespace ZoneEngine_New.Core.Playfield
             // A 0% point never spawns, first time included.
             bool firstSpawn = !point.HasSpawned && point.RespawnChance > 0;
             if (point.State == HashSpawnState.Dead && !skipRespawnChance && !firstSpawn && !TryConsumeRespawnChance(point))
+            {
+                FreeShared(point);
                 return false;
+            }
 
             try
             {
@@ -1648,6 +1890,7 @@ namespace ZoneEngine_New.Core.Playfield
             point.NextSpawnTime = windowSeconds > 0
                 ? now.AddSeconds(windowSeconds)
                 : now;
+            point.MissedItsChance = true;
             return false;
         }
 
@@ -1846,7 +2089,10 @@ namespace ZoneEngine_New.Core.Playfield
             return false;
         }
 
-        private void DespawnForSleep(HashSpawnPoint point)
+        /// <param name="inClosingPhase">
+        /// Somebody is near and it goes all the same, unless it is fighting: the phase closes and another should have it.
+        /// </param>
+        private void DespawnForSleep(HashSpawnPoint point, bool inClosingPhase = false)
         {
             Dynel[] members = point.MembersSnapshot();
             if (members.Length == 0)
@@ -1861,6 +2107,14 @@ namespace ZoneEngine_New.Core.Playfield
             // the home cell going to sleep took it out of the world mid-fight (bug #433).
             for (int i = 0; i < members.Length; i++)
             {
+                if (inClosingPhase)
+                {
+                    if (members[i] is NpcCharacter { Pet: not null } or NpcCharacter { IsDead: true }
+                        || members[i] is NpcCharacter fighting && (fighting.IsInCombat || fighting.IsEvading))
+                        return;
+                    continue;
+                }
+
                 if (members[i] is NpcCharacter { Pet: not null } or NpcCharacter { Scripts: not null, IsDead: false })
                     return;
                 if (members[i] is NpcCharacter { IsDead: false } persistent && persistent.HasFeature(NpcFeature.Persistent))
@@ -1889,29 +2143,220 @@ namespace ZoneEngine_New.Core.Playfield
 
             for (int i = 0; i < members.Length; i++)
             {
-                Dynel spawned = members[i];
-                _pointBySpawned.Remove(spawned);
-                point.RemoveMember(spawned);
-                int instance = spawned.Identity.Instance;
-                string? name = spawned switch
-                {
-                    NpcCharacter npc => npc.Name,
-                    StaticDynel staticDynel => staticDynel.Template.Name,
-                    _ => null
-                };
-                Vector3 position = spawned.Position;
-                if (spawned is NpcCharacter character)
-                {
-                    character.Died -= OnSpawnedDied;
-                    _spawnService.DespawnNpc(character);
-                }
-                else if (spawned is StaticDynel dynel)
-                {
-                    _spawnService.DespawnStatic(dynel);
-                }
-
-                LogSpawn("sleep-despawn", point, instance, name, position);
+                TakeAway(point, members[i], "sleep-despawn");
             }
+
+            // Nobody is near it here: the next phase where somebody comes near has it, as it was.
+            GiveUpShared(point, DateTime.UtcNow);
+        }
+
+        /// <summary>Takes <paramref name="spawned"/> out of the world without a death: no corpse, no loot, no script of its death.</summary>
+        private void TakeAway(HashSpawnPoint point, Dynel spawned, string action)
+        {
+            _pointBySpawned.Remove(spawned);
+            point.RemoveMember(spawned);
+            int instance = spawned.Identity.Instance;
+            string? name = spawned switch
+            {
+                NpcCharacter npc => npc.Name,
+                StaticDynel staticDynel => staticDynel.Template.Name,
+                _ => null
+            };
+            Vector3 position = spawned.Position;
+            if (spawned is NpcCharacter character)
+            {
+                character.Died -= OnSpawnedDied;
+                _spawnService.DespawnNpc(character);
+            }
+            else if (spawned is StaticDynel dynel)
+            {
+                _spawnService.DespawnStatic(dynel);
+            }
+
+            LogSpawn(action, point, instance, name, position);
+        }
+
+        // ---- what was killed comes along into another phase ----
+
+        /// <summary>
+        /// What the clients of <paramref name="players"/> are shown around them, by spawn point: in <paramref name="deaths"/>
+        /// what was killed and is not back yet, with the time it is due; in <paramref name="standing"/> what stands there. What
+        /// is shared is never among the deaths: that is dead in every phase as it is. Tick thread.
+        /// </summary>
+        internal void CollectAround(IReadOnlyList<Player> players, Dictionary<string, DateTime> deaths, HashSet<string>? standing = null)
+        {
+            _playfield.RequireTick();
+            if (_locality is not { } locality)
+                return;
+            DateTime now = DateTime.UtcNow;
+            var cells = new HashSet<int>();
+            foreach (Player player in players)
+                locality.CollectCellsInView(player, cells);
+            foreach (int cell in cells)
+            {
+                if (!_pointsByCell.TryGetValue(cell, out List<HashSpawnPoint>? points))
+                    continue;
+                foreach (HashSpawnPoint point in points)
+                {
+                    if (point.Key == null)
+                        continue;
+                    if (IsStanding(point))
+                        standing?.Add(point.Key);
+                    else if (point.SharedKey != null || point.Retired)
+                        continue;
+                    else if (point.MemberCount > 0)
+                        // Dead, and not yet remains.
+                        deaths[point.Key] = now.AddSeconds(point.RespawnTimeSeconds);
+                    else if (point is { State: HashSpawnState.Dead, HasSpawned: true, MissedItsChance: false } && point.NextSpawnTime > now)
+                        deaths[point.Key] = point.NextSpawnTime;
+                }
+            }
+        }
+
+        /// <summary>Something of the point is there, and alive.</summary>
+        private static bool IsStanding(HashSpawnPoint point)
+            => point.MemberCount > 0 && Array.Exists(point.MembersSnapshot(), member => member is not NpcCharacter { IsDead: true });
+
+        /// <summary>
+        /// How this phase would differ, for players who come here, from what <see cref="CollectAround"/> found around them.
+        /// Differs: something they saw dead would be alive, something they saw would not be there, or others are fighting
+        /// it; the spawn hash of the first of them, or null. Again: what is one of a kind and among their
+        /// <paramref name="kills"/> could be killed again, because it is alive, or back before its time, or who its death
+        /// brought is alive. Tick thread.
+        /// </summary>
+        internal (string? Differs, bool Again) Compare(IReadOnlyDictionary<string, DateTime> deaths, IReadOnlySet<string> standing,
+            IReadOnlyDictionary<string, DateTime> kills)
+        {
+            _playfield.RequireTick();
+            string? differs = null;
+            bool again = false;
+            DateTime now = DateTime.UtcNow;
+            if (kills.Count > 0)
+            {
+                foreach (Dynel dynel in _playfield.GetRequiredService<DynelRegistry>().Dynels())
+                    if (dynel is NpcCharacter { IsDead: false, DeathSpawnPointKey: { } from } && kills.ContainsKey(from))
+                        again = true;
+            }
+
+            foreach (HashSpawnPoint point in _allPoints)
+            {
+                if (point.Key == null)
+                    continue;
+                if (deaths.ContainsKey(point.Key))
+                {
+                    if (point.Retired || CanTakeDeath(point))
+                        continue;
+                    if (point.MemberCount > 0 ? IsStanding(point) : point.State == HashSpawnState.Alive || point.NextSpawnTime <= now)
+                        differs ??= point.HashText;
+                    // Dying counts as well: who its death brings is not there yet.
+                    if (kills.TryGetValue(point.Key, out DateTime due)
+                        && (point.MemberCount > 0 || point.State == HashSpawnState.Alive || point.NextSpawnTime < due - SameTime))
+                        again = true;
+                }
+                else if (differs == null && standing.Contains(point.Key))
+                {
+                    // What is due and not there yet comes while the place wakes up.
+                    if (point.MemberCount > 0
+                        ? !IsStanding(point) || Array.Exists(point.MembersSnapshot(), member => member is NpcCharacter { IsInCombat: true })
+                        : point.Retired || point.SharedKey != null || (point.State == HashSpawnState.Dead && point.NextSpawnTime > now))
+                        differs = point.HashText;
+                }
+            }
+
+            return (differs, again);
+        }
+
+        /// <summary>Two respawns this close together are one.</summary>
+        static readonly TimeSpan SameTime = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// The playfield has no second spawn of this: a boss, or somebody else with a name, whatever its respawn time. Of
+        /// what there are several, one more in another phase is nothing to gain.
+        /// </summary>
+        private bool IsOneOfAKind(HashSpawnPoint point)
+        {
+            if (point.IsStatic || !point.RespawnsAfterDeath)
+                return false;
+            foreach (HashSpawnPoint other in _allPoints)
+                if (!ReferenceEquals(other, point) && string.Equals(other.HashText, point.HashText, StringComparison.Ordinal))
+                    return false;
+            return true;
+        }
+
+        /// <summary>
+        /// <paramref name="npc"/> was killed, its kill credit not yet cleared. EXPLOIT guard: whoever fought it finds it dead
+        /// in every phase until it is due again (<see cref="Phases.PhaseService.NoteKill"/>). Whom a death brought counts as
+        /// the one who died: there is no other way to it. Tick thread.
+        /// </summary>
+        internal void NoteKill(NpcCharacter npc)
+        {
+            if (_playfield.GetService<PlayfieldManager>()?.Phases is not { } phases || !phases.MaySplit(_playfield))
+                return;
+            bool isMember = _pointBySpawned.TryGetValue(npc, out HashSpawnPoint? point);
+            if (!isMember && npc.DeathSpawnPointKey is { } from)
+                point = _allPoints.Find(other => other.Key == from);
+            if (point?.Key == null || point.SharedKey != null || !IsOneOfAKind(point)
+                || (isMember && Array.Exists(point.MembersSnapshot(), member => !ReferenceEquals(member, npc) && member is NpcCharacter { IsDead: false })))
+                return;
+            DateTime due = DateTime.UtcNow.AddSeconds(point.RespawnTimeSeconds).AddMilliseconds(Character.CorpseSwapDelayMilliseconds);
+            npc.Kill = (point.Key, due);
+            var fighters = new HashSet<int>();
+            npc.CollectFighters(fighters);
+            phases.NoteKill(_playfield, point.Key, due, fighters);
+        }
+
+        /// <summary>
+        /// Somebody comes from another phase where <paramref name="deaths"/> were killed around them: here they are dead too,
+        /// until the same time. Not where anybody else is near: for them it would vanish, or come back late. Before the
+        /// players are placed here. Tick thread.
+        /// </summary>
+        internal void TakeDeaths(IReadOnlyDictionary<string, DateTime> deaths)
+        {
+            _playfield.RequireTick();
+            if (deaths.Count == 0)
+                return;
+            foreach (HashSpawnPoint point in _allPoints)
+            {
+                if (point.Key == null || !deaths.TryGetValue(point.Key, out DateTime due) || !CanTakeDeath(point))
+                    continue;
+                foreach (Dynel member in point.MembersSnapshot())
+                    TakeAway(point, member, "dead-in-other-phase");
+                if (point.State != HashSpawnState.Dead || point.NextSpawnTime < due)
+                    point.NextSpawnTime = due;
+                point.State = HashSpawnState.Dead;
+                point.HasSpawned = true;
+                point.MissedItsChance = false;
+                point.HoldsRoll = false;
+                point.HeldTemplates = null;
+            }
+        }
+
+        /// <summary><paramref name="npc"/> will be gone when somebody arrives with <paramref name="deaths"/>. Tick thread.</summary>
+        internal bool GoesWith(NpcCharacter npc, IReadOnlyDictionary<string, DateTime> deaths)
+            => deaths.Count > 0 && _pointBySpawned.TryGetValue(npc, out HashSpawnPoint? point) && point.Key != null
+                && deaths.ContainsKey(point.Key) && CanTakeDeath(point);
+
+        private bool CanTakeDeath(HashSpawnPoint point)
+        {
+            if (point.SharedKey != null || point.Retired || _locality is not { } locality)
+                return false;
+            foreach (Dynel member in point.MembersSnapshot())
+            {
+                if (member is NpcCharacter npc && (npc.IsDead || npc.Pet != null || npc.PetOwner != null || npc.IsInCombat || npc.IsEvading
+                        || npc.IsPacified || npc.HasFeature(NpcFeature.Persistent)))
+                    return false;
+                if (locality.SnapshotObservers(member).Length > 0)
+                    return false;
+                // In the middle of a scene: whom it called would be left behind.
+                foreach (Dynel other in _playfield.GetRequiredService<DynelRegistry>().Dynels())
+                    if (other is NpcCharacter { IsDead: false, ScriptOwner: { } owner } && ReferenceEquals(owner, member))
+                        return false;
+            }
+
+            foreach (SpawnSite site in point.Sites)
+                if (locality.HasPlayerNear(site.Centre))
+                    return false;
+            return true;
         }
 
         private void OnSpawnedDied(Character character)
@@ -1932,6 +2377,8 @@ namespace ZoneEngine_New.Core.Playfield
                 _spawnService.DespawnNpc(npc);
 
             MarkMemberDead(point, instance, name);
+            if (npc.LeftAlive)
+                point.MissedItsChance = true;
         }
 
         /// <summary>
@@ -1986,8 +2433,17 @@ namespace ZoneEngine_New.Core.Playfield
                 }
             }
 
+            if (point.SharedKey != null && _shared?.TryHold(_playfield.PlaceId, point.SharedKey, this) == false)
+                return false;
             if (TrySpawn(point, skipRespawnChance: true))
+            {
+                // Back early because staff or a module said so: nobody's kill counts against it any more.
+                if (point.Key != null)
+                    _playfield.GetService<PlayfieldManager>()?.Phases?.ForgetKill(_playfield.PlaceId, point.Key);
                 return true;
+            }
+
+            FreeShared(point);
 
             _logger.Warn(string.Format(
                 CultureInfo.InvariantCulture,
@@ -2005,9 +2461,11 @@ namespace ZoneEngine_New.Core.Playfield
                 return;
 
             point.State = HashSpawnState.Dead;
+            point.MissedItsChance = false;
             point.NextSpawnTime = DateTime.UtcNow.AddSeconds(point.RespawnTimeSeconds);
             if (!point.RespawnsAfterDeath)
                 point.Retired = true;
+            FreeShared(point);
             LogSpawnDeath(point, instance, name);
         }
 
@@ -2040,6 +2498,7 @@ namespace ZoneEngine_New.Core.Playfield
 
             point.State = HashSpawnState.Dead;
             point.NextSpawnTime = DateTime.UtcNow.AddSeconds(point.RespawnTimeSeconds);
+            FreeShared(point);
         }
 
         private void LogSpawn(

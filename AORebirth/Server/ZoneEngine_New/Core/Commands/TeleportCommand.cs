@@ -162,7 +162,7 @@ namespace ZoneEngine_New.Core.Commands
 
             // A quest dungeon has no GameData folder; the one the issuer stands in is still a valid destination. A playfield
             // whose folder is only in the override folder (a new one pulled in) is in GameData.
-            if (!GameDataPaths.PlayfieldExists(_gameData.RootPath, playfieldId) && context.Player.Playfield?.Identity.Instance != playfieldId)
+            if (!GameDataPaths.PlayfieldExists(_gameData.RootPath, playfieldId) && context.Player.Playfield?.PlaceId != playfieldId)
             {
                 GmCommandFeedback.Send(
                     context.Session,
@@ -199,7 +199,7 @@ namespace ZoneEngine_New.Core.Commands
                     ? subject.Identity.Instance.ToString(CultureInfo.InvariantCulture)
                     : subject.Name);
 
-            if (playfieldId != playfield.Identity.Instance)
+            if (playfieldId != playfield.PlaceId)
             {
                 if (subject.Session == null)
                 {
@@ -384,7 +384,7 @@ namespace ZoneEngine_New.Core.Commands
         {
             int returnPlayfield = 0;
             int returnDoor = 0;
-            int destinationId = destination.Identity.Instance;
+            int destinationId = destination.PlaceId;
             if (_gameData.GetPlayfieldMetaData(destinationId) == null)
             {
                 int sharedPlayfield = returnFrom?.Stats.GetOrZero(CharacterStat.ExternalPlayfieldInstance) ?? 0;
@@ -394,9 +394,9 @@ namespace ZoneEngine_New.Core.Commands
                     returnPlayfield = sharedPlayfield;
                     returnDoor = sharedDoor;
                 }
-                else if (TryFindNearestDoor(source.Identity.Instance, subject.Position, out int door))
+                else if (TryFindNearestDoor(source.PlaceId, subject.Position, out int door))
                 {
-                    returnPlayfield = source.Identity.Instance;
+                    returnPlayfield = source.PlaceId;
                     returnDoor = door;
                 }
             }

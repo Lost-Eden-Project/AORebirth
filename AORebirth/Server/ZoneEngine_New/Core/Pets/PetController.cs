@@ -152,6 +152,18 @@ namespace ZoneEngine_New.Core.Pets
         public bool HasExpired(DateTime nowUtc) => ExpiresUtc is DateTime expires && nowUtc >= expires;
 
         /// <summary>
+        /// The pet goes to another phase of the playfield with its owner, to the same spot: a waiting pet waits on there. An
+        /// attack order ends, and a heal order unless <paramref name="comesAlong"/> says its target is moved with them.
+        /// </summary>
+        internal void ChangePhase(Func<Identity, bool> comesAlong)
+        {
+            EndAttack();
+            if (HealTarget.Instance != 0 && !comesAlong(HealTarget))
+                EndHeal();
+            ForgetOwnerPosition();
+        }
+
+        /// <summary>
         /// The pet is zoning with its owner. It arrives in the mode it left in, except that a waiting pet cannot
         /// keep its post on another playfield, so it follows, and an attack order's target stays behind, so the pet
         /// goes back to what it did before the order. The owner-distance cache measured this playfield.

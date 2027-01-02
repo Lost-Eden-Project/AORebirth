@@ -116,6 +116,10 @@ namespace ZoneEngine_New.Core.Playfield
                         spawn.CompletePendingSpawn(pendingSpawn.Session, pendingSpawn);
                         break;
 
+                    // The character was moved to another phase while the reconnect waited here: it goes after them.
+                    case PendingReconnectInboundItem moved when owner.TryForwardToPhase(moved):
+                        break;
+
                     case PendingReconnectInboundItem pendingReconnect:
                         spawn.CompletePendingReconnect(pendingReconnect.Session, pendingReconnect);
                         break;

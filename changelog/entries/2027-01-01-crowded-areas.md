@@ -1,0 +1,3 @@
+- Added: When ICC Shuttleport, the Condemned Subway or the Temple of Three Winds gets very crowded, it is split into several copies of the same area. You move between them without a loading screen, and the copies come back together when it gets quieter.
+- Added: If you join a team and your team is in another copy of the area you are in, you are brought to them as soon as you are not busy. Raids always stay together.
+- Added: A boss you killed is dead for you in every copy of the area until it would have come back.

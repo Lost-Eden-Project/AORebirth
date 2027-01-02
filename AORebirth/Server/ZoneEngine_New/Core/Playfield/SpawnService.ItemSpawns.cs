@@ -347,6 +347,7 @@ namespace ZoneEngine_New.Core.Playfield
                 if (pending.DeathSpawn)
                 {
                     add.DeathSpawnDepth = spawner.DeathSpawnDepth + 1;
+                    add.StandsInFor(spawner);
                 }
                 else
                 {

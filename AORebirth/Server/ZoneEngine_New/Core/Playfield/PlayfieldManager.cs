@@ -154,6 +154,7 @@ namespace ZoneEngine_New.Core.Playfield
             // A reload that gives a visible NPC a script, or takes it away, is told to its observers on each tick.
             if (knubot != null)
                 knubot.Catalog.Reloaded += change => ZoneEngine_New.Core.Knubot.KnubotNpcRefresh.Queue(this, change);
+            Phases = new Phases.PhaseService(this, playfieldRules, logger, WhyNotSplit);
             _emptyPlayfieldSweep = new Timer(
                 _ =>
                 {
@@ -241,6 +242,33 @@ namespace ZoneEngine_New.Core.Playfield
         /// <summary>The module world view, published from every playfield tick; null when no module is loaded.</summary>
         internal ZoneEngine_New.Core.Modules.ZoneModuleWorld? ModuleWorld { get; }
 
+        /// <summary>Crowded playfields in several phases (PlayfieldRules.json Split).</summary>
+        internal Phases.PhaseService? Phases { get; }
+
+        /// <summary>The character is about to go somewhere that is still being built or looked up (<see cref="WithPlayfield"/>).</summary>
+        internal bool HasPendingMove(int characterId) => _pendingMoveByCharacter.ContainsKey(characterId);
+
+        /// <summary>The playfield is being replaced in place (<see cref="TryStartReload"/>).</summary>
+        internal bool IsReloading(int playfieldId)
+        {
+            lock (_sync)
+                return _reloading.ContainsKey(playfieldId);
+        }
+
+        /// <summary>
+        /// Why a playfield can't be split: what stands there is owned and stored by the playfield, so there can be only one
+        /// of it. Null when nothing does.
+        /// </summary>
+        string? WhyNotSplit(int playfieldId)
+            => LandControl?.Catalog.SitesOn(playfieldId).Count > 0 ? "it has Notum Wars sites"
+                : Cities?.Catalog.TryGetPlayfield(playfieldId, out _) == true ? "it has city plots"
+                : ZoneEngine_New.Core.PlayerShops.PlayerMarkets.HasBooths(_gameData, playfieldId) ? "it has player shop booths"
+                // EXPLOIT guard: what the item lays out it lays out once for each copy of the playfield.
+                : PlayfieldRules?.TryGet(playfieldId, out PlayfieldRule rule) == true && rule.EntryItem != 0
+                    && ItemTemplates.TryGet(rule.EntryItem, out ItemTemplate item) && PlayfieldEntryItems.HasSpawns(item)
+                    ? "its EntryItem brings monsters"
+                : null;
+
         public static TimeSpan ResolveLinkDeadTimeout()
         {
             Config? config = ConfigReadWrite.Instance.CurrentConfig;
@@ -265,8 +293,10 @@ namespace ZoneEngine_New.Core.Playfield
         }
 
         /// <summary>Reserves a live destination until the caller has queued its admission or transfer.</summary>
-        internal PlayfieldAdmission AcquirePlayfield(int playfieldId)
+        /// <param name="characterId">Who arrives, for a playfield split into phases (<see cref="Phases.PhaseService.Route"/>); 0 for nobody in particular.</param>
+        internal PlayfieldAdmission AcquirePlayfield(int playfieldId, int characterId = 0)
         {
+            playfieldId = Phases?.Route(playfieldId, characterId) ?? playfieldId;
             while (true)
             {
                 Playfield playfield = GetOrCreate(playfieldId);
@@ -313,6 +343,7 @@ namespace ZoneEngine_New.Core.Playfield
             ArgumentNullException.ThrowIfNull(player);
             ArgumentNullException.ThrowIfNull(then);
 
+            playfieldId = Phases?.Route(playfieldId, player.Identity.Instance, player) ?? playfieldId;
             using (PlayfieldAdmission? loaded = TryAcquireLoadedPlayfield(playfieldId))
             {
                 if (loaded != null)
@@ -435,7 +466,7 @@ namespace ZoneEngine_New.Core.Playfield
                 TaskScheduler.Default);
         }
 
-        Task<Playfield> BuildInBackground(int playfieldId)
+        internal Task<Playfield> BuildInBackground(int playfieldId)
         {
             Lazy<Task<Playfield>> build = _building.GetOrAdd(
                 playfieldId,
@@ -487,8 +518,12 @@ namespace ZoneEngine_New.Core.Playfield
                 retirement.GetAwaiter().GetResult();
             }
 
-            Playfield created = ConstructPlayfield(playfieldId);
+            return Publish(playfieldId, ConstructPlayfield(playfieldId));
+        }
 
+        /// <summary>Makes <paramref name="created"/> the playfield of that id and starts it; the one that was faster, if there was one.</summary>
+        private Playfield Publish(int playfieldId, Playfield created)
+        {
             lock (_sync)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -509,6 +544,7 @@ namespace ZoneEngine_New.Core.Playfield
             }
 
             ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("pf.start", playfieldId);
+            Phases?.ShareFromFirstTick(created);
             created.StartHeartbeat();
             return created;
         }
@@ -539,6 +575,14 @@ namespace ZoneEngine_New.Core.Playfield
                         + " has no walk-in door behind it any more.");
                 _logger.Info(string.Format(CultureInfo.InvariantCulture,
                     "Proxy playfield {0} is interior {1} behind door 0x{2:X8} on playfield {3}", playfieldId, resourceId, sourceDoor, sourcePlayfield));
+            }
+            else if (ZoneEngine_New.Core.Playfield.Phases.PhaseIds.IsPhase(playfieldId))
+            {
+                if (!ZoneEngine_New.Core.Playfield.Phases.PhaseIds.TryDecode(playfieldId, out resourceId, out int phase))
+                    throw new InvalidOperationException("Phase " + playfieldId.ToString(CultureInfo.InvariantCulture) + " is a phase of no playfield.");
+                Phases?.BeforeBuild(resourceId);
+                _logger.Info(string.Format(CultureInfo.InvariantCulture,
+                    "Phase {0} is playfield {1} phase {2}", playfieldId, resourceId, phase));
             }
             else if (TeamPlayfieldCopies.TryDecode(playfieldId, out int copied, out int slot))
             {
@@ -991,6 +1035,7 @@ namespace ZoneEngine_New.Core.Playfield
             if (!published)
                 return "Playfield " + id.ToString(CultureInfo.InvariantCulture) + " stopped while it was rebuilding; nothing was reloaded.";
 
+            Phases?.ShareFromFirstTick(created);
             created.StartHeartbeat();
             _logger.Info(string.Format(CultureInfo.InvariantCulture, "Playfield {0} rebuilt from GameData; moving its players", id));
 
@@ -1151,6 +1196,7 @@ namespace ZoneEngine_New.Core.Playfield
                     candidates = _playfields.Values
                         .Where(playfield => playfield is not AcgDungeonPlayfield
                             && !playfield.IsDisposed
+                            && Phases?.Keeps(playfield) != true
                             && !_building.ContainsKey(playfield.Identity.Instance)
                             && !_reloading.ContainsKey(playfield.Identity.Instance)
                             && !pendingDestinations.Contains(playfield.Identity.Instance))
@@ -1603,6 +1649,7 @@ namespace ZoneEngine_New.Core.Playfield
                 _disposed = true;
             }
 
+            Phases?.Dispose();
             // Wait outside _sync for an in-progress retirement before disposing the remaining worlds.
             _emptyPlayfieldSweep.DisposeAsync().AsTask().GetAwaiter().GetResult();
             List<Playfield> playfields;

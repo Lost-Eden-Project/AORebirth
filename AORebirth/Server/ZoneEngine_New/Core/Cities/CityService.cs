@@ -1525,7 +1525,7 @@ namespace ZoneEngine_New.Core.Cities
                 return;
             }
 
-            player.Stats.Set(CharacterStat.ExternalPlayfieldInstance, source.Identity.Instance, StatDetail.Base, dirty: true);
+            player.Stats.Set(CharacterStat.ExternalPlayfieldInstance, source.PlaceId, StatDetail.Base, dirty: true);
             player.Stats.Set(CharacterStat.ExternalDoorInstance, door.Identity.Instance, StatDetail.Base, dirty: true);
             player.Rotation = heading;
             source.GetService<WorldSimulation.WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(player.Identity.Instance);

@@ -96,6 +96,41 @@ namespace ZoneEngine_New.Core.Playfield.Locality
             CollectAround(_grid.TryGetCellId(position, out int cellId) ? cellId : CellGrid.NonLocalCellId, reachMeters, results);
         }
 
+        /// <summary>
+        /// The cells, or the rooms of a dungeon, whose occupants <paramref name="player"/>'s client is shown, and those it
+        /// would be shown in another phase of the playfield: where rooms overlap, the room a character is in depends on
+        /// where it came from. Tick thread only.
+        /// </summary>
+        internal void CollectCellsInView(Player player, HashSet<int> cells)
+        {
+            if (player.Cell is { } own)
+                AddCells(own.Id);
+            if (_grid.TryGetCellId(player.Position, out int cellId) && cellId != player.Cell?.Id)
+                AddCells(cellId);
+
+            void AddCells(int center)
+            {
+                _grid.CollectNeighbors(center, _policy.VisibilityNeighborLevel, _nearbyCellBuffer);
+                cells.UnionWith(_nearbyCellBuffer);
+                cells.Add(center);
+            }
+        }
+
+        /// <summary>A player stands in <paramref name="position"/>'s cell or one touching it, a dungeon's room or one next to it. Tick thread only.</summary>
+        internal bool HasPlayerNear(AORebirth.Core.Vector.Vector3 position)
+        {
+            if (!_grid.TryGetCellId(position, out int cellId) || cellId == CellGrid.NonLocalCellId)
+                return false;
+            _grid.CollectNeighbors(cellId, 1, _nearbyCellBuffer);
+            if (_nearbyCellBuffer.Count == 0)
+                _nearbyCellBuffer.Add(cellId);
+            foreach (int near in _nearbyCellBuffer)
+                foreach (Dynel dynel in _grid.OccupantsInCell(near))
+                    if (dynel is Player { IsPhasing: false })
+                        return true;
+            return false;
+        }
+
         void CollectAround<T>(int cellId, float reachMeters, List<T> results)
             where T : Dynel
         {
@@ -311,6 +346,42 @@ namespace ZoneEngine_New.Core.Playfield.Locality
         {
             ArgumentNullException.ThrowIfNull(player);
             _visibility.DeactivatePlayerVisibility(player);
+        }
+
+        /// <summary>
+        /// Takes <paramref name="group"/> off this playfield for a move to another phase of it, and returns what its clients
+        /// keep (<see cref="LocalityVisibility.DepartTogether"/>).
+        /// </summary>
+        internal List<(Player Recipient, ulong Source)> DepartTogether(IReadOnlyCollection<Dynel> group)
+        {
+            List<(Player, ulong)> kept = _visibility.DepartTogether(group);
+            foreach (Dynel dynel in group)
+                UnregisterDynel(dynel);
+            return kept;
+        }
+
+        /// <summary>The other end of <see cref="DepartTogether"/>: everyone is placed before anyone is shown to anyone.</summary>
+        internal void ArriveTogether(IReadOnlyCollection<Dynel> group, IReadOnlyCollection<(Player Recipient, ulong Source)> kept)
+        {
+            foreach (Dynel dynel in group)
+            {
+                _tracked.Add(dynel);
+                _visibility.Track(dynel);
+                PlaceInCell(dynel, logPlayerCellChange: dynel is Player);
+                dynel.Transform.AcknowledgePositionChange();
+            }
+
+            _visibility.ArriveTogether(group, kept);
+        }
+
+        /// <summary>
+        /// Keeps the cells around <paramref name="position"/> awake for <paramref name="seconds"/> as if a player stood
+        /// there: whoever is moved here from another phase finds the place populated, not filling up around them.
+        /// </summary>
+        internal void WarmFor(AORebirth.Core.Vector.Vector3 position, double seconds)
+        {
+            if (_grid.TryGetCellId(position, out int cellId))
+                _heatScheduler.WarmFor(cellId, DateTime.UtcNow.AddSeconds(seconds));
         }
 
         /// <inheritdoc cref="LocalityVisibility.DespawnForObservers"/>

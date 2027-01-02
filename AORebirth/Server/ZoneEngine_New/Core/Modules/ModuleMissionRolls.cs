@@ -98,7 +98,7 @@ namespace ZoneEngine_New.Core.Modules
                 Side = player.Stats.GetOrZero(CharacterStat.Side),
                 TeamId = team?.TeamId ?? 0,
                 TeamMemberIds = team?.MemberIds.ToArray() ?? [],
-                PlayfieldId = playfield.Identity.Instance,
+                PlayfieldId = playfield.PlaceId,
                 Terminal = ModuleHooks.Entity(terminal.Identity),
                 TerminalKind = terminal.Kind,
                 TerminalPosition = new WorldPosition(terminal.Position.xf, terminal.Position.yf, terminal.Position.zf),
@@ -161,7 +161,7 @@ namespace ZoneEngine_New.Core.Modules
             }
 
             lock (state)
-                state.Batch = offers.Count == 0 ? null : new Batch(playfield.Identity.Instance, terminal.Identity, offers);
+                state.Batch = offers.Count == 0 ? null : new Batch(playfield.PlaceId, terminal.Identity, offers);
 
             _logger.Info(string.Format(CultureInfo.InvariantCulture,
                 "Mission roll char={0} module={1} pf={2} terminal={3:X8} difficulty={4} offered={5} shown={6}",
@@ -225,7 +225,7 @@ namespace ZoneEngine_New.Core.Modules
         /// <summary>Asks the hook and gives what it decides. True when the offer is used up.</summary>
         bool Give(Player player, IZoneSession session, Batch batch, FrozenOffer offer)
         {
-            if (player.Playfield is not { } playfield || playfield.Identity.Instance != batch.PlayfieldId
+            if (player.Playfield is not { } playfield || playfield.PlaceId != batch.PlayfieldId
                 || !playfield.GetRequiredService<DynelRegistry>().TryGet(batch.Terminal, out Dynel? dynel)
                 || dynel is not MissionTerminal terminal || terminal.GetEdgeDistanceTo(player) > LootableDynel.OpenRange)
             {
@@ -247,7 +247,7 @@ namespace ZoneEngine_New.Core.Modules
                     decision = hook.Accept(new MissionAcceptRequest
                     {
                         CharacterId = player.Identity.Instance,
-                        PlayfieldId = playfield.Identity.Instance,
+                        PlayfieldId = playfield.PlaceId,
                         Terminal = ModuleHooks.Entity(batch.Terminal),
                         OfferKey = offer.Shown.Key,
                         Offer = offer.Shown,

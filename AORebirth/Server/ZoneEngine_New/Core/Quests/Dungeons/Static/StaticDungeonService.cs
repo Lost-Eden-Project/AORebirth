@@ -98,7 +98,7 @@ namespace ZoneEngine_New.Core.Quests.Dungeons.Static
                 if (player.IsPersistenceQuarantined || player.IsDead || player.Session is not IZoneSession session
                     || player.Playfield is not Playfield playfield || playfield is AcgDungeonPlayfield
                     || !_catalog.TrySelect(target, step => HoldsStep(player, playfield, step), out StaticDungeonBlueprint blueprint)
-                    || playfield.Identity.Instance != blueprint.Entrance.PlayfieldId
+                    || playfield.PlaceId != blueprint.Entrance.PlayfieldId
                     || !QuestDungeonService.WithinEntrance(player, blueprint.Entrance) || !TryBeginRequest(player))
                     return false;
 

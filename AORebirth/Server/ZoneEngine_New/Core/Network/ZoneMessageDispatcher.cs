@@ -51,7 +51,7 @@ namespace ZoneEngine_New.Core.Network
                 return;
             }
 
-            if (session.State != SessionState.InPlay || session.Player?.Playfield is not Playfield playfield)
+            if (session.State != SessionState.InPlay || session.Player is not { Playfield: not null } player)
             {
                 _logger.Warn(
                     string.Format(
@@ -64,7 +64,7 @@ namespace ZoneEngine_New.Core.Network
                 return;
             }
 
-            playfield.TryEnqueue(
+            player.Phase.EnqueueInput(
                 new GameplayInboundItem
                 {
                     Session = session,

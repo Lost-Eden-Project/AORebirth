@@ -2097,7 +2097,7 @@ namespace ZoneEngine_New.Core.PlayerShops
                 return RefuseMarket(player, PlayerMarketResult.Unavailable, "The player market cannot be reached right now.");
 
             int entrance = market.EntranceDoor;
-            (int returnPlayfield, int returnInstance) = PlayerMarkets.TravelWayBack(source.Identity.Instance, terminal.Identity.Instance,
+            (int returnPlayfield, int returnInstance) = PlayerMarkets.TravelWayBack(source.PlaceId, terminal.Identity.Instance,
                 player.Stats.GetOrZero(CharacterStat.ExternalPlayfieldInstance), player.Stats.GetOrZero(CharacterStat.ExternalDoorInstance));
             void WriteReturn()
             {

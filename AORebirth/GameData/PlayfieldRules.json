@@ -1,9 +1,9 @@
 {
   "Playfields": {
     "120": { "Note": "Camelot", "NoSummon": true },
-    "127": { "Note": "Condemned Subway", "NoSummon": true },
+    "127": { "Note": "Condemned Subway", "NoSummon": true, "Split": { "At": 32 } },
     "1404": { "Note": "The Temple of Home", "NoSummon": true },
-    "1931": { "Note": "Temple of Three Winds", "NoSummon": true, "EntryItem": 206667 },
+    "1931": { "Note": "Temple of Three Winds", "NoSummon": true, "EntryItem": 206667, "Split": { "At": 32 } },
     "1933": { "Note": "Steps of Madness", "NoSummon": true },
     "1941": { "Note": "Bio MARE", "NoSummon": true },
     "1943": { "Note": "High Level ToTW", "NoSummon": true },
@@ -30,7 +30,7 @@
     "4388": { "Note": "Battle Station 215-220", "NoSummon": true },
     "4474": { "Note": "Sector 10 - Team Instance", "NoSummon": true },
     "4475": { "Note": "Sector 10 - Solo Instance", "NoSummon": true },
-    "4582": { "Note": "ICC Shuttleport", "NoSummon": true, "StuckToRespawn": true, "EntryItem": 256413 },
+    "4582": { "Note": "ICC Shuttleport", "NoSummon": true, "StuckToRespawn": true, "EntryItem": 256413, "Split": { "At": 64 } },
     "4604": { "Note": "Arrival Hall", "NoSummon": true },
     "4805": { "Note": "The Crypt of Home", "NoSummon": true },
     "4833": { "Note": "Teleport Tower", "NoSummon": true, "StuckToRespawn": true },

@@ -355,6 +355,20 @@ namespace ZoneEngine_New.Core.Playfield
             return spawned;
         }
 
+        /// <summary>Any item of the family can be picked up (<see cref="WorldItem.CanBePickedUpBy"/>).</summary>
+        internal bool IsCarryable(HashInstance instance)
+        {
+            IItemTemplateCatalog catalog = _services.GetRequiredService<IItemTemplateCatalog>();
+            foreach (int templateId in instance.TemplateIds)
+            {
+                if (catalog.TryGet(templateId, out ItemTemplate template) && template.Stats.TryGetValue(CharacterStat.Can, out int can)
+                    && ((AORebirth.Enums.CanFlags)(uint)can & AORebirth.Enums.CanFlags.Carry) != 0)
+                    return true;
+            }
+
+            return false;
+        }
+
         internal bool HasStaticTemplate(int templateId)
             => _services.GetRequiredService<IItemTemplateCatalog>().TryGet(templateId, out _);
 
@@ -402,7 +416,7 @@ namespace ZoneEngine_New.Core.Playfield
             StaticDynel dynel;
             if (IsShopItem(template) && fixedIdentity == null)
             {
-                dynel = new VendingMachine(_registry.AllocateVendingMachineIdentity(), template)
+                dynel = new VendingMachine(_registry.AllocateAttachedShopIdentity(), template)
                 {
                     Playfield = _playfield,
                     Position = position,
@@ -597,7 +611,7 @@ namespace ZoneEngine_New.Core.Playfield
                 if (!IsShopItem(item.Definition))
                     continue;
 
-                var machine = new VendingMachine(_registry.AllocateVendingMachineIdentity(), item.Definition)
+                var machine = new VendingMachine(_registry.AllocateAttachedShopIdentity(), item.Definition)
                 {
                     Playfield = _playfield,
                     Position = npc.Position,
@@ -634,7 +648,7 @@ namespace ZoneEngine_New.Core.Playfield
                 if (!IsShopItem(shopTemplate))
                     continue;
 
-                var machine = new VendingMachine(_registry.AllocateVendingMachineIdentity(), shopTemplate)
+                var machine = new VendingMachine(_registry.AllocateAttachedShopIdentity(), shopTemplate)
                 {
                     Playfield = _playfield,
                     Position = npc.Position,
@@ -706,7 +720,8 @@ namespace ZoneEngine_New.Core.Playfield
             Corpse corpse = new Corpse(identity, dead, _gameData)
             {
                 Playfield = _playfield,
-                SpawnSource = SpawnSource.Corpse
+                SpawnSource = SpawnSource.Corpse,
+                Kill = (dead as NpcCharacter)?.Kill
             };
 
             if (dead.TryGetLootWinner(out Identity lootWinner) && lootWinner.Instance != 0)
@@ -980,6 +995,7 @@ namespace ZoneEngine_New.Core.Playfield
                 PlayerSpawnPayloadValidator.RequireValid(player);
                 PlayerSpawnPayloadValidator.RequireValidMessages(player.BuildSpawnMessage(), player.BuildFullCharacterMessage(), player.IsGm);
                 _playfieldManager.RegisterPlayer(player);
+                _playfieldManager.Phases?.BeforeArrival(_playfield, characterId);
                 _registry.Register(player);
                 registered = true;
                 _playfield.GetRequiredService<PlayfieldLocality>().RegisterDynel(player);
@@ -1585,7 +1601,7 @@ namespace ZoneEngine_New.Core.Playfield
             }
 
             int characterId = player.Identity.Instance;
-            int playfieldId = _playfield.Identity.Instance;
+            int playfieldId = _playfield.PlaceId;
 
             Vector3 onFloor = _playfield.SnapFeetToFloor(landing);
             session.SendSamePlayfieldRespawnTeleport(onFloor);
@@ -1666,6 +1682,7 @@ namespace ZoneEngine_New.Core.Playfield
             player.Inventory.ResetBackpackClientState();
             player.Playfield = _playfield;
             player.Logger = _logger;
+            _playfieldManager.Phases?.BeforeArrival(_playfield, player.Identity.Instance);
             _registry.Register(player);
             _playfield.GetRequiredService<PlayfieldLocality>().RegisterDynel(player);
             // Buffs with a playshift requirement the character no longer meets here end on arrival, before the

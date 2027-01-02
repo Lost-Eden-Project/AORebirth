@@ -1009,7 +1009,7 @@
                 return;
             }
 
-            if (playfieldId != source.Identity.Instance)
+            if (playfieldId != source.PlaceId)
             {
                 TryTransfer(source, player, crossing with { DestPlayfieldId = playfieldId, Landing = landing }, now);
                 return;
@@ -1025,7 +1025,7 @@
         void TryTransfer(PlayfieldType source, Player player, ZoneCrossing crossing, double now)
         {
             int destPlayfieldId = crossing.DestPlayfieldId;
-            if (destPlayfieldId <= 0 || destPlayfieldId == source.Identity.Instance)
+            if (destPlayfieldId <= 0 || destPlayfieldId == source.PlaceId)
                 return;
 
             IZoneSession? session = player.Session;
@@ -1039,7 +1039,7 @@
             // copy or instance shares.
             if (!Inventory.ItemUseFunctions.TryResolveTeamCopy(player, source, destPlayfieldId, out int teamCopy,
                     out bool toTeamPlayfield)
-                || teamCopy == source.Identity.Instance)
+                || teamCopy == source.PlaceId)
                 return;
             // The player market opens the character's copy of it: their own shop's, else one with a booth to rent.
             PlayerShops.PlayerShopService? shops = source.GetService<PlayerShops.PlayerShopService>();
@@ -1048,7 +1048,7 @@
                 destPlayfieldId = teamCopy;
             else if (toMarket)
             {
-                if (!shops!.TryChooseMarketCopy(player, out int marketCopy) || marketCopy == source.Identity.Instance)
+                if (!shops!.TryChooseMarketCopy(player, out int marketCopy) || marketCopy == source.PlaceId)
                     return;
                 destPlayfieldId = marketCopy;
             }
@@ -1058,7 +1058,7 @@
                     _gameData, source.ResourceId, crossing.Trigger.DynelInstance, destPlayfieldId);
 
             int id = player.Identity.Instance;
-            _zoneGraceUntil[id] = now + ZoneGrace.OnZone(id, now, source.Identity.Instance, destPlayfieldId);
+            _zoneGraceUntil[id] = now + ZoneGrace.OnZone(id, now, source.PlaceId, destPlayfieldId);
 
             // The character is leaving this world; a stale previous position would fake a crossing
             // if they come back, and the destination reseeds its own overlap set on first sighting.
@@ -1076,7 +1076,7 @@
                 if (destination.RefuseArrivalWithoutCollision(player))
                     return;
 
-                WriteProxyReturn(player, source.Identity.Instance, crossing.Trigger);
+                WriteProxyReturn(player, source.PlaceId, crossing.Trigger);
                 StoreRouteSavePoint(player, destPlayfieldId, crossing);
                 if (crossing.Trigger.RecordsReturn
                     && destination is ACGPlayfield acg
@@ -1106,7 +1106,7 @@
                 Prepare: () =>
                 {
                     // The destination runs on another zone instance: record the way back before the transfer save.
-                    WriteProxyReturn(player, source.Identity.Instance, crossing.Trigger);
+                    WriteProxyReturn(player, source.PlaceId, crossing.Trigger);
                     StoreRouteSavePoint(player, destPlayfieldId, crossing);
                     return true;
                 }));

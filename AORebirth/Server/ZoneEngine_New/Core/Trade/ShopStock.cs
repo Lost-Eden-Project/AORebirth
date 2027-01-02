@@ -81,6 +81,22 @@ namespace ZoneEngine_New.Core.Trade
             IsGenerated = true; IsConfiguredSnapshot = true;
         }
 
+        /// <summary>Nothing rolled yet, or due for a new roll: the next shopper gets new stock.</summary>
+        internal bool IsDue => !IsConfiguredSnapshot && (!IsGenerated || IsIdleExpired());
+
+        /// <summary>Takes over what the same shop has in stock in another phase of the playfield, in the same order.</summary>
+        internal void TakeOver(IReadOnlyList<ShopStockSlot> slots)
+        {
+            ArgumentNullException.ThrowIfNull(slots);
+            if (!IsDue)
+                return;
+            _slots.Clear();
+            _slots.AddRange(slots);
+            _sorted = true;
+            IsGenerated = true;
+            _idleSinceMs = Environment.TickCount64;
+        }
+
         /// <summary>Shoppers currently holding this machine's trade window open.</summary>
         public int OpenTrades => _openTrades;
 
@@ -269,18 +285,18 @@ namespace ZoneEngine_New.Core.Trade
 
         public void CloseTrade()
         {
+            // The time first: another phase may be asking right now whether this stock is still in use.
+            if (_openTrades <= 1)
+                _idleSinceMs = Environment.TickCount64;
             if (_openTrades > 0)
                 _openTrades--;
-
-            if (_openTrades == 0)
-                _idleSinceMs = Environment.TickCount64;
         }
 
         /// <summary>Cancels every outstanding open trade count (vendor death, machine despawn).</summary>
         public void Reset()
         {
-            _openTrades = 0;
             _idleSinceMs = Environment.TickCount64;
+            _openTrades = 0;
         }
 
         /// <summary>

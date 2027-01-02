@@ -257,6 +257,21 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>The hash spawn point's key (hash, position, stack ordinal), or null when no spawn point owns it.</summary>
         public string? SpawnPointKey { get; set; }
 
+        /// <summary>
+        /// The key of the spawn point whose NPC's death brought this one, handed on down a chain (Uklesh the Frozen, Khalum,
+        /// Aztur the Immortal); null for every other NPC.
+        /// </summary>
+        public string? DeathSpawnPointKey { get; set; }
+
+        /// <summary>It came in with <paramref name="dead"/>'s death, in its stead.</summary>
+        internal void StandsInFor(NpcCharacter dead) => DeathSpawnPointKey = dead.SpawnPointKey ?? dead.DeathSpawnPointKey;
+
+        /// <summary>
+        /// What was killed, by spawn point, and when it is due again, where the playfield may split into phases: whoever
+        /// loots it counts as having killed it.
+        /// </summary>
+        internal (string Point, DateTime DueUtc)? Kill { get; set; }
+
         /// <summary>When it spawned, on the module clock (<see cref="System.Diagnostics.Stopwatch.GetTimestamp"/>).</summary>
         public long SpawnedAt { get; init; } = System.Diagnostics.Stopwatch.GetTimestamp();
 
@@ -376,6 +391,9 @@ namespace ZoneEngine_New.Core.Entities
             ForfeitSpoils();
         }
 
+        /// <summary>It was despawned as if dead (its script's Despawn, a GM): nobody killed it.</summary>
+        internal bool LeftAlive { get; private set; }
+
         /// <summary>
         /// GM <c>.despawn</c>: the same NPC cleanup as a death, then <see cref="Character.DespawnAsDeath"/>. The NPC always
         /// leaves the world, including kinds that keep their dead body around for a while.
@@ -385,6 +403,7 @@ namespace ZoneEngine_New.Core.Entities
             if (IsDead)
                 return;
 
+            LeftAlive = true;
             ReleaseForDeath("vendor despawned");
             ScriptLink = null;
             base.DespawnAsDeath();
@@ -407,6 +426,8 @@ namespace ZoneEngine_New.Core.Entities
                 ClearKillRewards();
                 Playfield?.GetService<Pets.PetService>()?.OnPetDied(this);
             }
+            else if (!LeftAlive)
+                Playfield?.GetService<HashSpawnSystem>()?.NoteKill(this);
 
             // An NPC's pets fall with it.
             if (OwnedPets.Count > 0)

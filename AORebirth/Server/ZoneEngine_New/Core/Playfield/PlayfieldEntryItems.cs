@@ -95,7 +95,8 @@ namespace ZoneEngine_New.Core.Playfield
         static bool IsSpawn(ItemSpell spell)
             => (FunctionType)spell.FunctionType is FunctionType.SpawnMonster2 or FunctionType.SpawnMonsterRot;
 
-        static bool HasSpawns(ItemTemplate template)
+        /// <summary>Whether <paramref name="template"/> lays something out in the playfield besides what it does to whoever enters.</summary>
+        internal static bool HasSpawns(ItemTemplate template)
             => template.SpellList.TryGetValue(EventType.OnUse, out List<ItemSpell>? spells) && spells.Exists(IsSpawn);
 
         /// <summary><paramref name="template"/> with only the OnUse functions that spawn, or only those that do not.</summary>

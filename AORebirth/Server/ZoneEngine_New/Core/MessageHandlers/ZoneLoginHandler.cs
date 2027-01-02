@@ -166,7 +166,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
             try
             {
                 Playfield playfield;
-                int storedPlayfield = hydration.Character.Playfield;
+                // A phase is never where somebody is stored, only where a zone swap sends them.
+                int storedPlayfield = ZoneEngine_New.Core.Playfield.Phases.PhaseIds.PlaceOf(hydration.Character.Playfield);
                 if (_staticDungeons != null && Quests.Dungeons.Static.StaticDungeonIds.IsStaticDungeonPlayfield(storedPlayfield))
                 {
                     (Playfield dungeonOrExterior, AORebirth.Core.Vector.Vector3? landing, PlayfieldAdmission? admission)
@@ -223,7 +224,8 @@ namespace ZoneEngine_New.Core.MessageHandlers
                         hydration = WithLoginPosition(hydration, outside, outsideLanding);
                     }
 
-                    playfieldAdmission = _playfieldManager.AcquirePlayfield(storedPlayfield);
+                    playfieldAdmission = TryAcquirePhase(claim, storedPlayfield)
+                        ?? _playfieldManager.AcquirePlayfield(storedPlayfield, characterId);
                     playfield = playfieldAdmission.Playfield;
                 }
 
@@ -254,6 +256,26 @@ namespace ZoneEngine_New.Core.MessageHandlers
             finally
             {
                 playfieldAdmission?.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// A zone swap moved the character out of a further phase of a split playfield: into the same phase here, with the
+        /// others who were in it. Null for any other login, and when that phase can't run here.
+        /// </summary>
+        private PlayfieldAdmission? TryAcquirePhase(ZoneAdmission claim, int storedPlayfield)
+        {
+            int phase = claim.Kind == ZoneAdmissionKind.Transfer ? claim.Envelope?.DestinationPlayfield ?? 0 : 0;
+            if (!ZoneEngine_New.Core.Playfield.Phases.PhaseIds.IsPhase(phase) || ZoneEngine_New.Core.Playfield.Phases.PhaseIds.PlaceOf(phase) != storedPlayfield)
+                return null;
+            try
+            {
+                return _playfieldManager.AcquirePlayfield(phase);
+            }
+            catch (Exception exception) when (exception is not ObjectDisposedException)
+            {
+                _logger.Error(exception, "Phase " + phase.ToString(CultureInfo.InvariantCulture) + " is not available here; the login goes to the playfield itself");
+                return null;
             }
         }
 
@@ -382,7 +404,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     CultureInfo.InvariantCulture,
                     "ZoneLogin reconnect enqueued character={0} playfield={1} phase={2}",
                     characterId,
-                    playfield.Identity.Instance,
+                    playfield.PlaceId,
                     player.ConnectionPhase));
         }
 
@@ -432,7 +454,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
                     HostName = string.IsNullOrWhiteSpace(config.ChatIP) ? "127.0.0.1" : config.ChatIP,
                     Port = config.ChatPort > 0 ? config.ChatPort : 7012
                 },
-                playfield.Identity.Instance,
+                playfield.PlaceId,
                 characterId);
         }
 

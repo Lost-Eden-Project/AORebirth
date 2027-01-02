@@ -123,6 +123,9 @@ namespace ZoneEngine_New.Core.Entities
 
         public DateTime ReservedUntilUtc { get; set; }
 
+        /// <summary><see cref="NpcCharacter.Kill"/> of whose remains these are. EXPLOIT guard: looting it is as good as killing it.</summary>
+        internal (string Point, DateTime DueUtc)? Kill { get; init; }
+
         /// <summary>
         /// Members who were put on this corpse's Need or Greed rolls (bug 1088). They keep the winner's loot rights while the
         /// corpse is reserved even after leaving the team, so a released roll is still theirs to loot when the team breaks up.
@@ -148,6 +151,24 @@ namespace ZoneEngine_New.Core.Entities
             return team != null && team.MemberIds.Contains(LootWinner.Instance);
         }
 
+        /// <summary>
+        /// <paramref name="player"/> won this corpse's loot, rolled for it or is in the winner's team, whether or not the
+        /// corpse is still reserved for them.
+        /// </summary>
+        internal bool IsClaimedBy(Player player)
+        {
+            if (LootWinner.Instance == 0)
+                return false;
+            if (player.Identity.Instance == LootWinner.Instance || _rollers.Contains(player.Identity.Instance))
+                return true;
+            return Playfield?.GetService<TeamService>()?.GetTeam(player)?.MemberIds.Contains(LootWinner.Instance) == true;
+        }
+
+        /// <summary>Reserved for its winner and theirs, and something is left to take.</summary>
+        internal bool IsHeldForWinner(DateTime nowUtc)
+            => LootWinner.Instance != 0 && nowUtc < ReservedUntilUtc
+                && (Loot.Content.Count > 0 || (!_cashClaimed && SourceStats.TryGetValue(CharacterStat.Cash, out int cash) && cash > 0));
+
         protected override void OnOpenRefusedInUse(Player player)
             => Helpers.ClientFeedback.Send(player, Helpers.ClientFeedback.SomebodyAlreadyLootingRemains);
 
@@ -160,6 +181,9 @@ namespace ZoneEngine_New.Core.Entities
         protected override void OnOpened(Player player)
         {
             ArgumentNullException.ThrowIfNull(player);
+
+            if (Kill is { } kill && kill.DueUtc > DateTime.UtcNow && Playfield is { } playfield)
+                playfield.GetService<Core.Playfield.PlayfieldManager>()?.Phases?.NoteKill(playfield, kill.Point, kill.DueUtc, [player.Identity.Instance]);
 
             if (_cashClaimed)
                 return;

@@ -64,7 +64,7 @@ namespace ZoneEngine_New.Core.Movement.Net
         readonly Helpers.RateLimit _packets = new(120, 80);
 
         readonly Player _player;
-        readonly PlayfieldMovement _playfield;
+        PlayfieldMovement _playfield;
         readonly Queue<(uint Number, MoveCommand Command)> _waiting = new();
         // The numbers of the last command taken and of the last one received.
         uint _taken;
@@ -132,6 +132,12 @@ namespace ZoneEngine_New.Core.Movement.Net
 
         /// <summary>The playfield it was made on: a character that has moved on has left its connection behind too.</summary>
         internal PlayfieldMovement Playfield => _playfield;
+
+        /// <summary>
+        /// The character goes on from the same spot in another phase of the playfield: for the client nothing happened, so
+        /// the connection, its command count and what it was told of the others all go on.
+        /// </summary>
+        internal void MoveTo(PlayfieldMovement playfield) => _playfield = playfield;
 
         public MovementMode Mode { get; private set; }
 

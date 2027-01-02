@@ -143,6 +143,82 @@ namespace ZoneEngine_New.Core.Playfield.Locality
         }
 
         /// <summary>
+        /// A group is about to go to another phase of this playfield (<see cref="Phases.PhaseMove"/>), its clients without
+        /// a loading screen: each keeps the group and what every phase has alike (the playfield's statics, its doors and its
+        /// Dynels.dat shops, under the same identities), and is told that everything else is gone. Returns what they keep,
+        /// for <see cref="ArriveTogether"/>. Everyone else loses sight of the group when it is unregistered.
+        /// </summary>
+        internal List<(Player Recipient, ulong Source)> DepartTogether(IReadOnlyCollection<Dynel> group)
+        {
+            var keys = new HashSet<ulong>(group.Count);
+            foreach (Dynel dynel in group)
+                keys.Add(dynel.Identity.Long());
+            var kept = new List<(Player, ulong)>();
+            Playfield? observe = Observed();
+            foreach (Dynel dynel in group)
+            {
+                if (dynel is not Player player)
+                    continue;
+                ulong recipientKey = player.Identity.Long();
+                if (_visibleSourcesByRecipient.TryGetValue(recipientKey, out HashSet<ulong>? sources))
+                {
+                    foreach (ulong sourceKey in new List<ulong>(sources))
+                    {
+                        if (keys.Contains(sourceKey))
+                            kept.Add((player, sourceKey));
+                        else if (_byIdentity.TryGetValue(sourceKey, out Dynel? source))
+                        {
+                            if (!IsAlikeInEveryPhase(source))
+                                LeaveVisibility(player, source, observe, VisibilityReason.PlayerLeft);
+                            else if (source is VendingMachine or Door)
+                                kept.Add((player, sourceKey));
+                        }
+                    }
+                }
+
+                ForgetRecipient(recipientKey);
+            }
+
+            return kept;
+        }
+
+        /// <summary>
+        /// The group is registered here: its clients are shown what is around them, except what they
+        /// <paramref name="kept"/>, and everyone here is shown the group.
+        /// </summary>
+        internal void ArriveTogether(IReadOnlyCollection<Dynel> group, IReadOnlyCollection<(Player Recipient, ulong Source)> kept)
+        {
+            foreach (Dynel dynel in group)
+                if (dynel is Player player)
+                    PrepareRecipient(player);
+
+            Playfield? observe = Observed();
+            foreach ((Player recipient, ulong sourceKey) in kept)
+            {
+                if (!_initializedRecipients.Contains(recipient.Identity.Long()))
+                    continue;
+                if (_byIdentity.TryGetValue(sourceKey, out Dynel? source))
+                    MarkVisibleEntry(recipient, source);
+                else
+                    // Something only the phase left behind had after all.
+                    recipient.Session?.Send(new DespawnMessage { Identity = IdentityOf(sourceKey), Unknown = 1 });
+            }
+
+            foreach (Dynel dynel in group)
+            {
+                if (dynel is Player player && _initializedRecipients.Contains(player.Identity.Long()))
+                    ActivatePlayerVisibility(player);
+                else
+                    ReconcileSource(dynel, observe, VisibilityReason.Spawned);
+            }
+        }
+
+        static Identity IdentityOf(ulong key) => new() { Type = (IdentityType)(int)(key >> 32), Instance = (int)(uint)key };
+
+        /// <summary>Loaded from the playfield's own files under one identity in every phase, so a client can keep it.</summary>
+        static bool IsAlikeInEveryPhase(Dynel source) => NeverDespawns(source) || source is VendingMachine { SpawnSource: SpawnSource.StaticDynel };
+
+        /// <summary>
         /// Despawns <paramref name="source"/> for every other player that sees it. For a character about to be rebuilt in
         /// place (in-zone death respawn): observers still in range would otherwise keep the copy they had, dead body
         /// included. The caller shows it again on a later tick through the ordinary enter-visibility path; a spawn in

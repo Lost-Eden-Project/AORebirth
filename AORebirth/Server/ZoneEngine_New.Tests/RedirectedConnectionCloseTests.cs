@@ -190,6 +190,7 @@ public sealed class RedirectedConnectionCloseTests
             Set(world, "_inbound", new PlayfieldInboundQueue());
             Set(world, "_outgoingTransfers", new ConcurrentDictionary<PlayfieldTransfer, byte>());
             Set(world, "_incomingTransfers", new ConcurrentDictionary<PlayfieldTransfer, byte>());
+            Set(world, "_phaseMoves", new ConcurrentDictionary<ZoneEngine_New.Core.Playfield.Phases.PhaseMove, byte>());
             // A fight here: combat rules ask the gas, a death rebases stats.
             Set(world, "_pendingStatRebases", new ConcurrentDictionary<Character, byte>());
             Set(world, "<FightModes>k__BackingField", DistrictFightModes.None);

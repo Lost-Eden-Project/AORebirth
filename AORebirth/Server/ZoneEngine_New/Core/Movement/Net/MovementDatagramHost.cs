@@ -155,7 +155,7 @@ namespace ZoneEngine_New.Core.Movement.Net
             var reader = new SpanReader(payload[..length]);
             commands.ReadPayload(ref reader);
             if (!reader.Failed && peer.Session.State == SessionState.InPlay && ReferenceEquals(peer.Session.Player, peer.Player))
-                peer.Player.Playfield?.TryEnqueue(new GameplayInboundItem { Session = peer.Session, Body = commands });
+                peer.Player.Phase.EnqueueInput(new GameplayInboundItem { Session = peer.Session, Body = commands });
         }
 
         /// <summary>
@@ -170,7 +170,7 @@ namespace ZoneEngine_New.Core.Movement.Net
                 return;
             foreach ((uint number, MovementDatagramPeer peer) in _peers)
                 if (peer.Session.IsClosed || peer.Session.State == SessionState.Closed
-                    || (now - peer.OpenedMs > SweepIntervalMs && !ReferenceEquals(peer.Player.Movement?.Datagrams, peer)))
+                    || (now - peer.OpenedMs > SweepIntervalMs && !peer.Player.IsPhasing && !ReferenceEquals(peer.Player.Movement?.Datagrams, peer)))
                     _peers.TryRemove(number, out _);
         }
 

@@ -51,6 +51,9 @@ namespace ZoneEngine_New.Core.World
         public void Apply(HandOver handOver)
         {
             ArgumentNullException.ThrowIfNull(handOver);
+            // Every phase is handed over as it stands: nobody changes phase meanwhile.
+            if (_playfields.Value.Phases is { } phases)
+                phases.Paused = !handOver.Cancel;
             lock (_gate)
             {
                 _run?.Cancel();

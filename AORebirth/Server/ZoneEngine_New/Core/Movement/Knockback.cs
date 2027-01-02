@@ -79,7 +79,7 @@ namespace ZoneEngine_New.Core.Movement
 
         static bool CanBeThrown(Character target) => target switch
         {
-            { IsDead: true } or { Playfield: null } => false,
+            { IsDead: true } or { Playfield: null } or { IsPhasing: true } => false,
             NpcCharacter npc => npc is { Attackable: true, IsImmobile: false } && npc.Brain is not { IsEvading: true },
             Player player => player.Session is not { IsTransferring: true },
             _ => true

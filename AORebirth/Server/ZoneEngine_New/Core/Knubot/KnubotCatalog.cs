@@ -331,6 +331,9 @@ public sealed class KnubotCatalog
         return Find(byNpc, npc.SpawnHash, out script) || Find(byNpc, npc.MobTemplate?.Hash, out script);
     }
 
+    /// <summary>A script is bound to NPCs of this hash.</summary>
+    internal bool Speaks(string? hash) => Find(_byNpc, hash, out _);
+
     static bool Find(IReadOnlyDictionary<string, KnubotScript> byNpc, string? key, out KnubotScript script)
     {
         script = null!;

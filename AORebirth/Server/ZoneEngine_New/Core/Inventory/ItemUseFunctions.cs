@@ -1368,7 +1368,7 @@ namespace ZoneEngine_New.Core.Inventory
                         ? floor
                         : safe;
 
-                FinishSamePlayfieldMove(player, source, local, heading: null, source.Identity.Instance);
+                FinishSamePlayfieldMove(player, source, local, heading: null, source.PlaceId);
                 return true;
             }
 
@@ -1557,10 +1557,10 @@ namespace ZoneEngine_New.Core.Inventory
 
             // A teleports landing on the source door lands on its coordinates instead (one way, as a routed pad does).
             if (sourceDoor != 0
-                && gameData.TryGetTeleportLanding(source.Identity.Instance, (int)IdentityType.Door, unchecked((uint)sourceDoor),
+                && gameData.TryGetTeleportLanding(source.PlaceId, (int)IdentityType.Door, unchecked((uint)sourceDoor),
                     out int landingPlayfield, out Vector3 routedLanding, out bool landingSaves)
                 && landingPlayfield > 0
-                && landingPlayfield != source.Identity.Instance)
+                && landingPlayfield != source.PlaceId)
             {
                 if (!TeleportTo(player, landingPlayfield, routedLanding))
                     return false;
@@ -1574,7 +1574,7 @@ namespace ZoneEngine_New.Core.Inventory
             bool landsOnLine = destination.Kind == PortalLandingKind.DestinationMidpoint;
             if (sourceDoor != 0
                 && gameData.TryGetTeleportRoute(
-                    source.Identity.Instance,
+                    source.PlaceId,
                     (int)IdentityType.Door,
                     unchecked((uint)sourceDoor),
                     out int routedPlayfield,
@@ -1595,13 +1595,13 @@ namespace ZoneEngine_New.Core.Inventory
                 landsOnLine = false;
             }
 
-            if (destPlayfield == source.Identity.Instance)
+            if (destPlayfield == source.PlaceId)
                 return false;
 
             // A playfield with copies behind the door (PlayfieldRules.json: the Sector 7 ship) opens the team's copy
             // instead of the door's shared instance; refused before the way back is written.
             if (!TryResolveTeamCopy(player, source, destPlayfield, out int teamCopy, out bool toTeamPlayfield)
-                || teamCopy == source.Identity.Instance)
+                || teamCopy == source.PlaceId)
                 return false;
 
             // The player market opens the character's copy of it: their own shop's, else one with a booth to rent.
@@ -1609,7 +1609,7 @@ namespace ZoneEngine_New.Core.Inventory
             ZoneEngine_New.Core.PlayerShops.PlayerShopService? shops = source.GetService<ZoneEngine_New.Core.PlayerShops.PlayerShopService>();
             bool toMarket = !toTeamPlayfield && !landsOnLine && shops != null
                 && ZoneEngine_New.Core.PlayerShops.PlayerMarkets.IsMarket(gameData, destPlayfield);
-            if (toMarket && (!shops!.TryChooseMarketCopy(player, out marketCopy) || marketCopy == source.Identity.Instance))
+            if (toMarket && (!shops!.TryChooseMarketCopy(player, out marketCopy) || marketCopy == source.PlaceId))
                 return false;
 
             Vector3 landing;
@@ -1634,7 +1634,7 @@ namespace ZoneEngine_New.Core.Inventory
                         out landing,
                         out heading))
                     return false;
-                player.Stats.Set(CharacterStat.ExternalPlayfieldInstance, source.Identity.Instance, StatDetail.Base, dirty: true);
+                player.Stats.Set(CharacterStat.ExternalPlayfieldInstance, source.PlaceId, StatDetail.Base, dirty: true);
                 player.Stats.Set(CharacterStat.ExternalDoorInstance, sourceDoor, StatDetail.Base, dirty: true);
             }
 
@@ -1680,12 +1680,12 @@ namespace ZoneEngine_New.Core.Inventory
                 return false;
 
             Playfield source = player.Playfield;
-            if (destination.PlayfieldId == source.Identity.Instance)
+            if (destination.PlayfieldId == source.PlaceId)
                 return false;
 
             // A playfield with copies (PlayfieldRules.json) takes the team to its own copy and nobody in no team.
             if (!TryResolveTeamCopy(player, source, destination.PlayfieldId, out int targetPlayfield)
-                || targetPlayfield == source.Identity.Instance)
+                || targetPlayfield == source.PlaceId)
                 return false;
 
             Vector3 landing;
@@ -1865,7 +1865,12 @@ namespace ZoneEngine_New.Core.Inventory
                     level,
                     SpawnSource.ItemSpawn);
                 for (int i = 0; i < spawned.Count; i++)
+                {
                     spawned[i].SpawnedOn = target.Identity;
+                    if (target is NpcCharacter { IsDead: true } dead)
+                        spawned[i].StandsInFor(dead);
+                }
+
                 if (lifetimeSeconds > 0)
                 {
                     long despawnAt = Environment.TickCount64 + (lifetimeSeconds * 1000L);

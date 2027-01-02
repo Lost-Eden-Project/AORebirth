@@ -134,7 +134,7 @@ namespace ZoneEngine_New.Core.Commands
                     canTeleport && player.Identity.Instance != callerId,
                     player.Stats.GetOrZero(CharacterStat.Level),
                     player.Stats.GetOrZero(CharacterStat.Profession),
-                    player.Playfield?.Identity.Instance ?? 0))
+                    player.Playfield?.PlaceId ?? 0))
                 .ToList();
 
         static IReadOnlyList<string> Build(List<Entry> entries, bool byPlayfield)

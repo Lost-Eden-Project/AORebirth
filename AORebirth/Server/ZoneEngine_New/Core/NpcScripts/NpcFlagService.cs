@@ -118,9 +118,9 @@ public sealed class NpcFlagService(INpcFlagStore store, IZoneLogger logger, Func
         playfieldId = 0;
         hash = npc.SpawnHash ?? npc.MobTemplate?.Hash ?? string.Empty;
         if (hash.Length is 0 or > 32 || npc.Playfield is not Playfield playfield || playfield is AcgDungeonPlayfield
-            || playfield.ClientPlayfieldId != playfield.Identity.Instance)
+            || playfield.ClientPlayfieldId != playfield.PlaceId)
             return false;
-        playfieldId = playfield.Identity.Instance;
+        playfieldId = playfield.PlaceId;
         return true;
     }
 }

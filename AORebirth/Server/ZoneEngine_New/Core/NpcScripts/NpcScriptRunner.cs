@@ -1384,7 +1384,7 @@ public sealed class NpcScriptRunner
         {
             Identity = new LostEden.Protocol.GameData.Identity
             {
-                Type = LostEden.Protocol.GameData.IdentityType.Playfield2, Instance = playfield.Identity.Instance
+                Type = LostEden.Protocol.GameData.IdentityType.Playfield2, Instance = playfield.PlaceId
             },
             Id = System.Threading.Interlocked.Increment(ref s_nextScriptId),
             Kind = op.B & 7,
@@ -1661,6 +1661,8 @@ public sealed class NpcScriptRunner
             add.ScriptOwner = _npc;
             add.ScriptSpawnDepth = _npc.ScriptSpawnDepth + 1;
             add.DeathSpawnDepth = _npc.DeathSpawnDepth;
+            if (_npc.IsDead)
+                add.StandsInFor(_npc);
             if (spec.Tag >= 0)
                 (_tagged ??= new List<(NpcCharacter, int)>()).Add((add, spec.Tag));
             if (spec.LifetimeSeconds > 0)

@@ -663,7 +663,7 @@ namespace ZoneEngine_New.Core.Commands
             GmCommandFeedback.Send(context.Session, self, string.Format(CultureInfo.InvariantCulture,
                 "Teleported to {0} ({1}, {2}, {3}) pf={4}", entrance.DisplayName, entrance.LocalX, entrance.LocalY, entrance.LocalZ, entrance.PlayfieldId));
 
-            if (playfield.Identity.Instance != entrance.PlayfieldId)
+            if (playfield.PlaceId != entrance.PlayfieldId)
             {
                 // A GM jump is not a proxy entry: it leaves no way back through an exit proxy.
                 self.Stats.Set(CharacterStat.ExternalPlayfieldInstance, 0, StatDetail.Base, dirty: true);
