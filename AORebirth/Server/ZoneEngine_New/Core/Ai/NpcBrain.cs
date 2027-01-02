@@ -92,7 +92,7 @@ namespace ZoneEngine_New.Core.Ai
             _tree.Enable();
             _nanos = new NpcNanoCaster(this);
             _isEngageable = IsEngageable;
-            _isEngageableOrDisplaced = IsEngageableOrDisplaced;
+            _keepsFromReset = KeepsFromReset;
             _isInReach = IsInReach;
             _thinkElapsed = ThinkPhase(npc);
             if (npc.Playfield?.GetService<GameData.IGameData>()?.RootPath is string root && root.Length > 0)
@@ -135,7 +135,7 @@ namespace ZoneEngine_New.Core.Ai
             _tree.Enable();
             _nanos = new NpcNanoCaster(this);
             _isEngageable = IsEngageable;
-            _isEngageableOrDisplaced = IsEngageableOrDisplaced;
+            _keepsFromReset = KeepsFromReset;
             _isInReach = IsInReach;
             _thinkElapsed = ThinkPhase(npc);
         }
@@ -143,8 +143,8 @@ namespace ZoneEngine_New.Core.Ai
         /// <summary>The engage test, created once: passing the method group allocated a delegate on every call.</summary>
         readonly Func<Identity, bool> _isEngageable;
 
-        /// <summary>The leash's test while someone is displaced, created once like <see cref="_isEngageable"/>.</summary>
-        readonly Func<Identity, bool> _isEngageableOrDisplaced;
+        /// <summary>The leash's test while more than the engageable count, created once like <see cref="_isEngageable"/>.</summary>
+        readonly Func<Identity, bool> _keepsFromReset;
 
         /// <summary>Time gathered since the last think; the brain thinks once it reaches the think interval.</summary>
         double _thinkElapsed;
@@ -531,8 +531,11 @@ namespace ZoneEngine_New.Core.Ai
                 Npc.Motor.ApplyAction(Movement.MovementAction.SwitchToRun);
         }
 
-        /// <summary>Fear landed: whatever the NPC was walking to ends here, so the brain plans afresh once it is over.</summary>
-        internal void YieldToFear()
+        /// <summary>
+        /// Fear or a knockback took the body: whatever the NPC was walking to ends here, so the brain plans afresh once it is
+        /// over.
+        /// </summary>
+        internal void YieldBody()
         {
             _wanderedThisThink = false;
             StopWandering();
@@ -754,9 +757,9 @@ namespace ZoneEngine_New.Core.Ai
                 _patrolStandRemaining = 0;
             }
 
-            // Feared: FearDriver runs the body. The hate list waits, so the fight goes on where it left off. EXPLOIT guard:
+            // Feared, FearDriver runs the body; knocked back, its flight does. The hate list waits, so the fight goes on where it left off. EXPLOIT guard:
             // it cannot go looking, so nobody counts as lost from sight meanwhile; else it evaded after the fear, healed.
-            if (Npc.IsFeared)
+            if (Npc.IsFeared || Npc.Motor.IsKnockedBack)
             {
                 if (!Hate.IsEmpty)
                     Hate.MarkAllSeen(LastThinkUtc);
@@ -1535,9 +1538,10 @@ namespace ZoneEngine_New.Core.Ai
             // StickyAggro: no distance leash while anyone is still hated; once the list is empty it walks home as usual.
             Vector3? anchor = HasStickyAggro && !Hate.IsEmpty ? null : DistanceLeashAnchor();
             SettleDisplaced();
-            bool leash = _evading || _resetForUnreachable || (_resetForTargetReset && Hate.IsEmpty) || guardAwayFromPost
+            bool leash = _evading || (_resetForUnreachable && !HoldsFight) || (_resetForTargetReset && Hate.IsEmpty)
+                || guardAwayFromPost
                 || NpcAiRules.ShouldLeash(Hate, anchor, Npc.Position, LeashRange(),
-                    _displaced.Count == 0 ? _isEngageable : _isEngageableOrDisplaced);
+                    _displaced.Count == 0 && !HoldsFight ? _isEngageable : _keepsFromReset);
             _resetForUnreachable = false;
             _resetForTargetReset = false;
             if (leash)
@@ -1911,7 +1915,8 @@ namespace ZoneEngine_New.Core.Ai
             // them). One in sight but out of every weapon's reach is not: that is someone fighting it from safety, and
             // while anyone hated does that, a hider does not hold the NPC either (one hides, another shoots, and the
             // NPC never resets).
-            return HasStickyAggro && Npc.IsImmobile && !Npc.HasLineOfSightTo(target) && !FoughtFromSafety();
+            // HoldsFight needs none of this: its fight holds anyway (KeepsFromReset), and it goes for whoever it can reach.
+            return HasStickyAggro && !HoldsFight && Npc.IsImmobile && !Npc.HasLineOfSightTo(target) && !FoughtFromSafety();
         }
 
         /// <summary>
@@ -1945,7 +1950,16 @@ namespace ZoneEngine_New.Core.Ai
         /// MonsterCombatRules.json <see cref="Mobs.NpcFeature.StickyAggro"/>: losing sight of a hated enemy, or distance,
         /// never ends the fight. Pets keep to their owner's fight.
         /// </summary>
-        bool HasStickyAggro => Pet == null && Npc.HasFeature(Mobs.NpcFeature.StickyAggro);
+        bool HasStickyAggro => HoldsFight || (Pet == null && Npc.HasFeature(Mobs.NpcFeature.StickyAggro));
+
+        /// <summary>
+        /// MonsterCombatRules.json <see cref="Mobs.NpcFeature.HoldsFight"/>: a hated player who is alive on the playfield
+        /// keeps it from resetting, wherever they are.
+        /// </summary>
+        bool HoldsFight => Pet == null && Npc.HasFeature(Mobs.NpcFeature.HoldsFight);
+
+        /// <summary>A <see cref="Mobs.NpcFeature.HoldsFight"/> NPC with its fight still on: it does not heal by itself.</summary>
+        internal bool IsHoldingFight => !_evading && !Hate.IsEmpty && HoldsFight;
 
         public bool HasChanceWithGrace(Character target)
         {
@@ -2333,6 +2347,12 @@ namespace ZoneEngine_New.Core.Ai
                         {
                             _returnFailed = true;
                             StopPathing();
+                        }
+                        else if (IsHoldingFight)
+                        {
+                            // HoldsFight: stuck is no reason to reset; it stands and fights who it can reach.
+                            StopPathing();
+                            _stuckWarps = 0;
                         }
                         else
                         {
@@ -3069,7 +3089,13 @@ namespace ZoneEngine_New.Core.Ai
             }
         }
 
-        bool IsEngageableOrDisplaced(Identity identity) => _displaced.ContainsKey(identity) || IsEngageable(identity);
+        /// <summary>
+        /// The leash's test of a hated enemy: one it can fight, one it threw out of its own reach a moment ago, or for a
+        /// HoldsFight NPC any living player. Who it attacks is decided by <see cref="IsEngageable"/> alone.
+        /// </summary>
+        bool KeepsFromReset(Identity identity)
+            => _displaced.ContainsKey(identity) || IsEngageable(identity)
+                || (HoldsFight && Resolve(identity) is Player && !SparesAsPlayer(identity));
 
         /// <summary>
         /// <paramref name="identity"/> is the owner of the pet this NPC is fighting (Gameplay.json pets

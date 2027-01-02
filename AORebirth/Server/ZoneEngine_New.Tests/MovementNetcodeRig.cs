@@ -735,7 +735,9 @@ internal abstract class MovementTestSession : ZoneEngine_New.Core.Network.IZoneS
     public void BindPlayer(Player player) => Player = player;
     public void UnbindPlayer() => Player = null;
     public bool TransferToPlayfield(Playfield destination, Vector3 landing) => false;
-    public void SendIntrazoneTeleport(Vector3 landing, AORebirth.Core.Vector.Quaternion heading, int destinationKey) { }
+    /// <summary>Where the client was put in place by an N3Teleport.</summary>
+    internal List<Vector3> SoftTeleports { get; } = new();
+    public void SendIntrazoneTeleport(Vector3 landing, AORebirth.Core.Vector.Quaternion heading, int destinationKey) => SoftTeleports.Add(landing);
     public void Send(byte[] packet) { }
     public abstract void Send(MessageBody body);
     public void Send(MessageBody body, int sender, int receiver) => Send(body);

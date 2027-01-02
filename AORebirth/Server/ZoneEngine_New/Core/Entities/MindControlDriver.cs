@@ -212,11 +212,11 @@ namespace ZoneEngine_New.Core.Entities
 
         /// <summary>
         /// Runs at the target until a weapon reaches it and it is in sight: a gun shoots from where it stands, a blade
-        /// closes in. Rooted, stunned or casting it stays put.
+        /// closes in. Rooted, stunned, casting or knocked back it stays put.
         /// </summary>
         void Approach(Player target, DateTime nowUtc)
         {
-            if (_player.IsRooted || _player.IsCastingNano
+            if (_player.IsRooted || _player.IsCastingNano || _player.Motor.IsKnockedBack
                 || (_player.GetEdgeDistanceTo(target) <= WeaponReach() && _player.HasLineOfSightTo(target)))
             {
                 StopRunning();

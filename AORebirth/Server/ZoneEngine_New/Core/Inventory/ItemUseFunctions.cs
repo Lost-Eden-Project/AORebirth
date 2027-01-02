@@ -72,6 +72,8 @@ namespace ZoneEngine_New.Core.Inventory
                     return Hit(target, source, spell, addDamage, (CombatSource.Perk, templateId), templateDamageType);
                 case FunctionType.AreaHit:
                     return AreaHit(target, source, spell, addDamage, Origin(templateId, sourceTemplate));
+                case FunctionType.KnockBack:
+                    return Movement.Knockback.Execute(target, source, spell);
                 case FunctionType.DrainHit:
                     return DrainHit(target, source, spell, addDamage, Origin(templateId, sourceTemplate));
                 case FunctionType.Set:
@@ -1482,7 +1484,7 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>Other clients only see the N3Teleport's effect through a normal move.</summary>
-        static void AnnounceArrival(Player player, Playfield source, Vector3 landing)
+        internal static void AnnounceArrival(Player player, Playfield source, Vector3 landing)
         {
             PlayfieldLocality? locality = source.GetService<PlayfieldLocality>();
             if (locality == null)

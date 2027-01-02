@@ -568,6 +568,7 @@ namespace ZoneEngine_New.Core.Entities
 
             _deathNotified = true;
             InterruptTimedActions(TimedActionInterrupt.LeavePlayfield);
+            Motor.DropFromFlight();
 
             // An NPC's pets go with it; a player's stay (they follow the player again once revived).
             if (OwnedPets.Count > 0 && this is not Player)
@@ -2684,8 +2685,9 @@ namespace ZoneEngine_New.Core.Entities
 
             // A monster (not a pet) gets no natural health regen while it is attacking: its HealDelta is MaxHealth/120,
             // which at the 2 s floor of a high-Stamina mob outheals a team. Being attacked does not stop the regen. The
-            // tick starts over when the monster stops attacking.
-            if (IsAttackingMonster)
+            // tick starts over when the monster stops attacking. One that holds its fight (NpcFeature.HoldsFight) gets none
+            // until that fight is over, attacking or not.
+            if (IsAttackingMonster || this is NpcCharacter { Brain.IsHoldingFight: true })
             {
                 _healRegenElapsed = 0;
             }

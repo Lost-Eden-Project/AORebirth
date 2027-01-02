@@ -772,6 +772,7 @@ namespace ZoneEngine_New.Core.Movement
         public void Warp(Vector3 position, Quaternion? rotation = null, bool resetVelocity = true)
         {
             _placements++;
+            _flight = null;
             NotePlacement(position);
             // Read before the body moves: what the way to here has left of the travel budget.
             double carriedBudget = _placementPending ? SettleMoveBudget(DateTime.UtcNow) : double.PositiveInfinity;
@@ -829,9 +830,9 @@ namespace ZoneEngine_New.Core.Movement
             // Still due when the client never said it was in play and its moves are taken all the same.
             EndLoading(DateTime.UtcNow);
             HoldPlacement(message);
-            // Fear and Mind Control move the body on the server's path: what the client says about it is neither taken nor passed
+            // Fear, Mind Control and a knockback move the body on the server's path: what the client says about it is neither taken nor passed
             // on. Its first free move afterwards is measured from where the server left it (<see cref="ReturnControls"/>).
-            if (_character is Player { IsAiControlled: true })
+            if (_character is Player { IsAiControlled: true } || (IsPlayer && IsKnockedBack))
             {
                 NoteHeldKeys((MovementAction)message.MoveType);
                 return false;
@@ -1943,6 +1944,12 @@ namespace ZoneEngine_New.Core.Movement
                 }
             }
 
+            if (IsKnockedBack)
+            {
+                TickFlight(dt);
+                return;
+            }
+
             ISurface? surface = BindSurface();
             _sim.Position = ToVec3(_character.Position);
             // Flying, the body re-pitches itself along its velocity every step; the client's heading steers it, so it
@@ -2668,14 +2675,17 @@ namespace ZoneEngine_New.Core.Movement
 
         bool HasGeometryBelow() => HasGeometryBelow(_sim.Position);
 
-        bool HasGeometryBelow(Vec3 at)
+        bool HasGeometryBelow(Vec3 at) => TryFindGroundBelow(at, out _);
+
+        bool TryFindGroundBelow(Vec3 at, out Vector3 ground)
         {
+            Vector3 feet = ToVector3(at);
+            ground = feet;
             Playfield? playfield = _character.Playfield;
             if (playfield == null)
                 return false;
 
-            Vector3 feet = ToVector3(at);
-            if (playfield.TrySnapFeetToFloor(feet, out _))
+            if (playfield.TrySnapFeetToFloor(feet, out ground))
                 return true;
 
             PlayfieldWorldSimulation? world = playfield.WorldAccess.Instance;
@@ -2683,7 +2693,7 @@ namespace ZoneEngine_New.Core.Movement
                 return false;
 
             Vector3 from = new(feet.x, feet.y + MovementConfig.VoidProbeLift, feet.z);
-            return world.TryRaycastDown(from, MovementConfig.VoidProbeDepth, out _);
+            return world.TryRaycastDown(from, MovementConfig.VoidProbeDepth, out ground);
         }
 
         internal float YawRadians => GetYawRadians();

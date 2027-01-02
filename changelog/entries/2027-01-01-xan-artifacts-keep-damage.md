@@ -1,0 +1,1 @@
+- Fixed: In Dust Brigade 2, the Strange Xan Artifacts no longer heal to full when Ground Chief Aune pulls everyone away from them.
