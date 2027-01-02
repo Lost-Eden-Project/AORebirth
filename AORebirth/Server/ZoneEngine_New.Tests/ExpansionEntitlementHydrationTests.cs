@@ -1,5 +1,6 @@
 namespace ZoneEngine_New.Tests
 {
+    using System;
     using System.Collections.Generic;
     using System.Linq;
     using System.Reflection;
@@ -52,6 +53,35 @@ namespace ZoneEngine_New.Tests
 
             Assert.AreEqual(2, store.StatReads);
             CollectionAssert.AreEqual(originalStats, persisted.Stats.Select(row => (row.StatId, row.StatValue)).ToArray());
+        }
+
+        /// <summary>EXPLOIT: a relog that dropped a raid lock would be a second run of the raid.</summary>
+        [TestMethod]
+        public void A_raid_lock_survives_a_login_from_the_store_to_the_player()
+        {
+            CharacterHydrationResult persisted = PersistedCharacter() with { Items = [] };
+            var store = new ReadOnlyHydrationStore(persisted);
+            var locks = new RaidLockStore(persisted.Character.Id,
+            [
+                new RaidLockRecord(8020, 7, DateTime.UtcNow.AddHours(3).Ticks),
+                new RaidLockRecord(6015, 8, DateTime.UtcNow.AddHours(-1).Ticks)
+            ]);
+            CharacterHydrationResult loaded = new CharacterHydrationService(store, store, store, store, store, store, new StubLogger(),
+                raidLocks: locks).LoadForLogin(persisted.Character.Id)!;
+            Player player = TestWorld.CreatePlayer(loaded.Character.Id);
+
+            new PlayerHydrator(new StubItemBuilder(), new StubGameData(ZoneEngine_New.Core.GameData.HashItemCatalog.Parse("{}")))
+                .Apply(player, loaded);
+
+            Assert.AreEqual(locks.Rows[0], player.RaidLocks.Active(DateTime.UtcNow).Single());
+            Assert.IsFalse(player.RaidLocks.IsDirty);
+        }
+
+        private sealed class RaidLockStore(int characterId, RaidLockRecord[] rows) : IRaidLockRepository
+        {
+            public RaidLockRecord[] Rows => rows;
+            public IReadOnlyList<RaidLockRecord> GetForCharacter(int id) => id == characterId ? rows : [];
+            public void Save(int id, IReadOnlyList<RaidLockRecord> locks) => Assert.Fail("A login stores nothing.");
         }
 
         private static CharacterHydrationResult PersistedCharacter()

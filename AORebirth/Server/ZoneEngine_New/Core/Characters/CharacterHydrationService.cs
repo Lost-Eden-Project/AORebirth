@@ -22,6 +22,7 @@ namespace ZoneEngine_New.Core.Characters
         private readonly IResearchRepository? _research;
         private readonly INanoLineLockRepository? _nanoLineLocks;
         private readonly IPetNameRepository? _petNames;
+        private readonly IRaidLockRepository? _raidLocks;
         private readonly IBagNameRepository? _bagNames;
         private readonly ZoneEngine_New.Core.Organizations.IOrganizationStore? _organizations;
         private readonly AORebirth.Core.Security.StaffRoleSource _roles;
@@ -42,8 +43,10 @@ namespace ZoneEngine_New.Core.Characters
             IPetNameRepository? petNames = null,
             ZoneEngine_New.Core.Organizations.IOrganizationStore? organizations = null,
             IBagNameRepository? bagNames = null,
-            AORebirth.Core.Security.StaffRoleSource? roles = null)
+            AORebirth.Core.Security.StaffRoleSource? roles = null,
+            IRaidLockRepository? raidLocks = null)
         {
+            _raidLocks = raidLocks;
             _bagNames = bagNames;
             _roles = roles ?? AORebirth.Core.Security.StaffRoleCatalog.Empty;
             ArgumentNullException.ThrowIfNull(skillLocks);
@@ -99,6 +102,7 @@ namespace ZoneEngine_New.Core.Characters
                 PerkLocks = _perkLocks?.GetForCharacter(characterId) ?? [],
                 Research = _research?.GetForCharacter(characterId) ?? [],
                 NanoLineLocks = _nanoLineLocks?.GetForCharacter(characterId) ?? [],
+                RaidLocks = _raidLocks?.GetForCharacter(characterId) ?? [],
                 PetNames = _petNames?.GetForCharacter(characterId) ?? [],
                 BagNames = _bagNames?.GetForCharacter(characterId) ?? []
             };

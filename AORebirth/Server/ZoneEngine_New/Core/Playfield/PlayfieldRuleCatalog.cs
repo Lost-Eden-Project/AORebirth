@@ -15,7 +15,7 @@ namespace ZoneEngine_New.Core.Playfield
 
     /// <summary>
     /// PlayfieldRules.json: playfield id to what the server does differently there (<see cref="PlayfieldRule"/>): private
-    /// copies, splitting when crowded, no summons, /stuck to the respawn point, the entry item, alien XP. A playfield is listed once with every rule
+    /// copies, raid locks, splitting when crowded, no summons, /stuck to the respawn point, the entry item, alien XP. A playfield is listed once with every rule
     /// it has; an unlisted one has the defaults (<see cref="PlayfieldRule.None"/>). A new rule is a property of
     /// <see cref="PlayfieldRule"/>, its check in <see cref="Parse"/>, and <see cref="Of"/> where it applies.
     /// <para>
@@ -172,6 +172,11 @@ namespace ZoneEngine_New.Core.Playfield
                 if (rule.Copies is { IsValid: false })
                     throw new InvalidDataException(at + ".Copies needs Max from 1 to " + PlayfieldCopyRule.MaxLimit
                         + " and an Exit with a positive Playfield and finite X, Y, Z.");
+                if (!double.IsFinite(rule.RaidLockHours) || rule.RaidLockHours is < 0 or > PlayfieldRule.MostRaidLockHours)
+                    throw new InvalidDataException(at + ".RaidLockHours must be from 0 to " + PlayfieldRule.MostRaidLockHours + ".");
+                if (rule.RaidLockHours > 0 && rule.Copies == null)
+                    throw new InvalidDataException(at + ".RaidLockHours needs Copies: everybody shares the one playfield, so there is no "
+                        + "other raid's copy to be kept out of.");
                 if (rule.EntryItem < 0)
                     throw new InvalidDataException(at + ".EntryItem is an item id, not " + rule.EntryItem + ".");
                 if (!double.IsFinite(rule.AlienXpPercent) || rule.AlienXpPercent < 0)
@@ -257,6 +262,16 @@ namespace ZoneEngine_New.Core.Playfield
 
         /// <summary>Who shares a copy of the playfield; left out, everybody shares the one playfield.</summary>
         public PlayfieldCopyRule? Copies { get; init; }
+
+        /// <summary>The longest <see cref="RaidLockHours"/>: a week.</summary>
+        public const int MostRaidLockHours = 168;
+
+        /// <summary>
+        /// Hours a boss kill locks everyone in the copy to that raid (<see cref="RaidLockGuard"/>): until they are over no
+        /// other copy of the playfield lets them in. Every boss starts them over. 0: no raid lock. Only with
+        /// <see cref="Copies"/>. A boss is an NPC with the <see cref="Mobs.NpcFeature.Boss"/> feature.
+        /// </summary>
+        public double RaidLockHours { get; init; }
 
         /// <summary>
         /// When the playfield is crowded it is split into phases players move between without a loading screen; left out, it

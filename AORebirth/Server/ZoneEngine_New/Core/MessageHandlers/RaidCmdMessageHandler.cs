@@ -4,6 +4,7 @@ namespace ZoneEngine_New.Core.MessageHandlers
     using LostEden.Protocol.Messages;
     using LostEden.Protocol.Messages.N3Messages;
     using ZoneEngine_New.Core.Network;
+    using ZoneEngine_New.Core.Playfield;
     using ZoneEngine_New.Core.Teams;
 
     public sealed class RaidCmdMessageHandler : IMessageHandler<RaidCmdMessage>
@@ -17,6 +18,13 @@ namespace ZoneEngine_New.Core.MessageHandlers
             if (session.State != SessionState.InPlay || session.Player is not { } player
                 || !ReferenceEquals(player.Session, session) || player.IsPersistenceQuarantined)
                 return;
+            // The raid window's Raid Locks button.
+            if (message.CommandType == RaidCmdType.RequestLocks)
+            {
+                RaidLockGuard.SendList(player, DateTime.UtcNow);
+                return;
+            }
+
             // Capture 20260902-073932: Command=1 convert.
             // Capture 20260924-213512: Command=4 move member (TargetCharacterId + DestinationTeamIndex).
             _teams.TryHandleRaidCmd(player, message);

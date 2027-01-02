@@ -996,6 +996,9 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>/pet rename names per pet type; a summoned pet of that type takes its name (characterpetnames).</summary>
         public PetNames PetNames { get; } = new();
 
+        /// <summary>The raids this character is locked to (characterraidlocks).</summary>
+        public RaidLocks RaidLocks { get; } = new();
+
         /// <summary>The names this player gave their own bags (characterbagnames).</summary>
         public BagNames BagNames { get; } = new();
 

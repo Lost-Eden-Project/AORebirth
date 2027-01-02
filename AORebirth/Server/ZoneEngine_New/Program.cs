@@ -313,6 +313,7 @@ namespace ZoneEngine_New
             services.AddSingleton<IPerkLockRepository, MySqlPerkLockRepository>();
             services.AddSingleton<IResearchRepository, MySqlResearchRepository>();
             services.AddSingleton<INanoLineLockRepository, MySqlNanoLineLockRepository>();
+            services.AddSingleton<IRaidLockRepository, MySqlRaidLockRepository>();
             services.AddSingleton<IPetNameRepository, MySqlPetNameRepository>();
             services.AddSingleton<IBagNameRepository, MySqlBagNameRepository>();
             services.AddSingleton<ZoneEngine_New.Core.Organizations.IOrganizationStore, ZoneEngine_New.Core.Organizations.MySqlOrganizationStore>();
@@ -546,6 +547,7 @@ namespace ZoneEngine_New
             services.AddSingleton<IGmCommand, GameTimeCommand>();
             services.AddSingleton<IGmCommand, WeatherCommand>();
             services.AddSingleton<IGmCommand, CityCommand>();
+            services.AddSingleton<IGmCommand, RaidLockCommand>();
             services.AddSingleton<IGmCommand, RaidShipCommand>();
             services.AddSingleton<IGmCommand, TowerCommand>();
             services.AddSingleton<IGmCommand, AnnounceCommand>();

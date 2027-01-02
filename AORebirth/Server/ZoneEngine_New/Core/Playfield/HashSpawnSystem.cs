@@ -1451,6 +1451,8 @@ namespace ZoneEngine_New.Core.Playfield
                 });
             }
 
+            if (RaidLockGuard.ToHandOver(_playfield) is { } raid)
+                state.Points.Add(raid);
             return state;
         }
 
@@ -1463,7 +1465,7 @@ namespace ZoneEngine_New.Core.Playfield
                 return;
             _inherited = new Dictionary<string, AORebirth.World.Contracts.V1.SpawnPointState>(StringComparer.Ordinal);
             foreach (AORebirth.World.Contracts.V1.SpawnPointState point in state.Points)
-                if (!string.IsNullOrEmpty(point.Key))
+                if (!string.IsNullOrEmpty(point.Key) && !RaidLockGuard.TryTakeHandOver(_playfield, point))
                     _inherited[point.Key] = point;
             int applied = 0;
             foreach (HashSpawnPoint point in _allPoints)
@@ -2379,6 +2381,8 @@ namespace ZoneEngine_New.Core.Playfield
             MarkMemberDead(point, instance, name);
             if (npc.LeftAlive)
                 point.MissedItsChance = true;
+            else if (point.MemberCount == 0 && RaidLockGuard.DiesOnce(npc, _playfield))
+                point.Retired = true;
         }
 
         /// <summary>

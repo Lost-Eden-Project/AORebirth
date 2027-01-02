@@ -211,9 +211,13 @@ namespace ZoneEngine_New.Core.Entities
             return true;
         }
 
-        /// <summary>On this playfield and within the client's use range: what opening and every take need.</summary>
+        /// <summary>
+        /// On this playfield and within the client's use range, and in a raid's copy locked to that raid
+        /// (<see cref="Core.Playfield.RaidLockGuard.MayLoot"/>): what opening and every take need.
+        /// </summary>
         internal bool IsInLootReach(Player player)
-            => ReferenceEquals(player.Playfield, Playfield) && GetEdgeDistanceTo(player) <= OpenRange;
+            => ReferenceEquals(player.Playfield, Playfield) && GetEdgeDistanceTo(player) <= OpenRange
+                && ZoneEngine_New.Core.Playfield.RaidLockGuard.MayLoot(player, DateTime.UtcNow);
 
         /// <summary>Called when a player newly opens this lootable (not on close toggle).</summary>
         protected virtual void OnOpened(Player player)

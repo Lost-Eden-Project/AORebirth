@@ -319,9 +319,17 @@ internal sealed class PlayfieldPhaseRig : IDisposable
         public Player? Player { get; private set; }
         public void BindPlayer(Player player) => Player = player;
         public void UnbindPlayer() => Player = null;
-        public bool TransferToPlayfield(Playfield destination, Vector3 landing) => throw new AssertFailedException("a loading screen");
+        /// <summary>Takes a move to another playfield that the test expects. Without it a loading screen is a failure.</summary>
+        internal Action<Playfield, Vector3>? Moved { get; set; }
+        public bool TransferToPlayfield(Playfield destination, Vector3 landing)
+        {
+            if (Moved == null)
+                throw new AssertFailedException("a loading screen");
+            Moved(destination, landing);
+            return true;
+        }
         public bool TransferToPlayfield(Playfield destination, Vector3 landing, AORebirth.Core.Vector.Quaternion heading)
-            => throw new AssertFailedException("a loading screen");
+            => TransferToPlayfield(destination, landing);
         public void Send(byte[] packet) { }
         public void Send(MessageBody body)
         {

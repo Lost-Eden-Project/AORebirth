@@ -37,7 +37,7 @@
     "4873": { "Note": "Adonis Abyss", "EntryItem": 239736 },
     "4900": { "Note": "The Gauntlet, Pandemonium Tower Gigantomachy, through the entrance portal Vizaresh leaves in 4328", "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 4328, "X": 298.4, "Y": 33.4, "Z": 30.0 } } },
     "6003": { "Note": "Dust Brigade 1, The Dig Site (Ground Chief Mikkelsen), through its door in 570", "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 570, "X": 2122.492, "Y": 0.426, "Z": 2768.502 } } },
-    "6015": { "Note": "Xan 12-man, The Elder Hall, through its door in 6013", "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 6013, "X": 418.3, "Y": 311.9, "Z": 323.5 } } },
+    "6015": { "Note": "Xan 12-man, The Elder Hall, through its door in 6013", "RaidLockHours": 4, "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 6013, "X": 418.3, "Y": 311.9, "Z": 323.5 } } },
     "6017": { "Note": "Mitaar, Teachers' Chamber, through its door in 6013", "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 6013, "X": 348.0, "Y": 310.9, "Z": 408.1 } } },
     "6022": { "Note": "Area X in Neretva Canyons, through the entrance at 603/1362 in 6012; a team shares one copy, a player without a team gets their own", "Copies": { "Per": "TeamOrCharacter", "Max": 255, "Exit": { "Playfield": 6012, "X": 594.0, "Y": 19.95, "Z": 1358.0 } } },
     "6055": { "Note": "Dust Brigade 2, Inside The Machine (Ground Chief Aune), through its door in 570", "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 570, "X": 2122.492, "Y": 0.426, "Z": 2768.502 } } },
@@ -46,7 +46,7 @@
     "6061": { "Note": "Ground Chief Vortexx, Engineers' Dugout, through its door in 6013", "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 6013, "X": 523.961, "Y": 310.912, "Z": 306.964 } } },
     "6123": { "Note": "Crashed alien ship, through its door in Sector 7's Unicorn camp", "Copies": { "Per": "Team", "Max": 255, "Exit": { "Playfield": 4468, "X": 312.142, "Y": 25.541, "Z": 129.311 } } },
     "6553": { "Note": "Arete Landing", "StuckToRespawn": true },
-    "8020": { "Note": "Pyramid of Home, through the gateway behind Number Nine in 1404; one copy per raid team of up to 6", "Copies": { "Per": "RaidTeam", "Max": 255, "Exit": { "Playfield": 1404, "X": 187.0, "Y": 17.0, "Z": 144.0 } } },
+    "8020": { "Note": "Pyramid of Home, through the gateway behind Number Nine in 1404; one copy per raid team of up to 6", "RaidLockHours": 4, "Copies": { "Per": "RaidTeam", "Max": 255, "Exit": { "Playfield": 1404, "X": 187.0, "Y": 17.0, "Z": 144.0 } } },
     "8050": { "Note": "Foundry of Nightmares, through the gateway in 8030 (shared, not listed); one copy per raid team of up to 6", "Copies": { "Per": "RaidTeam", "Max": 255, "Exit": { "Playfield": 8030, "X": 200.0, "Y": 7.0, "Z": 175.0 } } },
     "8070": { "Note": "Excavated Tunnel, through its entrance in 665", "Copies": { "Per": "Character", "Max": 255, "Exit": { "Playfield": 665, "X": 903.859, "Y": 21.202, "Z": 1692.963 } }, "EntryItem": 304352 },
     "8080": { "Note": "Crashed Destroyer, through its entrance in 791", "Copies": { "Per": "Character", "Max": 255, "Exit": { "Playfield": 791, "X": 834.15, "Y": 1.2, "Z": 1520.56 } }, "EntryItem": 304807 }

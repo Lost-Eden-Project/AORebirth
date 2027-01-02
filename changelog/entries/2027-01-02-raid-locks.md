@@ -1,0 +1,2 @@
+- Added: Raid locks for the Pyramid of Home and the Xan 12-man. Killing a boss locks everyone in the raid to it for 4 hours, and every further boss starts the 4 hours over. Until then you can go back into your own raid, which stays as you left it, but not into another one.
+- Added: The Raid Locks button in the raid window shows your raid locks and how long they last.

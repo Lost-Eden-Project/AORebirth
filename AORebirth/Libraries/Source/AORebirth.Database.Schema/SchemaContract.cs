@@ -57,7 +57,8 @@ public static class SchemaContract
         "20261223_unique_character_names.sql",
         "20261228_account_gm_pins.sql",
         "20261229_npc_script_state.sql",
-        "20261230_organization_rename_cooldown.sql"
+        "20261230_organization_rename_cooldown.sql",
+        "20270102_character_raid_locks.sql"
     });
 
     // Other governed components may legitimately record these unrelated migrations.
@@ -86,7 +87,7 @@ public static class SchemaContract
         "city_plots", "city_houses",
         "player_shops", "player_shop_items", "player_shop_sales",
         "lc_sites", "lc_towers", "lc_contracts",
-        "mail", "offline_tells", "npc_script_state"
+        "mail", "offline_tells", "npc_script_state", "characterraidlocks"
     });
 
     public static readonly IReadOnlyList<(string Table, string Columns)> UniqueKeys = Array.AsReadOnly(new[]
@@ -124,7 +125,8 @@ public static class SchemaContract
         ("lc_sites", "PlayfieldId,Site"), ("lc_towers", "TowerId"), ("lc_contracts", "OrganizationId,Slot"),
         ("mail", "MailId"), ("mail", "ItemInstanceId"),
         ("offline_tells", "TellId"),
-        ("npc_script_state", "PlayfieldId,NpcHash,Name")
+        ("npc_script_state", "PlayfieldId,NpcHash,Name"),
+        ("characterraidlocks", "CharacterId,PlayfieldId")
     });
 
     private static IReadOnlyList<ColumnRequirement> BuildColumns()
@@ -215,6 +217,8 @@ public static class SchemaContract
         Add("characterresearch", "int", "CharacterId ResearchId RemainingXp", false);
         Add("characternanolinelocks", "int", "CharacterId NanoStrain", false);
         Add("characternanolinelocks", "bigint", "ExpiresAtUtcTicks", false);
+        Add("characterraidlocks", "int", "CharacterId PlayfieldId RaidId", false);
+        Add("characterraidlocks", "bigint", "ExpiresAtUtcTicks", false);
         Add("characterpetnames", "int", "CharacterId PetType", false);
         Add("characterpetnames", "varchar", "Name", false);
         Add("characterbagnames", "int", "CharacterId BagInstanceId", false);

@@ -111,6 +111,18 @@ namespace ZoneEngine_New.Core.Playfield
             return own != 0 && (holder == own || (holder == 0 && TeamPlayfieldCopies.TryAdopt(own, playfieldId, nowUtc)));
         }
 
+        /// <summary>
+        /// Whether the copy is <paramref name="player"/>'s now: as <see cref="Belongs"/>, but a copy nobody holds is nobody's.
+        /// </summary>
+        internal static bool IsHolder(Player player, Playfield copy)
+        {
+            if (PlayfieldRuleCatalog.Of(copy).Copies is not { } rule
+                || TeamPlayfieldCopies.HolderOf(copy.Identity.Instance) is not (not 0 and var holder))
+                return false;
+            return holder == TeamPlayfieldCopies.HolderFor(player, copy.GetService<TeamService>(), rule.Per)
+                || (rule.Per == PlayfieldCopyHolder.TeamOrCharacter && holder == TeamPlayfieldCopies.SoloHolder(player.Identity.Instance));
+        }
+
         static void Eject(Player player, PlayfieldCopyRule rule)
         {
             if (rule.Exit is not { IsValid: true } exit)

@@ -68,6 +68,12 @@
             "description": "Who shares a private copy of the playfield; left out, everybody shares the one playfield.",
             "additionalProperties": false
           },
+          "RaidLockHours": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 168,
+            "description": "Hours a boss kill locks everyone in the copy to that raid; every boss starts them over. 0 for no raid lock. Needs Copies."
+          },
           "Split": {
             "type": [
               "object",

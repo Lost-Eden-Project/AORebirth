@@ -318,6 +318,11 @@ static void RefinePlayfieldRuleProperty(Type declaring, string name, JsonObject 
             case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.Copies):
                 node["description"] = "Who shares a private copy of the playfield; left out, everybody shares the one playfield.";
                 break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.RaidLockHours):
+                node["minimum"] = 0;
+                node["maximum"] = ZoneEngine_New.Core.Playfield.PlayfieldRule.MostRaidLockHours;
+                node["description"] = "Hours a boss kill locks everyone in the copy to that raid; every boss starts them over. 0 for no raid lock. Needs Copies.";
+                break;
             case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.Split):
                 node["description"] = "Splits a crowd into phases of the playfield, without a loading screen, and merges them again; left out, never. Not with Copies.";
                 break;

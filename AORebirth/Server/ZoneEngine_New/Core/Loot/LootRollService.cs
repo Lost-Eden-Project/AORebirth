@@ -142,7 +142,8 @@ namespace ZoneEngine_New.Core.Loot
             {
                 if (_registry.TryGet(new Identity { Type = IdentityType.SimpleChar, Instance = memberId }, out Dynel? dynel)
                     && dynel is Player member && ReferenceEquals(member.Playfield, _playfield) && member.Session != null
-                    && member.GetEdgeDistanceTo(source) <= settings.NeedGreedRange)
+                    && member.GetEdgeDistanceTo(source) <= settings.NeedGreedRange
+                    && ZoneEngine_New.Core.Playfield.RaidLockGuard.MayLoot(member, DateTime.UtcNow))
                 {
                     rollers.Add(memberId);
                     present.Add(member);

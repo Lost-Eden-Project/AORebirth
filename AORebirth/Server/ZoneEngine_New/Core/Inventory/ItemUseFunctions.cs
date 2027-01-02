@@ -1751,6 +1751,14 @@ namespace ZoneEngine_New.Core.Inventory
             }
 
             PlayfieldManager playfields = source.GetRequiredService<PlayfieldManager>();
+            if (!RaidLockGuard.MayEnter(player, source, playfields, destinationPlayfield, holder, listed, DateTime.UtcNow, out int raidCopy))
+                return false;
+            if (raidCopy != 0)
+            {
+                target = raidCopy;
+                return true;
+            }
+
             if (!TeamPlayfieldCopies.TryEnter(holder, destinationPlayfield, rule.Max, id => playfields.TryGet(id, out _),
                     DateTime.UtcNow, out target))
             {

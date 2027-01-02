@@ -456,6 +456,20 @@ namespace ZoneEngine_New.Core.Teams
             return false;
         }
 
+        /// <summary>
+        /// Whether anyone this instance knows still enters playfield copies as <paramref name="holder"/>
+        /// (<see cref="ZoneEngine_New.Core.Playfield.TeamPlayfieldCopies.HolderFor"/>): the team, or with <paramref name="per"/> RaidTeam that raid team,
+        /// still has a member.
+        /// </summary>
+        internal bool HasHolder(int holder, ZoneEngine_New.Core.Playfield.PlayfieldCopyHolder per)
+        {
+            lock (_sync)
+                foreach ((int id, Team team) in _membership)
+                    if (team.Id + (per == ZoneEngine_New.Core.Playfield.PlayfieldCopyHolder.RaidTeam && team.IsRaid ? RaidListOf(team, id) : 0) == holder)
+                        return true;
+            return false;
+        }
+
         public bool AreTeammates(Player first, Player second)
         {
             lock (_sync)

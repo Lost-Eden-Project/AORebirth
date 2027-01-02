@@ -246,6 +246,13 @@ namespace ZoneEngine_New.Core.Teams
                     return;
                 }
 
+                // EXPLOIT guard: a character locked to one raid is not brought into another for its loot.
+                if (RaidLockGuard.SummonRefusal(member, destination, DateTime.UtcNow) is { } locked)
+                {
+                    Tell(manager, order.CasterId, locked);
+                    return;
+                }
+
                 SetExitReturn(member, order);
                 at.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(member.Identity.Instance);
                 session.TransferToPlayfield(destination, order.Landing);
@@ -260,7 +267,8 @@ namespace ZoneEngine_New.Core.Teams
                 });
             manager.WithPlayfield(order.PlayfieldId, member, loaded =>
             {
-                if (member.IsDead || !ReferenceEquals(member.Playfield, at) || member.Session is not { IsTransferring: false } current)
+                if (member.IsDead || !ReferenceEquals(member.Playfield, at) || member.Session is not { IsTransferring: false } current
+                    || RaidLockGuard.SummonRefusal(member, loaded, DateTime.UtcNow) != null)
                     return;
                 SetExitReturn(member, order);
                 at.GetService<WorldSimulationAccess>()?.Instance?.ForgetCharacterTriggers(member.Identity.Instance);

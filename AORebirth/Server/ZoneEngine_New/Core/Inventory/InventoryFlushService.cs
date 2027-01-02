@@ -62,6 +62,7 @@ namespace ZoneEngine_New.Core.Inventory
         private readonly INanoLineLockRepository? _nanoLineLocks;
         private readonly IPetNameRepository? _petNames;
         private readonly IBagNameRepository? _bagNames;
+        private readonly IRaidLockRepository? _raidLocks;
         private readonly IZoneLogger _logger;
         private readonly ZoneEngine_New.Core.World.WorldLink? _world;
         private readonly object _scheduleGate = new();
@@ -83,11 +84,12 @@ namespace ZoneEngine_New.Core.Inventory
             IPetNameRepository? petNames = null,
             ZoneEngine_New.Core.World.WorldLink? world = null,
             IBagNameRepository? bagNames = null,
-            ZoneEngine_New.Core.Characters.CharacterSnapshotService? snapshots = null)
+            ZoneEngine_New.Core.Characters.CharacterSnapshotService? snapshots = null,
+            IRaidLockRepository? raidLocks = null)
             : this(
                 id => playfieldManager.Value.FindPlayer(id, out Player player) ? player : null,
                 () => playfieldManager.Value.SnapshotPlayers(),
-                persist, logger, trainedPerks, perkLocks, research, nanoLineLocks, petNames, world, bagNames)
+                persist, logger, trainedPerks, perkLocks, research, nanoLineLocks, petNames, world, bagNames, raidLocks)
         {
             ArgumentNullException.ThrowIfNull(playfieldManager);
             Snapshots = snapshots;
@@ -105,9 +107,11 @@ namespace ZoneEngine_New.Core.Inventory
             INanoLineLockRepository? nanoLineLocks = null,
             IPetNameRepository? petNames = null,
             ZoneEngine_New.Core.World.WorldLink? world = null,
-            IBagNameRepository? bagNames = null)
+            IBagNameRepository? bagNames = null,
+            IRaidLockRepository? raidLocks = null)
         {
             _bagNames = bagNames;
+            _raidLocks = raidLocks;
             ArgumentNullException.ThrowIfNull(findPlayer);
             ArgumentNullException.ThrowIfNull(snapshotPlayers);
             ArgumentNullException.ThrowIfNull(persist);
@@ -691,6 +695,7 @@ namespace ZoneEngine_New.Core.Inventory
             List<SkillLockRecord>? nanoLineLocks;
             PetNameRecord[]? petNames;
             BagNameRecord[]? bagNames;
+            List<RaidLockRecord>? raidLocks;
             lock (player.PersistenceGate)
             {
                 if (player.IsPersistenceQuarantined)
@@ -720,6 +725,7 @@ namespace ZoneEngine_New.Core.Inventory
                 nanoLineLocks = _nanoLineLocks == null ? null : player.NanoLineLocks.TakeDirty(DateTime.UtcNow);
                 petNames = _petNames == null ? null : player.PetNames.TakeDirty();
                 bagNames = _bagNames == null ? null : player.BagNames.TakeDirty();
+                raidLocks = _raidLocks == null ? null : player.RaidLocks.TakeDirty(DateTime.UtcNow);
                 // Rows about to be inserted count as persisted from here on: a retire of one queued after this point
                 // writes its graveyard row behind the insert instead of dropping it.
                 inventory?.MarkNewlyPersisted();
@@ -732,6 +738,8 @@ namespace ZoneEngine_New.Core.Inventory
             // outcome of that batch can take them with it: a bag slot holding a row the server does not know about
             // quarantines the player below, and research the player finished must not be lost to it (bug #292).
             // A failed or uncertain set write is safe to repeat: it only leaves that set dirty for a retry.
+            SaveReplacementSet(player, raidLocks, locks => _raidLocks!.Save(player.Identity.Instance, locks),
+                () => player.RaidLocks.RestoreDirty(raidLocks), "raid locks");
             bool perksSaved = SaveReplacementSet(player, trainedPerks,
                 perks => _trainedPerks!.Save(player.Identity.Instance, perks),
                 () => player.TrainedPerks.RestoreDirty(trainedPerks), "trained perks");
@@ -870,7 +878,7 @@ namespace ZoneEngine_New.Core.Inventory
             => player.Inventory.HasDirtyEntries || player.HasDirtyUploadedNanos || player.HasDirtyActiveNanos
                 || player.SkillLocks.IsDirty || player.TrainedPerks.IsDirty || player.PerkLocks.IsDirty
                 || player.Research.IsDirty || player.NanoLineLocks.IsDirty || player.PetNames.IsDirty
-                || player.BagNames.IsDirty;
+                || player.BagNames.IsDirty || player.RaidLocks.IsDirty;
 
         public void Dispose()
         {

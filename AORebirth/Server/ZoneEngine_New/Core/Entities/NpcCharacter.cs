@@ -427,7 +427,11 @@ namespace ZoneEngine_New.Core.Entities
                 Playfield?.GetService<Pets.PetService>()?.OnPetDied(this);
             }
             else if (!LeftAlive)
+            {
                 Playfield?.GetService<HashSpawnSystem>()?.NoteKill(this);
+                // Before anyone can touch the body: its loot is for characters who now have the raid's lock.
+                RaidLockGuard.OnKilled(this);
+            }
 
             // An NPC's pets fall with it.
             if (OwnedPets.Count > 0)

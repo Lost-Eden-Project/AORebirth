@@ -160,6 +160,43 @@ namespace ZoneEngine_New.Core.Playfield
             }
         }
 
+        /// <summary>The copy of <paramref name="resourcePlayfieldId"/> that <paramref name="holder"/> has in this process; 0 when none.</summary>
+        public static int CopyOf(int holder, int resourcePlayfieldId)
+        {
+            lock (s_sync)
+                return s_byTeam.TryGetValue((holder, resourcePlayfieldId), out Claim? claim) ? claim.CopyId : 0;
+        }
+
+        /// <summary>
+        /// Gives <paramref name="copyId"/> to <paramref name="holder"/>: a raid that broke up goes on as a new team
+        /// (<see cref="RaidLockGuard"/>). False when it is not <paramref name="from"/>'s any more (two at the door at once),
+        /// or the new holder has another copy of the playfield, loaded or being built.
+        /// </summary>
+        public static bool TryHandOver(int copyId, int from, int holder, Func<int, bool> isLoaded, DateTime nowUtc)
+        {
+            ArgumentNullException.ThrowIfNull(isLoaded);
+            if (holder == 0 || !TryDecode(copyId, out int resource, out _))
+                return false;
+
+            lock (s_sync)
+            {
+                if ((s_byCopy.TryGetValue(copyId, out Claim? held) ? held.TeamId : 0) != from)
+                    return false;
+                if (s_byTeam.TryGetValue((holder, resource), out Claim? other) && other.CopyId != copyId)
+                {
+                    if (nowUtc - other.LastEntryUtc < ReclaimAfter || isLoaded(other.CopyId))
+                        return false;
+                    s_byCopy.Remove(other.CopyId);
+                }
+
+                s_byTeam.Remove((from, resource));
+                var entry = new Claim(holder, resource, copyId) { LastEntryUtc = nowUtc };
+                s_byTeam[(holder, resource)] = entry;
+                s_byCopy[copyId] = entry;
+                return true;
+            }
+        }
+
         /// <summary>The team holding <paramref name="copyId"/> in this process; 0 when none does.</summary>
         public static int HolderOf(int copyId)
         {

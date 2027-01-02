@@ -251,6 +251,9 @@ namespace ZoneEngine_New.Core.Playfield
             || Phases.PhaseIds.IsPhase(Identity.Instance)
             ? ResourceId : Identity.Instance;
 
+        /// <summary>The raid this copy is, once a boss died in it (<see cref="RaidLockGuard"/>); null before that, and on everything else.</summary>
+        internal RaidInstance? Raid { get; set; }
+
         /// <summary>The walk-in door a proxy instance was entered through (full dynel instance); 0 for an ordinary playfield.</summary>
         public int ProxySourceDoorInstance { get; }
 
@@ -587,6 +590,15 @@ namespace ZoneEngine_New.Core.Playfield
                 {
                     _emptySinceUtc = nowUtc;
                     return false;
+                }
+
+                // A raid's copy waits for its raid, its dead bosses dead, until the lock runs out. Then it goes at once: who
+                // comes next wants a new one.
+                if (Raid is { } raid)
+                {
+                    if (raid.IsLocked(nowUtc))
+                        return false;
+                    emptyLifetime = TimeSpan.Zero;
                 }
 
                 // NPC work may defer a release, but only player activity restarts the empty grace.
@@ -1065,6 +1077,7 @@ namespace ZoneEngine_New.Core.Playfield
                 }
 
                 ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("teamplayfield");
+                RaidLockGuard.Tick(this, _tickPlayers, DateTime.UtcNow);
                 TeamPlayfieldGuard.Tick(this, _tickPlayers, DateTime.UtcNow);
 
                 ZoneEngine_New.Core.Metrics.TickStallWatch.Stage("movement.snapshots");

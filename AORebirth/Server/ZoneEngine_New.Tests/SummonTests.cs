@@ -275,6 +275,57 @@ public sealed class SummonTests
         w.AssertSummonedTo(mate, copy);
     }
 
+    /// <summary>
+    /// Into a raid's copy whose bosses are dead (RaidLockHours): only who has that raid's lock. EXPLOIT: not one locked to
+    /// another raid, for the loot; and not one without a lock, who would be locked for hours without being asked.
+    /// </summary>
+    [TestMethod]
+    [DataRow(SummonPlayerNano)]
+    [DataRow(SummonTeamNano)]
+    public void A_summon_into_a_locked_raid_brings_only_its_own(int nano)
+    {
+        using var w = new Rig(new PlayfieldRuleCatalog(new Dictionary<int, PlayfieldRule>
+        {
+            [CasterPlayfield] = new()
+            {
+                RaidLockHours = 4,
+                Copies = new() { Per = PlayfieldCopyHolder.Team, Max = 5, Exit = new() { Playfield = MemberPlayfield, X = 1, Y = 1, Z = 1 } }
+            }
+        }));
+        Assert.IsTrue(TeamPlayfieldCopies.TryCreate(CasterPlayfield, 1, out int id));
+        Playfield copy = w.Playfield(id), outside = w.Playfield(MemberPlayfield);
+        Player caster = w.Caster(copy), own = w.Player(outside, 2), other = w.Player(outside, 3), none = w.Player(outside, 4);
+        w.Team(caster, own, other, none);
+        DateTime until = DateTime.UtcNow.AddHours(4);
+        own.RaidLocks.Set(CasterPlayfield, 5, until);
+        other.RaidLocks.Set(CasterPlayfield, 6, until);
+
+        void Summon(params Player[] members)
+        {
+            foreach (Player member in nano == SummonTeamNano ? members[..1] : members)
+            {
+                caster.SetTarget(member.Identity);
+                // Landed straight away: the fixed clock of these tests starts one cast of a nano.
+                w.Land(caster, nano);
+                w.Run(outside);
+            }
+        }
+
+        // No boss is dead: whoever is free may come, whoever is locked to a raid may not.
+        Summon(none, other);
+        w.AssertSummonedTo(none, copy);
+        w.AssertStayed(other);
+        foreach (Player member in new[] { own, other, none })
+            w.SessionOf(member).TakeTransfers();
+
+        copy.Raid = new RaidInstance(5, until);
+        Summon(own, other, none);
+        w.AssertSummonedTo(own, copy);
+        w.AssertStayed(other);
+        w.AssertStayed(none);
+        Assert.AreEqual(0, none.RaidLocks.Active(DateTime.UtcNow).Count);
+    }
+
     [TestMethod]
     public void Summon_team_brings_every_living_teammate_and_leaves_the_rest()
     {

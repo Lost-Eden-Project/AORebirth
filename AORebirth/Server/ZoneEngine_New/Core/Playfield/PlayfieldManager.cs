@@ -1013,6 +1013,8 @@ namespace ZoneEngine_New.Core.Playfield
             }
 
             Playfield created = ConstructPlayfield(id);
+            // Its characters are locked to it: without the raid they would all be put out.
+            created.Raid = old.Raid;
             bool published = false;
             try
             {
