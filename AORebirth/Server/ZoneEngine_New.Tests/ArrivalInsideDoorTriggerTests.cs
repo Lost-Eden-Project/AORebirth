@@ -11,16 +11,19 @@ using AORebirth.Core.GameData;
 
 using LostEden.Protocol.GameData;
 using LostEden.Protocol.Messages;
+using LostEden.Protocol.Messages.N3Messages;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ZoneEngine_New.Core.Characters;
+using ZoneEngine_New.Core.Configuration;
 using ZoneEngine_New.Core.Data;
 using ZoneEngine_New.Core.Entities;
 using ZoneEngine_New.Core.GameData;
 using ZoneEngine_New.Core.Inventory;
 using ZoneEngine_New.Core.Logging;
+using ZoneEngine_New.Core.Movement.Net;
 using ZoneEngine_New.Core.Network;
 using ZoneEngine_New.Core.Playfield;
 using ZoneEngine_New.Core.WorldSimulation;
@@ -114,6 +117,23 @@ public sealed class ArrivalInsideDoorTriggerTests
         Assert.AreEqual(1, door.Session.Transfers.Count);
     }
 
+    /// <summary>EXPLOIT: nor must a knockback, which throws a player through the door's volume or over a zone line.</summary>
+    [TestMethod]
+    public void APlayerKnockedIntoTheDoorIsNotZonedAndUsesItAfterwards()
+    {
+        using var door = new DoorScene(1006);
+
+        door.Tick(door.InFront(3f));
+        door.Throw();
+        door.Tick(door.AtDoor);
+        Assert.AreEqual(0, door.Session.Transfers.Count);
+
+        door.Land();
+        door.Tick(door.InFront(3f));
+        door.Tick(door.AtDoor);
+        Assert.AreEqual(1, door.Session.Transfers.Count);
+    }
+
     /// <summary>One character on Jobe Platform beside one of its exit doors, with the door's destination loaded.</summary>
     sealed class DoorScene : IDisposable
     {
@@ -166,6 +186,19 @@ public sealed class ArrivalInsideDoorTriggerTests
         {
             set => typeof(Character).GetProperty(nameof(Character.IsFeared))!.SetValue(_player, value);
         }
+
+        /// <summary>In the air as a client with the movement netcode is; an older one's flight is over at once.</summary>
+        internal void Throw()
+        {
+            _player.Playfield = _platform;
+            var movement = new PlayfieldMovement(_platform, new MovementService(new GameplayMovement(), () => 0));
+            Set(_platform, "<Movement>k__BackingField", movement);
+            _player.Movement = new MovementLink(_player, Session, movement, MovementMode.Authoritative, default);
+            Assert.IsTrue(_player.Motor.KnockBack(0f, 0f, 4f));
+            Assert.IsTrue(_player.Motor.IsKnockedBack);
+        }
+
+        internal void Land() => _player.Motor.Warp(_player.Position);
 
         public Playfield Destination { get; }
 

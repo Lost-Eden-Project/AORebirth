@@ -50,8 +50,8 @@ namespace ZoneEngine_New.Core.Movement
 
         internal int Placements => _placements;
 
-        /// <summary>The server steers this player's body: a fear's or mind control's path, a /follow.</summary>
-        internal bool ServerMoves => HasPath || _followTarget != null || _character.IsAiControlled;
+        /// <summary>The server steers this player's body: a fear's or mind control's path, a /follow, a knockback.</summary>
+        internal bool ServerMoves => HasPath || _followTarget != null || _character.IsAiControlled || IsKnockedBack;
 
         /// <summary>Nothing moves the body: a command without keys needs no time.</summary>
         internal bool IsStill => MovementBody.IsAtRest(_move);

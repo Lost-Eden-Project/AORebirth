@@ -125,16 +125,20 @@ namespace ZoneEngine_New.Tests
             Assert.AreEqual(0, wrong.Count, wrong.Count + " of them, such as " + string.Join("; ", wrong.Take(5)));
         }
 
-        /// <summary>Bug #1316: a tower that never fights would heal without pause, so it carries no regeneration of its own.</summary>
+        /// <summary>
+        /// Bug #1316: a tower that never fights would heal without pause while it is being shot. So it either carries no
+        /// regeneration of its own or holds its fight (HoldsFight), which stops it until the fight is over.
+        /// </summary>
         [TestMethod]
         [DataRow("SXAD")]
         [DataRow("SXAR")]
-        public void AunesTowersDoNotRegenerate(string hash)
+        public void AunesTowersDoNotRegenerateInTheirFight(string hash)
         {
             if (!_data!.TryResolveMobTemplate(hash, 250, out MobTemplate tower))
                 Assert.Inconclusive(hash + " is not in the GameData at " + _root);
 
-            Assert.AreEqual(0, tower.Stats[(int)CharacterStat.HealDelta]);
+            Assert.IsTrue(tower.Stats[(int)CharacterStat.HealDelta] == 0 || (MonsterCombatRulesCatalog.For(_root).TryGet(hash, out MonsterCombatRules rules)
+                && rules.Features?.Contains(NpcFeature.HoldsFight) == true), hash);
         }
 
         static IEnumerable<(string Hash, int Low, int High)> MissionFamilies()

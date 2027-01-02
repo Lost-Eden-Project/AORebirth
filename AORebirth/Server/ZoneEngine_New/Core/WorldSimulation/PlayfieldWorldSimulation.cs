@@ -466,12 +466,13 @@
                         // A crossing can transfer the player synchronously (destination already loaded): the watchdog
                         // names it rather than the whole soft-trigger pass.
                         Metrics.TickStallWatch.Stage("world.crossing", id);
-                        // A random run must not send the player out of the playfield; they step out and back in to use it.
+                        // A random run or a knockback must not send the player out of the playfield; they step out and back in to
+                        // use it.
                         // A mine or trap they run into still goes off.
                         if (state.IsResting(crossing.Trigger.Id, now))
                             _logger.Debug($"Lift ridden again too soon character={id}");
-                        else if (player.IsFeared && TakesAway(crossing))
-                            _logger.Info($"Zone crossing held back while feared character={id}");
+                        else if ((player.IsFeared || player.Motor.IsKnockedBack) && TakesAway(crossing))
+                            _logger.Info($"Zone crossing held back while feared or knocked back character={id}");
                         else if (crossing.Trigger.Kind == ZoneTriggerKind.TargetVicinity && crossing.DestPlayfieldId == 0)
                         {
                             if (crossing.Trigger.WhileInside != null)

@@ -158,5 +158,15 @@ namespace ZoneEngine_New.Core.Mobs
         /// NPCs a team escorts through a fight (Alappaa's Sheila Marlene, bug 1378).
         /// </summary>
         NoPlayerCombat,
+
+        /// <summary>
+        /// Keeps its fight, and the damage it has taken, while any player on its hate list is alive on its playfield: out
+        /// of its reach, out of its sight or far away, and whoever or whatever moved them there. It does not heal by
+        /// itself meanwhile, and attacks whoever comes into its reach. It resets once no such player is left. Everything
+        /// <see cref="StickyAggro"/> does, but a player shooting it from safety does not reset it either, so give it only
+        /// to NPCs worth nothing by themselves (no loot, gone with their owner): Aune's Strange Xan Artifacts (team
+        /// request 238).
+        /// </summary>
+        HoldsFight,
     }
 }

@@ -1,0 +1,2 @@
+- Added: Knockback works. Attacks and abilities that throw their target, such as the Collector's Cast Aside and the Immortal Guardian's Might of Madness, now send you flying, and you have control again when you land.
+- Added: Gravity Shift throws the Collector's servants away from you, so you can knock them onto the altars. The Collector's own Cast Aside throws them around as well.

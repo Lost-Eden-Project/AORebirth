@@ -78,7 +78,7 @@ namespace ZoneEngine_New.Core.Entities
         {
             Running = true;
             _nextLegUtc = nowUtc;
-            (_character as NpcCharacter)?.Brain?.YieldToFear();
+            (_character as NpcCharacter)?.Brain?.YieldBody();
             _character.Motor.EndFollow();
             _character.Motor.StandUp(fromAnyPose: true);
             _character.Motor.StopForRoot();
@@ -92,10 +92,10 @@ namespace ZoneEngine_New.Core.Entities
             NpcFollowTarget.AnnounceStop(_character, _character.Position);
         }
 
-        /// <summary>A root or stun holds it in place, and a flyer has no ground to run on.</summary>
+        /// <summary>A root or stun holds it in place, a flyer has no ground to run on, and a knockback carries it.</summary>
         bool CanRun()
             => !_character.IsRooted && _character is not NpcCharacter { IsImmobile: true }
-                && _character.Motor.State != MovementState.Fly;
+                && _character.Motor.State != MovementState.Fly && !_character.Motor.IsKnockedBack;
 
         void RunLeg()
         {
