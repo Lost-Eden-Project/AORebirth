@@ -58,6 +58,7 @@ namespace ZoneEngine_New.Tests
             NpcCharacter boss = world.Monster(1001);
             boss.Stats.Set(CharacterStat.MaxHealth, 300);
             boss.Stats.Set(CharacterStat.Health, 300);
+            player.Stats.Set(CharacterStat.MinDamage, 1);
             player.SetFightingTarget(boss.Identity);
             for (int i = 0; i < 5000 && !boss.IsDead; i++)
                 world.Swing(player);

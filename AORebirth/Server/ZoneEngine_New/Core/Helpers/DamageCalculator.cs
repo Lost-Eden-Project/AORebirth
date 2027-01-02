@@ -21,16 +21,24 @@ namespace ZoneEngine_New.Core.Helpers
 
         public readonly struct DamageResult
         {
-            public DamageResult(bool isHit, int damage, HitType hitType)
+            public DamageResult(bool isHit, int damage, HitType hitType, bool noDamage = false)
             {
                 IsHit = isHit;
                 Damage = damage;
                 HitType = hitType;
+                NoDamage = noDamage;
             }
 
             public bool IsHit { get; }
 
+            /// <summary>Above 0 on every hit, except one with <see cref="NoDamage"/>.</summary>
             public int Damage { get; }
+
+            /// <summary>
+            /// A monster's weapon without any damage: some are made only to deliver their OnHit nano
+            /// (AI_Ankari_Uri_Major 251651, CastChance 254847). Hit or miss, such a swing shows nothing.
+            /// </summary>
+            public bool NoDamage { get; }
 
             public HitType HitType { get; }
         }
@@ -75,14 +83,13 @@ namespace ZoneEngine_New.Core.Helpers
                     amsCap = NormalizeStat(weapon.GetStat(CharacterStat.AMSCap));
                 attackDefendSource = weapon.Definition;
 
-                // Fist / incomplete templates often lack min/max. Fall back to natural damage so
-                // the swing still lands and AttackInfo can drive the client animation.
+                // Without min/max on the weapon the attacker's natural damage counts, if it has any.
                 if (weaponMin <= 0 && weaponMax <= 0)
                 {
                     weaponMin = Math.Max(
                         NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.MinDamage)),
                         NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.MaxDamage)));
-                    weaponMax = Math.Max(weaponMin, 1);
+                    weaponMax = weaponMin;
                     if (weaponCritBonus <= 0)
                         weaponCritBonus = NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.DamageBonus));
                     attackDefendSource = null;
@@ -93,7 +100,7 @@ namespace ZoneEngine_New.Core.Helpers
                 weaponMin = Math.Max(
                     NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.MinDamage)),
                     NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.MaxDamage)));
-                weaponMax = Math.Max(weaponMin, 1);
+                weaponMax = weaponMin;
                 weaponCritBonus = NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.DamageBonus));
                 rawDamageType = 0;
                 amsCap = 0;
@@ -116,6 +123,7 @@ namespace ZoneEngine_New.Core.Helpers
             weaponCritBonus = critBonusOverride ?? weaponCritBonus;
             if (weaponMin < 0 || weaponMax < weaponMin)
                 throw new ArgumentOutOfRangeException(nameof(minDamageOverride));
+            bool noDamage = attacker is NpcCharacter && weaponMax <= 0 && weaponCritBonus <= 0;
 
             // A monster's (any NPC's) hits follow Gameplay.json monsterAttack; a player's do not.
             Configuration.GameplayMonsterAttack? monsterAttack = attacker is NpcCharacter
@@ -142,13 +150,15 @@ namespace ZoneEngine_New.Core.Helpers
             // AggDef keeps its sign: a defensive bar (down to -100) makes the target harder to hit.
             double hitChance = HitChance(attackRating, defenseRating, StatCollection.Normalize(target.Stats.GetOrZero(CharacterStat.AggDef)));
             if (!alwaysHits && NextDouble() >= hitChance)
-                return new DamageResult(false, 0, HitType.Normal);
+                return new DamageResult(false, 0, HitType.Normal, noDamage);
+            if (noDamage)
+                return new DamageResult(true, 0, HitType.Normal, noDamage);
 
             int overrideType = NormalizeStat(attacker.Stats.GetOrZero(CharacterStat.DamageOverrideType));
             if (overrideType > 0)
                 rawDamageType = overrideType;
 
-            // Add Damage can be negative (retail): it then takes off the hit, which still does at least 1.
+            // Add Damage can be negative (retail): it then takes off the hit, down to no hit at all.
             int damageBonus = TryGetAddDamageStat(rawDamageType, out CharacterStat addDamageStat)
                 ? StatCollection.Normalize(attacker.Stats.GetOrZero(addDamageStat))
                 : 0;
@@ -232,7 +242,8 @@ namespace ZoneEngine_New.Core.Helpers
                 && attacker.Stats.GetOrZero(CharacterStat.GmLevel) <= 0)
                 damage = 1;
 
-            return new DamageResult(true, Math.Max(1, damage), hitType);
+            // A hit for nothing is no hit: the smallest of 14,888 in the captures is 3 (bug #746).
+            return damage > 0 ? new DamageResult(true, damage, hitType) : new DamageResult(false, 0, HitType.Normal);
         }
 
         static readonly Configuration.GameplayMonsterAttack DefaultMonsterAttack = new();

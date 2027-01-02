@@ -2903,6 +2903,9 @@ namespace ZoneEngine_New.Core.Entities
             // An evading NPC is untouchable on its way home: every swing is a miss.
             if (!result.IsHit || target.IsEvading)
             {
+                if (result.NoDamage)
+                    return;
+
                 Cell?.Announce(
                     new MissedAttackInfoMessage
                     {
@@ -2921,6 +2924,15 @@ namespace ZoneEngine_New.Core.Entities
                 Modules.ModuleHooks.HealthMissed(this, target, HealthSource.Weapon, WeaponSourceId(weapon),
                     target.IsEvading ? HealthResult.Evaded : HealthResult.Missed, attackInfoSlot);
                 OnSwingShown(characterWeapon);
+                return;
+            }
+
+            // A monster weapon without damage is no hit: nothing is shown, broken or spent, only its own OnHit runs.
+            // Retail's Ankari (captures 2026-11-23 and 2026-11-25) land nano 254847 on the player and send no
+            // AttackInfo and no miss for the swing (bug #746).
+            if (result.NoDamage)
+            {
+                RunWeaponOnHit(target, characterWeapon);
                 return;
             }
 
@@ -2975,14 +2987,21 @@ namespace ZoneEngine_New.Core.Entities
                 damage, damageType);
             target.ApplyDamage(this, damage, result.HitType, returnedHit: false, new Modules.HealthHit(HealthSource.Weapon,
                 WeaponSourceId(weapon), attackInfoSlot, damageType, ResultOf(result.HitType), absorbed, returned.TurnedAway));
+            RunWeaponOnHit(target, characterWeapon);
+            Nanos.ProcRules.OnWeaponHit(this, target, weapon, characterWeapon.VisualHand);
+            DamageReturn.Apply(this, target, returned);
+            OnSwingShown(characterWeapon);
+        }
+
+        /// <summary>The OnHit functions of the weapon behind a connecting swing.</summary>
+        void RunWeaponOnHit(Character target, CharacterWeapon characterWeapon)
+        {
+            Item? weapon = characterWeapon.Item;
             if (weapon != null && !target.IsDead)
                 ApplyOnHitProcs(target, weapon);
             // The weapon in a monster's hand procs on the swing shown as it, beside the monster weapon's own proc.
             if (characterWeapon.VisualHand is Item held && !target.IsDead && !IsDead)
                 ApplyOnHitProcs(target, held);
-            Nanos.ProcRules.OnWeaponHit(this, target, weapon, characterWeapon.VisualHand);
-            DamageReturn.Apply(this, target, returned);
-            OnSwingShown(characterWeapon);
         }
 
         /// <summary>A weapon as a health event names it (module API 1.26): its low item id, 0 unarmed.</summary>

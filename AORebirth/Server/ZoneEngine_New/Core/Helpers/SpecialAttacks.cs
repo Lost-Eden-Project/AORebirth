@@ -370,7 +370,9 @@ namespace ZoneEngine_New.Core.Helpers
             // before, 9 after, capture 2026-10-23).
             int? roundsLeft = shooter != null ? WeaponAmmo.Spend(weapon, roundsFired) : null;
 
-            if (!result.IsHit || target.IsEvading)
+            // A special for no damage is no hit (bug #746).
+            bool hits = result.IsHit && result.Damage > 0;
+            if (!hits || target.IsEvading)
             {
                 attacker.Cell?.Announce(new MissedAttackInfoMessage
                 {
@@ -382,9 +384,9 @@ namespace ZoneEngine_New.Core.Helpers
                     Unknown3 = (int)special
                 });
                 ModuleHooks.CombatResolved(attacker, target, CombatSource.Special, (int)special,
-                    result.IsHit ? CombatResult.Evaded : CombatResult.Miss, 0, 0);
+                    hits ? CombatResult.Evaded : CombatResult.Miss, 0, 0);
                 ModuleHooks.HealthMissed(attacker, target, HealthSource.Special, (int)special,
-                    result.IsHit ? HealthResult.Evaded : HealthResult.Missed);
+                    hits ? HealthResult.Evaded : HealthResult.Missed);
                 if (shooter != null)
                     WeaponAmmo.ReloadIfEmptied(shooter, weapon);
                 return false;
@@ -511,7 +513,7 @@ namespace ZoneEngine_New.Core.Helpers
             DamageCalculator.DamageResult roll = DamageCalculator.CalculateFromWeapon(
                 attacker, target, weapon, strike, alwaysHits: !backstab,
                 attackSkillOverride: backstab ? specialSkill : null);
-            if (!roll.IsHit)
+            if (!roll.IsHit || roll.Damage <= 0)
                 return roll;
 
             string? gameDataRoot = attacker.Playfield?.GetService<IGameData>()?.RootPath;

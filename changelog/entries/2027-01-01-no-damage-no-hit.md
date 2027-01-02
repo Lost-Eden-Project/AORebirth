@@ -1,0 +1,1 @@
+- Fixed: A hit that would do no damage no longer counts as a hit. Aliens such as the Ankari and Oneirodes no longer hit for 1 point of damage over and over.
