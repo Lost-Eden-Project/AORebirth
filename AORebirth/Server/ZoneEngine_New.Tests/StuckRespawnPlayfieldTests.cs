@@ -64,7 +64,7 @@ public sealed class StuckRespawnPlayfieldTests
             File.WriteAllText(Path.Combine(root, "NewCharacter.json"),
                 "{\"StartLocation\":{\"Playfield\":" + StartPlayfield + ",\"X\":930,\"Y\":24,\"Z\":760}}");
             using ServiceProvider services = new ServiceCollection()
-                .AddSingleton<IGameData>(new GameDataStore(new StubLogger(), null, root)).BuildServiceProvider();
+                .AddSingleton<IGameData>(new GameDataStore(new StubLogger(), null, root)).AddSingleton(new PlayfieldRuleCatalog(RepoGameData())).BuildServiceProvider();
             var playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
             void Field(string name, object value)
                 => typeof(Playfield).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(playfield, value);
@@ -84,6 +84,10 @@ public sealed class StuckRespawnPlayfieldTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    /// <summary>The repository's own PlayfieldRules.json.</summary>
+    static string RepoGameData([CallerFilePath] string source = "")
+        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "GameData"));
 
     static GameplaySettings Shipped([CallerFilePath] string source = "")
         => GameplaySettings.Load(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "Config", "Gameplay.json")));

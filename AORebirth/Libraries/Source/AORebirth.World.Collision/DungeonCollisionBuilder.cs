@@ -107,6 +107,7 @@ namespace AORebirth.World.Collision
             var rooms = new List<DungeonRoomBounds>(catalog.Rooms.Count);
             var meshes = new List<CollisionTriangleMesh>();
             var water = new List<DungeonRoomWater>();
+            var floors = new List<DungeonRoomFloor>();
             for (int i = 0; i < catalog.Rooms.Count; i++)
             {
                 StyleRoomTemplate template = catalog.Rooms[i];
@@ -122,6 +123,7 @@ namespace AORebirth.World.Collision
                     meshes,
                     rooms,
                     water,
+                    floors,
                     withModel);
             }
 
@@ -130,7 +132,7 @@ namespace AORebirth.World.Collision
             for (int i = 0; i < catalog.Rooms.Count; i++)
                 listed.Add(new KeyValuePair<int, IReadOnlyList<int>>(catalog.Rooms[i].InstanceId, catalog.Rooms[i].LinkedRooms));
             return new DungeonWorldLayout(
-                new PlayfieldCollisionSet(id, meshes, terrain: null, roomWater: RoomWaterSet(rooms, water)),
+                new PlayfieldCollisionSet(id, meshes, terrain: null, roomWater: RoomWaterSet(rooms, water, floors)),
                 rooms,
                 roomLinks: DungeonWorldLayout.SymmetricLinks(listed));
         }
@@ -153,6 +155,7 @@ namespace AORebirth.World.Collision
             var templates = new List<StyleRoomTemplate>(rooms.Count);
             var placements = new List<DungeonRoomPlacement>(rooms.Count);
             var water = new List<DungeonRoomWater>();
+            var floors = new List<DungeonRoomFloor>();
             int minFloor = DungeonRoomPlacer.MinFloor(rooms);
             for (int i = 0; i < rooms.Count; i++)
             {
@@ -190,12 +193,13 @@ namespace AORebirth.World.Collision
                     i,
                     meshes,
                     bounds,
-                    water);
+                    water,
+                    floors);
             }
 
             int id = playfieldId > 0 ? playfieldId : catalog.StyleId;
             return new DungeonWorldLayout(
-                new PlayfieldCollisionSet(id, meshes, terrain: null, roomWater: RoomWaterSet(bounds, water)),
+                new PlayfieldCollisionSet(id, meshes, terrain: null, roomWater: RoomWaterSet(bounds, water, floors)),
                 bounds,
                 PlaceDoors(rooms, templates, bounds, placements, catalog),
                 placements)
@@ -387,19 +391,20 @@ namespace AORebirth.World.Collision
         /// plane of corners 0, 2, 3 when the point's x offset from corner 0 is at most its z offset, else 0, 1, 2.
         /// </summary>
         static float TileFloor(DungeonStyleCatalog catalog, float x, float z)
+            => TileFloor(catalog.Gnda, catalog.MapWidth, catalog.MapHeight, catalog.TileSize, catalog.HeightScale, x, z);
+
+        internal static float TileFloor(byte[] gnda, int w, int h, float s, float heightScale, float x, float z)
         {
-            float s = catalog.TileSize;
-            int w = catalog.MapWidth, h = catalog.MapHeight;
             if (x < 0f || s * w <= x || z < 0f || s * h <= z)
                 return 0f;
 
             int tx = (int)(x / s), tz = (int)(z / s);
             int xm = tx - 1 < 1 ? 0 : tx - 1;
             int zm = tz - 1 < 1 ? 0 : tz - 1;
-            var c0 = new Vector3(tx * s, GroundFloor(catalog, xm, zm), tz * s);
-            var c1 = new Vector3(s + (tx * s), GroundFloor(catalog, tx, zm), tz * s);
-            var c2 = new Vector3(s + (tx * s), GroundFloor(catalog, tx, tz), s + (tz * s));
-            var c3 = new Vector3(tx * s, GroundFloor(catalog, xm, tz), s + (tz * s));
+            var c0 = new Vector3(tx * s, GroundFloor(gnda, w, heightScale, xm, zm), tz * s);
+            var c1 = new Vector3(s + (tx * s), GroundFloor(gnda, w, heightScale, tx, zm), tz * s);
+            var c2 = new Vector3(s + (tx * s), GroundFloor(gnda, w, heightScale, tx, tz), s + (tz * s));
+            var c3 = new Vector3(tx * s, GroundFloor(gnda, w, heightScale, xm, tz), s + (tz * s));
 
             float dx = x - c0.X, dz = z - c0.Z;
             Vector3 n = dx <= dz ? Vector3.Cross(c0 - c3, c0 - c2) : Vector3.Cross(c0 - c2, c0 - c1);
@@ -407,10 +412,10 @@ namespace AORebirth.World.Collision
         }
 
         /// <summary>The tile's floor byte times the height scale (N3 FUN_10016454).</summary>
-        static float GroundFloor(DungeonStyleCatalog catalog, int x, int z)
+        static float GroundFloor(byte[] gnda, int mapWidth, float heightScale, int x, int z)
         {
-            int i = (z * catalog.MapWidth) + x;
-            return (uint)i < (uint)catalog.Gnda.Length ? catalog.Gnda[i] * catalog.HeightScale : 0f;
+            int i = (z * mapWidth) + x;
+            return (uint)i < (uint)gnda.Length ? gnda[i] * heightScale : 0f;
         }
 
         static bool MeetsAnyOther(List<DoorPoint>[] byRoom, in DoorPoint point)
@@ -440,6 +445,7 @@ namespace AORebirth.World.Collision
             List<CollisionTriangleMesh> meshes,
             List<DungeonRoomBounds> rooms,
             List<DungeonRoomWater> water,
+            List<DungeonRoomFloor> floors,
             bool withModel = true)
         {
             rooms.Add(
@@ -469,6 +475,7 @@ namespace AORebirth.World.Collision
                 catalog.MapHeight,
                 template,
                 catalog.HeightScale);
+            floors.Add(new DungeonRoomFloor(cellId, catalog, template, placed, facing, yOffset));
             CollisionTriangleMesh? ground = DungeonGroundMesher.TryBuild(
                 catalog.Gnda,
                 catalog.Dcga,
@@ -488,8 +495,9 @@ namespace AORebirth.World.Collision
                 AppendRoomSurfaces(catalog, template, placed, facing, meshIndex, meshes);
         }
 
-        static DungeonRoomWaterSet? RoomWaterSet(IReadOnlyList<DungeonRoomBounds> rooms, List<DungeonRoomWater> water)
-            => water.Count > 0 ? new DungeonRoomWaterSet(rooms, water) : null;
+        static DungeonRoomWaterSet? RoomWaterSet(
+            IReadOnlyList<DungeonRoomBounds> rooms, List<DungeonRoomWater> water, List<DungeonRoomFloor> floors)
+            => water.Count > 0 ? new DungeonRoomWaterSet(rooms, water, floors) : null;
 
         static StyleRoomTemplate LookupTemplate(DungeonStyleCatalog catalog, ushort roomId)
         {

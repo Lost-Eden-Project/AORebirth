@@ -52,11 +52,13 @@ public sealed class AlbtraumTeamCopyTests
 
     /// <summary>The shipped rule: every slot, and anyone put out lands where Albtraum's own exit takes you.</summary>
     [TestMethod]
-    public void GameplayJsonListsAlbtraumAsATeamPlayfieldThatPutsYouOutWhereItsExitDoes()
+    public void PlayfieldRulesJsonListsAlbtraumAsATeamPlayfieldThatPutsYouOutWhereItsExitDoes()
     {
-        var shipped = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
-        Assert.IsTrue(shipped.TryGet(Albtraum, out TeamPlayfieldRule rule), "Albtraum is a team playfield.");
-        Assert.AreEqual(TeamPlayfieldRule.MaxCopiesLimit, rule.MaxCopies);
+        var shipped = new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        Assert.IsTrue(shipped.TryGet(Albtraum, out PlayfieldRule listed) && listed.Copies != null, "Albtraum is a team playfield.");
+        PlayfieldCopyRule rule = listed.Copies!;
+        Assert.AreEqual(PlayfieldCopyHolder.Team, rule.Per);
+        Assert.AreEqual(PlayfieldCopyRule.MaxLimit, rule.Max);
         Assert.AreEqual(Inferno, rule.Exit?.Playfield);
 
         var data = new GameDataStore(new StubLogger());
@@ -137,7 +139,8 @@ public sealed class AlbtraumTeamCopyTests
             .Single(d => d.IdentityInstance == ExitTerminal && d.IdentityType == (int)IdentityType.Terminal);
         DoorSession session = WalkInto(copy, albtraum, friend, new Vector3(terminal.Position.X, terminal.Position.Y, terminal.Position.Z));
 
-        Assert.IsTrue(world.TeamPlayfields.TryGet(Albtraum, out TeamPlayfieldRule rule));
+        Assert.IsTrue(world.PlayfieldRules.TryGet(Albtraum, out PlayfieldRule listed));
+        PlayfieldCopyRule rule = listed.Copies!;
         Assert.AreEqual(1, session.Transfers, "The exit terminal takes the character out once.");
         Assert.AreSame(world.Inferno, session.Destination, "Back to Inferno.");
         Assert.AreEqual(rule.Exit!.X, session.Landing.xf, 0.05f);
@@ -184,18 +187,18 @@ public sealed class AlbtraumTeamCopyTests
     }
 
     /// <summary>
-    /// The doors, terminals and guard read TeamPlayfields.json from the playfield they run on, so the playfield's own
+    /// The doors, terminals and guard read PlayfieldRules.json from the playfield they run on, so the playfield's own
     /// service graph, as the engine builds it, holds the root catalog, the one a GameData reload swaps. Live had none
     /// (request #135): every team playfield was entered as the shared one, and nobody in it was put out.
     /// </summary>
     [TestMethod]
-    public void APlayfieldsOwnServicesHoldTheRootTeamPlayfieldCatalog()
+    public void APlayfieldsOwnServicesHoldTheRootPlayfieldRuleCatalog()
     {
-        var catalog = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        var catalog = new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
         var manager = (PlayfieldManager)RuntimeHelpers.GetUninitializedObject(typeof(PlayfieldManager));
         SetField(manager, "<Teams>k__BackingField", new TeamService(utcNow: () => DateTime.UtcNow, dispatchOnOwner: (_, action) => action()));
         SetField(manager, "<ItemTemplates>k__BackingField", StandIn(typeof(IItemTemplateCatalog)));
-        SetField(manager, "<TeamPlayfields>k__BackingField", catalog);
+        SetField(manager, "<PlayfieldRules>k__BackingField", catalog);
 
         var playfield = (Playfield)RuntimeHelpers.GetUninitializedObject(typeof(Playfield));
         SetField(playfield, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield, Instance = Albtraum });
@@ -212,10 +215,10 @@ public sealed class AlbtraumTeamCopyTests
         var services = (IServiceCollection)typeof(Playfield).GetMethod("BuildServices", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(playfield, null)!;
         using ServiceProvider provider = services.BuildServiceProvider();
-        Assert.AreSame(catalog, provider.GetService<TeamPlayfieldCatalog>(), "The playfield sees the root catalog, not none or a copy.");
+        Assert.AreSame(catalog, provider.GetService<PlayfieldRuleCatalog>(), "The playfield sees the root catalog, not none or a copy.");
 
         SetField(playfield, "_serviceProvider", provider);
-        Assert.IsTrue(TeamPlayfieldGuard.TryGetRule(playfield, out TeamPlayfieldRule rule, out bool isCopy), "The guard finds Albtraum's rule.");
+        Assert.IsTrue(TeamPlayfieldGuard.TryGetRule(playfield, out PlayfieldCopyRule rule, out bool isCopy), "The guard finds Albtraum's rule.");
         Assert.IsFalse(isCopy);
         Assert.AreEqual(Inferno, rule.Exit?.Playfield);
     }
@@ -275,7 +278,7 @@ public sealed class AlbtraumTeamCopyTests
         return string.Empty;
     }
 
-    /// <summary>Inferno (4005) with the shipped TeamPlayfields.json rules, a team service and a playfield manager.</summary>
+    /// <summary>Inferno (4005) with the shipped PlayfieldRules.json rules, a team service and a playfield manager.</summary>
     sealed class InfernoWorld : IDisposable
     {
         readonly ServiceProvider _services;
@@ -286,7 +289,7 @@ public sealed class AlbtraumTeamCopyTests
         internal readonly GameDataStore Data = new(new StubLogger());
         internal readonly WorldSimulationAccess Access = new();
         internal readonly GameplaySettings Settings;
-        internal readonly TeamPlayfieldCatalog TeamPlayfields = new(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        internal readonly PlayfieldRuleCatalog PlayfieldRules = new(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
 
         internal InfernoWorld()
         {
@@ -301,7 +304,7 @@ public sealed class AlbtraumTeamCopyTests
                 .AddSingleton(_teams)
                 .AddSingleton(manager)
                 .AddSingleton(Settings)
-                .AddSingleton(TeamPlayfields)
+                .AddSingleton(PlayfieldRules)
                 .AddSingleton<IGameData>(Data)
                 .AddSingleton(Access)
                 .AddSingleton(new DynelRegistry())

@@ -5,7 +5,6 @@ namespace ZoneEngine_New.Core.Teams
 
     using AORebirth.Core.GameData;
 
-    using ZoneEngine_New.Core.Configuration;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Helpers;
     using ZoneEngine_New.Core.Playfield;
@@ -22,7 +21,7 @@ namespace ZoneEngine_New.Core.Teams
     /// caster's tick, and each member on its own tick as the move begins (still a teammate, alive, not in a fight, not
     /// already zoning).
     /// Both ends must allow summons (<see cref="AllowsSummons"/>): no summon reaches into or out of the Shadowlands or a
-    /// Gameplay.json <see cref="GameplaySettings.NoSummonPlayfields"/> playfield. A member on another zone instance is
+    /// <see cref="PlayfieldRule.NoSummon"/> playfield (PlayfieldRules.json). A member on another zone instance is
     /// reached through World, and that instance judges the member's end.
     /// </summary>
     public sealed class SummonService
@@ -111,25 +110,10 @@ namespace ZoneEngine_New.Core.Teams
 
         /// <summary>
         /// Whether a summon may start or end on <paramref name="playfield"/>: never in the Shadowlands, nor on a playfield
-        /// Gameplay.json lists. Checked for the caster's playfield and for each summoned member's.
+        /// PlayfieldRules.json gives NoSummon. Checked for the caster's playfield and for each summoned member's.
         /// </summary>
         internal static bool AllowsSummons(Playfield playfield)
-        {
-            if (IsShadowlands(playfield))
-                return false;
-
-            var blocked = playfield.GetService<GameplaySettings>()?.NoSummonPlayfields;
-            if (blocked == null)
-                return true;
-
-            for (int i = 0; i < blocked.Count; i++)
-            {
-                if (blocked[i] == playfield.Identity.Instance || blocked[i] == playfield.ResourceId)
-                    return false;
-            }
-
-            return true;
-        }
+            => !IsShadowlands(playfield) && !PlayfieldRuleCatalog.Of(playfield).NoSummon;
 
         static bool IsShadowlands(Playfield playfield)
             => PlayfieldEntryFlags.ExpansionPlayfield(playfield.MetaData) == 1;

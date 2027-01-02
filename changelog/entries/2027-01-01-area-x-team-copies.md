@@ -1,0 +1,2 @@
+- Changed: Area X and the Dust Brigade facilities in Neretva Canyons now open a private copy for you or your team.
+- Changed: In a raid, every team now gets its own Pyramid of Home and Foundry of Nightmares.

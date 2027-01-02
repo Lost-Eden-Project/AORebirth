@@ -2,6 +2,7 @@ namespace ZoneEngine_New.Core.Trade
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
 
     using LostEden.Protocol.GameData;
 
@@ -109,10 +110,13 @@ namespace ZoneEngine_New.Core.Trade
             return item;
         }
 
+        /// <summary>
+        /// Takes everything off the table, in trade slot order: the order the client puts its own table back in when a trade
+        /// is cancelled, so both fill the same inventory slots (request 217).
+        /// </summary>
         public Item[] DrainAll()
         {
-            var drained = new Item[_items.Count];
-            _items.Values.CopyTo(drained, 0);
+            Item[] drained = [.. _items.OrderBy(entry => entry.Key).Select(entry => entry.Value)];
             _items.Clear();
             _sourceBags.Clear();
             for (int i = 0; i < drained.Length; i++)

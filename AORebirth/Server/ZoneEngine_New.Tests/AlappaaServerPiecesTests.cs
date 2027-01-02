@@ -45,7 +45,7 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 /// Anticipating Six's Alappaa errand (live capture 2026-11-27, team request #73): one step's completion gives two steps
 /// (J8XK gives SRCQ and J7X8), Bane of Ice used on the Pulsating Ice Obelisk reaches the obelisk's script (NpcSay), a
 /// Knubot dialog can tell a teamed player from a lone one (InTeam), Penumbra's terminal takes each team into its own copy
-/// of Alappaa and nobody alone (TeamPlayfields.json), and an escort's ambush adds go for the escorted NPC
+/// of Alappaa and nobody alone (PlayfieldRules.json), and an escort's ambush adds go for the escorted NPC
 /// (SpawnNpc AttackOwner), and the Old Man attacks her when she reaches him (AttackNpc, team request #84).
 /// </summary>
 [TestClass]
@@ -256,7 +256,7 @@ public sealed class AlappaaServerPiecesTests
     }
 
     // ----------------------------------------------------------------------------------------------------------------
-    // Alappaa per team: TeleportProxy2 into a TeamPlayfields.json entry
+    // Alappaa per team: TeleportProxy2 into a PlayfieldRules.json entry
     // ----------------------------------------------------------------------------------------------------------------
 
     /// <summary>Penumbra's terminal 0xC00110E0 into Alappaa, as Dynels.dat has it.</summary>
@@ -461,36 +461,37 @@ public sealed class AlappaaServerPiecesTests
     }
 
     [TestMethod]
-    public void TeamPlayfieldsJsonListsAlappaaAndRejectsABadRule()
+    public void PlayfieldRulesJsonListsAlappaaAndRejectsABadRule()
     {
-        string source = Path.Combine(FindRepositoryRoot(), "AORebirth", "GameData", TeamPlayfieldCatalog.FileName);
-        var shipped = new TeamPlayfieldCatalog(Path.GetDirectoryName(source)!);
+        string source = Path.Combine(FindRepositoryRoot(), "AORebirth", "GameData", PlayfieldRuleCatalog.FileName);
+        var shipped = new PlayfieldRuleCatalog(Path.GetDirectoryName(source)!);
         Assert.AreEqual(0, shipped.LoadProblems.Count, string.Join("; ", shipped.LoadProblems));
-        Assert.IsTrue(shipped.TryGet(Alappaa, out TeamPlayfieldRule alappaa), "Alappaa is a team playfield.");
-        Assert.AreEqual(TeamPlayfieldRule.MaxCopiesLimit, alappaa.MaxCopies, "Every slot a copy id has.");
-        Assert.AreEqual(4320, alappaa.Exit?.Playfield, "Put out in front of Penumbra's terminal.");
+        Assert.IsTrue(shipped.TryGet(Alappaa, out PlayfieldRule alappaa) && alappaa.Copies != null, "Alappaa is a team playfield.");
+        Assert.AreEqual(PlayfieldCopyHolder.Team, alappaa.Copies!.Per);
+        Assert.AreEqual(PlayfieldCopyRule.MaxLimit, alappaa.Copies.Max, "Every slot a copy id has.");
+        Assert.AreEqual(4320, alappaa.Copies.Exit.Playfield, "Put out in front of Penumbra's terminal.");
 
-        Assert.ThrowsExactly<InvalidDataException>(() => TeamPlayfieldCatalog.Parse(
-            File.ReadAllText(source).Replace("\"MaxCopies\": 255", "\"MaxCopies\": 0", StringComparison.Ordinal)));
+        Assert.ThrowsExactly<InvalidDataException>(() => PlayfieldRuleCatalog.Parse(
+            File.ReadAllText(source).Replace("\"Max\": 255", "\"Max\": 0", StringComparison.Ordinal)));
     }
 
     /// <summary>
-    /// A playfield added to TeamPlayfields.json while the zone runs is a team playfield from the next reload on: its
+    /// A playfield given Copies in PlayfieldRules.json while the zone runs is a team playfield from the next reload on: its
     /// terminal then takes a team to a copy of its own and refuses a player alone, where before it was entered as itself.
     /// A file with a bad rule is refused and the rules in force stay.
     /// </summary>
     [TestMethod]
-    public void APlayfieldAddedToTeamPlayfieldsJsonIsATeamPlayfieldAfterReload()
+    public void APlayfieldAddedToPlayfieldRulesJsonIsATeamPlayfieldAfterReload()
     {
         const int Ship = 6055;
-        const string AlappaaRule = "\"4336\": { \"MaxCopies\": 255, \"Exit\": { \"Playfield\": 4320, \"X\": 1191.467, \"Y\": 40.915, \"Z\": 499.728 } }";
-        string root = Path.Combine(Path.GetTempPath(), "TeamPlayfields-" + Guid.NewGuid().ToString("N"));
+        const string AlappaaRule = "\"4336\": { \"Copies\": { \"Per\": \"Team\", \"Max\": 255, \"Exit\": { \"Playfield\": 4320, \"X\": 1191.467, \"Y\": 40.915, \"Z\": 499.728 } } }";
+        string root = Path.Combine(Path.GetTempPath(), "PlayfieldRules-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            string file = Path.Combine(root, TeamPlayfieldCatalog.FileName);
+            string file = Path.Combine(root, PlayfieldRuleCatalog.FileName);
             File.WriteAllText(file, "{ \"Playfields\": { " + AlappaaRule + " } }");
-            var catalog = new TeamPlayfieldCatalog(root);
+            var catalog = new PlayfieldRuleCatalog(root);
             Assert.AreEqual(0, catalog.LoadProblems.Count, string.Join("; ", catalog.LoadProblems));
             using var world = new PenumbraWorld(catalog);
             Player alone = world.Player(1);
@@ -502,7 +503,7 @@ public sealed class AlappaaServerPiecesTests
             Assert.AreEqual((Ship, false), (before, isTeamPlayfield), "Not listed: entered as itself, alone or not.");
 
             File.WriteAllText(file, "{ \"Playfields\": { " + AlappaaRule
-                + """, "6055": { "Note": "added live", "MaxCopies": 4, "Exit": { "Playfield": 4320, "X": 1, "Y": 2, "Z": 3 } } } }""");
+                + """, "6055": { "Note": "added live", "Copies": { "Per": "Team", "Max": 4, "Exit": { "Playfield": 4320, "X": 1, "Y": 2, "Z": 3 } } } } }""");
             var reload = catalog.Reload();
             Assert.IsTrue(reload.Ok, string.Join("; ", reload.Problems));
             Assert.AreEqual(2, reload.Entries);
@@ -516,12 +517,12 @@ public sealed class AlappaaServerPiecesTests
             Assert.AreEqual(Ship, resource, "A copy built from the added playfield's own data.");
 
             Playfield copy = world.Copy(ours);
-            Assert.IsTrue(TeamPlayfieldGuard.TryGetRule(copy, out TeamPlayfieldRule rule, out bool isCopy), "The guard knows the copy's rule.");
+            Assert.IsTrue(TeamPlayfieldGuard.TryGetRule(copy, out PlayfieldCopyRule rule, out bool isCopy), "The guard knows the copy's rule.");
             Assert.IsTrue(isCopy);
-            Assert.AreEqual(4, rule.MaxCopies);
-            Assert.AreEqual(4320, rule.Exit?.Playfield);
+            Assert.AreEqual(4, rule.Max);
+            Assert.AreEqual(4320, rule.Exit.Playfield);
 
-            File.WriteAllText(file, """{ "Playfields": { "6055": { "MaxCopies": 0, "Exit": { "Playfield": 4320, "X": 1, "Y": 2, "Z": 3 } } } }""");
+            File.WriteAllText(file, """{ "Playfields": { "6055": { "Copies": { "Per": "Team", "Max": 0, "Exit": { "Playfield": 4320, "X": 1, "Y": 2, "Z": 3 } } } } }""");
             reload = catalog.Reload();
             Assert.IsFalse(reload.Ok, "A bad rule is refused.");
             Assert.AreEqual(1, reload.Problems.Count);
@@ -558,22 +559,29 @@ public sealed class AlappaaServerPiecesTests
         internal readonly Playfield Penumbra;
 
         internal PenumbraWorld(int maxCopies)
-            : this(new TeamPlayfieldCatalog(new Dictionary<int, TeamPlayfieldRule>
+            : this(new PlayfieldRuleCatalog(new Dictionary<int, PlayfieldRule>
             {
-                [Alappaa] = new() { MaxCopies = maxCopies, Exit = new GameplayLocation { Playfield = 4320, X = 1191.467f, Y = 40.915f, Z = 499.728f } }
+                [Alappaa] = new()
+                {
+                    Copies = new()
+                    {
+                        Per = PlayfieldCopyHolder.Team, Max = maxCopies,
+                        Exit = new GameplayLocation { Playfield = 4320, X = 1191.467f, Y = 40.915f, Z = 499.728f }
+                    }
+                }
             }))
         {
         }
 
-        /// <param name="teamPlayfields">The TeamPlayfields.json rules in force (a file-backed catalog reloads).</param>
-        internal PenumbraWorld(TeamPlayfieldCatalog teamPlayfields)
+        /// <param name="playfieldRules">The PlayfieldRules.json rules in force (a file-backed catalog reloads).</param>
+        internal PenumbraWorld(PlayfieldRuleCatalog playfieldRules)
         {
             TeamPlayfieldCopies.Reset();
             var manager = (PlayfieldManager)RuntimeHelpers.GetUninitializedObject(typeof(PlayfieldManager));
             typeof(PlayfieldManager).GetField("_sync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(manager, new Lock());
             typeof(PlayfieldManager).GetField("_playfields", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(manager, new Dictionary<int, Playfield>());
-            _services = new ServiceCollection().AddSingleton(_teams).AddSingleton(manager).AddSingleton(teamPlayfields)
+            _services = new ServiceCollection().AddSingleton(_teams).AddSingleton(manager).AddSingleton(playfieldRules)
                 .AddSingleton(new GameplaySettings()).BuildServiceProvider();
             Penumbra = BarePlayfield(_services, 4320);
             TeamPlayfieldGuard.Reset();

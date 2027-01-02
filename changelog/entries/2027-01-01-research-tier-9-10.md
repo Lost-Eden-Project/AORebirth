@@ -1,0 +1,1 @@
+- Changed: Research tier 9 now takes 150 million XP instead of 740 million, and tier 10 takes 200 million instead of 900 million. If you are part way through one, you never need more than the new total.

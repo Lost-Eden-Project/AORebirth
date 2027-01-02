@@ -19,12 +19,15 @@ namespace AORebirth.World.Collision
     /// raised to that depth (<see cref="LiquidLift"/>), and the body's liquid medium told. A point in no room, or a room
     /// without water, finds none. The liquid normal is kept between calls, as the client's one shared copy is.
     /// <para>The room is the server's room lookup (<see cref="DungeonRoomCellResolver"/>, the room on the point's own
-    /// floor), not the client's tile-exact <c>PosToRoom</c>.</para>
+    /// floor) unless that room's floor there is over the point: then, as the client's <c>PosToRoom</c> has it, the point is
+    /// in the room whose floor it is above (<see cref="DungeonRoomFloor"/>). Boxes of stacked rooms overlap, and the water of
+    /// the room overhead lifted players on the slope under it a whole floor up (Bio MARE 1941; request 243).</para>
     /// </summary>
     public sealed class DungeonRoomLiquidSurface : ISurface, ILiquidSurface
     {
         readonly ISurface _inner;
         readonly IReadOnlyList<DungeonRoomBounds> _rooms;
+        readonly Dictionary<int, DungeonRoomFloor> _floors = new();
         readonly Dictionary<int, (RoomLiquid Liquid, Vec3 Origin, int Turns)> _water = new();
         Vec3 _liquidNormal;
 
@@ -33,6 +36,8 @@ namespace AORebirth.World.Collision
             _inner = inner ?? throw new ArgumentNullException(nameof(inner));
             ArgumentNullException.ThrowIfNull(water);
             _rooms = water.Rooms;
+            foreach (DungeonRoomFloor floor in water.Floors)
+                _floors[floor.Room] = floor;
             foreach (DungeonRoomWater room in water.Water)
             {
                 RoomLiquid liquid = Build(room.Meshes);
@@ -96,11 +101,33 @@ namespace AORebirth.World.Collision
                     continue;
                 if (!_rooms[i].Contains(position))
                     return false;
+                if (_floors.TryGetValue(resolved, out DungeonRoomFloor? floor)
+                    && floor.TryHeightAt(position, out float height) && height - DungeonRoomFloor.Reach > position.Y)
+                    return TryRoomOnFloorBelow(position, out room);
                 room = resolved;
                 return true;
             }
 
             return false;
+        }
+
+        /// <summary>Of the rooms whose box holds <paramref name="position"/>, the one with the highest floor it is not under.</summary>
+        bool TryRoomOnFloorBelow(Vector3 position, out int room)
+        {
+            room = -1;
+            float highest = float.MinValue;
+            for (int i = 0; i < _rooms.Count; i++)
+            {
+                if (!_rooms[i].Contains(position)
+                    || !_floors.TryGetValue(_rooms[i].Index, out DungeonRoomFloor? floor)
+                    || !floor.TryHeightAt(position, out float height)
+                    || height - DungeonRoomFloor.Reach > position.Y || height <= highest)
+                    continue;
+                highest = height;
+                room = _rooms[i].Index;
+            }
+
+            return room >= 0;
         }
 
         /// <summary>LostEden.Core <c>DungeonRoomSurface.BuildRooms</c>: the room's water meshes read into one room liquid.</summary>

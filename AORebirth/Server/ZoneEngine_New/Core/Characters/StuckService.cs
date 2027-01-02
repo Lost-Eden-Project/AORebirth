@@ -13,7 +13,7 @@ namespace ZoneEngine_New.Core.Characters
 
     /// <summary>
     /// /stuck: sends the player to <see cref="GameplaySettings.StuckLocation"/>, or to their respawn point on a
-    /// <see cref="GameplaySettings.StuckToRespawnPlayfields"/> playfield (tutorial-island style zones). Refused while something is attacking the
+    /// <see cref="PlayfieldRule.StuckToRespawn"/> playfield (tutorial-island style zones). Refused while something is attacking the
     /// player or while the Stability skill is still locked from the last /stuck; a successful /stuck locks Stability for
     /// <see cref="GameplaySettings.StuckCooldownSeconds"/>.
     /// </summary>
@@ -79,17 +79,13 @@ namespace ZoneEngine_New.Core.Characters
         }
 
         /// <summary>
-        /// The respawn point (save point, else the new-character start) on a <see cref="GameplaySettings.StuckToRespawnPlayfields"/>
+        /// The respawn point (save point, else the new-character start) on a <see cref="PlayfieldRule.StuckToRespawn"/>
         /// playfield, else <see cref="GameplaySettings.StuckLocation"/>.
         /// </summary>
         bool TryResolveDestination(Player player, Playfield current, out int playfieldId, out Vector3 landing)
         {
-            int currentId = current.Identity.Instance;
-            foreach (int respawnPlayfield in _settings.StuckToRespawnPlayfields)
+            if (PlayfieldRuleCatalog.Of(current).StuckToRespawn)
             {
-                if (respawnPlayfield != currentId)
-                    continue;
-
                 try
                 {
                     (playfieldId, landing) = player.ResolveSavePointDestination(current);
@@ -97,7 +93,7 @@ namespace ZoneEngine_New.Core.Characters
                 }
                 catch (InvalidOperationException)
                 {
-                    break;
+                    // No respawn point to go to: the stuck location it is.
                 }
             }
 

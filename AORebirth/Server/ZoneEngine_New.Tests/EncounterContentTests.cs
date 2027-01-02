@@ -600,9 +600,10 @@ public sealed class EncounterContentTests
                 SchemaVersion = 1, PlayfieldId = PlayfieldId, Spawns = point == null ? [] : [point]
             }));
 
-            settings ??= entryItem
-                ? new GameplaySettings { PlayfieldItems = new Dictionary<int, int> { [PlayfieldId] = PropTemplate } }
-                : new GameplaySettings();
+            settings ??= new GameplaySettings();
+            var rules = new Dictionary<int, PlayfieldRule>();
+            if (entryItem)
+                rules.Add(PlayfieldId, new PlayfieldRule { EntryItem = PropTemplate });
             if (prop != null)
                 Items.Add(prop);
             Field(_manager, "_sync", new Lock());
@@ -631,7 +632,7 @@ public sealed class EncounterContentTests
                 .AddSingleton(new WorldSimulationAccess { Instance = Simulation })
                 .AddSingleton(new InventoryMoveService(new Logger(), Blank<InventoryFlushService>(), Blank<InventoryActionService>()))
                 .AddSingleton(new NpcContentActivationService(Playfield, Registry, Locality, Items, Items, data))
-                .AddSingleton(settings).AddSingleton(_manager)
+                .AddSingleton(settings).AddSingleton(new PlayfieldRuleCatalog(rules)).AddSingleton(_manager)
                 .AddSingleton(new TeamService(dispatchOnOwner: (_, action) => action()))
                 .AddSingleton(new ServerAnnouncements(new Lazy<PlayfieldManager>(_manager), new Logger()))
                 .AddSingleton(_ => Spawns).AddSingleton(_ => System)

@@ -95,7 +95,7 @@ namespace ZoneEngine_New.Core.Playfield
             ZoneEngine_New.Core.Cities.CityService? cities = null,
             ZoneEngine_New.Core.PlayerShops.PlayerShopService? playerShops = null,
             ZoneEngine_New.Core.LandControl.LandControlService? landControl = null,
-            TeamPlayfieldCatalog? teamPlayfields = null,
+            PlayfieldRuleCatalog? playfieldRules = null,
             ZoneEngine_New.Core.Cities.CityRaidShipService? raidShips = null,
             ZoneEngine_New.Core.World.ServerAnnouncements? announcements = null,
             Movement.Net.MovementService? movement = null,
@@ -103,7 +103,7 @@ namespace ZoneEngine_New.Core.Playfield
         {
             NpcFlags = npcFlags;
             World = world;
-            TeamPlayfields = teamPlayfields;
+            PlayfieldRules = playfieldRules;
             Announcements = announcements;
             Cities = cities;
             RaidShips = raidShips;
@@ -227,10 +227,10 @@ namespace ZoneEngine_New.Core.Playfield
         public ZoneEngine_New.Core.Teams.SummonService? Summons { get; }
 
         /// <summary>
-        /// TeamPlayfields.json rules, forwarded into every playfield container: the doors and terminals into a team playfield
-        /// and its guard read them from the playfield they run on. The one root instance, so a GameData reload reaches all.
+        /// PlayfieldRules.json, forwarded into every playfield container: what asks a playfield's rule reads it from the
+        /// playfield it runs on. The one root instance, so a GameData reload reaches all.
         /// </summary>
-        public TeamPlayfieldCatalog? TeamPlayfields { get; }
+        public PlayfieldRuleCatalog? PlayfieldRules { get; }
 
         /// <summary>Root Gameplay.json settings, forwarded into every playfield container.</summary>
         public ZoneEngine_New.Core.Configuration.GameplaySettings? Gameplay { get; }

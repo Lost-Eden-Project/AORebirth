@@ -28,7 +28,7 @@ using ZoneEngine_New.Core.Teams;
 /// Dust Brigade 1-3, the Xan 12-man, Mitaar, Ground Chief Vortexx and Sectors 13/28/35 as live runs them (team request
 /// #153, captures 2026-12-06 to 2026-12-11): every entry through the door lands a team in a Playfield2 copy of its own,
 /// and leaving goes back in front of that door. Ours had one shared instance of each, so every team met the others'
-/// fight and a cleared boss stayed dead for everybody. TeamPlayfields.json lists all nine as Alappaa is, and the Gauntlet, whose
+/// fight and a cleared boss stayed dead for everybody. PlayfieldRules.json lists all nine as Alappaa is, and the Gauntlet, whose
 /// first boss stays dead for 18 hours in a shared instance.
 /// </summary>
 [TestClass]
@@ -55,13 +55,15 @@ public sealed class TeamCopiesDustBrigadeXanSectorsTests
 
     /// <summary>The shipped rules: every slot, and anyone put out lands in front of the door they came through.</summary>
     [TestMethod]
-    public void TeamPlayfieldsJsonListsThemAllWithTheirDoorsAsTheExit()
+    public void PlayfieldRulesJsonListsThemAllWithTheirDoorsAsTheExit()
     {
-        var shipped = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        var shipped = new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
         foreach (var (playfield, exit, x, y, z) in Listed)
         {
-            Assert.IsTrue(shipped.TryGet(playfield, out TeamPlayfieldRule rule), $"{playfield} is a team playfield.");
-            Assert.AreEqual(TeamPlayfieldRule.MaxCopiesLimit, rule.MaxCopies, $"{playfield} may have every copy.");
+            Assert.IsTrue(shipped.TryGet(playfield, out PlayfieldRule listed) && listed.Copies != null, $"{playfield} is a team playfield.");
+            PlayfieldCopyRule rule = listed.Copies!;
+            Assert.AreEqual(PlayfieldCopyHolder.Team, rule.Per);
+            Assert.AreEqual(PlayfieldCopyRule.MaxLimit, rule.Max, $"{playfield} may have every copy.");
             Assert.IsNotNull(rule.Exit, $"{playfield} puts people out somewhere.");
             Assert.AreEqual(exit, rule.Exit!.Playfield, $"{playfield} puts people out where its door stands.");
             Assert.AreEqual((x, y, z), (rule.Exit.X, rule.Exit.Y, rule.Exit.Z), $"{playfield}'s exit is in front of its door.");
@@ -135,16 +137,16 @@ public sealed class TeamCopiesDustBrigadeXanSectorsTests
     static string RepositoryRoot()
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AORebirth", "GameData", TeamPlayfieldCatalog.FileName)))
+            if (File.Exists(Path.Combine(directory.FullName, "AORebirth", "GameData", PlayfieldRuleCatalog.FileName)))
                 return directory.FullName;
         const string fixedRoot = @"C:\Dev\AORebirth";
-        if (File.Exists(Path.Combine(fixedRoot, "AORebirth", "GameData", TeamPlayfieldCatalog.FileName)))
+        if (File.Exists(Path.Combine(fixedRoot, "AORebirth", "GameData", PlayfieldRuleCatalog.FileName)))
             return fixedRoot;
-        Assert.Inconclusive("The repository's AORebirth/GameData/TeamPlayfields.json was not found.");
+        Assert.Inconclusive("The repository's AORebirth/GameData/PlayfieldRules.json was not found.");
         return string.Empty;
     }
 
-    /// <summary>A door's playfield with the shipped TeamPlayfields.json rules, a team service and a playfield manager.</summary>
+    /// <summary>A door's playfield with the shipped PlayfieldRules.json rules, a team service and a playfield manager.</summary>
     sealed class DoorWorld : IDisposable
     {
         readonly ServiceProvider _services;
@@ -163,7 +165,7 @@ public sealed class TeamCopiesDustBrigadeXanSectorsTests
             _services = new ServiceCollection()
                 .AddSingleton(_teams)
                 .AddSingleton(manager)
-                .AddSingleton(new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData")))
+                .AddSingleton(new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData")))
                 .BuildServiceProvider();
             Outside = Bare(outside, outside);
         }

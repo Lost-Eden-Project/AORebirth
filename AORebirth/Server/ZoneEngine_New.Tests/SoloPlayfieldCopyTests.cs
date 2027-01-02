@@ -34,7 +34,7 @@ using Vector3 = AORebirth.Core.Vector.Vector3;
 
 /// <summary>
 /// The Crashed Destroyer (8080, entrance Terminal C0020317 in 791) and the Excavated Tunnel (8070, entrance Terminal
-/// C00A0299 in 665) are solo playfields (TeamPlayfields.json "Solo"): every character who goes in gets a copy of their
+/// C00A0299 in 665) are solo playfields (PlayfieldRules.json Copies.Per "Character"): every character who goes in gets a copy of their
 /// own, in a team or not, teammates included, and the guard puts anyone else found in a copy (or in the shared
 /// playfield) out beside the entrance. A team playfield still takes a team to one copy and refuses a player alone.
 /// </summary>
@@ -51,15 +51,16 @@ public sealed class SoloPlayfieldCopyTests
 
     /// <summary>Both are solo, every slot, and put out beside their entrance, outside the entrance pad's reach.</summary>
     [TestMethod]
-    public void TeamPlayfieldsJsonListsBothAsSoloAndPutsYouOutBesideTheEntrance()
+    public void PlayfieldRulesJsonListsBothAsSoloAndPutsYouOutBesideTheEntrance()
     {
-        var shipped = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        var shipped = new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
         var data = new GameDataStore(new StubLogger());
         foreach ((int playfield, int side, int entrance) in new[] { (Destroyer, DestroyerSide, DestroyerEntrance), (Tunnel, TunnelSide, TunnelEntrance) })
         {
-            Assert.IsTrue(shipped.TryGet(playfield, out TeamPlayfieldRule rule), $"{playfield} is listed.");
-            Assert.IsTrue(rule.Solo, $"{playfield} is one copy per character.");
-            Assert.AreEqual(TeamPlayfieldRule.MaxCopiesLimit, rule.MaxCopies);
+            Assert.IsTrue(shipped.TryGet(playfield, out PlayfieldRule listed) && listed.Copies != null, $"{playfield} is listed.");
+            PlayfieldCopyRule rule = listed.Copies!;
+            Assert.AreEqual(PlayfieldCopyHolder.Character, rule.Per, $"{playfield} is one copy per character.");
+            Assert.AreEqual(PlayfieldCopyRule.MaxLimit, rule.Max);
             Assert.AreEqual(side, rule.Exit?.Playfield, $"{playfield} puts you out where its entrance stands.");
 
             PlayfieldDynel terminal = data.GetPlayfieldGeometry(side).Dynels!.Dynels
@@ -178,16 +179,16 @@ public sealed class SoloPlayfieldCopyTests
     static string RepositoryRoot()
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AORebirth", "GameData", "TeamPlayfields.json")))
+            if (File.Exists(Path.Combine(directory.FullName, "AORebirth", "GameData", "PlayfieldRules.json")))
                 return directory.FullName;
         const string fixedRoot = @"C:\Dev\AORebirth";
-        if (File.Exists(Path.Combine(fixedRoot, "AORebirth", "GameData", "TeamPlayfields.json")))
+        if (File.Exists(Path.Combine(fixedRoot, "AORebirth", "GameData", "PlayfieldRules.json")))
             return fixedRoot;
-        Assert.Inconclusive("The repository's AORebirth/GameData/TeamPlayfields.json was not found.");
+        Assert.Inconclusive("The repository's AORebirth/GameData/PlayfieldRules.json was not found.");
         return string.Empty;
     }
 
-    /// <summary>An entrance's playfield with the shipped TeamPlayfields.json rules, a team service and a playfield manager.</summary>
+    /// <summary>An entrance's playfield with the shipped PlayfieldRules.json rules, a team service and a playfield manager.</summary>
     sealed class SoloWorld : IDisposable
     {
         readonly ServiceProvider _services;
@@ -206,7 +207,7 @@ public sealed class SoloPlayfieldCopyTests
             _services = new ServiceCollection()
                 .AddSingleton(_teams)
                 .AddSingleton(manager)
-                .AddSingleton(new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData")))
+                .AddSingleton(new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData")))
                 .AddSingleton(new DynelRegistry())
                 .AddSingleton<IInventoryRepository>(new StubInventoryRepository())
                 .AddSingleton<IItemBuilder>(new StubItemBuilder())

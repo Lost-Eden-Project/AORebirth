@@ -1562,6 +1562,338 @@ public sealed class TradeQueuedInsertOrderTests
         }
     }
 
+    // Team request 217: a trade window closed with a bagful on the table. Items out of a bag free no inventory slot, so with a
+    // full inventory they come back to overflow, and overflow was cut to its capacity (20) right after: the rest was deleted.
+
+    /// <summary>
+    /// A bagful and more goes on the table with the inventory full, and the window closes without a deal: every item is in
+    /// overflow, in the order it lay on the table, on top of what overflow held already.
+    /// </summary>
+    [DataTestMethod]
+    [DataRow("shop", 0)]
+    [DataRow("shop", 20)]
+    [DataRow("player", 0)]
+    [DataRow("player", 20)]
+    [DataRow("knubot", 0)]
+    [DataRow("knubot", 20)]
+    public void ACancelledTradeWithABagfulOnTheTableDestroysNothing(string kind, int waiting)
+    {
+        using var rig = new Rig();
+        List<Item> before = rig.FillOverflow(waiting);
+        rig.FillBagAndInventory();
+        TradeSession trade = rig.OpenTrade(kind);
+        List<Item> offered = rig.OfferTheBag(trade);
+        rig.RefillBag();
+        offered.AddRange(rig.OfferTheBag(trade));
+        Assert.AreEqual(2 * rig.Bag.Capacity, offered.Count, "two bagfuls are on the table");
+        rig.TakeSent();
+
+        rig.Trades.Cancel(rig.Player, "out of range");
+
+        CollectionAssert.AreEqual(before.Concat(offered).Select(item => item.InstanceId).ToArray(),
+            rig.Player.Inventory.Overflow.EnumerateSlots().Select(pair => pair.Value.InstanceId).ToArray());
+        Assert.IsFalse(rig.TakeSent().OfType<CharacterActionMessage>().Any(m => m.Action == CharacterActionType.DeleteItem));
+        Assert.AreEqual(0, rig.Log.Destroyed.Count);
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+        foreach (Item item in offered)
+            rig.AssertStoredWhereHeld(item);
+
+        // The next login sends all of it again, packed from slot 0, and destroys nothing either.
+        OverflowGrants.Resend(rig.Player);
+        Assert.AreEqual(before.Count + offered.Count, rig.Player.Inventory.Overflow.Content.Count);
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>A reward into a window that holds more than its capacity pushes out one item, the oldest, and the log says so.</summary>
+    [TestMethod]
+    public void ARewardIntoAnOverfullWindowPushesOutOneItemOnly()
+    {
+        using var rig = new Rig();
+        List<Item> waiting = rig.FillOverflow(5);
+        rig.FillBagAndInventory();
+        TradeSession trade = rig.OpenTrade("player");
+        List<Item> offered = rig.OfferTheBag(trade);
+        rig.Trades.Cancel(rig.Player, "declined");
+
+        Item reward = rig.QueueQuestReward();
+
+        CollectionAssert.AreEquivalent(waiting.Skip(1).Concat(offered).Append(reward).Select(item => item.InstanceId).ToArray(),
+            rig.Player.Inventory.Overflow.Content.Values.Select(item => item.InstanceId).ToArray());
+        string line = rig.Log.Destroyed.Single();
+        StringAssert.Contains(line, "character=" + CharacterId + " instance=" + waiting[0].InstanceId + " item=5000/5000");
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.Store.AssertRetired(waiting[0]);
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>At its capacity the window works as before: one in, the oldest out. Under it, nothing goes.</summary>
+    [TestMethod]
+    public void ARewardIntoAFullWindowStillPushesOutTheOldest()
+    {
+        using var rig = new Rig();
+        List<Item> waiting = rig.FillOverflow(19);
+        rig.FillBagAndInventory();
+        rig.QueueQuestReward();
+        Assert.AreEqual(20, rig.Player.Inventory.Overflow.Content.Count);
+        Assert.AreEqual(0, rig.Log.Destroyed.Count, "the 20th fits");
+
+        rig.QueueQuestReward();
+        Assert.AreEqual(20, rig.Player.Inventory.Overflow.Content.Count);
+        Assert.IsNull(rig.Holder(waiting[0]), "the 21st pushes out the oldest");
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// Exploit review of request 217: the slots offered items leave are refilled from a bag while the window is open, the
+    /// window is closed, and again. Once overflow had no slot left either, the items were in no page at all until the next
+    /// login: storage without limit, which the Unique rule did not see. Now the table takes only what overflow can hold.
+    /// </summary>
+    [DataTestMethod]
+    [DataRow("shop", 0)]
+    [DataRow("player", 0)]
+    [DataRow("knubot", 0)]
+    [DataRow("shop", 20)]
+    [DataRow("player", 20)]
+    [DataRow("knubot", 20)]
+    public void RefillingTheInventoryWhileTradesAreClosedHidesNothing(string kind, int waiting)
+    {
+        using var rig = new Rig();
+        rig.FillOverflow(waiting);
+        rig.FillBagAndInventory();
+        bool refused = false;
+        for (int round = 0; round < 6; round++)
+        {
+            TradeSession trade = rig.OpenTrade(kind);
+            HashSet<int> expected = [.. rig.Everything(trade)];
+            foreach (Item item in rig.Player.Inventory.Inventory.Content.Values.Where(item => !InventoryMoveService.IsBagItem(item)).ToArray())
+            {
+                int onTable = trade.OfferFor(rig.Player).Count;
+                if (kind == "knubot")
+                    rig.OfferToKnubot(trade, item);
+                else
+                    rig.TryOffer(rig.Player, trade, item);
+                bool taken = trade.OfferFor(rig.Player).Count > onTable;
+                Assert.AreEqual(!taken, rig.Player.Inventory.Inventory.Content.ContainsValue(item) && !item.Locked, "refused, it stays free to use");
+                refused |= !taken;
+            }
+            expected.UnionWith(rig.FillInventory().Select(item => item.InstanceId));
+
+            rig.Trades.Cancel(rig.Player, "declined");
+
+            Assert.IsTrue(expected.SetEquals(rig.Everything(null)), "round " + round + ": every item is in a page");
+            Assert.IsTrue(rig.Player.Inventory.Overflow.Content.Count < PlayerInventory.OverflowCapacity, "a reward still finds a slot");
+            Assert.AreEqual(0, rig.Log.Destroyed.Count);
+            rig.Flush.HardFlush(rig.Player);
+            rig.AssertHealthy();
+            rig.AssertStorageMatchesMemory();
+        }
+        Assert.IsTrue(refused, "overflow was filled as far as trades may fill it");
+
+        int held = rig.Player.Inventory.Overflow.Content.Count;
+        Item reward = rig.QueueQuestReward();
+        Assert.IsNotNull(rig.Holder(reward));
+        Assert.AreEqual(held, rig.Player.Inventory.Overflow.Content.Count, "one in, the oldest out");
+        Assert.AreEqual(1, rig.Log.Destroyed.Count);
+    }
+
+    /// <summary>
+    /// Fifty items on the table, the inventory filled again and rewards arriving: overflow keeps only what leaves room for the
+    /// table, so closing the window finds a place for all fifty.
+    /// </summary>
+    [DataTestMethod]
+    [DataRow("shop")]
+    [DataRow("player")]
+    [DataRow("knubot")]
+    public void RewardsDuringALargeTradeLeaveRoomForTheTable(string kind)
+    {
+        using var rig = new Rig();
+        rig.FillBagAndInventory();
+        TradeSession trade = rig.OpenTrade(kind);
+        List<Item> offered = rig.OfferTheBag(trade);
+        for (int i = 0; offered.Count < TradeOffer.Capacity; i++)
+        {
+            rig.RefillBag();
+            Item item = rig.Bag.Content.Values.First();
+            Assert.IsTrue(rig.OfferFromBag(kind, trade, item), "item " + (offered.Count + 1) + " goes on the table");
+            offered.Add(item);
+        }
+        Item[] rewards = [.. Enumerable.Range(0, 25).Select(_ => rig.QueueQuestReward())];
+        Assert.AreEqual(63 - TradeOffer.Capacity, rig.Player.Inventory.Overflow.Content.Count);
+
+        rig.Trades.Cancel(rig.Player, "declined");
+
+        foreach (Item item in offered.Concat(rewards.TakeLast(63 - TradeOffer.Capacity)))
+            Assert.AreSame(rig.Player, rig.Holder(item));
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>A bag item refused for want of room stays in its bag, and emptying overflow lets it go on the table.</summary>
+    [TestMethod]
+    public void ATableTakesMoreAgainOnceOverflowIsEmptied()
+    {
+        using var rig = new Rig();
+        rig.FillBagAndInventory();
+        for (int round = 0; round < 3; round++)
+        {
+            TradeSession closed = rig.OpenTrade("player");
+            foreach (Item item in rig.Bag.Content.Values.ToArray())
+                rig.TryOfferFromBag(closed, item);
+            rig.Trades.Cancel(rig.Player, "declined");
+            rig.RefillBag();
+        }
+        Assert.AreEqual(PlayerInventory.OverflowCapacity - 1, rig.Player.Inventory.Overflow.Content.Count);
+
+        TradeSession trade = rig.OpenTrade("player");
+        Item bagged = rig.Bag.Content.Values.First();
+        Assert.IsFalse(rig.TryOfferFromBag(trade, bagged));
+        Assert.IsTrue(rig.Bag.Content.ContainsValue(bagged) && !bagged.Locked, "it stays in the bag, free to use");
+
+        Assert.IsTrue(rig.Delete(rig.Player, rig.Player.Inventory.Inventory.Content.Values.First(item => !InventoryMoveService.IsBagItem(item))));
+        rig.OverflowToInventory(rig.Player.Inventory.Overflow.Content.Values.First());
+        Assert.IsTrue(rig.TryOfferFromBag(trade, bagged));
+        rig.Trades.Cancel(rig.Player, "declined");
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// Items taken off the table and others put on: what is left comes back in the order it lies there, the order the client
+    /// puts its own copies back in. In another order the two disagree on which slot holds what.
+    /// </summary>
+    [TestMethod]
+    public void AClosedTradePutsItemsBackInTheOrderTheyLieOnTheTable()
+    {
+        using var rig = new Rig();
+        Item[] items = [.. Enumerable.Range(0, 6).Select(i => rig.Carried(51510000 + i, persisted: true))];
+        TradeSession trade = rig.OpenTrade("player");
+        foreach (Item item in items.Take(5))
+            Assert.IsTrue(rig.TryOffer(rig.Player, trade, item));
+        rig.TakeBack(trade, items[1]);
+        rig.TakeBack(trade, items[3]);
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, items[5]));
+        Assert.IsTrue(rig.TryOffer(rig.Player, trade, items[3]));
+        int[] table = [.. trade.OfferFor(rig.Player).Items.OrderBy(pair => pair.Key).Select(pair => pair.Value.InstanceId)];
+        int[] free = [.. Enumerable.Range(rig.Player.Inventory.Inventory.Offset, 30)
+            .Where(slot => !rig.Player.Inventory.Inventory.Content.ContainsKey(slot)).Take(table.Length)];
+
+        rig.Trades.Cancel(rig.Player, "declined");
+
+        CollectionAssert.AreEqual(table, free.Select(slot => rig.Player.Inventory.Inventory.Content[slot].InstanceId).ToArray());
+        rig.Flush.HardFlush(rig.Player);
+        rig.AssertHealthy();
+        rig.AssertStorageMatchesMemory();
+    }
+
+    /// <summary>
+    /// Bag and inventory items on and off the tables of all three kinds of trade, the slots they left filled again, windows
+    /// closed at any moment, overflow emptied now and then, rewards landing in between and the lane run at random points:
+    /// nobody gains or loses an item but those a reward pushed out, overflow always has a slot for the next one, and what is
+    /// stored is what is held.
+    /// </summary>
+    [TestMethod]
+    public void RandomCancelledTradesWithAFullInventoryLoseAndMakeNothing()
+    {
+        for (int seed = 1; seed <= 150; seed++)
+        {
+            using var rig = new Rig();
+            var random = new Random(seed);
+            var steps = new List<string>();
+            try
+            {
+                rig.FillOverflow(random.Next(0, 21));
+                rig.FillBagAndInventory();
+                TradeSession? trade = null;
+                string kind = string.Empty;
+                HashSet<int> Held() => [.. rig.Everything(trade)];
+                HashSet<int> expected = Held();
+                for (int step = 0; step < 120; step++)
+                {
+                    Item[] onTable = trade == null ? [] : [.. trade.OfferFor(rig.Player).Items.Values];
+                    Item[] carried = [.. rig.Player.Inventory.Inventory.Content.Values.Where(item => !InventoryMoveService.IsBagItem(item))];
+                    bool fits = rig.Player.Inventory.Overflow.Content.Count + onTable.Length + 1 < PlayerInventory.OverflowCapacity;
+                    switch (random.Next(10))
+                    {
+                        case 0 when trade == null:
+                            trade = rig.OpenTrade(kind = new[] { "shop", "player", "knubot" }[random.Next(3)]);
+                            steps.Add("open " + kind);
+                            break;
+                        case 1 or 2 when trade != null && onTable.Length < TradeOffer.Capacity && rig.Bag.Content.Count > 0:
+                            Assert.AreEqual(fits, rig.OfferFromBag(kind, trade, rig.Bag.Content.Values.ElementAt(random.Next(rig.Bag.Content.Count))));
+                            steps.Add("offer from bag " + fits);
+                            break;
+                        case 3 when trade != null && onTable.Length < TradeOffer.Capacity && carried.Length > 0:
+                            Item given = carried[random.Next(carried.Length)];
+                            if (kind == "knubot")
+                                rig.OfferToKnubot(trade, given);
+                            else
+                                Assert.AreEqual(fits, rig.TryOffer(rig.Player, trade, given));
+                            steps.Add("offer carried " + fits);
+                            break;
+                        case 4 when trade != null && kind != "knubot" && onTable.Length > 0
+                                && rig.Player.Inventory.Inventory.FindFreeSlot() >= 0:
+                            rig.TakeBack(trade, onTable[random.Next(onTable.Length)]);
+                            steps.Add("take back");
+                            break;
+                        case 5 when trade != null && random.Next(3) == 0:
+                            rig.Trades.Cancel(rig.Player, "out of range");
+                            trade = null;
+                            steps.Add("close " + kind);
+                            break;
+                        case 6 when carried.Length > 0 && rig.Bag.FindFreeSlot() >= 0:
+                            rig.InventoryToBag(rig.Player, carried[random.Next(carried.Length)]);
+                            steps.Add("into bag");
+                            break;
+                        case 7 when random.Next(6) == 0:
+                            int destroyed = rig.Log.Destroyed.Count;
+                            int full = rig.Player.Inventory.Overflow.Content.Count;
+                            Item reward = rig.QueueQuestReward();
+                            expected.Add(reward.InstanceId);
+                            foreach (string line in rig.Log.Destroyed.Skip(destroyed))
+                                expected.Remove(int.Parse(Regex.Match(line, "instance=(\\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+                            Assert.IsTrue(rig.Log.Destroyed.Count - destroyed <= (full >= Math.Min(20, 63 - onTable.Length) ? 1 : 0), "a reward pushes out one at most, and only from a full window");
+                            steps.Add("reward");
+                            break;
+                        case 8 when rig.Player.Inventory.Overflow.Content.Count > 0 && rig.Player.Inventory.Inventory.FindFreeSlot() >= 0:
+                            rig.OverflowToInventory(rig.Player.Inventory.Overflow.Content.Values.ElementAt(random.Next(rig.Player.Inventory.Overflow.Content.Count)));
+                            steps.Add("out of overflow");
+                            break;
+                        case 9 when random.Next(3) == 0:
+                            expected.UnionWith(rig.FillInventory().Select(item => item.InstanceId));
+                            steps.Add("fill the inventory");
+                            break;
+                    }
+                    if (random.Next(5) == 0)
+                        rig.Flush.HardFlush(rig.Player);
+                    Assert.IsTrue(expected.SetEquals(Held()), "after " + steps.LastOrDefault() + ": lost "
+                        + string.Join(",", expected.Except(Held())) + " gained " + string.Join(",", Held().Except(expected)));
+                    Assert.IsTrue(rig.Player.Inventory.Overflow.Content.Count + (trade?.OfferFor(rig.Player).Count ?? 0) < PlayerInventory.OverflowCapacity,
+                        "overflow can take the whole table back, and has a slot for the next reward");
+                }
+
+                rig.Trades.Cancel(rig.Player, "left");
+                trade = null;
+                rig.Flush.HardFlush(rig.Player);
+                Assert.IsTrue(expected.SetEquals(Held()), "at the end");
+                rig.AssertHealthy();
+                rig.AssertStorageMatchesMemory();
+            }
+            catch (Exception exception)
+            {
+                throw new AssertFailedException("seed " + seed + " after: " + string.Join(", ", steps) + Environment.NewLine + exception.Message, exception);
+            }
+        }
+    }
+
     [TestMethod]
     public void RandomInterleavingsOfQueuedCommitsKeepStorageInStepWithMemory()
     {
@@ -1837,6 +2169,98 @@ public sealed class TradeQueuedInsertOrderTests
             Assert.IsTrue(bank.Add(slot, item));
             Store.Seed(item, (int)bank.Identity.Type, player.Identity.Instance, slot);
             return item;
+        }
+
+        int _nextFiller = 51600000;
+
+        /// <summary>Stored items in overflow's first slots, oldest first.</summary>
+        internal List<Item> FillOverflow(int count)
+        {
+            var items = new List<Item>();
+            for (int i = 0; i < count; i++)
+            {
+                Item item = _items.Create(5000, 5000, 1, ItemSource.Loot, instanceId: _nextFiller++);
+                item.IsPersisted = true;
+                Assert.IsTrue(Player.Inventory.TryAddToOverflow(item, out Container page, out int slot));
+                Store.Seed(item, (int)page.Identity.Type, Player.Identity.Instance, slot);
+                items.Add(item);
+            }
+            return items;
+        }
+
+        /// <summary>A full open bag, and stored items in every other inventory slot.</summary>
+        internal void FillBagAndInventory()
+        {
+            RefillBag();
+            FillInventory();
+        }
+
+        /// <summary>New stored items in every free inventory slot.</summary>
+        internal List<Item> FillInventory()
+        {
+            var items = new List<Item>();
+            while (Player.Inventory.Inventory.FindFreeSlot() >= 0)
+                items.Add(Carried(_nextFiller++, persisted: true));
+            return items;
+        }
+
+        internal void RefillBag()
+        {
+            while (Bag.FindFreeSlot() >= 0)
+                InBag(_nextFiller++);
+        }
+
+        /// <summary>A registered trade with a shop, the partner or an NPC.</summary>
+        internal TradeSession OpenTrade(string kind)
+        {
+            switch (kind)
+            {
+                case "player":
+                    return OpenPlayerTrade();
+                case "knubot":
+                    return OpenKnubot();
+                default:
+                    TradeSession shop = OpenShop();
+                    Invoke("Register", Player, shop);
+                    return shop;
+            }
+        }
+
+        /// <summary>Puts a bag item on the table as that kind of trade's client does; true when the server took it.</summary>
+        internal bool OfferFromBag(string kind, TradeSession trade, Item item)
+        {
+            if (kind != "knubot")
+                return TryOfferFromBag(trade, item);
+            OfferToKnubotFromBag(trade, item);
+            return trade.OfferFor(Player).Items.Values.Any(offered => ReferenceEquals(offered, item));
+        }
+
+        /// <summary>Every item of the bag onto the table, in bag order.</summary>
+        internal List<Item> OfferTheBag(TradeSession trade)
+        {
+            List<Item> items = [.. Bag.Content.OrderBy(pair => pair.Key).Select(pair => pair.Value)];
+            foreach (Item item in items)
+                Assert.IsTrue(OfferFromBag(trade.Kind == TradeKind.Knubot ? "knubot" : "other", trade, item), "item " + item.InstanceId + " is on the table");
+            return items;
+        }
+
+        /// <summary>The instance of every item the player holds anywhere, each once.</summary>
+        internal IEnumerable<int> Everything(TradeSession? trade)
+        {
+            int[] all = [.. Player.Inventory.Inventory.Content.Values.Concat(Player.Inventory.Overflow.Content.Values).Concat(Bag.Content.Values)
+                .Concat(trade?.OfferFor(Player).Items.Values ?? []).Select(item => item.InstanceId)];
+            Assert.AreEqual(all.Length, all.Distinct().Count(), "no item is in two places");
+            return all;
+        }
+
+        /// <summary>A plain move out of overflow, stored by the coalesced flush.</summary>
+        internal void OverflowToInventory(Item item)
+        {
+            Container overflow = Player.Inventory.Overflow, page = Player.Inventory.Inventory;
+            int to = page.FindFreeSlot();
+            overflow.Content.Remove(overflow.Content.Single(pair => ReferenceEquals(pair.Value, item)).Key);
+            Assert.IsTrue(page.Add(to, item));
+            Player.Inventory.MarkDirty(item, page, to);
         }
 
         internal Item QueueQuestReward() => QueueQuestReward(Player);
@@ -2679,8 +3103,16 @@ public sealed class TradeQueuedInsertOrderTests
 
         internal string Problems { get { lock (_sync) return _problems; } }
 
+        /// <summary>The line of every item pushed out of overflow.</summary>
+        internal readonly List<string> Destroyed = [];
+
         public void Debug(string message) { }
-        public void Info(string message) { }
+        public void Info(string message)
+        {
+            if (message.StartsWith("Overflow destroyed ", StringComparison.Ordinal))
+                lock (_sync)
+                    Destroyed.Add(message);
+        }
         public void Warn(string message) { lock (_sync) _problems += "WARN " + message + Environment.NewLine; }
         public void Error(string message) { lock (_sync) _problems += "ERROR " + message + Environment.NewLine; }
         public void Error(Exception exception, string message) { lock (_sync) _problems += "ERROR " + message + " " + exception + Environment.NewLine; }

@@ -38,14 +38,21 @@ namespace AORebirth.World.Collision
     /// </summary>
     public sealed class DungeonRoomWaterSet
     {
-        public DungeonRoomWaterSet(IReadOnlyList<DungeonRoomBounds> rooms, IReadOnlyList<DungeonRoomWater> water)
+        public DungeonRoomWaterSet(
+            IReadOnlyList<DungeonRoomBounds> rooms,
+            IReadOnlyList<DungeonRoomWater> water,
+            IReadOnlyList<DungeonRoomFloor> floors)
         {
             Rooms = rooms ?? throw new ArgumentNullException(nameof(rooms));
             Water = water ?? throw new ArgumentNullException(nameof(water));
+            Floors = floors ?? throw new ArgumentNullException(nameof(floors));
         }
 
         public IReadOnlyList<DungeonRoomBounds> Rooms { get; }
 
         public IReadOnlyList<DungeonRoomWater> Water { get; }
+
+        /// <summary>The floor of every room that has one: which of two stacked rooms a point is in.</summary>
+        public IReadOnlyList<DungeonRoomFloor> Floors { get; }
     }
 }

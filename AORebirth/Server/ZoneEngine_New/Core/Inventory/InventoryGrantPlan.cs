@@ -160,6 +160,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (_published)
                 return;
             _published = true;
+            int overflowed = 0;
             foreach (Item item in _items)
             {
                 item.IsPersisted = true;
@@ -172,10 +173,13 @@ namespace ZoneEngine_New.Core.Inventory
                 _player.Inventory.MarkDirty(item, page, slot);
                 ModuleHooks.ItemMoved(_player, item, from ?? ModuleHooks.Place(ItemPlaceKind.None), ModuleHooks.Place(ItemPlaceKind.Inventory));
                 if (ReferenceEquals(page, _player.Inventory.Overflow))
+                {
                     OverflowGrants.Send(_player, item);
+                    overflowed++;
+                }
             }
 
-            OverflowGrants.Trim(_player);
+            OverflowGrants.Trim(_player, overflowed, "granted items");
         }
 
         /// <summary>
@@ -225,11 +229,13 @@ namespace ZoneEngine_New.Core.Inventory
             if (!notify)
                 return true;
 
+            int overflowed = 0;
             for (int i = 0; i < _items.Length; i++)
             {
                 Item item = _items[i];
                 if (ReferenceEquals(_pages[i], _player.Inventory.Overflow))
                 {
+                    overflowed++;
                     OverflowGrants.Send(_player, item);
                     continue;
                 }
@@ -241,7 +247,7 @@ namespace ZoneEngine_New.Core.Inventory
                 });
             }
 
-            OverflowGrants.Trim(_player);
+            OverflowGrants.Trim(_player, overflowed, "granted items");
             return true;
         }
     }

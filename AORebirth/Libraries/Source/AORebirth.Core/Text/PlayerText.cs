@@ -39,12 +39,29 @@ namespace AORebirth.Core.Text
         static readonly Regex WindowLink = new Regex(Start + "(?:\"text://[^\"\\\\]*\"|'text://[^'\\\\]*')\\s*>", Options);
 
         /// <summary>
-        /// A chat bot's menu entry: a tell to a character, a map waypoint or a web page, and nothing else. No second command (the client
-        /// splits on a backslash), and no tell that itself starts a command. A web page is http or https and plain address characters
-        /// only: anything else could open a file or a program, end the command, or (an "@") hide the real host (bug #1332).
+        /// A web page a bot may link: http or https and address characters only. Anything else could open a file or a program, end the
+        /// command, or (an "@") hide the real host (bug #1332). Nothing in it may become such a character when it is decoded:
+        /// <list type="bullet">
+        /// <item>percent codes only past the host, none of a control character, a quote, "&lt;", "&gt;" or a backslash, and no
+        /// encoded "%" in front of what could be another code (request 248);</item>
+        /// <item>"&amp;amp;" is the only entity, whatever part of another is percent encoded;</item>
+        /// <item>"~" never in front of "&amp;", which would start a client text reference.</item>
+        /// </list>
+        /// </summary>
+        const string WebAddress = "https?://[a-z0-9][a-z0-9._:-]{0,250}"
+            + "(?:[/?#](?:[a-z0-9._/?=#:+,!*()|;-]|~(?!&|%26)|&(?:amp;)?(?!" + EntityRest + ")"
+            + "|%(?![01]|7f|22|27|3c|3e|5c|25[0-9a-f%]|7e(?:&|%26)|26" + EntityRest + ")[0-9a-f]{2}){0,500})?";
+
+        /// <summary>What makes an "&amp;" in front of it an entity.</summary>
+        const string EntityRest = "(?:[a-z0-9#]|%[0-9a-f]{2})+(?:;|%3b)";
+
+        /// <summary>
+        /// A chat bot's menu entry: a tell to a character (without a text it only opens the chat with them), a map waypoint or a web
+        /// page (<see cref="WebAddress"/>), and nothing else. No second command (the client splits on a backslash), and no tell
+        /// that itself starts a command.
         /// </summary>
         static readonly Regex BotTellLink = new Regex(
-            Start + "([\"'])chatcmd:///(?:tell [a-z0-9-]{3,20} [a-z0-9!+][^\"'<>\\\\~%\\x00-\\x1f]*|waypoint [0-9. ]{1,40}|start https?://[a-z0-9][a-z0-9._/?=&#:+,!*()|-]{0,500})\\1\\s*>", Options);
+            Start + "([\"'])chatcmd:///(?:tell [a-z0-9-]{3,20}(?: [a-z0-9!+][^\"'<>\\\\~%\\x00-\\x1f]*)?|waypoint [0-9. ]{1,40}|start " + WebAddress + ")\\1\\s*>", Options);
 
         /// <summary>
         /// The Lost Eden client's shared map pins (names and positions, packed as base64url) and the link to the reader's

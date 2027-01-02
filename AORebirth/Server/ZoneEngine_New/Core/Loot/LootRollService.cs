@@ -542,7 +542,7 @@ namespace ZoneEngine_New.Core.Loot
                 if (ReferenceEquals(page, player.Inventory.Overflow))
                 {
                     OverflowGrants.Send(player, item);
-                    OverflowGrants.Trim(player);
+                    OverflowGrants.Trim(player, 1, "loot roll");
                 }
                 else
                 {

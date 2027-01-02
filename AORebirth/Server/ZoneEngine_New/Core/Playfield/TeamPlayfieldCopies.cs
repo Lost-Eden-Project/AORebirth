@@ -3,8 +3,11 @@ namespace ZoneEngine_New.Core.Playfield
     using System;
     using System.Collections.Generic;
 
+    using ZoneEngine_New.Core.Entities;
+    using ZoneEngine_New.Core.Teams;
+
     /// <summary>
-    /// Team copies of an ordinary playfield (TeamPlayfields.json): live put each team entering Alappaa (4336)
+    /// Private copies of an ordinary playfield (PlayfieldRules.json Copies): live put each team entering Alappaa (4336)
     /// through Penumbra's terminal into a Playfield2 copy of its own. A copy's id carries the playfield it copies and a
     /// slot: <see cref="First"/> + slot * 0x10000 + playfield, the block below the city insides
     /// (<see cref="Cities.CityInsides.FirstPlayfield"/>), which the dungeon ranges stop short of. The id alone says what
@@ -44,10 +47,26 @@ namespace ZoneEngine_New.Core.Playfield
         public static bool IsTeamCopy(int playfieldId) => playfieldId >= First && playfieldId < Cities.CityInsides.FirstPlayfield;
 
         /// <summary>
-        /// The holder a solo copy (<see cref="TeamPlayfieldRule.Solo"/>) is claimed under: the character, negated, so it
-        /// never equals a team id (always positive) and a character never holds a team's claim or the reverse.
+        /// The holder a character's own copy is claimed under: the character, negated, so it never equals a team id (always
+        /// positive) and a character never holds a team's claim or the reverse.
         /// </summary>
         public static int SoloHolder(int characterId) => -characterId;
+
+        /// <summary>
+        /// Who <paramref name="player"/> enters a copy as: the holder whose copy it is. 0 when <paramref name="per"/> asks a
+        /// team and the player is in none. Team ids are handed out a raid's worth apart (<see cref="TeamService"/>, and the
+        /// world server's), so a raid team's id plus its number is no other team's.
+        /// </summary>
+        public static int HolderFor(Player player, TeamService? teams, PlayfieldCopyHolder per)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            if (per == PlayfieldCopyHolder.Character)
+                return SoloHolder(player.Identity.Instance);
+            if (teams == null || !teams.TryGetTeamSeat(player, out int teamId, out int raidGroup))
+                return per == PlayfieldCopyHolder.TeamOrCharacter ? SoloHolder(player.Identity.Instance) : 0;
+            return per == PlayfieldCopyHolder.RaidTeam ? teamId + Math.Max(raidGroup, 0) : teamId;
+        }
+
         public static bool TryCreate(int resourcePlayfieldId, int slot, out int copyId)
         {
             copyId = 0;

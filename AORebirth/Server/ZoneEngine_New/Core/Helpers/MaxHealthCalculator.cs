@@ -9,7 +9,9 @@ namespace ZoneEngine_New.Core.Helpers
     /// <summary>
     /// Player Life / MaxHealth. Same <c>beforeModifiers</c> table as the official Life formula.
     /// Players only; NPCs keep their stored Life. Body Development is read as its full value,
-    /// so skill trickle must already be in the bonus layer.
+    /// so skill trickle must already be in the bonus layer. Gear can take it below zero (Cranky Golem Eye 245320, -100),
+    /// which takes Life away like any other value, down to 1 (request 197). That part is also given on its own: a character
+    /// gets back only the points it lost to it, never a share of the whole (<see cref="Character.RebaseVital"/>).
     /// </summary>
     public static class MaxHealthCalculator
     {
@@ -32,15 +34,24 @@ namespace ZoneEngine_New.Core.Helpers
         static readonly int[] BreedMultiplicatorHitPoints = { 3, 3, 2, 4, 8, 8, 10, 8, 8, 8, 8, 8, 8 };
         static readonly int[] BreedModificatorHitPoints = { 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
-        public static bool TryCompute(StatCollection stats, out int maxHealth)
+        public static bool TryCompute(StatCollection stats, out int maxHealth) => TryCompute(stats, out maxHealth, out _);
+
+        /// <param name="lost">What Body Development below zero takes off: with it at 0 the max would be this much higher.</param>
+        public static bool TryCompute(StatCollection stats, out int maxHealth, out int lost)
         {
-            maxHealth = Compute(
+            int bodyDevelopment = stats.GetOrZero(CharacterStat.BodyDevelopment);
+            int bonus = stats.GetOrZero(CharacterStat.MaxHealth, StatDetail.Bonus);
+            maxHealth = At(bodyDevelopment);
+            lost = bodyDevelopment < 0 ? At(0) - maxHealth : 0;
+            return true;
+
+            // A living character always has a point of life: what gear and debuffs take off Max Health stops there too.
+            int At(int skill) => (int)Math.Clamp(1L - bonus, Compute(
                 Math.Max(1, stats.GetOrZero(CharacterStat.Breed)),
                 Math.Max(1, stats.GetOrZero(CharacterStat.Profession)),
                 Math.Max(1, stats.GetOrZero(CharacterStat.TitleLevel)),
                 Math.Max(1, stats.GetOrZero(CharacterStat.Level)),
-                Math.Max(1, stats.GetOrZero(CharacterStat.BodyDevelopment)));
-            return maxHealth > 0;
+                skill), int.MaxValue);
         }
 
         public static int Compute(int breed, int profession, int titleLevel, int level, int bodyDevelopment)
@@ -55,14 +66,14 @@ namespace ZoneEngine_New.Core.Helpers
             int safeProfession = ClampIndex(tableProfession, ProfessionHitPoints.GetLength(1));
             int safeTitle = ClampIndex(titleLevel, ProfessionHitPoints.GetLength(0));
             int safeLevel = Math.Max(1, level);
-            int safeBody = Math.Max(1, bodyDevelopment);
             int breedIndex = ClampIndex(safeBreed, BreedMultiplicatorHitPoints.Length) - 1;
 
-            return BreedBaseHitPoints[safeBreed - 1]
-                   + (safeLevel
+            long life = BreedBaseHitPoints[safeBreed - 1]
+                   + ((long)safeLevel
                       * (ProfessionHitPoints[safeTitle - 1, safeProfession - 1]
                          + BreedModificatorHitPoints[breedIndex]))
-                   + (safeBody * BreedMultiplicatorHitPoints[breedIndex]);
+                   + ((long)bodyDevelopment * BreedMultiplicatorHitPoints[breedIndex]);
+            return (int)Math.Clamp(life, 1, int.MaxValue);
         }
 
         static int ClampIndex(int value, int max)

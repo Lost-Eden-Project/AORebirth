@@ -691,6 +691,7 @@ namespace ZoneEngine_New.Core.Entities
             ClearNanoRecharge();
 
             int maxHealth = Stats.GetOrZero(CharacterStat.MaxHealth);
+            _healthHeldBack = _healthLost;
             Stats.Set(CharacterStat.Health, maxHealth > 0 ? maxHealth : 1, StatDetail.Base, dirty: true);
 
             int maxNano = Stats.GetOrZero(CharacterStat.MaxNanoEnergy);
@@ -1169,6 +1170,7 @@ namespace ZoneEngine_New.Core.Entities
         {
             Rebase();
             int maxHealth = Stats.GetOrZero(CharacterStat.MaxHealth);
+            _healthHeldBack = _healthLost;
             if (maxHealth > 0)
                 Stats.Set(CharacterStat.Health, maxHealth, StatDetail.Base, dirty: true);
 
@@ -1756,9 +1758,9 @@ namespace ZoneEngine_New.Core.Entities
             GameplayXp xpRules = playfield.GetService<GameplaySettings>()?.Xp ?? new GameplayXp();
             IGameData gameData = playfield.GetRequiredService<IGameData>();
             DynelRegistry registry = playfield.GetRequiredService<DynelRegistry>();
-            // Gameplay.json xp.alienPlayfieldPercent: this playfield's (or the resource a team copy or proxy instance
-            // copies) worth of the solo alien XP, before the damage share and the team split.
-            double playfieldPercent = xpRules.AlienPercentFor(playfield.Identity.Instance, playfield.ResourceId);
+            // PlayfieldRules.json AlienXpPercent: this playfield's worth of the solo alien XP, before the damage share and
+            // the team split.
+            double playfieldPercent = PlayfieldRuleCatalog.Of(playfield).AlienXpPercent;
             AORebirth.Modules.Events.StatChangeSource victim = Modules.ModuleHooks.SourceOf(this);
             List<GroupShare> shares = _killRewards.DivideByGroup(
                 AlienShareBasis,
@@ -3650,6 +3652,13 @@ namespace ZoneEngine_New.Core.Entities
             if (max <= 0)
                 return;
 
+            // Of the whole health, as the next login reads it back (RebaseVital).
+            if (maxStat == CharacterStat.MaxHealth && _healthLost > 0)
+            {
+                current += current > 0 ? _healthHeldBack : 0;
+                max += _healthLost;
+            }
+
             // A living vital is never stored as 0%: 5 HP of 1,700 rounded down to 0, and that character logged back in
             // at 0 HP, alive on the server and dead on the client, with no respawn to clear it.
             int percent = (int)Math.Clamp((long)current * 100 / max, current > 0 ? 1 : 0, 100);
@@ -3681,7 +3690,13 @@ namespace ZoneEngine_New.Core.Entities
         /// "attacked with nanobots for 17 points of unknown damage" between heal ticks. The stored percent only seeds the
         /// first rebase (login), when there is no old max.
         /// </summary>
-        protected void RebaseVital(CharacterStat currentStat, CharacterStat maxStat, CharacterStat percentStat, int newMax)
+        /// <param name="lost">
+        /// Health only: how much of the max gear holds back (Body Development below zero), which can be nearly all of it. The
+        /// scaling above goes by the whole, and the gear holds back its part of what is left of that in points, which come back
+        /// with the gear off, next to whatever was healed meanwhile. Scaled by the max that is left alone, a few points healed
+        /// while it is small would be a full heal.
+        /// </param>
+        protected void RebaseVital(CharacterStat currentStat, CharacterStat maxStat, CharacterStat percentStat, int newMax, int lost = 0)
         {
             // The max this vital was last scaled against. The live max stat cannot serve: the bonus pass runs before the
             // rebase, so it already carries the new gear / buff bonus and the ratio would come out at about 1.
@@ -3690,13 +3705,26 @@ namespace ZoneEngine_New.Core.Entities
             {
                 int percent = ResolveVitalPercent(percentStat, currentStat, maxStat);
                 Stats.Set(maxStat, newMax, StatDetail.Base, dirty: true);
-                _vitalMaxes[maxStat] = Stats.GetOrZero(maxStat);
-                ApplyVitalFromPercent(currentStat, _vitalMaxes[maxStat], percent);
+                int shown = Stats.GetOrZero(maxStat);
+                _vitalMaxes[maxStat] = shown + lost;
+                ApplyVitalFromPercent(currentStat, shown + lost, percent, lost);
+                if (currentStat == CharacterStat.Health)
+                {
+                    _healthLost = lost;
+                    // Loaded onto the last point of a max this small, which is all of it: what was really left comes back
+                    // with the max, or a hurt character could relog in gear that leaves 1 life and take it off healed.
+                    if (percent is > 0 and < 100 && (long)_vitalMaxes[maxStat] * percent < 100)
+                        _healthBeforeFloor = (percent, 100);
+                }
                 return;
             }
 
+            int shownBefore = current;
+            if (currentStat == CharacterStat.Health && current > 0)
+                current += _healthHeldBack;
             Stats.Set(maxStat, newMax, StatDetail.Base, dirty: true);
-            int max = Stats.GetOrZero(maxStat);
+            int shownMax = Stats.GetOrZero(maxStat);
+            int max = shownMax + lost;
             _vitalMaxes[maxStat] = max;
             // Rounded down both ways, so swapping max-changing gear off and on can never gain a point; a full vital stays
             // full at the new max.
@@ -3726,7 +3754,26 @@ namespace ZoneEngine_New.Core.Entities
                     _healthBeforeFloor ??= (current, oldMax);
                 }
             }
-            if (value == current)
+            if (currentStat == CharacterStat.Health)
+            {
+                // What shows keeps its share of the max that shows, never more than the whole there is; the rest is held back.
+                // Filled up from the rest instead, damage taken with the gear on would be gone at the next buff.
+                int shown = value;
+                if (lost > 0 && value > 0)
+                {
+                    int shownMaxBefore = oldMax - _healthLost;
+                    long share = shownMax == shownMaxBefore
+                        ? shownBefore
+                        : shownBefore >= shownMaxBefore
+                            ? shownMax
+                            : (long)shownBefore * shownMax / shownMaxBefore;
+                    shown = (int)Math.Clamp(share, 1, Math.Min(value, shownMax));
+                }
+                _healthHeldBack = value - shown;
+                _healthLost = lost;
+                value = shown;
+            }
+            if (value == shownBefore)
                 return;
 
             _applyingVitalFromPercent = true;
@@ -3743,11 +3790,17 @@ namespace ZoneEngine_New.Core.Entities
         /// <summary>Health and max health before a shrinking max left the character on its last point; null when none did.</summary>
         (int Health, int Max)? _healthBeforeFloor;
 
+        /// <summary>What gear holds back of max health, as of the last rebase, and of the health there is, in points.</summary>
+        int _healthLost, _healthHeldBack;
+
         /// <summary>Full max of each vital (MaxHealth, MaxNanoEnergy) as of its last rebase.</summary>
         readonly Dictionary<CharacterStat, int> _vitalMaxes = new();
 
-        /// <summary>Sets current vital from an already-resolved 0–100 percent of <paramref name="newMax"/>.</summary>
-        protected void ApplyVitalFromPercent(CharacterStat currentStat, int newMax, int percent)
+        /// <summary>
+        /// Sets current vital from an already-resolved 0–100 percent of <paramref name="newMax"/>, of which gear holds back
+        /// <paramref name="lost"/> (health only).
+        /// </summary>
+        protected void ApplyVitalFromPercent(CharacterStat currentStat, int newMax, int percent, int lost = 0)
         {
             int clampedPercent = Math.Clamp(percent, 0, 100);
             int value = newMax <= 0 ? 0 : (int)((long)newMax * clampedPercent / 100);
@@ -3759,6 +3812,14 @@ namespace ZoneEngine_New.Core.Entities
                 value = 0;
             else if (value > newMax)
                 value = newMax;
+            if (currentStat == CharacterStat.Health)
+            {
+                // Only the percent of the whole is stored: the same percent is taken to be left of what shows and of what is
+                // held back.
+                int shown = lost > 0 && value > 0 ? Math.Max(1, (int)((long)(newMax - lost) * clampedPercent / 100)) : value;
+                _healthHeldBack = value - shown;
+                value = shown;
+            }
 
             _applyingVitalFromPercent = true;
             try

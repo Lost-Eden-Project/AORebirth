@@ -1,0 +1,1 @@
+- Changed: Gear that takes your Body Development below zero, such as the Cranky Golem Eye, now lowers your maximum health as it should. It never takes your last point of health.

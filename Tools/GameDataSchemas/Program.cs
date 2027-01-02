@@ -63,10 +63,14 @@ Write("LandControl", "Notum Wars land control: rules and tower sites (LandContro
 Write("LandControlMap", "Notum Wars land control map: the 4 m tiles where towers may stand and their sites (Playfields/<id>/LandControlMap.json).",
     nameof(AORebirth.Core.GameData.LandControlMapData), typeof(AORebirth.Core.GameData.LandControlMapData),
     LoaderOptions(typeof(ZoneEngine_New.Core.LandControl.LandControlCatalog), JsonNamingPolicy.CamelCase));
-// TeamPlayfields.json: the playfields each team enters as a copy of its own, with the exit for whoever is there without the team.
-Write("TeamPlayfields", "Team playfields: playfield id to its team copy rule and exit (TeamPlayfields.json).",
-    "TeamPlayfieldCatalog.TeamPlayfieldsFile", typeof(ZoneEngine_New.Core.Playfield.TeamPlayfieldCatalog.TeamPlayfieldsFile),
-    LoaderOptions(typeof(ZoneEngine_New.Core.Playfield.TeamPlayfieldCatalog)));
+// PlayfieldRules.json: what the server does differently per playfield. TeamPlayfields.json is the file it replaced, still
+// read while PlayfieldRules.json is missing.
+Write("PlayfieldRules", "Playfield rules: playfield id to its private copies, summon, /stuck, entry item and alien XP rules (PlayfieldRules.json).",
+    "PlayfieldRuleCatalog.PlayfieldRulesFile", typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog.PlayfieldRulesFile),
+    LoaderOptions(typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog)));
+Write("TeamPlayfields", "Team playfields: playfield id to its team copy rule and exit (TeamPlayfields.json). Replaced by PlayfieldRules.json.",
+    "PlayfieldRuleCatalog.TeamPlayfieldsFile", typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog.TeamPlayfieldsFile),
+    LoaderOptions(typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog)));
 // Config/GmRoles.json: the staff roles (permissions and GM level); account_gm_roles holds which account has which. Written in
 // camelCase like Gameplay.json; the loader matches names case-insensitively. Read by ZoneEngine_New, ChatEngine, LoginEngine.
 Type gmRolesFile = typeof(AORebirth.Core.Security.StaffRoleCatalog).GetNestedType("FileModel", BindingFlags.NonPublic)
@@ -173,15 +177,9 @@ JsonSchemaExporterOptions Exporter()
             if (context.PropertyInfo == null && context.TypeInfo.Type == typeof(AORebirth.Core.GameData.LandControlMapData)
                 && node is JsonObject mapRoot)
                 mapRoot["required"] = new JsonArray("tilesX", "tilesZ", "bits");
-            // TeamPlayfields.json: MaxCopies TeamPlayfieldCatalog.Parse holds to 1..MaxCopiesLimit.
-            if (context.PropertyInfo is { } copiesProperty
-                && copiesProperty.DeclaringType == typeof(ZoneEngine_New.Core.Playfield.TeamPlayfieldRule)
-                && string.Equals(copiesProperty.Name, nameof(ZoneEngine_New.Core.Playfield.TeamPlayfieldRule.MaxCopies), StringComparison.OrdinalIgnoreCase)
-                && node is JsonObject copiesNode)
-            {
-                copiesNode["minimum"] = 1;
-                copiesNode["maximum"] = ZoneEngine_New.Core.Playfield.TeamPlayfieldRule.MaxCopiesLimit;
-            }
+            // PlayfieldRules.json and TeamPlayfields.json: the ranges PlayfieldRuleCatalog.Parse holds them to.
+            if (context.PropertyInfo is { } playfieldProperty && node is JsonObject playfieldNode)
+                RefinePlayfieldRuleProperty(playfieldProperty.DeclaringType, playfieldProperty.Name, playfieldNode);
             // MonsterCombatRules.json: NpcBrain clamps DisplacedGraceSeconds to 0..MaxDisplacedGraceSeconds.
             if (context.PropertyInfo is { Name: nameof(MonsterCombatRules.DisplacedGraceSeconds) } graceProperty
                 && graceProperty.DeclaringType == typeof(MonsterCombatRules) && node is JsonObject graceNode)
@@ -304,6 +302,49 @@ static void RefineQuestProperty(string name, JsonObject node)
         case nameof(QuestObjective.WorldItemInstance):
             node["minimum"] = 1;
             break;
+    }
+}
+
+// PlayfieldRules.json, and the TeamPlayfields.json it replaced.
+static void RefinePlayfieldRuleProperty(Type declaring, string name, JsonObject node)
+{
+    if (declaring == typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog.PlayfieldRulesFile)
+        && name == nameof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog.PlayfieldRulesFile.Playfields))
+        node["propertyNames"] = new JsonObject { ["pattern"] = "^[1-9][0-9]{0,4}$" };
+    else if (declaring == typeof(ZoneEngine_New.Core.Playfield.PlayfieldRule))
+    {
+        switch (name)
+        {
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.Copies):
+                node["description"] = "Who shares a private copy of the playfield; left out, everybody shares the one playfield.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.NoSummon):
+                node["description"] = "true: no one may be summoned to or from here.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.StuckToRespawn):
+                node["description"] = "true: /stuck goes to the player's respawn point, not the usual /stuck location.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.EntryItem):
+                node["minimum"] = 0;
+                node["description"] = "Item whose OnUse runs on every player entering; 0 for none.";
+                break;
+            case nameof(ZoneEngine_New.Core.Playfield.PlayfieldRule.AlienXpPercent):
+                node["minimum"] = 0;
+                node["description"] = "Percent of the usual alien XP an alien killed here pays. Default 100.";
+                break;
+        }
+    }
+    else if (declaring == typeof(ZoneEngine_New.Core.Playfield.PlayfieldCopyRule)
+        && name == nameof(ZoneEngine_New.Core.Playfield.PlayfieldCopyRule.Per))
+        node["description"] = "Who has a copy of their own. Team: a team or whole raid, nobody alone. RaidTeam: each raid team of six, "
+            + "nobody alone. Character: each character. TeamOrCharacter: a team, and a player without a team alone.";
+    else if (declaring == typeof(ZoneEngine_New.Core.Playfield.PlayfieldCopyRule)
+            && name == nameof(ZoneEngine_New.Core.Playfield.PlayfieldCopyRule.Max)
+        || declaring == typeof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog.TeamPlayfield)
+            && name == nameof(ZoneEngine_New.Core.Playfield.PlayfieldRuleCatalog.TeamPlayfield.MaxCopies))
+    {
+        node["minimum"] = 1;
+        node["maximum"] = ZoneEngine_New.Core.Playfield.PlayfieldCopyRule.MaxLimit;
     }
 }
 

@@ -51,11 +51,13 @@ public sealed class Sector7ShipTeamCopyTests
 
     /// <summary>The shipped rule: every slot, and anyone put out lands where leaving by the door does.</summary>
     [TestMethod]
-    public void GameplayJsonListsTheShipAsATeamPlayfieldThatPutsYouOutAtItsDoor()
+    public void PlayfieldRulesJsonListsTheShipAsATeamPlayfieldThatPutsYouOutAtItsDoor()
     {
-        var shipped = new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
-        Assert.IsTrue(shipped.TryGet(Ship, out TeamPlayfieldRule ship), "The ship is a team playfield.");
-        Assert.AreEqual(TeamPlayfieldRule.MaxCopiesLimit, ship.MaxCopies);
+        var shipped = new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData"));
+        Assert.IsTrue(shipped.TryGet(Ship, out PlayfieldRule listed) && listed.Copies != null, "The ship is a team playfield.");
+        PlayfieldCopyRule ship = listed.Copies!;
+        Assert.AreEqual(PlayfieldCopyHolder.Team, ship.Per);
+        Assert.AreEqual(PlayfieldCopyRule.MaxLimit, ship.Max);
         Assert.AreEqual(Camp, ship.Exit?.Playfield);
 
         PlayfieldDynel door = ShipDoorDynel(new GameDataStore(new StubLogger()));
@@ -205,7 +207,7 @@ public sealed class Sector7ShipTeamCopyTests
         return string.Empty;
     }
 
-    /// <summary>The camp (4468) with the shipped TeamPlayfields.json rules, a team service and a playfield manager.</summary>
+    /// <summary>The camp (4468) with the shipped PlayfieldRules.json rules, a team service and a playfield manager.</summary>
     sealed class CampWorld : IDisposable
     {
         readonly ServiceProvider _services;
@@ -228,7 +230,7 @@ public sealed class Sector7ShipTeamCopyTests
                 .AddSingleton(_teams)
                 .AddSingleton(manager)
                 .AddSingleton(settings)
-                .AddSingleton(new TeamPlayfieldCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData")))
+                .AddSingleton(new PlayfieldRuleCatalog(Path.Combine(RepositoryRoot(), "AORebirth", "GameData")))
                 .AddSingleton<IGameData>(Data)
                 .AddSingleton(Access)
                 .AddSingleton(new DynelRegistry())

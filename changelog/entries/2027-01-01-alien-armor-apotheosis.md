@@ -1,0 +1,1 @@
+- Fixed: With Apotheosis 10 finished, alien armor (Arithmetic, Enduring, Observant, Spiritual, Strong, Supple and the Combined sets) can be put on without the Alien Technology Expertise perk.

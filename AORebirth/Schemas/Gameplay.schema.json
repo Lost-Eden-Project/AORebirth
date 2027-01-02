@@ -35,24 +35,6 @@
       },
       "additionalProperties": false
     },
-    "stuckToRespawnPlayfields": {
-      "type": "array",
-      "items": {
-        "type": "integer"
-      }
-    },
-    "noSummonPlayfields": {
-      "type": "array",
-      "items": {
-        "type": "integer"
-      }
-    },
-    "playfieldItems": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "integer"
-      }
-    },
     "requireAmmo": {
       "type": "boolean"
     },
@@ -103,12 +85,6 @@
         },
         "alienMinimumXp": {
           "type": "integer"
-        },
-        "alienPlayfieldPercent": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "number"
-          }
         },
         "noKillXpNpcFamilies": {
           "type": "array",

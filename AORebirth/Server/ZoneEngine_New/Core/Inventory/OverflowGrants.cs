@@ -14,8 +14,8 @@ namespace ZoneEngine_New.Core.Inventory
     using ZoneEngine_New.Core.Modules;
 
     /// <summary>
-    /// The overflow window's side of giving a player an item: the client message that puts an item there, keeping the
-    /// window to its Gameplay.json capacity (the oldest goes), and sending the saved window again to a fresh client.
+    /// The overflow window's side of giving a player an item: the client message that puts an item there, letting a new item
+    /// push out the oldest past the Gameplay.json capacity, and sending the saved window again to a fresh client.
     /// </summary>
     public static class OverflowGrants
     {
@@ -80,7 +80,7 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>
         /// A declined trade's item from trade-window slot <paramref name="tradeSlot"/> lands in overflow slot
         /// <paramref name="overflowSlot"/>: retail's ContainerAddItem from the trade window (type 0x6C) into the overflow
-        /// window (capture 2026-10-18T20:05:29Z). Follow with <see cref="Trim"/>, which sends the window.
+        /// window (capture 2026-10-18T20:05:29Z). Follow with <see cref="Show"/>, which sends the window.
         /// </summary>
         public static void SendFromTrade(Player player, int tradeSlot, int overflowSlot)
         {
@@ -95,9 +95,23 @@ namespace ZoneEngine_New.Core.Inventory
             });
         }
 
-        /// <summary>How many items <paramref name="player"/>'s overflow keeps (Gameplay.json inventory.overflowCapacity).</summary>
+        /// <summary>
+        /// The most items overflow and an open trade window hold together, so that the window can always be closed back into
+        /// overflow: one less than the page's slots, which leaves a single reward a slot before it pushes out the oldest.
+        /// </summary>
+        internal const int MostWithTable = PlayerInventory.OverflowCapacity - 1;
+
+        /// <summary>
+        /// How many items <paramref name="player"/>'s overflow keeps now (<see cref="ConfiguredCapacity"/>), less while a trade
+        /// window holds so much that overflow could not take it back beside them.
+        /// </summary>
         public static int Capacity(Player player)
-            => player.Playfield?.GetService<GameplaySettings>()?.Inventory.OverflowCapacity ?? GameplayInventory.DefaultOverflowCapacity;
+            => Math.Min(ConfiguredCapacity(player), MostWithTable - (player.Inventory.OnTable?.Count ?? 0));
+
+        /// <summary>Gameplay.json inventory.overflowCapacity, at most <see cref="MostWithTable"/>.</summary>
+        public static int ConfiguredCapacity(Player player)
+            => Math.Min(MostWithTable, player.Playfield?.GetService<GameplaySettings>()?.Inventory.OverflowCapacity
+                ?? GameplayInventory.DefaultOverflowCapacity);
 
         /// <summary>
         /// The overflow placement the client gives the next item it is told about (TemplateAction Overflow, or an item
@@ -165,18 +179,23 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// Keeps <paramref name="player"/>'s overflow to its capacity and shows it: the oldest items past it are deleted
-        /// (their rows retired) and removed from the client's window with DeleteItem, the reply the client gets for
-        /// deleting an overflow item itself; then the window is sent (<see cref="SendWindow"/>). Call after putting items
-        /// there and telling the client.
+        /// After a grant put <paramref name="added"/> new items into <paramref name="player"/>'s overflow and told the client:
+        /// each pushes out the oldest one past the capacity, so never more than <paramref name="added"/> go, and a window a
+        /// cancelled trade left over its capacity loses nothing else (request 217). Those are deleted (their rows retired),
+        /// logged with <paramref name="cause"/>, and removed from the client's window with DeleteItem, the reply the client
+        /// gets for deleting an overflow item itself; then the window is sent (<see cref="SendWindow"/>). With 0 it is only
+        /// shown.
         /// </summary>
-        public static void Trim(Player player)
+        public static void Trim(Player player, int added, string cause)
         {
             ArgumentNullException.ThrowIfNull(player);
             var graveyard = new Identity { Type = IdentityType.None, Instance = player.Identity.Instance };
-            List<(Item Item, int Slot)> removed = player.Inventory.TrimOverflow(Capacity(player), graveyard);
+            List<(Item Item, int Slot)> removed = added > 0 ? player.Inventory.TrimOverflow(Capacity(player), added, graveyard) : [];
             foreach ((Item gone, int slot) in removed)
             {
+                player.Logger?.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "Overflow destroyed character={0} instance={1} item={2}/{3} ql={4} count={5} cause={6}",
+                    player.Identity.Instance, gone.InstanceId, gone.LowId, gone.HighId, gone.Quality, gone.StackCount, cause));
                 ModuleHooks.ItemMoved(player, gone, ModuleHooks.Place(ItemPlaceKind.Inventory), ModuleHooks.Place(ItemPlaceKind.Destroyed));
                 player.Session?.Send(new CharacterActionMessage
                 {
@@ -193,13 +212,20 @@ namespace ZoneEngine_New.Core.Inventory
 
             if (removed.Count > 0)
                 player.Playfield?.GetService<InventoryFlushService>()?.NotifyDirty(player);
+            Show(player);
+        }
+
+        /// <summary>Sends the overflow window when there is something in it; nothing in it is ever destroyed here.</summary>
+        public static void Show(Player player)
+        {
+            ArgumentNullException.ThrowIfNull(player);
             if (player.Inventory.IsHydrated && player.Inventory.Overflow.Content.Count > 0)
                 SendWindow(player);
         }
 
         /// <summary>
         /// A client that just logged in (or reconnected) has an empty overflow window: it gets the saved one again, packed
-        /// from slot 0, in one InventoryUpdate. Trims a window loaded over capacity first.
+        /// from slot 0, in one InventoryUpdate. One loaded over its capacity (a cancelled trade) keeps everything.
         /// </summary>
         public static void Resend(Player player)
         {
@@ -207,9 +233,6 @@ namespace ZoneEngine_New.Core.Inventory
             if (!player.Inventory.IsHydrated || player.Inventory.Overflow.Content.Count == 0)
                 return;
 
-            foreach ((Item gone, int _) in player.Inventory.TrimOverflow(Capacity(player),
-                         new Identity { Type = IdentityType.None, Instance = player.Identity.Instance }))
-                ModuleHooks.ItemMoved(player, gone, ModuleHooks.Place(ItemPlaceKind.Inventory), ModuleHooks.Place(ItemPlaceKind.Destroyed));
             player.Inventory.PackOverflow();
             // The whole window in one InventoryUpdate, as retail shows overflow.
             SendWindow(player);

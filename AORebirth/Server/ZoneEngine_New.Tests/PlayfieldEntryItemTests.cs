@@ -35,7 +35,7 @@ using ZoneEngine_New.Core.Trade;
 using Vector3 = AORebirth.Core.Vector.Vector3;
 
 /// <summary>
-/// Playfield items (Gameplay.json playfieldItems): the item's OnUse runs on each player entering the playfield. Driven the
+/// Playfield items (PlayfieldRules.json EntryItem): the item's OnUse runs on each player entering the playfield. Driven the
 /// way a zone change runs: <see cref="SpawnService.ArriveFromTransfer"/> on the destination's tick, then the client's
 /// reconnect (<see cref="SpawnService.CompletePendingReconnect"/>) once it has loaded. Real playfields, items.dat and nanos
 /// from the runtime GameData (AO_REBIRTH_GAMEDATA_PATH): 4873 Adonis Abyss (239736: zone effect 231227, whose fumes 274322
@@ -60,10 +60,10 @@ public sealed class PlayfieldEntryItemTests
     const string IccWarning = "You can not be level 20 or higher and be in the ICC shuttleport.";
     const string GmProtectedMessage = "You are protected from Environmental Damage";
 
-    static GameplaySettings Mapped() => new()
+    static PlayfieldRuleCatalog Mapped() => new(new Dictionary<int, PlayfieldRule>
     {
-        PlayfieldItems = new Dictionary<int, int> { [AdonisAbyss] = AdonisItem, [IccShuttleport] = IccItem }
-    };
+        [AdonisAbyss] = new() { EntryItem = AdonisItem }, [IccShuttleport] = new() { EntryItem = IccItem }
+    });
 
     [TestMethod]
     public void Entering_adonis_abyss_unprotected_chokes_on_the_fumes()
@@ -255,7 +255,7 @@ public sealed class PlayfieldEntryItemTests
     [TestMethod]
     public void An_item_missing_from_the_catalog_never_blocks_the_zone_in()
     {
-        using var w = new Rig(new GameplaySettings { PlayfieldItems = new Dictionary<int, int> { [AdonisAbyss] = 999_999_999 } });
+        using var w = new Rig(new PlayfieldRuleCatalog(new Dictionary<int, PlayfieldRule> { [AdonisAbyss] = new() { EntryItem = 999_999_999 } }));
         Player player = w.Player(8, level: 60);
 
         w.Enter(player, w.Playfield(AdonisAbyss));
@@ -264,38 +264,37 @@ public sealed class PlayfieldEntryItemTests
         Assert.AreEqual(0, player.Buffs.Count);
     }
 
+    /// <summary>
+    /// An entry item taken off the list by a live reload: the next arrival gets nothing, and a player who still carries
+    /// its effect loses it on leaving instead of choking on every playfield until the nano is removed by hand.
+    /// </summary>
     [TestMethod]
-    public void The_shipped_gameplay_config_maps_adonis_abyss_and_icc_shuttleport()
+    public void An_entry_item_removed_by_a_reload_still_ends_on_the_way_out()
     {
-        GameplaySettings settings = GameplaySettings.Load(RepoGameplayJson());
-
-        Assert.AreEqual(AdonisItem, settings.PlayfieldItems[AdonisAbyss]);
-        Assert.AreEqual(IccItem, settings.PlayfieldItems[IccShuttleport]);
-    }
-
-    [TestMethod]
-    public void A_non_positive_mapping_fails_the_config_load()
-    {
-        string path = Path.Combine(Path.GetTempPath(), "playfield-items-" + Guid.NewGuid().ToString("N") + ".json");
-        File.WriteAllText(path, """
-            {
-              "schemaVersion": 1,
-              "stuckLocation": { "playfield": 566, "x": 440, "y": 29, "z": 285 },
-              "playfieldItems": { "4873": 0 }
-            }
-            """);
+        string root = Path.Combine(Path.GetTempPath(), "playfield-items-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
         try
         {
-            Assert.ThrowsExactly<InvalidDataException>(() => GameplaySettings.Load(path));
+            string file = Path.Combine(root, PlayfieldRuleCatalog.FileName);
+            File.WriteAllText(file, $$"""{ "Playfields": { "{{AdonisAbyss}}": { "EntryItem": {{AdonisItem}} } } }""");
+            var rules = new PlayfieldRuleCatalog(root);
+            using var w = new Rig(rules);
+            Player player = w.Player(12, level: 60);
+            w.Enter(player, w.Playfield(AdonisAbyss));
+            w.Wait(player, 6);
+            Assert.IsTrue(player.Buffs.Any(b => b.Id == AdonisChoke), "choking before the reload");
+
+            File.WriteAllText(file, """{ "Playfields": { } }""");
+            Assert.IsTrue(rules.Reload().Ok);
+            w.Enter(player, w.Playfield(Unmapped));
+
+            Assert.IsFalse(player.Buffs.Any(b => b.Id is AdonisAbyssEffect or AdonisChoke or AdonisWatch), "the fumes stay behind");
         }
         finally
         {
-            File.Delete(path);
+            Directory.Delete(root, recursive: true);
         }
     }
-
-    static string RepoGameplayJson([CallerFilePath] string here = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "Config", GameplaySettings.ConfigFileName));
 
     static T Blank<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
 
@@ -313,7 +312,7 @@ public sealed class PlayfieldEntryItemTests
 
         internal ItemTemplateCatalog Templates { get; }
 
-        internal Rig(GameplaySettings gameplay)
+        internal Rig(PlayfieldRuleCatalog rules)
         {
             var logger = new StubLogger();
             var data = new GameDataStore(logger);
@@ -341,7 +340,8 @@ public sealed class PlayfieldEntryItemTests
             manager = new PlayfieldManager(logger, new MessageRouter([], logger), new PlayerHydrator(_items, data), data, _items, minter,
                 new Inventory(), ids, new InventoryMoveService(logger, flush, actions), flush,
                 new TradeService(logger, data, templates, minter, ids, flush, persistence), Blank<CharacterSnapshotService>(),
-                new PlayfieldMetricsRegistry(), teams, templates, gameplay: gameplay, summons: new SummonService(lazy));
+                new PlayfieldMetricsRegistry(), teams, templates, gameplay: new GameplaySettings(), summons: new SummonService(lazy),
+                playfieldRules: rules);
             Manager = manager;
         }
 

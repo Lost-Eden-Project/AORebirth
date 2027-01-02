@@ -757,7 +757,13 @@ public static class KnubotItems
 
         // The first free inventory slot, else overflow (which keeps only its newest items).
         if (!player.Inventory.TryPlace(item, out Container page, out int slot))
+        {
+            player.Logger?.Warn(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "Dialogue item not given character={0} item={1}/{2}; inventory and overflow are full",
+                player.Identity.Instance, item.LowId, item.HighId));
+            Helpers.ClientFeedback.Send(player, "Feedback_NoRoomInInventory");
             return;
+        }
 
         player.Inventory.MarkDirty(item, page, slot);
         flush.NotifyDirty(player);
@@ -766,7 +772,7 @@ public static class KnubotItems
         if (ReferenceEquals(page, player.Inventory.Overflow))
         {
             OverflowGrants.Send(player, item);
-            OverflowGrants.Trim(player);
+            OverflowGrants.Trim(player, 1, "item given in a dialogue");
             return;
         }
 

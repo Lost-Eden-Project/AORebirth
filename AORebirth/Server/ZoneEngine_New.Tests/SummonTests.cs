@@ -197,7 +197,7 @@ public sealed class SummonTests
     [DataRow(SummonTeamNano)]
     public void No_summon_lands_on_a_listed_playfield(int nano)
     {
-        using var w = new Rig(new GameplaySettings { NoSummonPlayfields = [CasterPlayfield] });
+        using var w = new Rig(new PlayfieldRuleCatalog(new Dictionary<int, PlayfieldRule> { [CasterPlayfield] = new() { NoSummon = true } }));
         Playfield a = w.Playfield(CasterPlayfield), b = w.Playfield(MemberPlayfield);
         Player caster = w.Caster(a), mate = w.Player(b, 2);
         w.Team(caster, mate);
@@ -215,7 +215,7 @@ public sealed class SummonTests
     [DataRow(SummonTeamNano)]
     public void No_summon_takes_a_teammate_out_of_a_listed_playfield(int nano)
     {
-        using var w = new Rig(new GameplaySettings { NoSummonPlayfields = [MemberPlayfield] });
+        using var w = new Rig(new PlayfieldRuleCatalog(new Dictionary<int, PlayfieldRule> { [MemberPlayfield] = new() { NoSummon = true } }));
         Playfield a = w.Playfield(CasterPlayfield), b = w.Playfield(MemberPlayfield), c = w.Playfield(ThirdPlayfield);
         Player caster = w.Caster(a), listed = w.Player(b, 2), free = w.Player(c, 3);
         w.Team(caster, listed, free);
@@ -230,14 +230,14 @@ public sealed class SummonTests
     }
 
     /// <summary>
-    /// Beacon Warp and Team Beacon Warp under the repository's own Gameplay.json: no one is brought into an alien sector
+    /// Beacon Warp and Team Beacon Warp under the repository's own PlayfieldRules.json: no one is brought into an alien sector
     /// (10 with its team and solo instances, 13, 28, 35, 42) or out of one. The sector runs as the live engine runs it for
     /// a team, a copy with its own id and the sector as resource. One world serves every sector: building it is the slow part.
     /// </summary>
     [TestMethod]
     public void The_shipped_rules_allow_no_summon_into_or_out_of_an_alien_sector()
     {
-        using var w = new Rig(GameplaySettings.Load(Path.Combine(RepoConfigDirectory(), "Gameplay.json")));
+        using var w = new Rig(new PlayfieldRuleCatalog(RepoGameDataDirectory()));
         Playfield copy = w.Playfield(CasterPlayfield), outside = w.Playfield(MemberPlayfield);
         Player inSector = w.Caster(copy), mate = w.Player(outside, 2);
         w.Team(inSector, mate);
@@ -379,9 +379,9 @@ public sealed class SummonTests
         Assert.AreEqual(7777, mate.Stats.GetOrZero(CharacterStat.ExternalDoorInstance));
     }
 
-    /// <summary>AORebirth/Config, two folders up from this source file (AORebirth/Server/ZoneEngine_New.Tests).</summary>
-    static string RepoConfigDirectory([CallerFilePath] string sourceFile = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, "..", "..", "Config"));
+    /// <summary>AORebirth/GameData, two folders up from this source file (AORebirth/Server/ZoneEngine_New.Tests).</summary>
+    static string RepoGameDataDirectory([CallerFilePath] string sourceFile = "")
+        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, "..", "..", "GameData"));
 
     static T Blank<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
 
@@ -398,7 +398,7 @@ public sealed class SummonTests
         internal TeamService Teams { get; } = new(dispatchOnOwner: (player, action) =>
             player.Playfield?.DispatchPlayerProjection(player, action));
 
-        internal Rig(GameplaySettings? gameplay = null)
+        internal Rig(PlayfieldRuleCatalog? rules = null)
         {
             var logger = new StubLogger();
             var data = new GameDataStore(logger);
@@ -416,8 +416,8 @@ public sealed class SummonTests
             manager = new PlayfieldManager(logger, new MessageRouter([], logger), new PlayerHydrator(builder, data), data, builder, minter,
                 new Inventory(), ids, new InventoryMoveService(logger, flush, actions), flush,
                 new TradeService(logger, data, templates, minter, ids, flush, persistence), Blank<CharacterSnapshotService>(),
-                new PlayfieldMetricsRegistry(), Teams, templates, gameplay: gameplay ?? new GameplaySettings(),
-                summons: new SummonService(lazy));
+                new PlayfieldMetricsRegistry(), Teams, templates, gameplay: new GameplaySettings(),
+                summons: new SummonService(lazy), playfieldRules: rules);
             Manager = manager;
         }
 

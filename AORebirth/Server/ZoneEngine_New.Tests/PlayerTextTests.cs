@@ -109,6 +109,114 @@ public sealed class PlayerTextTests
             Assert.IsFalse(RunsACommand(PlayerText.Line("<a href='chatcmd:///" + forged + "'>x</a>", botMenus: true)), forged);
     }
 
+    /// <summary>
+    /// Team request 248: a bot's "tell me" link with no text (the client opens a tell to it), and its links with an encoded
+    /// space, an accent, an e-mail or an ampersand in the address, arrived as raw text.
+    /// </summary>
+    [DataTestMethod]
+    [DataRow("tell Helpbot")]
+    [DataRow("start https://example.net/file%20name.pdf")]
+    [DataRow("start https://example.net/caf%C3%A9?q=a%40b.net")]
+    [DataRow("start https://example.net/search?a=1&amp;b=2;c=3")]
+    [DataRow("start https://example.net/~user/page?x=~y&z=1")]
+    [DataRow("start https://example.net/a%2Fb%3D1%26c#part-2")]
+    public void ABotsBareTellAndEncodedAddressesStay(string command)
+    {
+        foreach (string line in new[]
+                 {
+                     "<a href='chatcmd:///" + command + "'>x</a>", "<a href=\"chatcmd:///" + command + "\">x</a>",
+                     "<a href=\"text://<a href='chatcmd:///" + command + "'>x</a>\">Window</a>"
+                 })
+        {
+            Assert.AreEqual(line, PlayerText.Line(line, botMenus: true));
+            Assert.IsFalse(RunsACommand(PlayerText.Line(line)), "a player's own line runs nothing");
+        }
+    }
+
+    [DataTestMethod]
+    // What a tell without text must not become.
+    [DataRow("tell Helpbot\\camp")]
+    [DataRow("tell Helpbot/camp")]
+    [DataRow("tell Helpbot\\n/camp")]
+    [DataRow("tell Helpbot\n/camp")]
+    [DataRow("tell Helpbot\n")]
+    [DataRow("tell Helpbot&#10;/camp")]
+    [DataRow("tell Helpbot%0a/camp")]
+    [DataRow("tell Helpbot~&")]
+    [DataRow("tell H")]
+    [DataRow("tell ")]
+    [DataRow("tell")]
+    // A backslash, a quote, a line end or markup, however it is written: %5c, %250a (decoded twice), &#92;, &quot;.
+    [DataRow("start https://a.net/%5c/camp")]
+    [DataRow("start https://a.net/%5Ccamp")]
+    [DataRow("start https://a.net/%0d/camp")]
+    [DataRow("start https://a.net/%00")]
+    [DataRow("start https://a.net/%1f")]
+    [DataRow("start https://a.net/%7f")]
+    [DataRow("start https://a.net/%22")]
+    [DataRow("start https://a.net/%27")]
+    [DataRow("start https://a.net/%3ca%3e")]
+    [DataRow("start https://a.net/%250a/camp")]
+    [DataRow("start https://a.net/%25%30%61/camp")]
+    [DataRow("start https://a.net/%25%35%63")]
+    [DataRow("start https://a.net/%")]
+    [DataRow("start https://a.net/%2")]
+    [DataRow("start https://a.net/%zz")]
+    [DataRow("start https://a.net/&#92;/camp")]
+    [DataRow("start https://a.net/&#x5c;/camp")]
+    [DataRow("start https://a.net/&#0000000092;/camp")]
+    [DataRow("start https://a.net/&quot;/camp")]
+    [DataRow("start https://a.net/&amp;#92;/camp")]
+    [DataRow("start https://a.net/&amp;quot;/camp")]
+    [DataRow("start https://a.net/%26quot;/camp")]
+    [DataRow("start https://a.net/%26%2392%3b/camp")]
+    [DataRow("start https://a.net/&%2392;/camp")]
+    [DataRow("start https://a.net/~&x")]
+    [DataRow("start https://a.net/%7e%26x")]
+    // The address is the one it shows: no user name and no encoded host.
+    [DataRow("start https://bank.example%40evil.example/")]
+    [DataRow("start https://bank.example@evil.example/")]
+    [DataRow("start https://a%2enet/")]
+    public void WhatHidesInABotsTellOrAddressIsBroken(string forged)
+        => Assert.IsFalse(RunsACommand(PlayerText.Line("<a href='chatcmd:///" + forged + "'>x</a>", botMenus: true)), forged);
+
+    /// <summary>
+    /// Addresses put together at random from everything a client or a browser might decode: one that is kept never decodes,
+    /// however often, to a backslash, a quote, markup, a line end or "~&amp;".
+    /// </summary>
+    [TestMethod]
+    public void NoAddressThatIsKeptDecodesToACommand()
+    {
+        string[] parts =
+        [
+            "%", "%2", "%25", "5c", "5C", "0a", "%5c", "%0a", "%35", "%63", "%26", "%23", "%7e", "%3b", "%20", "&", "&amp;", "#", "92", "x5c", ";",
+            "&#92;", "quot;", "amp;", "~", "a", "/", "=", "b1", "?"
+        ];
+        var random = new Random(20270101);
+        int kept = 0;
+        for (int i = 0; i < 300_000; i++)
+        {
+            var address = new StringBuilder("https://a.net/");
+            for (int j = random.Next(1, 7); j > 0; j--)
+                address.Append(parts[random.Next(parts.Length)]);
+            string line = "<a href='chatcmd:///start " + address + "'>x</a>";
+            if (PlayerText.Line(line, botMenus: true) != line)
+                continue;
+            kept++;
+            // One pass of each, in either order, until nothing changes.
+            foreach (bool percentFirst in new[] { true, false })
+            {
+                string text = address.ToString();
+                for (int pass = 0; pass < 6; pass++)
+                {
+                    Assert.IsFalse(text.Contains("~&", StringComparison.Ordinal) || Regex.IsMatch(text, "[\\x00-\\x1f\\x7f\"'<>\\\\]"), address + " decodes to " + text);
+                    text = percentFirst == (pass % 2 == 0) ? Uri.UnescapeDataString(text) : System.Net.WebUtility.HtmlDecode(text);
+                }
+            }
+        }
+        Assert.IsTrue(kept > 20_000, kept + " addresses were kept");
+    }
+
     /// <summary>Bug #1332: the "tune in" links of a music bot's second window arrived as raw text.</summary>
     [TestMethod]
     public void OnlyABotsMenusMayOpenAWebPage()

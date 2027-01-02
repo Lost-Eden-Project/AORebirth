@@ -29,28 +29,8 @@ namespace ZoneEngine_New.Core.Configuration
         /// <summary>Seconds a successful /stuck locks the Stability skill, and so how long until the next one.</summary>
         public int StuckCooldownSeconds { get; init; } = 300;
 
-        /// <summary>Where /stuck sends a player.</summary>
+        /// <summary>Where /stuck sends a player, but for a PlayfieldRules.json StuckToRespawn playfield.</summary>
         public GameplayLocation? StuckLocation { get; init; }
-
-        /// <summary>
-        /// Playfields (tutorial-island style zones) where /stuck sends the player to their respawn point (save point,
-        /// else the new-character start) instead of <see cref="StuckLocation"/>.
-        /// </summary>
-        public IReadOnlyList<int> StuckToRespawnPlayfields { get; init; } = Array.Empty<int>();
-
-        /// <summary>
-        /// Playfields no one may be summoned to or from (Summon Player, Summon Team Members), matched by playfield id or by
-        /// the resource a proxy instance copies. The Shadowlands refuse summons both ways without being listed.
-        /// </summary>
-        public IReadOnlyList<int> NoSummonPlayfields { get; init; } = Array.Empty<int>();
-
-        /// <summary>
-        /// Playfield id (or the resource a proxy instance copies) to its "Playfield Item": an item whose OnUse runs on
-        /// every player entering that playfield, by login, zone change or transfer (239736 Adonis Abyss casts its
-        /// environmental protection, 256413 ICC Shuttleport ejects characters above level 19). The item's own criteria
-        /// decide who it acts on.
-        /// </summary>
-        public Dictionary<int, int> PlayfieldItems { get; init; } = new();
 
         /// <summary>
         /// A reload takes rounds from a stack of the weapon's ammo. Off, clips still run dry and reload (with the same
@@ -179,20 +159,6 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": stuckCooldownSeconds must not be negative.");
             if (StuckLocation is not GameplayLocation stuck || !stuck.IsValid)
                 throw new InvalidDataException(path + ": stuckLocation needs a positive playfield and finite x, y, z.");
-            if (StuckToRespawnPlayfields == null)
-                throw new InvalidDataException(path + ": stuckToRespawnPlayfields must be a list (or omitted).");
-            foreach (int playfield in StuckToRespawnPlayfields)
-            {
-                if (playfield <= 0)
-                    throw new InvalidDataException(path + ": stuckToRespawnPlayfields entries must be positive playfield ids.");
-            }
-            if (PlayfieldItems == null)
-                throw new InvalidDataException(path + ": playfieldItems must be an object of playfield id to item id (or omitted).");
-            foreach ((int playfield, int item) in PlayfieldItems)
-            {
-                if (playfield <= 0 || item <= 0)
-                    throw new InvalidDataException(path + ": playfieldItems maps positive playfield ids to positive item ids.");
-            }
             if (!double.IsFinite(ZoneInGraceSeconds) || ZoneInGraceSeconds < 0)
                 throw new InvalidDataException(path + ": zoneInGraceSeconds must be a finite number, 0 or more.");
             if (Xp == null || !double.IsFinite(Xp.KillPercentAtGreyRange) || Xp.KillPercentAtGreyRange < 0 || Xp.KillPercentAtGreyRange > 100)
@@ -209,13 +175,6 @@ namespace ZoneEngine_New.Core.Configuration
                 throw new InvalidDataException(path + ": xp.caps killXp, quest and research must be finite, non-negative percents.");
             if (Xp.NoKillXpNpcFamilies == null)
                 throw new InvalidDataException(path + ": xp.noKillXpNpcFamilies must be a list of NPCFamily values (it may be empty).");
-            if (Xp.AlienPlayfieldPercent == null)
-                throw new InvalidDataException(path + ": xp.alienPlayfieldPercent must be an object of playfield id to percent (or omitted).");
-            foreach ((int playfield, double percent) in Xp.AlienPlayfieldPercent)
-            {
-                if (playfield <= 0 || !double.IsFinite(percent) || percent < 0)
-                    throw new InvalidDataException(path + ": xp.alienPlayfieldPercent maps positive playfield ids to finite, non-negative percents.");
-            }
             if (Xp.DeathXpLossGraceLevel < 0)
                 throw new InvalidDataException(path + ": xp.deathXpLossGraceLevel must be 0 (every level can lose XP) or more.");
             if (Xp.DefaultXpPoolRecoveryPercent is < 0 or > 100)
@@ -1313,27 +1272,6 @@ namespace ZoneEngine_New.Core.Configuration
         /// 0 at about 1.5x the alien's level, well inside the levels the client still shows green.
         /// </summary>
         public int AlienMinimumXp { get; init; } = 150;
-
-        /// <summary>
-        /// Playfield id (or the resource a team copy or proxy instance copies) to the percent of the solo alien XP an alien
-        /// killed there is worth (team request #141: Sector 10, 4374, pays 120). It scales the solo formula before the
-        /// damage share and the team split; <see cref="AlienMinimumXp"/>, the XP modifier and the per-grant cap apply after
-        /// it, as everywhere. A playfield not listed pays 100.
-        /// </summary>
-        public Dictionary<int, double> AlienPlayfieldPercent { get; init; } = new();
-
-        /// <summary>
-        /// The <see cref="AlienPlayfieldPercent"/> of a kill on the playfield <paramref name="playfieldId"/> that copies
-        /// <paramref name="resourceId"/> (the same id for an ordinary playfield): the instance's own entry first, else its
-        /// resource's, else 100.
-        /// </summary>
-        public double AlienPercentFor(int playfieldId, int resourceId)
-        {
-            if (AlienPlayfieldPercent.TryGetValue(playfieldId, out double percent)
-                || AlienPlayfieldPercent.TryGetValue(resourceId, out percent))
-                return percent;
-            return 100;
-        }
 
         /// <summary>
         /// NPCFamily (455) values whose kills give no XP at all, not even the grey 1 XP. Family 0 is the guards and

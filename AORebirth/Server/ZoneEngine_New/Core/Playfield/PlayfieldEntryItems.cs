@@ -8,7 +8,6 @@ namespace ZoneEngine_New.Core.Playfield
 
     using LostEden.Protocol.GameData;
 
-    using ZoneEngine_New.Core.Configuration;
     using ZoneEngine_New.Core.Data;
     using ZoneEngine_New.Core.Entities;
     using ZoneEngine_New.Core.Inventory;
@@ -16,7 +15,7 @@ namespace ZoneEngine_New.Core.Playfield
     using ZoneEngine_New.Core.Nanos;
 
     /// <summary>
-    /// A playfield's "Playfield Item" (Gameplay.json <see cref="GameplaySettings.PlayfieldItems"/>): its OnUse runs on each
+    /// A playfield's "Playfield Item" (PlayfieldRules.json <see cref="PlayfieldRule.EntryItem"/>): its OnUse runs on each
     /// player entering the playfield, with the player as user and target, as the RDB item's description says ("Run the
     /// nano on people entering Adonis Abyss"). The item's own criteria pick who it acts on (GMs get a message instead of
     /// the nano, ICC Shuttleport only acts above level 19). Run once the client is in play after a login, a zone change
@@ -32,13 +31,8 @@ namespace ZoneEngine_New.Core.Playfield
         /// </summary>
         public static bool TryGetItemId(Playfield playfield, out int itemId)
         {
-            ArgumentNullException.ThrowIfNull(playfield);
-            itemId = 0;
-            Dictionary<int, int>? map = playfield.GetService<GameplaySettings>()?.PlayfieldItems;
-            if (map == null || map.Count == 0)
-                return false;
-            return map.TryGetValue(playfield.Identity.Instance, out itemId)
-                || map.TryGetValue(playfield.ResourceId, out itemId);
+            itemId = PlayfieldRuleCatalog.Of(playfield).EntryItem;
+            return itemId != 0;
         }
 
         /// <summary>
@@ -140,15 +134,14 @@ namespace ZoneEngine_New.Core.Playfield
             if (playfield == null || player.Buffs.Count == 0)
                 return 0;
 
-            Dictionary<int, int>? map = playfield.GetService<GameplaySettings>()?.PlayfieldItems;
-            if (map == null || map.Count == 0
+            if (playfield.GetService<PlayfieldRuleCatalog>()?.EntryItems is not { Count: > 0 } items
                 || playfield.GetService<IItemTemplateCatalog>() is not IItemTemplateCatalog catalog)
                 return 0;
 
             int ownItem = TryGetItemId(playfield, out int id) ? id : 0;
             HashSet<int>? own = null;
             HashSet<int>? foreign = null;
-            foreach (int itemId in map.Values)
+            foreach (int itemId in items)
             {
                 if (itemId == ownItem)
                     continue;

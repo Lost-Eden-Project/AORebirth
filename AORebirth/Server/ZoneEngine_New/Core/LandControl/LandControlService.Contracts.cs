@@ -431,7 +431,7 @@ namespace ZoneEngine_New.Core.LandControl
                 {
                     // A full inventory (filled since the request): it waits in overflow, as any granted item does.
                     OverflowGrants.Send(player, item);
-                    OverflowGrants.Trim(player);
+                    OverflowGrants.Trim(player, 1, "land control contract");
                 }
                 else
                 {

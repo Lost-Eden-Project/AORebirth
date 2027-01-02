@@ -1,0 +1,2 @@
+- Fixed: Closing a trade, shop or NPC window no longer deletes offered items when your inventory is full. Everything comes back to your inventory or your overflow window, even past the usual 20 items.
+- Changed: If your overflow window is so full that it could not take everything back, no more items can be offered until you empty some of it.

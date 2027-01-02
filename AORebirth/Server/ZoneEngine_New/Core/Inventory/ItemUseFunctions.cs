@@ -1048,7 +1048,7 @@ namespace ZoneEngine_New.Core.Inventory
                 // The window sent by Trim brings a temporary item's own update with it.
                 if (!TemporaryItems.IsAnnounced(item))
                     OverflowGrants.Send(player, item);
-                OverflowGrants.Trim(player);
+                OverflowGrants.Trim(player, 1, "item given by a function");
                 return true;
             }
 
@@ -1596,7 +1596,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (destPlayfield == source.Identity.Instance)
                 return false;
 
-            // A team playfield behind the door (TeamPlayfields.json: the Sector 7 ship) opens the team's copy
+            // A playfield with copies behind the door (PlayfieldRules.json: the Sector 7 ship) opens the team's copy
             // instead of the door's shared instance; refused before the way back is written.
             if (!TryResolveTeamCopy(player, source, destPlayfield, out int teamCopy, out bool toTeamPlayfield)
                 || teamCopy == source.Identity.Instance)
@@ -1681,7 +1681,7 @@ namespace ZoneEngine_New.Core.Inventory
             if (destination.PlayfieldId == source.Identity.Instance)
                 return false;
 
-            // A team playfield (TeamPlayfields.json) takes the team to its own copy and nobody in no team.
+            // A playfield with copies (PlayfieldRules.json) takes the team to its own copy and nobody in no team.
             if (!TryResolveTeamCopy(player, source, destination.PlayfieldId, out int targetPlayfield)
                 || targetPlayfield == source.Identity.Instance)
                 return false;
@@ -1722,9 +1722,9 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// Where a one-way terminal or a door into <paramref name="destinationPlayfield"/> takes <paramref name="player"/>:
-        /// the playfield itself (<paramref name="isTeamPlayfield"/> false), or, for a TeamPlayfields.json entry,
-        /// the player's team's copy (<see cref="TeamPlayfieldCopies"/>), which every member of the team reaches and no
-        /// other team does. False when the playfield is a team playfield and the player is in no team, or every copy it may
+        /// the playfield itself (<paramref name="isTeamPlayfield"/> false), or, when PlayfieldRules.json gives it Copies,
+        /// the copy of whoever the rule names (<see cref="TeamPlayfieldCopies.HolderFor"/>): the player's team, raid team or
+        /// the character, and no one else's. False when the rule asks a team and the player is in none, or every copy it may
         /// have is taken.
         /// </summary>
         internal static bool TryResolveTeamCopy(Player player, Playfield source, int destinationPlayfield, out int target)
@@ -1735,17 +1735,13 @@ namespace ZoneEngine_New.Core.Inventory
         {
             target = destinationPlayfield;
             isTeamPlayfield = false;
-            if (source.GetService<TeamPlayfieldCatalog>() is not { Count: > 0 } rules
-                || !rules.TryGet(destinationPlayfield, out TeamPlayfieldRule rule))
+            if (source.GetService<PlayfieldRuleCatalog>() is not { } rules
+                || !rules.TryGet(destinationPlayfield, out PlayfieldRule listed) || listed.Copies is not { } rule)
                 return true;
 
             isTeamPlayfield = true;
-            int teamId = 0;
-            if (rule.Solo)
-                // A solo playfield: the character's own copy, team or no team.
-                teamId = TeamPlayfieldCopies.SoloHolder(player.Identity.Instance);
-            else if (source.GetService<ZoneEngine_New.Core.Teams.TeamService>() is not { } teams
-                || !teams.TryGetTeamId(player, out teamId, out _))
+            int holder = TeamPlayfieldCopies.HolderFor(player, source.GetService<ZoneEngine_New.Core.Teams.TeamService>(), rule.Per);
+            if (holder == 0)
             {
                 LogUtil.Debug(DebugInfoDetail.Network, string.Format(CultureInfo.InvariantCulture,
                     "Team playfield {0} refused character={1}: not in a team", destinationPlayfield, player.Identity.Instance));
@@ -1753,12 +1749,12 @@ namespace ZoneEngine_New.Core.Inventory
             }
 
             PlayfieldManager playfields = source.GetRequiredService<PlayfieldManager>();
-            if (!TeamPlayfieldCopies.TryEnter(teamId, destinationPlayfield, rule.MaxCopies, id => playfields.TryGet(id, out _),
+            if (!TeamPlayfieldCopies.TryEnter(holder, destinationPlayfield, rule.Max, id => playfields.TryGet(id, out _),
                     DateTime.UtcNow, out target))
             {
                 LogUtil.Debug(DebugInfoDetail.Network, string.Format(CultureInfo.InvariantCulture,
-                    "Team playfield {0} refused character={1} team={2}: all {3} copies are taken", destinationPlayfield,
-                    player.Identity.Instance, teamId, rule.MaxCopies));
+                    "Team playfield {0} refused character={1} holder={2}: all {3} copies are taken", destinationPlayfield,
+                    player.Identity.Instance, holder, rule.Max));
                 target = destinationPlayfield;
                 return false;
             }

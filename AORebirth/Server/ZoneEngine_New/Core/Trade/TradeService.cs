@@ -461,10 +461,16 @@ namespace ZoneEngine_New.Core.Trade
                 return;
             }
 
+            TradeOffer offer = session.OfferFor(player);
+            if (!CanTakeBack(player, offer))
+            {
+                ClientFeedback.Send(player, "Feedback_NoRoomInInventory");
+                return;
+            }
+
             if (page.Remove(slot) == null)
                 return;
 
-            TradeOffer offer = session.OfferFor(player);
             int tradeSlot = offer.Add(item, fromBag ? page.Identity : null);
             if (tradeSlot < 0)
             {
@@ -718,8 +724,8 @@ namespace ZoneEngine_New.Core.Trade
         /// </summary>
         static string? ValidateSide(Player giver, TradeOffer given, Player receiver, TradeOffer received)
         {
-            // What does not fit in the inventory goes to overflow, but never past the size OverflowGrants.Trim keeps:
-            // the trim after the commit would destroy items. Every item needs a slot, a merging stack too (see TryPlanDeliveries).
+            // What does not fit in the inventory goes to overflow, but never past its capacity: the trim after the commit
+            // would destroy items. Every item needs a slot, a merging stack too (see TryPlanDeliveries).
             if (!receiver.Inventory.HasRoomFor(given.Count) || given.Count > RoomWithoutTrimming(receiver))
                 return receiver.Name + " does not have enough free inventory slots.";
 
@@ -782,7 +788,7 @@ namespace ZoneEngine_New.Core.Trade
         {
             Container page = player.Inventory.Inventory;
             return page.Capacity - page.Content.Count
-                + Math.Max(0, OverflowGrants.Capacity(player) - player.Inventory.Overflow.Content.Count);
+                + Math.Max(0, OverflowGrants.ConfiguredCapacity(player) - player.Inventory.Overflow.Content.Count);
         }
 
         void CommitPlayerTrade(TradeSession session)
@@ -870,9 +876,9 @@ namespace ZoneEngine_New.Core.Trade
 
             Unregister(initiator);
             Unregister(partner);
-            // Deliveries that went to overflow are sent; keep each window to its capacity.
-            OverflowGrants.Trim(initiator);
-            OverflowGrants.Trim(partner);
+            // Deliveries that went to overflow are shown. ValidateSide let none in past the capacity, so nothing is pushed out.
+            OverflowGrants.Trim(initiator, InOverflow(deliveries, initiator), "player trade");
+            OverflowGrants.Trim(partner, InOverflow(deliveries, partner), "player trade");
 
             SendCompleteClose(initiator, partner);
             SendCompleteClose(partner, initiator);
@@ -986,6 +992,11 @@ namespace ZoneEngine_New.Core.Trade
 
             return true;
         }
+
+        /// <summary>How many of <paramref name="receiver"/>'s deliveries land in overflow.</summary>
+        static int InOverflow(List<Delivery> deliveries, Player receiver)
+            => deliveries.Count(delivery => ReferenceEquals(delivery.Receiver, receiver)
+                && ReferenceEquals(delivery.Page, receiver.Inventory.Overflow));
 
         static void ApplyDeliveries(List<Delivery> deliveries)
         {
@@ -1443,7 +1454,7 @@ namespace ZoneEngine_New.Core.Trade
 
             Unregister(player);
             machine.Stock.CloseTrade();
-            OverflowGrants.Trim(player);
+            OverflowGrants.Trim(player, InOverflow(deliveries, player), "shop purchase");
 
             Identity shopIdentity = machine.ShopIdentity;
             player.Session!.Send(EndFrame(player.Identity, TradeAction.Complete, shopIdentity, shopIdentity));
@@ -1659,6 +1670,7 @@ namespace ZoneEngine_New.Core.Trade
             string? refusal = InventoryMoveService.IsBagItem(item) || ReferenceEquals(page, player.Inventory.Overflow)
                     ? "Feedback_ItemCantBeTraded"
                 : clientSlot < 0 ? "Feedback_CantTradeMoreItems"
+                : !CanTakeBack(player, offer) ? "Feedback_NoRoomInInventory"
                 : null;
             if (refusal != null)
             {
@@ -1916,7 +1928,7 @@ namespace ZoneEngine_New.Core.Trade
                 player.Session?.Send(RejectedItemsFrame(player, session.Npc, returned.ToArray(), Math.Max(0, refundCredits)));
             foreach ((Item item, Container page) in overflowed)
                 SendGrant(player, item, page);
-            OverflowGrants.Trim(player);
+            OverflowGrants.Show(player);
 
             _logger.Info(string.Format(CultureInfo.InvariantCulture, "Knubot trade closed player={0} returned={1} overflow={2} reason={3}",
                 player.Identity.Instance, kept, overflowed.Count, reason));
@@ -2105,9 +2117,11 @@ namespace ZoneEngine_New.Core.Trade
         }
 
         /// <summary>
-        /// Puts a cancelled offer back: the first free inventory slot, or overflow when the inventory is full (the
-        /// player may have used the slots the offer left). The client restores an inventory return itself when
-        /// <paramref name="clientRestores"/>; an overflow return is always sent, then overflow is kept to its capacity.
+        /// Puts a cancelled offer back in trade slot order: the first free inventory slot, or overflow when the inventory is
+        /// full (the player may have used the slots the offer left, and one taken out of a bag left none). The client
+        /// restores an inventory return itself when <paramref name="clientRestores"/>; an overflow return is always sent.
+        /// Nothing is destroyed to make room, whatever overflow's capacity (request 217): <see cref="CanTakeBack"/> kept the
+        /// offer to what overflow alone can hold.
         /// <paramref name="table"/>: where the offer was, for module item moves (null for a shop's sell offer).
         /// </summary>
         void ReturnOffer(Player owner, TradeOffer offer, bool clientRestores, ItemPlace? table)
@@ -2158,8 +2172,19 @@ namespace ZoneEngine_New.Core.Trade
             // (An item with no room even in overflow keeps its parked row and is in overflow at the next login.)
             offer.Credits = 0;
             _flush.NotifyDirty(owner);
-            OverflowGrants.Trim(owner);
+            OverflowGrants.Show(owner);
         }
+
+        /// <summary>
+        /// Whether one more item may go on <paramref name="player"/>'s table: overflow alone must be able to take the whole
+        /// offer back. Free inventory slots do not count, not even the one the item leaves: the player can fill them while
+        /// the window is open, and an item with no slot at all would sit in no page until the next login, a hiding place
+        /// without limit that the Unique rule does not see. What arrives in overflow meanwhile is kept to what is left beside
+        /// the table (<see cref="OverflowGrants.Capacity"/>).
+        /// EXPLOIT guard: every item put on a table has to pass this.
+        /// </summary>
+        static bool CanTakeBack(Player player, TradeOffer offer)
+            => player.Inventory.Overflow.Content.Count + offer.Count + 1 <= OverflowGrants.MostWithTable;
 
         #endregion
 
@@ -2266,6 +2291,7 @@ namespace ZoneEngine_New.Core.Trade
                     && !earlier.Involves(player) && !_orphans.Contains(earlier))
                     _orphans.Add(earlier);
                 _byPlayer[player.Identity.Instance] = session;
+                player.Inventory.OnTable = session.OfferFor(player);
             }
         }
 
@@ -2277,6 +2303,7 @@ namespace ZoneEngine_New.Core.Trade
         {
             lock (_gate)
             {
+                player.Inventory.OnTable = null;
                 int id = player.Identity.Instance;
                 if (_byPlayer.TryGetValue(id, out TradeSession? session) && session.Involves(player))
                     _byPlayer.Remove(id);

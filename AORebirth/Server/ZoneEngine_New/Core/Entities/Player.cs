@@ -209,8 +209,7 @@ namespace ZoneEngine_New.Core.Entities
             _items = items;
             Lane = new Inventory.PersistenceLane(identity.Instance, this);
             Inventory = new PlayerInventory();
-            // The client's IP is what is left to spend; it never sees the level bonus or UsedIP split.
-            Stats.WireValueOverride = stat => stat == CharacterStat.IP ? Math.Max(0, AvailableIp) : null;
+            Stats.WireValueOverride = WireValueOf;
             // Requirement folds use Stats.Get; keep this at 0 so Unset never fails NotBitAnd checks.
             Stats.Set(CharacterStat.SelectedTargetType, 0, StatDetail.Base);
             Stats.BaseChanged += (stat, before, after) =>
@@ -1023,7 +1022,7 @@ namespace ZoneEngine_New.Core.Entities
             if (Stats.Get(CharacterStat.PersonalResearchGoal, StatDetail.Base) != researchId)
                 Stats.Set(CharacterStat.PersonalResearchGoal, researchId, StatDetail.Base);
             if (researchId != 0 && ResearchCatalog.TryGet(researchId, out ResearchTier tier))
-                SendPerkUpdate(researchId, researchId, Research.TryGetRemaining(researchId, out int remaining) ? remaining : tier.Xp);
+                SendPerkUpdate(researchId, researchId, ResearchXpLeft(tier));
             return true;
         }
 
@@ -1080,9 +1079,16 @@ namespace ZoneEngine_New.Core.Entities
             if (share <= 0 || !ResearchCatalog.TryGet(goal, out ResearchTier tier))
                 return 0;
 
-            int remaining = Research.TryGetRemaining(goal, out int stored) ? stored : tier.Xp;
-            return Math.Min(share, remaining);
+            return Math.Min(share, ResearchXpLeft(tier));
         }
+
+        /// <summary>
+        /// The research XP <paramref name="tier"/> still needs: what is stored once it was started, never more than the whole
+        /// tier. A tier made cheaper after that (9 and 10 went from 740m and 900m to 150m and 200m, request 205) asks no more
+        /// of who was part way through it than of who starts it now.
+        /// </summary>
+        int ResearchXpLeft(in ResearchTier tier)
+            => Research.TryGetRemaining(tier.Id, out int stored) ? Math.Min(stored, tier.Xp) : tier.Xp;
 
         /// <summary>
         /// Puts <paramref name="amount"/> research XP into the selected goal and returns what it did not use: everything
@@ -1097,7 +1103,7 @@ namespace ZoneEngine_New.Core.Entities
             if (amount <= 0 || !CanResearch(goal) || !ResearchCatalog.TryGet(goal, out ResearchTier tier))
                 return Math.Max(0, amount);
 
-            int remaining = Research.TryGetRemaining(goal, out int stored) ? stored : tier.Xp;
+            int remaining = ResearchXpLeft(tier);
             // Live: the allocation line, then the PerkUpdate (capture 2026-10-13 22:48:10).
             ClientFeedback.SendFormattedWithUnknown1(this, ClientFeedback.ResearchAllocatedChannel,
                 ClientFeedback.XpAllocatedToResearch, (int)Math.Min(amount, remaining));
@@ -1197,6 +1203,39 @@ namespace ZoneEngine_New.Core.Entities
                 Stats.Set(CharacterStat.LastPerkResetTime, value, StatDetail.Base, dirty: true);
         }
 
+        /// <summary>
+        /// What the client is sent where it is not the stored value. IP is what is left to spend; the client never sees the
+        /// level bonus or UsedIP split. The mission bit stats are always sent, 0 when none is set, and carry the bits of
+        /// finished research as live's do (Apotheosis 10: stat 65 bit 16, which alien armor asks for; bug 1382): the client's
+        /// SetFlag does nothing on a stat it was not sent, and a value without the bit takes it away again.
+        /// </summary>
+        int? WireValueOf(CharacterStat stat)
+        {
+            if (stat == CharacterStat.IP)
+                return Math.Max(0, AvailableIp);
+            return Quests.MissionBits.IsMissionBitStat((int)stat)
+                ? Stats.GetOrZero(stat, StatDetail.Base) | _researchMissionBits.GetValueOrDefault(stat)
+                : null;
+        }
+
+        /// <summary>The mission bits finished research sets while worn, per stat (<see cref="RebasePerkTemplates"/>).</summary>
+        readonly Dictionary<CharacterStat, int> _researchMissionBits = new();
+
+        /// <summary>Adds the bits <paramref name="research"/>, a finished research's item, sets in the mission bit stats.</summary>
+        void NoteResearchMissionBits(ItemTemplate research)
+        {
+            if (!research.SpellList.TryGetValue(EventType.OnWear, out List<ItemSpell>? wear))
+                return;
+            foreach (ItemSpell spell in wear)
+            {
+                // One with a condition of its own comes and goes, so it stays the client's to work out.
+                if (spell.Is(FunctionType.SetFlag) && spell.Requirements is not { Count: > 0 }
+                    && spell.TryReadInt(0, out int stat) && spell.TryReadInt(1, out int bit) && bit is >= 0 and <= 31
+                    && Quests.MissionBits.IsMissionBitStat(stat))
+                    _researchMissionBits[(CharacterStat)stat] = _researchMissionBits.GetValueOrDefault((CharacterStat)stat) | (1 << bit);
+            }
+        }
+
         /// <summary><paramref name="confirm"/> (the client's train/untrain echo) goes out before the perk action changes.</summary>
         void OnTrainedPerksChanged(Action? confirm)
         {
@@ -1213,6 +1252,7 @@ namespace ZoneEngine_New.Core.Entities
         {
             int[] perkIds = TrainedPerks.Snapshot();
             var templates = new List<ItemTemplate>(perkIds.Length);
+            _researchMissionBits.Clear();
             foreach (int perkId in perkIds)
             {
                 if (!PerkCatalog.TryGetItemId(perkId, out int itemId))
@@ -1224,7 +1264,10 @@ namespace ZoneEngine_New.Core.Entities
 
                 try
                 {
-                    templates.Add(_items.CreateTemplate(itemId, itemId, quality: 1));
+                    ItemTemplate template = _items.CreateTemplate(itemId, itemId, quality: 1);
+                    templates.Add(template);
+                    if (PerkCatalog.IsResearch(perkId))
+                        NoteResearchMissionBits(template);
                 }
                 catch (Exception exception)
                 {
@@ -3127,12 +3170,12 @@ namespace ZoneEngine_New.Core.Entities
 
         void RebaseMaxHealth()
         {
-            if (!MaxHealthCalculator.TryCompute(Stats, out int maxHealth))
+            if (!MaxHealthCalculator.TryCompute(Stats, out int maxHealth, out int lost))
                 return;
 
             // Regen, heals and revive cap at the full max; scaling against the base alone would
             // drop a full character below it on every rebase and restart regen.
-            RebaseVital(CharacterStat.Health, CharacterStat.MaxHealth, CharacterStat.PercentRemainingHealth, maxHealth);
+            RebaseVital(CharacterStat.Health, CharacterStat.MaxHealth, CharacterStat.PercentRemainingHealth, maxHealth, lost);
         }
 
         void RebaseMaxNano()

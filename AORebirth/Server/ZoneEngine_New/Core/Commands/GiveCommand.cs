@@ -219,7 +219,7 @@ namespace ZoneEngine_New.Core.Commands
             if (ReferenceEquals(page, subject.Inventory.Overflow))
             {
                 OverflowGrants.Send(subject, item);
-                OverflowGrants.Trim(subject);
+                OverflowGrants.Trim(subject, 1, "give command");
                 GmCommandFeedback.Send(context.Session, context.Player, string.Format(CultureInfo.InvariantCulture,
                     "Gave {0} QL{1} x{2} to {3} (overflow)", item.Name, item.Quality, item.StackCount,
                     PlayerSubjectName(subject, context.Player)));

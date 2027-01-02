@@ -72,7 +72,7 @@ namespace ZoneEngine_New.Tests
                 placed.Add(item);
             }
 
-            List<(Item Item, int Slot)> removed = inventory.TrimOverflow(30, graveyard);
+            List<(Item Item, int Slot)> removed = inventory.TrimOverflow(30, int.MaxValue, graveyard);
 
             Assert.AreEqual(1, removed.Count);
             Assert.AreSame(placed[0], removed[0].Item);

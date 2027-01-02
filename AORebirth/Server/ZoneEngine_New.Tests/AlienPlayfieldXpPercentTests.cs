@@ -30,7 +30,7 @@ using ZoneEngine_New.Core.Playfield.Locality;
 using ZoneEngine_New.Core.WorldSimulation;
 
 /// <summary>
-/// Gameplay.json xp.alienPlayfieldPercent (team request #141): an alien killed on a listed playfield, or in a team copy
+/// PlayfieldRules.json AlienXpPercent (team request #141): an alien killed on a listed playfield, or in a team copy
 /// of it, pays that percent of the solo alien XP before the damage share and the team split; the minimum applies after.
 /// The kill runs the real path: the player's hit, the death, the kill rewards.
 /// </summary>
@@ -47,7 +47,7 @@ public sealed class AlienPlayfieldXpPercentTests
     {
         Assert.AreEqual(SoloAxp, Character.SoloAlienXp(Level, Level));
         using var content = new Content();
-        using var world = new World(content.Root, Sector10, Sector10, new GameplayXp { AlienPlayfieldPercent = { [Sector10] = 120 } });
+        using var world = new World(content.Root, Sector10, Sector10, Sector10Pays(120));
         Player player = world.Player(1);
 
         Assert.IsTrue(world.Kill(player, world.Alien(1001)));
@@ -61,7 +61,7 @@ public sealed class AlienPlayfieldXpPercentTests
     {
         using var content = new Content();
         // A team instance: its own identity, Sector 10 as the resource it copies.
-        using var world = new World(content.Root, 90001, Sector10, new GameplayXp { AlienPlayfieldPercent = { [Sector10] = 120 } });
+        using var world = new World(content.Root, 90001, Sector10, Sector10Pays(120));
         Player player = world.Player(1);
 
         Assert.IsTrue(world.Kill(player, world.Alien(1001)));
@@ -73,7 +73,7 @@ public sealed class AlienPlayfieldXpPercentTests
     public void AnUnlistedPlayfieldPaysTheFullSoloAlienXp()
     {
         using var content = new Content();
-        using var world = new World(content.Root, 4373, 4373, new GameplayXp { AlienPlayfieldPercent = { [Sector10] = 120 } });
+        using var world = new World(content.Root, 4373, 4373, Sector10Pays(120));
         Player player = world.Player(1);
 
         Assert.IsTrue(world.Kill(player, world.Alien(1001)));
@@ -85,7 +85,7 @@ public sealed class AlienPlayfieldXpPercentTests
     public void TheMinimumStillAppliesAfterThePercent()
     {
         using var content = new Content();
-        using var world = new World(content.Root, Sector10, Sector10, new GameplayXp { AlienPlayfieldPercent = { [Sector10] = 1 }, AlienMinimumXp = 150 });
+        using var world = new World(content.Root, Sector10, Sector10, Sector10Pays(1));
         Player player = world.Player(1);
 
         Assert.IsTrue(world.Kill(player, world.Alien(1001)));
@@ -93,39 +93,8 @@ public sealed class AlienPlayfieldXpPercentTests
         Assert.AreEqual(150, AlienXp(player), "1 percent of 1310 is 13; the minimum lifts it to 150.");
     }
 
-    [TestMethod]
-    public void TheShippedGameplayJsonListsSector10At120AndValidationRejectsNonsense()
-    {
-        GameplaySettings shipped = GameplaySettings.Load(Path.Combine(RepoConfigDirectory(), "Gameplay.json"));
-        Assert.AreEqual(120, shipped.Xp.AlienPercentFor(Sector10, Sector10));
-        Assert.AreEqual(120, shipped.Xp.AlienPercentFor(90001, Sector10), "A team copy of Sector 10 reads Sector 10's entry.");
-        Assert.AreEqual(100, shipped.Xp.AlienPercentFor(4373, 4373));
-
-        AssertRejected("\"alienPlayfieldPercent\": { \"4374\": -5 }", "a negative percent");
-        AssertRejected("\"alienPlayfieldPercent\": { \"0\": 120 }", "playfield id 0");
-        AssertRejected("\"alienPlayfieldPercent\": { \"-4374\": 120 }", "a negative playfield id");
-    }
-
-    static void AssertRejected(string entry, string what)
-    {
-        string path = Path.Combine(Path.GetTempPath(), "aorebirth-alien-pf-xp-" + Guid.NewGuid().ToString("N") + ".json");
-        string source = File.ReadAllText(Path.Combine(RepoConfigDirectory(), "Gameplay.json"));
-        const string shipped = "\"alienPlayfieldPercent\": { \"4374\": 120 }";
-        Assert.IsTrue(source.Contains(shipped, StringComparison.Ordinal), "Gameplay.json lists Sector 10 at 120.");
-        File.WriteAllText(path, source.Replace(shipped, entry));
-        try
-        {
-            Assert.ThrowsExactly<InvalidDataException>(() => GameplaySettings.Load(path), what + " must fail validation");
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    /// <summary>AORebirth/Config, two folders up from this source file (AORebirth/Server/ZoneEngine_New.Tests).</summary>
-    static string RepoConfigDirectory([CallerFilePath] string sourceFile = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, "..", "..", "Config"));
+    static PlayfieldRuleCatalog Sector10Pays(double percent)
+        => new(new Dictionary<int, PlayfieldRule> { [Sector10] = new() { AlienXpPercent = percent } });
 
     static int AlienXp(Player player) => player.Stats.GetOrZero(CharacterStat.AlienXP);
 
@@ -165,11 +134,11 @@ public sealed class AlienPlayfieldXpPercentTests
         readonly Playfield _playfield = Blank<Playfield>();
         readonly DynelRegistry _registry = new();
 
-        internal World(string root, int playfieldId, int resourceId, GameplayXp xp)
+        internal World(string root, int playfieldId, int resourceId, PlayfieldRuleCatalog rules)
         {
             var settings = new GameplaySettings
             {
-                StuckLocation = new GameplayLocation { Playfield = 566, X = 1, Y = 2, Z = 3 }, Xp = xp
+                StuckLocation = new GameplayLocation { Playfield = 566, X = 1, Y = 2, Z = 3 }, Xp = new GameplayXp { AlienMinimumXp = 150 }
             };
             Field(_playfield, "<Identity>k__BackingField", new Identity { Type = IdentityType.Playfield2, Instance = playfieldId });
             Field(_playfield, "<ResourceId>k__BackingField", resourceId);
@@ -187,6 +156,7 @@ public sealed class AlienPlayfieldXpPercentTests
                 .AddSingleton(new WorldSimulationAccess())
                 .AddSingleton(moves)
                 .AddSingleton(settings)
+                .AddSingleton(rules)
                 .BuildServiceProvider();
             Field(_playfield, "_serviceProvider", _services);
         }

@@ -102,11 +102,18 @@ namespace ZoneEngine_New.Core.Inventory
         /// <summary>
         /// Landing page for anything given or returned that does not fit in <see cref="Inventory"/>. Saved with the
         /// character like any page (rows under OverflowWindow, placement = slot) and loaded back at login. The player
-        /// can only delete an item here or move it into <see cref="Inventory"/>. It keeps the Gameplay.json
-        /// inventory.overflowCapacity newest items (<see cref="TrimOverflow"/>). Slots fill first-free, as the
-        /// client's overflow window does, so both number its items the same.
+        /// can only delete an item here or move it into <see cref="Inventory"/>. Past the Gameplay.json
+        /// inventory.overflowCapacity a new item pushes out the oldest (<see cref="TrimOverflow"/>); what a cancelled trade
+        /// puts back here pushes out nothing, so it can hold more. Slots fill first-free, as the client's overflow window
+        /// does, so both number its items the same.
         /// </summary>
         public Container Overflow { get; private set; } = null!;
+
+        /// <summary>
+        /// This character's side of its open trade window, null when it has none. Its items are in no page; should the window
+        /// close, overflow has to be able to take them all (<see cref="OverflowGrants.Capacity"/>).
+        /// </summary>
+        internal Trade.TradeOffer? OnTable { get; set; }
 
         // When each item entered overflow, so the oldest is the one a full window gives up.
         private readonly Dictionary<Item, long> _overflowArrival = new(ReferenceEqualityComparer.Instance);
@@ -365,11 +372,11 @@ namespace ZoneEngine_New.Core.Inventory
         }
 
         /// <summary>
-        /// Removes the oldest overflow items until at most <paramref name="capacity"/> remain, retiring their rows, and
-        /// returns each with the slot it left (the caller tells the client). An item with no recorded arrival counts as
-        /// oldest.
+        /// Removes the oldest overflow items until at most <paramref name="capacity"/> remain, but never more than
+        /// <paramref name="most"/>, retiring their rows, and returns each with the slot it left (the caller tells the client).
+        /// An item with no recorded arrival counts as oldest.
         /// </summary>
-        public List<(Item Item, int Slot)> TrimOverflow(int capacity, Identity graveyard)
+        public List<(Item Item, int Slot)> TrimOverflow(int capacity, int most, Identity graveyard)
         {
             var removed = new List<(Item, int)>();
             if (!IsHydrated)
@@ -378,7 +385,7 @@ namespace ZoneEngine_New.Core.Inventory
             foreach (Item gone in _overflowArrival.Keys.Where(item => !Overflow.Content.ContainsValue(item)).ToArray())
                 _overflowArrival.Remove(gone);
 
-            while (Overflow.Content.Count > Math.Max(0, capacity))
+            while (removed.Count < most && Overflow.Content.Count > Math.Max(0, capacity))
             {
                 KeyValuePair<int, Item> oldest = Overflow.Content
                     .OrderBy(entry => _overflowArrival.GetValueOrDefault(entry.Value, 0))
@@ -437,7 +444,7 @@ namespace ZoneEngine_New.Core.Inventory
 
         /// <summary>
         /// True when <paramref name="count"/> more items have somewhere to go: empty inventory slots, then empty overflow
-        /// slots (overflow keeps only its newest items afterwards, <see cref="TrimOverflow"/>).
+        /// slots (a grant past its capacity pushes out the oldest afterwards, <see cref="TrimOverflow"/>).
         /// </summary>
         public bool HasRoomFor(int count)
         {
