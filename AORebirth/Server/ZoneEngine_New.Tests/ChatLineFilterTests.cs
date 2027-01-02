@@ -112,6 +112,135 @@ public sealed class ChatLineFilterTests
     }
 
     [TestMethod]
+    public void AReaderWhoOptedOutGetsTheChannelLineAsSaidAndEveryoneElseTheFilteredOne()
+    {
+        using var world = new FilterWorld(new WordFilter("bitch", "sweety", id => id == ListenerId));
+
+        world.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, "you bitch", Block));
+
+        Assert.AreEqual("you bitch", ChannelText(world.Listener.SingleOfType(65)));
+        Assert.AreEqual("you sweety", ChannelText(world.Speaker.SingleOfType(65)), "The speaker reads by its own setting.");
+        byte[] original = world.Listener.SingleOfType(65);
+        CollectionAssert.AreEqual(Block, original.Skip(original.Length - Block.Length).ToArray());
+        Assert.AreEqual(original.Length - 4, (int)BinaryPrimitives.ReadUInt16BigEndian(original.AsSpan(2, 2)));
+    }
+
+    [TestMethod]
+    public void AReaderWhoOptedOutHearsVicinityAsSaid()
+    {
+        foreach (VicinityChatType type in new[] { VicinityChatType.Say, VicinityChatType.Whisper, VicinityChatType.Shout })
+        {
+            using var world = new FilterWorld(new WordFilter("bitch", "sweety", id => id == ListenerId));
+
+            world.Vicinity(SpeakerId, null, (byte)type, "bitch");
+
+            CollectionAssert.Contains(world.Listener.Sent.Select(Hex).ToList(),
+                Hex(MsgVicinity.Create(SpeakerId, "bitch", (byte)type)), type.ToString());
+            CollectionAssert.Contains(world.Speaker.Sent.Select(Hex).ToList(),
+                Hex(MsgVicinity.Create(SpeakerId, "sweety", (byte)type)), type.ToString());
+        }
+    }
+
+    [TestMethod]
+    public void OptingOutKeepsTheGuardAgainstCommandLinks()
+    {
+        // EXPLOIT guard: the unfiltered line goes through the same link cleaning as the filtered one.
+        const string line = "bitch <a href='chatcmd:///macro x /quit'>click</a>";
+        using var plain = new FilterWorld();
+        using var world = new FilterWorld(new WordFilter("bitch", "sweety", id => id == ListenerId));
+
+        plain.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, line, Block));
+        world.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, line, Block));
+        plain.Vicinity(SpeakerId, null, (byte)VicinityChatType.Say, line);
+        world.Vicinity(SpeakerId, null, (byte)VicinityChatType.Say, line);
+
+        CollectionAssert.AreEqual(plain.Listener.Sent.Select(Hex).ToList(), world.Listener.Sent.Select(Hex).ToList());
+        Assert.AreNotEqual(line, ChannelText(world.Listener.SingleOfType(65)), "The command link was not broken.");
+    }
+
+    [TestMethod]
+    public void AReplacementForEveryoneAndABlockBeatTheOptOut()
+    {
+        using (var world = new FilterWorld(new WordFilter("bitch", "sweety", _ => true), new WordFilter("secret", "...")))
+        {
+            world.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, "bitch secret", Block));
+            Assert.AreEqual("sweety ...", ChannelText(world.Listener.SingleOfType(65)));
+        }
+
+        using (var world = new FilterWorld(new WordFilter("secret", "..."), new WordFilter("bitch", "sweety", _ => true)))
+        {
+            world.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, "bitch secret", Block));
+            Assert.AreEqual("bitch ...", ChannelText(world.Listener.SingleOfType(65)));
+        }
+
+        using (var world = new FilterWorld(new WordFilter("bitch", "sweety", _ => true), new BlockFilter(null)))
+        {
+            world.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, "bitch", Block));
+            Assert.AreEqual(0, world.Listener.Sent.Count, "A gagged line reached a reader who opted out of the word filter.");
+        }
+    }
+
+    [TestMethod]
+    public void AReaderMustOptOutOfBothFiltersToGetTheLineBeforeBoth()
+    {
+        using var world = new FilterWorld(new WordFilter("bitch", "sweety", _ => true),
+            new WordFilter("damn", "darn", id => id == ListenerId));
+
+        world.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, "damn bitch", Block));
+
+        Assert.AreEqual("damn bitch", ChannelText(world.Listener.SingleOfType(65)));
+        Assert.AreEqual("darn sweety", ChannelText(world.Speaker.SingleOfType(65)));
+    }
+
+    [TestMethod]
+    public void AReaderChoiceThatThrowsGivesTheFilteredLine()
+    {
+        using var world = new FilterWorld(new WordFilter("bitch", "sweety", _ => throw new InvalidOperationException("broken")));
+
+        world.Speaker.Feed(ChannelFrame(ChannelType.General, ChannelId, "bitch", Block));
+
+        Assert.AreEqual("sweety", ChannelText(world.Listener.SingleOfType(65)));
+    }
+
+    [TestMethod]
+    public void TheClientSetsAndAsksForAModuleOptionAndOnlyItGetsTheAnswer()
+    {
+        using var world = new FilterWorld();
+        string stored = "on";
+        using var answered = new System.Threading.AutoResetEvent(false);
+        world.Listener.Sending = _ => answered.Set();
+        world.AddOption("wordfilter", (player, value) =>
+        {
+            Assert.AreEqual(ListenerId, player.CharacterId);
+            return stored = value.Length == 0 ? stored : value;
+        });
+
+        foreach ((string value, string expected) in new[] { ("", "on"), ("off", "off"), ("", "off") })
+        {
+            world.Listener.Sent.Clear();
+            world.Listener.Feed(OptionFrame("WordFilter", value));
+            Assert.IsTrue(answered.WaitOne(5000), "No answer.");
+            CollectionAssert.AreEqual(OptionFrame("wordfilter", expected), world.Listener.Sent.Single());
+        }
+
+        world.Listener.Sent.Clear();
+        world.Listener.Feed(OptionFrame("nosuchoption", "on"));
+        world.Listener.Feed(OptionFrame("wordfilter", new string('x', 65)));
+        Assert.IsFalse(answered.WaitOne(200), "An option no module has, or an overlong value, was answered.");
+        Assert.AreEqual("off", stored);
+        Assert.AreEqual(0, world.Speaker.Sent.Count, "Another player was told.");
+    }
+
+    [TestMethod]
+    public void AnOptionPacketWithoutModulesIsIgnored()
+    {
+        using var world = new FilterWorld();
+        world.Listener.Feed(OptionFrame("wordfilter", "off"));
+        world.Listener.Feed(new byte[] { 0, 120, 0, 2, 0, 0 });
+        Assert.AreEqual(0, world.Listener.Sent.Count);
+    }
+
+    [TestMethod]
     public void CommandLinesAreNeverFiltered()
     {
         var filter = new BlockFilter("gagged");
@@ -303,6 +432,20 @@ public sealed class ChatLineFilterTests
 
     static string Hex(byte[] bytes) => Convert.ToHexString(bytes);
 
+    /// <summary>Chat packet type 120, the same both ways: string count, option name, value.</summary>
+    static byte[] OptionFrame(string name, string value)
+    {
+        var body = new List<byte> { 0, 2 };
+        foreach (string text in new[] { name, value })
+        {
+            body.Add((byte)(text.Length >> 8));
+            body.Add((byte)text.Length);
+            body.AddRange(Encoding.Latin1.GetBytes(text));
+        }
+
+        return new byte[] { 0, 120, (byte)(body.Count >> 8), (byte)body.Count }.Concat(body).ToArray();
+    }
+
     /// <summary>The client's channel line: type, channel id, text, block.</summary>
     static byte[] ChannelFrame(ChannelType type, uint channelId, string text, byte[] block)
     {
@@ -332,6 +475,8 @@ public sealed class ChatLineFilterTests
     {
         static readonly Assembly Chat = typeof(ChatServer).Assembly;
         readonly ChatServer server = new();
+        readonly object host;
+        readonly List<object> deliveries = new();
         public readonly CapturingClient Speaker;
         public readonly CapturingClient Listener;
 
@@ -379,7 +524,7 @@ public sealed class ChatLineFilterTests
             Listener.KnownClients.Add(SpeakerId);
 
             Type hostType = Chat.GetType("ChatEngine.Modules.ChatModuleHost", throwOnError: true)!;
-            object host = hostType.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, new[] { typeof(ChatServer) })!
+            host = hostType.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, new[] { typeof(ChatServer) })!
                 .Invoke(new object[] { server });
             MethodInfo add = hostType.GetMethod("AddLineFilter", BindingFlags.Instance | BindingFlags.NonPublic)!;
             for (int index = 0; index < filters.Length; index++)
@@ -388,6 +533,16 @@ public sealed class ChatLineFilterTests
             }
 
             typeof(ChatServer).GetField("Modules", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(server, host);
+        }
+
+        /// <summary>Adds a client option the way a loaded module's is added, with a delivery thread of its own.</summary>
+        public void AddOption(string name, Func<AORebirth.ChatModules.Players.ChatPlayerInfo, string, string?> handler)
+        {
+            Type type = Chat.GetType("ChatEngine.Modules.ChatModuleDelivery", throwOnError: true)!;
+            object delivery = Activator.CreateInstance(type, "Fixture", NLog.LogManager.GetCurrentClassLogger())!;
+            deliveries.Add(delivery);
+            host.GetType().GetMethod("AddClientOption", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(host, new object[] { name, handler, delivery });
         }
 
         /// <summary>
@@ -437,6 +592,11 @@ public sealed class ChatLineFilterTests
 
         public void Dispose()
         {
+            foreach (object delivery in deliveries)
+            {
+                delivery.GetType().GetMethod("Stop")!.Invoke(delivery, new object[] { TimeSpan.FromSeconds(5) });
+            }
+
             Speaker.Dispose();
             Listener.Dispose();
         }
@@ -445,6 +605,7 @@ public sealed class ChatLineFilterTests
     sealed class CapturingClient : ChatClient
     {
         public readonly List<byte[]> Sent = new();
+        public Action<byte[]>? Sending;
 
         public CapturingClient(ChatServer server) : base(server)
         {
@@ -455,7 +616,11 @@ public sealed class ChatLineFilterTests
 
         public byte[] SingleOfType(ushort opcode) => OfType(opcode).Single();
 
-        public override void Send(byte[] packet, int offset, int length) => Sent.Add(packet.AsSpan(offset, length).ToArray());
+        public override void Send(byte[] packet, int offset, int length)
+        {
+            Sent.Add(packet.AsSpan(offset, length).ToArray());
+            Sending?.Invoke(packet);
+        }
 
         public void Feed(byte[] frame)
         {
@@ -478,12 +643,15 @@ public sealed class ChatLineFilterTests
         protected abstract ChatFilterResult Decide(ChatLine line);
     }
 
-    sealed class WordFilter(string word, string replacement) : RecordingFilter
+    sealed class WordFilter(string word, string replacement, Func<uint, bool>? keepsOriginal = null) : RecordingFilter
     {
         protected override ChatFilterResult Decide(ChatLine line) =>
             line.Text.Contains(word, StringComparison.OrdinalIgnoreCase)
-                ? ChatFilterResult.Replace(line.Text.Replace(word, replacement, StringComparison.OrdinalIgnoreCase))
+                ? Replaced(line.Text.Replace(word, replacement, StringComparison.OrdinalIgnoreCase))
                 : ChatFilterResult.Pass;
+
+        ChatFilterResult Replaced(string text) =>
+            keepsOriginal == null ? ChatFilterResult.Replace(text) : ChatFilterResult.Replace(text, keepsOriginal);
     }
 
     sealed class BlockFilter(string? notice) : RecordingFilter

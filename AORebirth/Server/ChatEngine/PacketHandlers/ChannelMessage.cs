@@ -151,6 +151,10 @@ namespace ChatEngine.PacketHandlers
 
                 // The line for staff who may not get its panels; made once, when the first of them is reached.
                 byte[] withoutPanels = null;
+
+                // The line for readers who turned an optional filter off (such as the word filter); made the same way.
+                string original = null;
+                byte[] originalPacket = null;
                 foreach (Client recipient in client.ChatServer().ConnectedClients.Values)
                 {
                     if (recipient.Channels.Contains(channel))
@@ -161,6 +165,25 @@ namespace ChatEngine.PacketHandlers
                             byte[] pname = PlayerName.Create(client, client.Character.CharacterId);
                             recipient.Send(pname);
                             recipient.KnownClients.Add(client.Character.CharacterId);
+                        }
+
+                        if (filtered.KeepsOriginal(recipient.Character.CharacterId))
+                        {
+                            original = original ?? PlayerText.Line(filtered.OriginalText, client.IsBot, panels: true);
+                            string own = PanelLinks.ForReader(original, client, recipient);
+                            byte[] ownPacket = ReferenceEquals(own, original) ? originalPacket : null;
+                            ownPacket = ownPacket ?? InsertSender(ReplaceText(packet, own), senderId, ChatLineFlags.IsGm(client));
+                            if (ReferenceEquals(own, original))
+                            {
+                                originalPacket = ownPacket;
+                            }
+
+                            if (ownPacket != null)
+                            {
+                                recipient.Send(ownPacket);
+                            }
+
+                            continue;
                         }
 
                         string line = PanelLinks.ForReader(shown, client, recipient);

@@ -97,9 +97,10 @@ namespace ChatEngine
             {
                 return false;
             }
-            else if ((messageNumber == 30 || messageNumber == 57 || messageNumber == 65) && !client.TryTakeMessage())
+            else if ((messageNumber == 30 || messageNumber == 57 || messageNumber == 65 || messageNumber == 120) && !client.TryTakeMessage())
             {
-                // Tell, private group and channel lines: over budget, the line is dropped rather than fanned out.
+                // Tell, private group and channel lines: over budget, the line is dropped rather than fanned out. A client option
+                // may write a file.
                 return false;
             }
 

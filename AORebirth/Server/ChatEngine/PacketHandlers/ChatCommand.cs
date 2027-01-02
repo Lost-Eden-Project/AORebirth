@@ -38,7 +38,9 @@ namespace ChatEngine.PacketHandlers
     #endregion
 
     /// <summary>
-    /// The chat command.
+    /// The client's chat command (type 120): a string count, then the strings. The Lost Eden client sends a chat module's
+    /// option this way: its name and the new value, or an empty value to ask for the current one. The answer has the same
+    /// layout (<see cref="ChatEngine.Packets.ClientOption"/>).
     /// </summary>
     public class ChatCommand
     {
@@ -73,14 +75,15 @@ namespace ChatEngine.PacketHandlers
 
             reader.ReadUInt16(); // Packet ID
             reader.ReadUInt16(); // Data length
-            reader.ReadUInt16(); // ?
-            this.command = reader.ReadString();
-            this.value = reader.ReadString();
+            ushort strings = reader.ReadUInt16();
+            this.command = strings > 0 ? reader.ReadString() : string.Empty;
+            this.value = strings > 1 ? reader.ReadString() : string.Empty;
             client.Server.Debug(
                 client,
                 "{0} >> ChatCommand",
                 client.Character.characterName);
             reader.Finish();
+            client.ChatServer().Modules?.HandleClientOption(client.Character.CharacterId, this.command, this.value);
         }
 
         #endregion

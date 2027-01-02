@@ -1,0 +1,1 @@
+- Added: The chat word filter is now optional. It stays on unless you turn it off: type !filter off in any chat channel, and !filter on to bring it back.

@@ -25,7 +25,10 @@ namespace AORebirth.ChatModules
         /// </summary>
         public const string FilterChat = "filter-chat";
 
-        /// <summary><see cref="Players.IChatPlayers.SendSystemMessage"/>: system lines to one online character (1.2).</summary>
+        /// <summary>
+        /// <see cref="Players.IChatPlayers.SendSystemMessage"/>: system lines to one online character (1.2), and
+        /// <see cref="IChatModuleContext.RegisterClientOption"/>: settings the game client shows as options (1.4).
+        /// </summary>
         public const string MessagePlayers = "message-players";
     }
 }

@@ -6,7 +6,8 @@ channels outside the game, for example to Discord or IRC, and back, and for mode
 is the whole contract and holds no ChatEngine type. It is separate from the zone module API
 ([ZONE_MODULE_API.md](ZONE_MODULE_API.md)).
 
-The current version is **1.2** (1.1 adds channel commands; 1.2 adds line filters and players). The major version of the Abstractions `AssemblyVersion` is the contract. ChatEngine
+The current version is **1.4** (1.1 adds channel commands; 1.2 adds line filters and players; 1.3 adds
+`IChatCommand.SenderHasPermission`; 1.4 adds optional replacements and client options). The major version of the Abstractions `AssemblyVersion` is the contract. ChatEngine
 refuses a module built against a different major version, and minor versions only add members.
 
 ## Loading
@@ -106,6 +107,11 @@ context.RegisterLineFilter(new WordFilter(config));   // Filter(ChatLine line) =
   the chain.
 - **Replace:** the new text goes to every recipient, BotService and the other modules' `MessagePosted`. It must be 1
   to 1024 characters; anything else is ignored and logged. Channel text is sent as Latin-1, as the client sends it.
+- **Optional replace (1.4):** `Replace(text, keepsOriginal)` sends the new text to every reader except those
+  `keepsOriginal(characterId)` is true for; they get the line as it was before this filter. The speaker counts as a
+  reader. BotService, other modules and relays always get the new text. It is asked once per reader on the delivering
+  thread, so it must be as fast as the filter. When it throws, that reader gets the new text. A later filter that
+  replaces the line for everyone wins.
 - **Block:** nobody receives the line, and no bot or module sees it. A non-empty notice is shown to the speaker as a
   system line.
 - **Chat log:** a channel line is logged as said, with `[filtered by <module>]` or `[blocked by <module>]` after the
@@ -121,6 +127,24 @@ context.RegisterLineFilter(new WordFilter(config));   // Filter(ChatLine line) =
 | `Find(characterId)`, `FindByName(name)` | The online character (`CharacterId`, `Name`, `GmLevel`), or null. Names are compared ignoring case. |
 | `SendSystemMessage(characterId, text)` | A system line to one online character. Returns `RecipientOffline` when it is not online. |
 
+## Client options (1.4)
+
+During `Initialize`, a module adds a per-character setting with `context.RegisterClientOption(name, handler)`, so the
+game client can show it as an option.
+
+```csharp
+context.RegisterClientOption("wordfilter", (player, value) => Set(player.CharacterId, value));   // returns "on" or "off"
+```
+
+- **On the wire:** chat packet type 120 in both directions: a 16-bit string count of 2, the option's name, its value. An
+  empty value asks for the current one. The server answers every accepted packet with the value now in force, and never
+  sends type 120 unasked. An option no module has gets no answer, and neither does a server older than 1.4, so a client
+  hides the option until it has an answer. The packets share the limit for chat lines (4 a second after a burst of 20); over it they are dropped.
+- **Handler:** runs on the module's delivery thread and may do I/O. It gets the character and the value (at most 64
+  characters) and returns the value now in force, or null for no answer.
+- **Names:** 1 to 32 letters, digits, `-` or `_`, compared ignoring case. A name another module has fails the second
+  module's load.
+
 ## Capabilities
 
 The `Capabilities` entry is optional. A module with no entry may use everything. A module with an entry may use only
@@ -132,4 +156,4 @@ what it lists; any other member throws `UnauthorizedAccessException`, and the en
 | `post-channels` | `Post` |
 | `consume-commands` | `RegisterCommand` and `ReplyPrivate` (1.1) |
 | `filter-chat` | `RegisterLineFilter` (1.2) |
-| `message-players` | `Players.SendSystemMessage` (1.2) |
+| `message-players` | `Players.SendSystemMessage` (1.2) and `RegisterClientOption` (1.4) |

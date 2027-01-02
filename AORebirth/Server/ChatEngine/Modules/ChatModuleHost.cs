@@ -53,6 +53,8 @@ namespace ChatEngine.Modules
         /// <summary>A line filter slower than this is logged: it runs on the thread delivering chat.</summary>
         internal const double SlowFilterMilliseconds = 20;
 
+        internal const int MaxOptionValueLength = 64;
+
         private static readonly int ApiMajorVersion = typeof(IChatModule).Assembly.GetName().Version?.Major ?? 0;
 
         private static readonly Logger Log = LogManager.GetLogger("ChatModules");
@@ -76,6 +78,10 @@ namespace ChatEngine.Modules
 
         /// <summary>Built during load, before the listener opens, then only read; swapped whole.</summary>
         private CommandTable commandTable = CommandTable.Empty;
+
+        /// <summary>The client options by name; replaced whole while modules load.</summary>
+        private Dictionary<string, ClientOptionEntry> clientOptions =
+            new Dictionary<string, ClientOptionEntry>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>The modules' line filters in load order; swapped whole.</summary>
         private LineFilterEntry[] lineFilters = Array.Empty<LineFilterEntry>();
@@ -181,6 +187,36 @@ namespace ChatEngine.Modules
             return true;
         }
 
+        /// <summary>
+        /// The client set the module option <paramref name="name"/> to <paramref name="value"/>, or asks for it with an
+        /// empty value. The answer goes to that client alone. An option no module has gets no answer. Called on the
+        /// client's network thread; runs no module code.
+        /// </summary>
+        public void HandleClientOption(uint characterId, string name, string value)
+        {
+            ClientOptionEntry entry;
+            value = (value ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(name) || value.Length > MaxOptionValueLength
+                || !Volatile.Read(ref this.clientOptions).TryGetValue(name, out entry))
+            {
+                return;
+            }
+
+            entry.Delivery.EnqueueCommand(
+                entry.Name,
+                () =>
+                {
+                    ChatPlayerInfo player = this.FindPlayer(characterId);
+                    string answer = player == null ? null : entry.Handler(player, value);
+                    Client client;
+                    if (answer != null && this.server.ConnectedClients.TryGetValue(characterId, out client) && client != null)
+                    {
+                        client.Send(ClientOption.Create(entry.Name, answer));
+                    }
+                },
+                () => { });
+        }
+
         /// <summary>A BotService bot said <paramref name="text"/> in <paramref name="channel"/>.</summary>
         public void PublishBotMessage(ChannelBase channel, uint botWireId, string botName, string text)
         {
@@ -206,6 +242,10 @@ namespace ChatEngine.Modules
             DateTime timestamp = DateTime.UtcNow;
             string current = text;
             string replacedBy = null;
+
+            // For readers who opted out of an optional replacement: the line without it.
+            string original = null;
+            Func<uint, bool> keepsOriginal = null;
             foreach (LineFilterEntry entry in filters)
             {
                 ChatFilterResult result;
@@ -244,13 +284,33 @@ namespace ChatEngine.Modules
                     }
                     else if (!string.Equals(result.Text, current, StringComparison.Ordinal))
                     {
+                        Func<uint, bool> keeps = result.KeepsOriginal;
+                        if (keeps == null)
+                        {
+                            // A replacement for everyone: nobody may get the text from before it.
+                            original = null;
+                            keepsOriginal = null;
+                        }
+                        else if (original == null)
+                        {
+                            original = current;
+                            keepsOriginal = entry.Guard(keeps);
+                        }
+                        else
+                        {
+                            // Two optional replacements: the text before both is only for a reader who opted out of both.
+                            Func<uint, bool> first = keepsOriginal;
+                            Func<uint, bool> second = entry.Guard(keeps);
+                            keepsOriginal = reader => first(reader) && second(reader);
+                        }
+
                         current = result.Text;
                         replacedBy = replacedBy == null ? entry.ModuleId : replacedBy + "," + entry.ModuleId;
                     }
                 }
             }
 
-            return new ChatFilterOutcome(current, null, replacedBy);
+            return new ChatFilterOutcome(current, null, replacedBy, original, keepsOriginal);
         }
 
         /// <summary>Adds a module's line filter at the end of the chain; done while modules load.</summary>
@@ -266,6 +326,15 @@ namespace ChatEngine.Modules
             Array.Copy(current, next, current.Length);
             next[current.Length] = new LineFilterEntry(moduleId, filter);
             Volatile.Write(ref this.lineFilters, next);
+        }
+
+        /// <summary>Adds a module's client option, answered on <paramref name="delivery"/>; done while modules load.</summary>
+        internal void AddClientOption(string name, Func<ChatPlayerInfo, string, string> handler, ChatModuleDelivery delivery)
+        {
+            var next = new Dictionary<string, ClientOptionEntry>(this.clientOptions, StringComparer.OrdinalIgnoreCase);
+            next.Add(name, new ClientOptionEntry(name, handler, delivery));
+            Volatile.Write(ref this.clientOptions, next);
+            delivery.EnsureStarted();
         }
 
         public void Shutdown()
@@ -476,6 +545,7 @@ namespace ChatEngine.Modules
             {
                 context.View.EndRegistration();
                 context.EndFilterRegistration();
+                context.EndOptionRegistration();
                 delivery.Stop(DeliveryStopTimeout);
                 ShutdownEntries(manifest.Id, entries);
                 throw;
@@ -505,6 +575,17 @@ namespace ChatEngine.Modules
                 Volatile.Write(ref this.commandTable, new CommandTable(commands));
                 delivery.EnsureStarted();
                 Log.Info("Chat module " + manifest.Id + " commands: " + string.Join(", ", registered.Select(x => x.Name)));
+            }
+
+            List<ClientOptionEntry> options = context.EndOptionRegistration();
+            if (options.Count > 0)
+            {
+                foreach (ClientOptionEntry option in options)
+                {
+                    this.AddClientOption(option.Name, option.Handler, delivery);
+                }
+
+                Log.Info("Chat module " + manifest.Id + " client options: " + string.Join(", ", options.Select(x => x.Name)));
             }
 
             this.modules.Add(new LoadedModule(manifest.Id, entries));
@@ -769,6 +850,23 @@ namespace ChatEngine.Modules
 
             public string ModuleId { get; }
 
+            /// <summary>The module's reader choice; a reader it fails for gets the filtered line.</summary>
+            public Func<uint, bool> Guard(Func<uint, bool> keepsOriginal)
+            {
+                return reader =>
+                {
+                    try
+                    {
+                        return keepsOriginal(reader);
+                    }
+                    catch (Exception exception)
+                    {
+                        this.ReportFailure(exception);
+                        return false;
+                    }
+                };
+            }
+
             public IChatLineFilter Filter { get; }
 
             public void ReportFailure(Exception exception)
@@ -824,6 +922,22 @@ namespace ChatEngine.Modules
 
             /// <summary>The distinct first characters of the names: most lines are rejected on this alone.</summary>
             public string Prefixes { get; }
+        }
+
+        private sealed class ClientOptionEntry
+        {
+            public ClientOptionEntry(string name, Func<ChatPlayerInfo, string, string> handler, ChatModuleDelivery delivery)
+            {
+                this.Name = name;
+                this.Handler = handler;
+                this.Delivery = delivery;
+            }
+
+            public string Name { get; }
+
+            public Func<ChatPlayerInfo, string, string> Handler { get; }
+
+            public ChatModuleDelivery Delivery { get; }
         }
 
         private sealed class CommandEntry
@@ -960,7 +1074,14 @@ namespace ChatEngine.Modules
         {
             private readonly Gate gate;
 
+            private readonly ChatModuleHost host;
+
+            private readonly ChatModuleDelivery delivery;
+
             private readonly object filterSync = new object();
+
+            /// <summary>Client options added during Initialize; null once registration has ended.</summary>
+            private List<ClientOptionEntry> pendingOptions = new List<ClientOptionEntry>();
 
             /// <summary>Filters added during Initialize; null once registration has ended.</summary>
             private List<IChatLineFilter> pendingFilters = new List<IChatLineFilter>();
@@ -968,6 +1089,8 @@ namespace ChatEngine.Modules
             public ModuleContext(ChatModuleHost host, string moduleId, string moduleDirectory, Gate gate,
                 ChatModuleDelivery delivery)
             {
+                this.host = host;
+                this.delivery = delivery;
                 this.gate = gate;
                 this.ModuleId = moduleId;
                 this.ModuleDirectory = moduleDirectory;
@@ -1004,6 +1127,49 @@ namespace ChatEngine.Modules
                 {
                     List<IChatLineFilter> result = this.pendingFilters ?? new List<IChatLineFilter>();
                     this.pendingFilters = null;
+                    return result;
+                }
+            }
+
+            public void RegisterClientOption(string name, Func<ChatPlayerInfo, string, string> handler)
+            {
+                this.gate.Demand(ChatModuleCapabilities.MessagePlayers);
+                if (handler == null)
+                {
+                    throw new ArgumentNullException(nameof(handler));
+                }
+
+                if (string.IsNullOrEmpty(name) || name.Length > MaxCommandNameLength
+                    || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '-' || c == '_'))
+                {
+                    throw new ArgumentException("Client option '" + name + "' must be 1 to " + MaxCommandNameLength
+                        + " letters, digits, '-' or '_'.", nameof(name));
+                }
+
+                lock (this.filterSync)
+                {
+                    if (this.pendingOptions == null)
+                    {
+                        throw new InvalidOperationException("Client options can be registered only during Initialize.");
+                    }
+
+                    if (this.host.clientOptions.ContainsKey(name)
+                        || this.pendingOptions.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        throw new InvalidOperationException("Client option '" + name + "' is already registered.");
+                    }
+
+                    this.pendingOptions.Add(new ClientOptionEntry(name, handler, this.delivery));
+                }
+            }
+
+            /// <summary>Ends option registration and returns what was added; later RegisterClientOption calls throw.</summary>
+            public List<ClientOptionEntry> EndOptionRegistration()
+            {
+                lock (this.filterSync)
+                {
+                    List<ClientOptionEntry> result = this.pendingOptions ?? new List<ClientOptionEntry>();
+                    this.pendingOptions = null;
                     return result;
                 }
             }
@@ -1168,8 +1334,13 @@ namespace ChatEngine.Modules
     /// <summary>What the line filters made of a player's line: the text to deliver, or which module blocked it.</summary>
     internal readonly struct ChatFilterOutcome
     {
-        public ChatFilterOutcome(string text, string blockedBy, string replacedBy)
+        private readonly Func<uint, bool> keepsOriginal;
+
+        public ChatFilterOutcome(string text, string blockedBy, string replacedBy, string originalText = null,
+            Func<uint, bool> keepsOriginal = null)
         {
+            this.OriginalText = originalText;
+            this.keepsOriginal = keepsOriginal;
             this.Text = text;
             this.BlockedBy = blockedBy;
             this.ReplacedBy = replacedBy;
@@ -1183,6 +1354,12 @@ namespace ChatEngine.Modules
 
         /// <summary>The modules (comma-separated) whose filters changed the text, or null.</summary>
         public string ReplacedBy { get; }
+
+        /// <summary>The line without its optional replacements, or null when every reader gets <see cref="Text"/>.</summary>
+        public string OriginalText { get; }
+
+        /// <summary>Whether this reader gets <see cref="OriginalText"/> instead of <see cref="Text"/>.</summary>
+        public bool KeepsOriginal(uint readerId) => this.OriginalText != null && this.keepsOriginal(readerId);
 
         public bool Blocked => this.BlockedBy != null;
 

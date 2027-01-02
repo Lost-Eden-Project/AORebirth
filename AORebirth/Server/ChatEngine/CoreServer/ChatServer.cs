@@ -1610,10 +1610,11 @@ namespace ChatEngine.CoreServer
 
             // A player's say, whisper or shout goes through the chat modules' line filters before anyone hears it.
             string text = vicinityChatMessage.Text;
+            ChatEngine.Modules.ChatFilterOutcome filtered = ChatEngine.Modules.ChatFilterOutcome.Unchanged(text);
             ChatEngine.Modules.ChatModuleHost modules = this.Modules;
             if (player && modules != null)
             {
-                ChatEngine.Modules.ChatFilterOutcome filtered = modules.FilterPlayerLine(
+                filtered = modules.FilterPlayerLine(
                     null,
                     (AORebirth.ChatModules.Moderation.VicinityChatType)vicinityChatMessage.MessageType,
                     (uint)vicinityChatMessage.SenderId,
@@ -1633,6 +1634,9 @@ namespace ChatEngine.CoreServer
             {
                 text = PlayerText.Line(text, panels: true);
             }
+
+            // For readers who turned an optional filter off (such as the word filter): the line without it.
+            string original = filtered.OriginalText == null ? null : PlayerText.Line(filtered.OriginalText, panels: true);
 
             byte[] packet = MsgVicinity.Create(
                 (uint)vicinityChatMessage.SenderId,
@@ -1654,7 +1658,8 @@ namespace ChatEngine.CoreServer
                             cli.KnownClients.Add((uint)vicinityChatMessage.SenderId);
                         }
 
-                        string line = player ? PanelLinks.ForReader(text, online ? sender : null, cli) : text;
+                        string own = filtered.KeepsOriginal(cli.Character.CharacterId) ? original : text;
+                        string line = player ? PanelLinks.ForReader(own, online ? sender : null, cli) : own;
                         cli.Send(ReferenceEquals(line, text)
                             ? packet
                             : MsgVicinity.Create(

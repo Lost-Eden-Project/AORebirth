@@ -19,17 +19,25 @@ namespace AORebirth.ChatModules.Moderation
         /// <summary>Leave the line as it is. Shared; costs nothing.</summary>
         public static readonly ChatFilterResult Pass = new ChatFilterResult(ChatFilterAction.Pass, null, null);
 
-        private ChatFilterResult(ChatFilterAction action, string? text, string? notice)
+        private ChatFilterResult(ChatFilterAction action, string? text, string? notice,
+            System.Func<uint, bool>? keepsOriginal = null)
         {
             Action = action;
             Text = text;
             Notice = notice;
+            KeepsOriginal = keepsOriginal;
         }
 
         public ChatFilterAction Action { get; }
 
         /// <summary>The replacement text for <see cref="ChatFilterAction.Replace"/>; null otherwise.</summary>
         public string? Text { get; }
+
+        /// <summary>
+        /// For an optional replacement (1.4): whether the reader with this character id gets the line without it. Null
+        /// when the replacement is for everyone.
+        /// </summary>
+        public System.Func<uint, bool>? KeepsOriginal { get; }
 
         /// <summary>The system line the speaker sees for <see cref="ChatFilterAction.Block"/>; null for none.</summary>
         public string? Notice { get; }
@@ -39,6 +47,17 @@ namespace AORebirth.ChatModules.Moderation
         /// characters; anything else is ignored (the line goes on as it was) and logged.
         /// </summary>
         public static ChatFilterResult Replace(string text) => new ChatFilterResult(ChatFilterAction.Replace, text, null);
+
+        /// <summary>
+        /// An optional replacement (1.4): send <paramref name="text"/> to every reader except those
+        /// <paramref name="keepsOriginal"/> returns true for, who get the line as it was before this filter. The speaker is
+        /// a reader too. Bots, modules and the Discord relay always get <paramref name="text"/>. The function is asked once
+        /// per reader on the delivering thread, so it must be as fast as the filter itself; when it throws, that reader gets
+        /// <paramref name="text"/>. When a later filter replaces the line for everyone, everyone gets that text.
+        /// </summary>
+        public static ChatFilterResult Replace(string text, System.Func<uint, bool> keepsOriginal) =>
+            new ChatFilterResult(ChatFilterAction.Replace, text, null,
+                keepsOriginal ?? throw new System.ArgumentNullException(nameof(keepsOriginal)));
 
         /// <summary>
         /// Deliver the line to nobody: no channel member, vicinity listener, bot or module sees it. It is still written to

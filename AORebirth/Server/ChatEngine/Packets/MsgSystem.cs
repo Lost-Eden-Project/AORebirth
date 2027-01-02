@@ -52,4 +52,20 @@ namespace ChatEngine.Packets
 
         #endregion
     }
+
+    /// <summary>
+    /// A chat module option's value, in answer to the client's own type 120 packet and in the same layout: a string count
+    /// of 2, the option's name, its value. Never sent unasked: an older client does not know the type.
+    /// </summary>
+    public static class ClientOption
+    {
+        public static byte[] Create(string name, string value)
+        {
+            PacketWriter writer = new PacketWriter((ushort)MessageType.ChatCommand);
+            writer.WriteUInt16(2);
+            writer.WriteString(name ?? string.Empty);
+            writer.WriteString(value ?? string.Empty);
+            return writer.Finish();
+        }
+    }
 }

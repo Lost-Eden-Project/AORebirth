@@ -37,5 +37,17 @@ namespace AORebirth.ChatModules
         /// </summary>
         void RegisterLineFilter(IChatLineFilter filter) =>
             throw new System.NotSupportedException("Chat line filters need a chat module API 1.2 host.");
+
+        /// <summary>
+        /// Adds a per-character setting that the game client can show as an option (1.4). The client sends the option's name
+        /// with a new value, or with an empty value to ask for the current one; <paramref name="handler"/> gets the character
+        /// and that value, and returns the value now in force, which goes back to that client. Null sends no answer.
+        /// It runs on the module's delivery thread, so it may do I/O. Names are 1 to 32 letters, digits, '-' or '_', compared
+        /// ignoring case, and belong to one module. Only during <see cref="IChatModule.Initialize"/>. Needs
+        /// <c>message-players</c> with a Capabilities entry. A host older than 1.4 throws
+        /// <see cref="System.NotSupportedException"/>.
+        /// </summary>
+        void RegisterClientOption(string name, System.Func<ChatPlayerInfo, string, string?> handler) =>
+            throw new System.NotSupportedException("Client options need a chat module API 1.4 host.");
     }
 }
