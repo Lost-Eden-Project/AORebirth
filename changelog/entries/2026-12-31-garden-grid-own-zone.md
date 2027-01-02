@@ -1,0 +1,1 @@
+- Changed: The Grid beam in a Shadowlands garden now only offers your organization's tower fields in that garden's own zone. A Nascense garden takes you to Nascense fields, an Elysium garden to Elysium fields, and so on.

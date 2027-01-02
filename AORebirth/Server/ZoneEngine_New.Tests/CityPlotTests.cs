@@ -1572,6 +1572,9 @@ public sealed partial class CityPlotTests
         /// <summary>Playfields the rig's game data calls Shadowlands (metadata's Shadowlands bit); every other one is Rubi-Ka.</summary>
         internal readonly HashSet<int> ShadowlandsPlayfields = [];
 
+        /// <summary>The playfield names the rig's game data gives (metadata's playfieldName).</summary>
+        internal readonly Dictionary<int, string> PlayfieldNames = [];
+
         /// <summary>The lines handed to organization chat channels, and whether chat takes them.</summary>
         internal readonly ConcurrentQueue<(int OrganizationId, string Text)> OrgLines = new();
         internal bool ChatReachable = true;
@@ -1635,6 +1638,7 @@ public sealed partial class CityPlotTests
                 nameof(IGameData.IsPlayfieldGeometryLoaded) => GeometryLoaded,
                 nameof(IGameData.GetPlayfieldMetaData) => new PlayfieldMetaData
                 {
+                    PlayfieldName = PlayfieldNames.GetValueOrDefault((int)args![0]!),
                     UnknownV9A = ShadowlandsPlayfields.Contains((int)args![0]!) ? PlayfieldEntryFlags.ShadowlandsMetaDataBit : 0
                 },
                 // Lowering the cloak schedules a raid; no director template here, so it stops before any spawn.

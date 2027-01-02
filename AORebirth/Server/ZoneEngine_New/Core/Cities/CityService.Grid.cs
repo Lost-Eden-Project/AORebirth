@@ -53,7 +53,7 @@ namespace ZoneEngine_New.Core.Cities
         internal const int GridClosedIndex = -1;
 
         const string NoGridDestinationText = "Your organization has no Grid House or control tower to take you to.";
-        const string NoShadowlandsGridDestinationText = "Your organization has no control tower in the Shadowlands to take you to.";
+        const string NoShadowlandsGridDestinationText = "Your organization has no control tower in this part of the Shadowlands to take you to.";
         const string GridDestinationGoneText = "That Grid destination is no longer available.";
 
         /// <summary>One row of a Grid window: the playfield and identity the client echoes back.</summary>
@@ -75,7 +75,7 @@ namespace ZoneEngine_New.Core.Cities
         /// The character stepped into the Grid's Exit to Controller (FunctionType.OrganizationGrid), on its playfield's
         /// tick: the window of its organization's Grid destinations, or a line saying it has none. The Grid offers only
         /// Rubi-Ka tower fields; a Shadowlands garden's Grid beam (<paramref name="shadowlands"/>, FunctionType.ShadowlandsGrid)
-        /// offers only the Shadowlands ones, and no city.
+        /// offers only the fields of the garden's own zone, so nobody skips the way into the next one, and no city.
         /// </summary>
         public bool OpenGridDestinations(Player player, bool shadowlands = false)
         {
@@ -88,11 +88,13 @@ namespace ZoneEngine_New.Core.Cities
 
             _gridWindows.Remove(player);
             int organizationId = player.Organization?.Id ?? 0;
+            string gardenZone = shadowlands ? GardenZone(_gameData.GetPlayfieldMetaData(playfield.ResourceId)?.PlayfieldName) : string.Empty;
             var rows = new List<GridRow>();
             var destinations = new List<GridDestination>();
             foreach (GridTowerSite site in landControl?.GridSites(organizationId) ?? [])
             {
-                if (IsShadowlands(site.Site.PlayfieldId) != shadowlands)
+                if (IsShadowlands(site.Site.PlayfieldId) != shadowlands
+                    || shadowlands && !IsInZone(_gameData.GetPlayfieldMetaData(site.Site.PlayfieldId)?.PlayfieldName, gardenZone))
                     continue;
                 var destination = new Identity(GridTowerType, unchecked((int)site.Controller.TowerId));
                 rows.Add(new TowerGridRow(site.Site.PlayfieldId, destination, site.Site.Site, site.Controller.TowerId));
@@ -286,6 +288,20 @@ namespace ZoneEngine_New.Core.Cities
         /// <summary>Whether <paramref name="playfieldId"/> is in the Shadowlands, by its metadata (no metadata: Rubi-Ka).</summary>
         bool IsShadowlands(int playfieldId)
             => PlayfieldEntryFlags.ExpansionPlayfield(_gameData.GetPlayfieldMetaData(playfieldId)) == 1;
+
+        /// <summary>
+        /// The Shadowlands zone a garden belongs to, from its playfield name ("Garden of Redeemed Nascense",
+        /// "Garden_of_unredeemed Elysium2"): the last word without its copy number. Empty without a name.
+        /// </summary>
+        internal static string GardenZone(string? gardenName)
+            => NameWords(gardenName).LastOrDefault()?.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') ?? string.Empty;
+
+        /// <summary>Whether a playfield's name ("Nascense Frontier", "South of Elysium") carries <paramref name="zone"/>; never for an unknown zone.</summary>
+        internal static bool IsInZone(string? playfieldName, string zone)
+            => zone.Length > 0 && NameWords(playfieldName).Contains(zone, StringComparer.OrdinalIgnoreCase);
+
+        static string[] NameWords(string? name)
+            => (name ?? string.Empty).Split([' ', '_'], StringSplitOptions.RemoveEmptyEntries);
 
         static double Distance(Vector3 a, Vector3 b)
         {

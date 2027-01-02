@@ -4,7 +4,7 @@
   // names; only SpawnsExitPortal) go on the objective NPC in that mission alone.
   "boss": {
     "RoomChoices": 1,
-    "LevelPercent": 20,
+    "LevelPercent": 5,
     "Features": ["SpawnsExitPortal"]
   },
   "mothership": {

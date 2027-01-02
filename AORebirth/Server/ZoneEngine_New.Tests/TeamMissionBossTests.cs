@@ -57,6 +57,25 @@ public sealed class TeamMissionBossTests
         return new GameDataStore(new StubLogger(), null, root);
     });
 
+    /// <summary>A Rubi-Ka mission's boss is 5% above the mission's level (it was 20%), and is accepted at that level.</summary>
+    [TestMethod]
+    [DataRow("rkSolo", 40, 42)]
+    [DataRow("rkSolo", 100, 105)]
+    [DataRow("rkSolo", 200, 210)]
+    [DataRow("rkTeam", 40, 42)]
+    [DataRow("rkTeam", 100, 105)]
+    [DataRow("rkTeam", 200, 210)]
+    public void ARubiKaMissionsBossIsFivePercentAboveTheMission(string name, int quality, int bossLevel)
+    {
+        GameDataStore data = Data();
+        var generator = new DungeonLayoutGenerator(data, new StubLogger());
+        MissionDefinition mission = generator.Mission(name) ?? throw new AssertFailedException("Missions.json has no " + name + " mission.");
+        ResolvedDungeon resolved = generator.Resolve(mission.Dungeon, quality, out string? problem) ?? throw new AssertFailedException(problem);
+
+        Assert.AreEqual(bossLevel, resolved.Objective.LevelFor(quality));
+        Assert.AreEqual(bossLevel, Bind(generator, data, resolved.Objective.LevelFor(quality)).Quality);
+    }
+
     [TestMethod]
     [DataRow(1)]
     [DataRow(2)]

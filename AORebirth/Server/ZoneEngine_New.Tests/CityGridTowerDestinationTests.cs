@@ -201,6 +201,8 @@ public sealed partial class CityPlotTests
         BuildGridHouse(rig);
         rig.HostAlso(LcPlayfield);
         rig.ShadowlandsPlayfields.Add(LcPlayfield);
+        rig.PlayfieldNames[GardenGridBeam.PlayfieldId] = "Garden of Redeemed Nascense";
+        rig.PlayfieldNames[LcPlayfield] = "Nascense Frontier";
         land.Store.Put(HeldField(OrganizationId));
         land.LandControl.SyncNow();
         var tower = new Identity(CityService.GridTowerType, (int)GridControllerId);
@@ -229,6 +231,65 @@ public sealed partial class CityPlotTests
             Assert.AreEqual(60 + CityService.GridTowerClearance, move.Landing.x, 0.001, "beside the control tower, towards the field's centre");
             Assert.AreEqual(100, move.Landing.z, 0.001);
         }
+    }
+
+    [TestMethod]
+    [DataRow("Garden of Redeemed Nascense", "Inferno")]
+    [DataRow("Garden of Redeemed Nascense", "South of Elysium")]
+    [DataRow("Garden of Redeemed Nascense", null)]
+    [DataRow(null, "Nascense Frontier")]
+    [DataRow(null, null)]
+    public void AGardensGridBeamOffersNoFieldOfAnotherShadowlandsZone(string? garden, string? field)
+    {
+        using var rig = new Rig(grid: GridWithDoor());
+        using var land = NewLandRig();
+        rig.HostAlso(LcPlayfield);
+        rig.ShadowlandsPlayfields.Add(LcPlayfield);
+        if (garden != null)
+            rig.PlayfieldNames[GardenGridBeam.PlayfieldId] = garden;
+        if (field != null)
+            rig.PlayfieldNames[LcPlayfield] = field;
+        land.Store.Put(HeldField(OrganizationId));
+        land.LandControl.SyncNow();
+
+        using var scene = new GridScene(rig, rig.Member, land.LandControl, GardenGridBeam);
+        int texts = scene.Texts;
+        scene.Step(GardenGridBeam.At);
+        Assert.AreEqual(0, scene.Windows.Count, "a field of another zone would skip the way there");
+        Assert.AreEqual(texts + 1, scene.Texts, "the member is told there is nothing to take them to");
+        scene.Answer(new GridSelectedMessage
+        {
+            Identity = rig.Member.Identity, Token = new Identity((IdentityType)4, 1), Index = 0, Playfield = LcPlayfield,
+            Destination = new Identity(CityService.GridTowerType, (int)GridControllerId)
+        });
+        Assert.AreEqual(0, scene.Transfers.Count, "and asking for it anyway moves no one");
+    }
+
+    /// <summary>The runtime GameData's own names: every garden (4676-4699) reaches exactly its zone's tower field playfields.</summary>
+    [TestMethod]
+    public void EveryGardenReachesTheTowerFieldPlayfieldsOfItsOwnZone()
+    {
+        var data = new ZoneEngine_New.Core.GameData.GameDataStore(new Logger());
+        string Name(int playfieldId) => data.GetPlayfieldMetaData(playfieldId)?.PlayfieldName ?? string.Empty;
+        if (Name(4676).Length == 0)
+            Assert.Inconclusive("The runtime GameData at " + data.RootPath + " has no garden 4676.");
+        int[] fields = new LandControlCatalog(data.RootPath).Sites.Select(s => s.PlayfieldId).Distinct()
+            .Where(id => PlayfieldEntryFlags.ExpansionPlayfield(data.GetPlayfieldMetaData(id)) == 1).Order().ToArray();
+        if (fields.Length == 0)
+            Assert.Inconclusive("The runtime GameData at " + data.RootPath + " has no Shadowlands tower field.");
+
+        int[] nascense = [4676, 4677], elysium = [4678, 4679, 4680, 4681], scheol = [4682, 4683, 4698, 4699],
+            adonis = [4684, 4685, 4686, 4687], penumbra = [4688, 4689, 4690, 4691], inferno = [4692, 4693, 4694, 4695], pandemonium = [4696, 4697];
+        var expected = new Dictionary<int[], int[]>
+        {
+            [nascense] = [4310, 4311], [elysium] = [4540, 4543, 4544], [scheol] = [4880], [adonis] = [4872], [penumbra] = [4321],
+            [inferno] = [4605], [pandemonium] = [],
+        };
+        CollectionAssert.AreEquivalent(expected.Values.SelectMany(f => f).ToArray(), fields, "every field playfield belongs to one zone");
+        foreach ((int[] gardens, int[] own) in expected)
+            foreach (int garden in gardens)
+                CollectionAssert.AreEqual(own, fields.Where(f => CityService.IsInZone(Name(f), CityService.GardenZone(Name(garden)))).ToArray(),
+                    "garden " + garden + " " + Name(garden));
     }
 
     [TestMethod]

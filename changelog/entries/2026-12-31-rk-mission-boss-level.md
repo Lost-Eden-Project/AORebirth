@@ -1,0 +1,1 @@
+- Changed: Rubi-Ka mission bosses are now 5% above the mission's level instead of 20%.
